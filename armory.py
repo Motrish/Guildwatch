@@ -110,7 +110,7 @@ def clean_equipment(data,slug):
                     if isinstance(desc,str):add(status+desc)
         result.append(dict(id=item["id"],name=name,slot=str(label)[:60],slotType=str(slot.get("type",""))[:40],quality=qualities.get(q,1) if isinstance(q,str) else 1,level=n if type(n) is int and 0<n<10000 else 0,tooltip=lines))
     return result
-def equipment(connect,realm,name,class_token="",testing=False):
+def equipment(connect,realm,name,class_token="",testing=False,*,background=False):
     parts=realm.split(":")
     region=parts[1].lower() if len(parts)==4 and parts[0]=="Forever" else ""
     slug=character_slug(name)
@@ -142,7 +142,8 @@ def equipment(connect,realm,name,class_token="",testing=False):
                     count=db.execute("SELECT value FROM portal_config WHERE name=?",(key,)).fetchone()
                     recent=db.execute("SELECT attempted FROM armory_attempt WHERE region=? AND slug=?",(region,slug)).fetchone()
                     existing=db.execute("SELECT fetched,payload FROM armory_cache WHERE region=? AND slug=?",(region,slug)).fetchone()
-                    if (not count or int(count[0])<12) and (not recent or now-recent[0]>=900) and (not existing or now-existing[0]>21600 or any("tooltip" not in i for i in json.loads(existing[1]))):
+                    limit=8 if background else 12
+                    if (not count or int(count[0])<limit) and (not recent or now-recent[0]>=900) and (not existing or now-existing[0]>21600 or any("tooltip" not in i for i in json.loads(existing[1]))):
                         allowed=True
                         db.execute("DELETE FROM portal_config WHERE name LIKE 'armory-budget:%' AND name<>?",(key,))
                         db.execute("INSERT INTO portal_config VALUES (?, '1') ON CONFLICT(name) DO UPDATE SET value=CAST(value AS INTEGER)+1",(key,))
@@ -161,7 +162,11 @@ def equipment(connect,realm,name,class_token="",testing=False):
                             values=clean_equipment(data,slug)
                             if not values:log.warning("Armory returned no usable items (region=%s)",region)
                             if values:
+                                from armory_v2 import record_equipment
                                 with connect() as db:
+                                    if old and not db.execute("SELECT 1 FROM armory_gear_samples WHERE region=? AND slug=? LIMIT 1",(region,slug)).fetchone():
+                                        record_equipment(db,region,slug,*old)
+                                    record_equipment(db,region,slug,now,values)
                                     db.execute("INSERT INTO armory_cache VALUES (?,?,?,?) ON CONFLICT(region,slug) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(region,slug,now,json.dumps(values,ensure_ascii=False)))
                                     db.execute("DELETE FROM armory_cache WHERE fetched<?",(now-7*86400,))
                                     db.execute("DELETE FROM armory_cache WHERE rowid IN (SELECT rowid FROM armory_cache ORDER BY fetched DESC LIMIT -1 OFFSET 10000)")

@@ -1,4 +1,4 @@
-import os, json, sqlite3, hmac, time, datetime
+import os, sqlite3, datetime
 from pathlib import Path
 from flask import Flask, request, jsonify, render_template_string, abort
 
@@ -18,62 +18,6 @@ def connect():
     return db
 with connect() as db:
     db.execute("CREATE TABLE IF NOT EXISTS snapshots (realm TEXT, guild TEXT, exported INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(realm,guild))")
-
-def valid(data):
-    if not isinstance(data, dict) or data.get("schemaVersion") != 1:
-        return False
-    if not all(isinstance(data.get(k), str) and 0 < len(data[k]) <= 200 for k in ("realm", "guild")):
-        return False
-    from portal import REGIONS, RULESETS, FACTIONS
-    for field,allowed in (("region",REGIONS),("ruleset",RULESETS),("faction",FACTIONS)):
-        if field in data and (not isinstance(data[field],str) or data[field] not in allowed+("",)):return False
-    ts = data.get("exportedAt")
-    if type(ts) is not int or ts < 0 or ts > time.time() + 86400:
-        return False
-    if "guildMembers" in data:
-        members=data["guildMembers"]
-        if not isinstance(members,list) or len(members)>5000:return False
-        member_names=set()
-        from characters import CLASSES
-        for p in members:
-            if not isinstance(p,dict) or not isinstance(p.get("name"),str) or not 0<len(p["name"])<=200 or any(ord(ch)<32 for ch in p["name"]) or p["name"].casefold() in member_names:return False
-            if type(p.get("level")) is not int or not 1<=p["level"]<=100:return False
-            if not isinstance(p.get("classToken"),str) or p["classToken"] not in CLASSES:return False
-            member_names.add(p["name"].casefold())
-    events = data.get("events")
-    if not isinstance(events, list) or len(events) > 5000:
-        return False
-    ids = set()
-    for e in events:
-        if not isinstance(e, dict):
-            return False
-        for k, limit in (("id",500),("title",500),("startTime",40)):
-            if not isinstance(e.get(k), str) or not 0 < len(e[k]) <= limit:
-                return False
-        if e["id"] in ids:
-            return False
-        ids.add(e["id"])
-        try:
-            dt = datetime.datetime.strptime(e["startTime"], "%Y-%m-%dT%H:%M:%S")
-        except ValueError:
-            return False
-        if not 1901<=dt.year<=9998:return False
-        if any(not isinstance(e.get(k,""),str) or len(e.get(k,"")) > 10000 for k in ("description","eventType","inviteStatus")):
-            return False
-        if "participantsComplete" in e and type(e["participantsComplete"]) is not bool:
-            return False
-        if "participants" in e:
-            roster = e["participants"]
-            if not isinstance(roster, list) or len(roster) > 1000:
-                return False
-            for p in roster:
-                if not isinstance(p, dict) or not isinstance(p.get("name"), str) or not 0 < len(p["name"]) <= 200:
-                    return False
-                if any(not isinstance(p.get(k,""),str) or len(p.get(k,"")) > 100 for k in ("class","className")):
-                    return False
-                if type(p.get("status")) is not int or not -1<=p["status"]<=8 or type(p.get("level")) is not int or not 0<=p["level"]<=100:
-                    return False
-    return True
 
 @app.get("/health")
 def health():
@@ -121,7 +65,7 @@ from portal import install
 from werkzeug.middleware.proxy_fix import ProxyFix
 if os.environ.get('GUILDSYNC_TRUST_PROXY') == '1':
     app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_for=1)
-create_setup_token = install(app, connect, valid)
+create_setup_token = install(app, connect)
 
 if __name__ == '__main__':
     import sys
