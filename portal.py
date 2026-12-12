@@ -44,8 +44,15 @@ def realm_label(value):
 
 def install(app, connect):
     from localization import SCHEMA as LANGUAGE_SCHEMA, ui, wow, item_catalog_row
-    app.jinja_env.filters["ui"]=ui
-    app.jinja_env.filters["wow"]=wow
+    # Language depends on the active request; context filters prevent Jinja
+    # from constant-folding literal translations when compiling templates.
+    from jinja2 import pass_context
+    @pass_context
+    def ui_filter(context, value): return ui(value)
+    @pass_context
+    def wow_filter(context, value): return wow(value)
+    app.jinja_env.filters["ui"]=ui_filter
+    app.jinja_env.filters["wow"]=wow_filter
     app.jinja_env.filters['realm_label']=realm_label
     app.jinja_env.filters['raid_role_groups']=raid_role_groups
     bp = Blueprint("portal", __name__)
