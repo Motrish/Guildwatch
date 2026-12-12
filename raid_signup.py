@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from flask import abort
 from discord_support import link_member, discord_event_user
 from security import audit, quota
-from characters import CLASSES, SPECS, spec_options
+from characters import CLASSES, SPECS, SELECTABLE_SPECS, canonical_spec, spec_options
 
 STATUSES=("6","8","2","5","9","remove")
 ROLES=("T","M","R","H")
@@ -53,7 +53,10 @@ def choices(db,gid,uid):
 
 def previous(db,gid,eid,uid):
     row=db.execute("SELECT * FROM event_signups WHERE guild_id=? AND event_id=? AND user_id=?",(gid,eid,uid)).fetchone()
-    return dict(row) if row else None
+    if not row:return None
+    result=dict(row)
+    result["spec"]=canonical_spec(result["spec"],result["role"])
+    return result
 
 def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web",manager_actor=None,spec=None):
     if status not in STATUSES and not (manager_actor is not None and status=="3"):abort(400)
@@ -63,16 +66,29 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
     if status=="remove":
         db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=? AND user_id=?",identity)
     else:
-        if role not in VALID_ROLES:abort(400)
+        if role is not None and role not in VALID_ROLES:abort(400)
         claim=db.execute("SELECT name FROM character_claims WHERE guild_id=? AND user_id=? AND character_key=?",(gid,uid,key)).fetchone()
         if not claim:abort(403)
         old=previous(db,gid,eid,uid)
         person=next((p for p in choices(db,gid,uid) if p["character_key"]==key),None)
         token=person["class_token"] if person else ""
+        same=old and old["character_key"]==key
         if spec is None:
-            spec=old.get("spec","") if old and old["character_key"]==key and old["role"]==role else ""
-        if spec and (spec not in SPECS or SPECS[spec]["class_token"]!=token or role not in SPECS[spec]["roles"]):
-            abort(400,"Spezialisierung passt nicht zur Klasse oder Rolle.")
+            spec=old["spec"] if same and (role is None or old["role"]==role) else ""
+            if not spec and role in ROLES and token:
+                matches=spec_options(token,role)
+                if len(matches)==1:spec=matches[0][0]
+        if spec:
+            spec=canonical_spec(spec,role)
+            selected=SELECTABLE_SPECS.get(spec)
+            if not selected or selected["class_token"]!=token or (role is not None and role!=selected["roles"]):
+                abort(400,"Spezialisierung passt nicht zur Klasse oder Rolle.")
+            role=selected["roles"]
+        elif int(status) in ATTENDING and manager_actor is None and (token or role is None):
+            abort(409,"Bitte zuerst einen Specc auswählen. Nutze den Specc-Button oder Guildwatch.")
+        else:
+            # Existing legacy replies and non-attendance can be preserved without guessing a spec.
+            role=role or (old["role"] if same else "D")
         maximum=event.get("capacity",0)
         if int(status) in ATTENDING:
             occupied=db.execute("SELECT count(*) FROM event_signups WHERE guild_id=? AND event_id=? AND user_id<>? AND character_key<>? AND status IN (1,3,6,9)",(*identity,key)).fetchone()[0]
@@ -91,7 +107,8 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
         account_class=person.pop("account_class")
         token=roster.get(person["name"].casefold()) or account_class
         if token in CLASSES:person["class"]=token
-        if person["spec"] not in SPECS:person.pop("spec",None)
+        person["spec"]=canonical_spec(person["spec"],person["role"])
+        if not person["spec"]:person.pop("spec",None)
     data["exportedAt"]=int(time.time())
     db.execute("UPDATE snapshots SET exported=?,payload=? WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(data["exportedAt"],json.dumps(data,ensure_ascii=False),obj["realm"],obj["name"]))
     quota(db,gid,limit)
@@ -132,5 +149,5 @@ def discord_respond(connect,server,channel,message,discord_id,status,role=None,k
                 key=old["character_key"] if old and old["character_key"] in available else next((p["character_key"] for p in people if p["main"]),None)
                 if key is None and len(people)==1:key=people[0]["character_key"]
                 if key is None:abort(409,"Wähle zuerst deinen Charakter über Charakter / Rolle oder auf der Website.")
-            if role is None:role=old["role"] if old and old["character_key"]==key else "D"
+            # No default DPS: the shared service derives the role from the chosen spec.
         return respond(db,gid,eid,uid,rev,key,role,status,limit,source="discord",spec=spec)

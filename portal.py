@@ -51,8 +51,8 @@ def install(app, connect):
     app.jinja_env.filters["wow"]=pass_context(lambda context,value:wow(value))
     app.jinja_env.filters['realm_label']=realm_label
     app.jinja_env.filters['raid_role_groups']=raid_role_groups
-    from characters import SPECS, RAID_ROLES
-    app.jinja_env.globals.update(raid_specs=SPECS,raid_roles=RAID_ROLES)
+    from characters import SPECS, RAID_ROLES, SELECTABLE_SPECS, canonical_spec
+    app.jinja_env.globals.update(raid_specs=SPECS,raid_roles=RAID_ROLES,selectable_specs=SELECTABLE_SPECS,canonical_spec=canonical_spec)
     bp = Blueprint("portal", __name__)
     with connect() as db:
         db.executescript("""
@@ -423,7 +423,7 @@ def install(app, connect):
                     if item["native"] and show_roles:
                         for player, raw in zip(item["participants"], ps):
                             player["role"] = raw.get("role","")
-                            if (detail_access or obj["classes"]) and raw.get("spec") in SPECS:player["spec"]=raw["spec"]
+                            if (detail_access or obj["classes"]) and raw.get("spec") in SPECS:player["spec"]=canonical_spec(raw["spec"],raw.get("role"))
             events.append(item)
         return dict(guild=obj["name"],realm=obj["realm"],guildId=obj["id"],exportedAt=data["exportedAt"],events=sorted(events,key=lambda e:e["startTime"]))
 
@@ -1052,7 +1052,11 @@ def install(app, connect):
             with connect() as db:
                 db.row_factory=sqlite3.Row
                 event = find_event(read_data(db, obj), eid) if eid else None
-                signups=db.execute("SELECT * FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY name",(gid,eid)).fetchall() if event else []
+                signups=[dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY name",(gid,eid))] if event else []
+                for signup in signups:
+                    signup["spec"]=canonical_spec(signup["spec"],signup["role"])
+                    person=next((p for p in raid_signup.choices(db,gid,signup["user_id"]) if p["character_key"]==signup["character_key"]),{})
+                    signup["class_token"]=person.get("class_token","")
             if eid and not event:
                 abort(404)
             return render_template("portal.html", view="event_edit", guild=obj, event=event,signups=signups,
@@ -1080,7 +1084,7 @@ def install(app, connect):
                 if not old:abort(404)
                 manager=session_record(db)
                 if not manager:abort(403)
-                status=raid_signup.respond(db,gid,eid,uid,event["revision"],old["character_key"],request.form.get("role"),request.form.get("status"),app.config["GUILD_STORAGE_LIMIT"],manager_actor=manager["id"])
+                status=raid_signup.respond(db,gid,eid,uid,event["revision"],old["character_key"],request.form.get("role"),request.form.get("status"),app.config["GUILD_STORAGE_LIMIT"],manager_actor=manager["id"],spec=request.form.get("spec") or None)
                 flash("Teilnahme aktualisiert." if status!="5" else "Teilnehmer auf Ersatzbank.")
                 return redirect(url_for("portal.native_event",gid=gid,id=eid))
             if action == "delete":
@@ -1172,7 +1176,8 @@ def install(app, connect):
                 if signup_access(db,obj,g.user):
                     args = (gid,g.user["id"])
                     choices = raid_signup.choices(db,*args)
-                    responses = {r["event_id"]:r for r in db.execute("SELECT * FROM event_signups WHERE guild_id=? AND user_id=?",args)}
+                    responses = {r["event_id"]:dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=? AND user_id=?",args)}
+                    for response in responses.values():response["spec"]=canonical_spec(response["spec"],response["role"])
                     now = dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
                     for event in data["events"]:
                         event["can_reply"] = event["native"] and not event["hidden"] and (dt.datetime.fromisoformat(event["startTime"])-dt.timedelta(minutes=event.get("signupDeadline",0))).isoformat() > now
