@@ -188,3 +188,10 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 .character-spec-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;align-items:end;min-width:0}.character-spec-form label{display:grid;gap:3px;font-size:11px;color:var(--muted);min-width:0}.character-spec-form select{min-width:0;width:100%;font-size:12px;padding:5px}.character-spec-form button{min-height:32px;font-size:12px;padding:4px 8px}.character-spec-cell{min-width:270px}@media(max-width:720px){.character-spec-cell{min-width:230px}.character-spec-form{grid-template-columns:1fr}}
 
 .talent-nodes.exact-tree{gap:0}.talent-builds .talent-tree-panel{max-width:none;width:100%;margin:0}.talent-builds .talent-node .talent-rank{white-space:nowrap;overflow-wrap:normal}
+
+/* Compact personal character rows: metadata stays with the character. */
+.my-character-table .my-character-identity{width:34%;overflow-wrap:anywhere}
+.my-character-details{margin-left:26px;display:grid;gap:2px;color:var(--muted);font-size:12px;line-height:1.45}
+.my-character-details .my-character-class{margin-left:0}
+.my-character-table .character-spec-form .character-spec-save{width:42px;height:42px;min-height:42px;padding:0;justify-self:end}
+@media(max-width:720px){.my-character-table .my-character-identity{width:auto}.my-character-table .character-spec-cell{min-width:170px}.my-character-table .my-character-details{margin-left:0}.my-character-table .character-spec-form .character-spec-save{justify-self:end}}
