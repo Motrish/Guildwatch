@@ -26,7 +26,7 @@ class PortalTest(unittest.TestCase):
     def setUp(self):
         app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,BNET_ORIGIN=ORIGIN,GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
         with connect() as db:
-            for table in ("disabled_modules","guild_roles","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","bnet_identity","bnet_claims","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
+            for table in ("disabled_modules","guild_roles","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
                 db.execute("DELETE FROM "+table)
             db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader',?,1)",(generate_password_hash("test-password-123"),))
             db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever','Guild A',1,1,'public',1,1,1)")
@@ -394,9 +394,9 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO bnet_claims VALUES ('g1','test mage',1,'eu',101)")
             db.execute("INSERT INTO bnet_main VALUES ('g1',1,'test mage')")
         page = self.c.get("/my-characters")
-        self.assertIn('class="selected-main"',page.text)
+        self.assertIn('class="is-main ',page.text)
         self.assertIn('classicon_mage',page.text)
-        self.assertRegex(page.text,r'aria-label="Other Mage als Main auswählen"\s+disabled')
+        self.assertRegex(page.text,r'name="unavailable-main"[^>]+disabled')
         self.assertIn("Nicht in der Gilde",page.text)
         self.assertNotIn("beanspruchen",page.text)
         self.assertIn("Test Mage",self.c.get("/dashboard").text)
@@ -502,17 +502,38 @@ class SecurityRegressionTests(PortalTest):
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance',visibility='private' WHERE id='g1'")
             db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,int(time.time()),0,json.dumps([person,alt])))
         self.oauth(app.test_client(),subject="outsider",expected=403)
-        self.oauth(self.c,subject="member",people=[person,alt])
+        outsider=dict(id=44,slug="other-rogue",name="Other Rogue",classToken="ROGUE")
+        self.oauth(self.c,subject="member",people=[person,alt,outsider])
         self.assertEqual(self.c.get("/guild/g1").status_code,200)
         self.assertEqual(self.c.get("/guild/g1/events/edit").status_code,200)
         self.assertEqual(self.c.get("/admin").status_code,403)
         self.assertEqual(self.c.get("/guild/g1/settings").status_code,404)
-        self.c.get("/my-characters")
+        page=self.c.get("/my-characters").text
+        self.assertIn("classicon_mage",page)
+        self.assertIn("classicon_rogue",page)
+        self.assertIn("Nicht in der Gilde",page)
+        self.assertIn("Other Rogue als Main auswählen (nicht verfügbar)",page)
+        self.assertNotIn("Verifiziert ",page)
+        self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="other rogue").status_code,403)
+        self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test mage").status_code,302)
+        page=self.c.get("/my-characters").text
+        self.assertRegex(page,r'(?s)value="test mage"[^>]*checked')
+        self.assertIn("character-main-tag",page)
+        self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test alt").status_code,302)
+        self.assertRegex(self.c.get("/my-characters").text,r'(?s)value="test alt"[^>]*checked')
         self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test mage").status_code,302)
         with connect() as db:
             self.assertEqual(db.execute("SELECT character_key FROM bnet_main").fetchone()[0],"test mage")
             reconcile_roster(db,"g1",[])
         self.assertEqual(self.c.get("/guild/g1").status_code,404)
+
+    def test_account_classes_are_parsed(self):
+        from battlenet import clean_account
+        people=clean_account({"wow_accounts":[{"characters":[
+            {"id":101,"name":"Mage","playable_class":{"id":8}},
+            {"id":102,"name":"Rogue","character_class":{"id":4}},
+            {"id":103,"name":"Unknown"}]}]})
+        self.assertEqual([p.get("classToken","") for p in people],["MAGE","ROGUE",""])
 
     def test_oauth_origin_and_state_validation(self):
         with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=ORIGIN):

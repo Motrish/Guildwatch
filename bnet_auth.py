@@ -6,7 +6,7 @@ import secrets
 from urllib.parse import urlencode
 from urllib.request import Request
 from armory import read_json
-from battlenet import redirect_uri, exchange, account_characters, revoke_verified
+from battlenet import redirect_uri, exchange, account_characters, revoke_verified, account_class
 from blizzard_config import settings, configured
 
 SCHEMA = """
@@ -113,9 +113,11 @@ def sync_characters(db,uid,region,people,site_id=None):
     for p in people:
         existing=db.execute("SELECT user_id FROM bnet_characters WHERE region=? AND character_id=?",(region,p["id"])).fetchone()
         if existing and existing[0]!=uid:return False
+    previous=dict(db.execute("SELECT character_id,class_token FROM bnet_character_classes WHERE user_id=? AND region=?",(uid,region)).fetchall())
     revoke_verified(db,uid,region)
     now=int(time.time())
     db.executemany("INSERT INTO bnet_characters VALUES (?,?,?,?,?,?)",[(uid,region,p["id"],p["slug"],p["name"],now) for p in people])
+    db.executemany("INSERT INTO bnet_character_classes VALUES (?,?,?,?)",[(uid,region,p["id"],account_class(p) or previous.get(p["id"],"")) for p in people])
     for gid,owner in db.execute("SELECT id,owner FROM guilds WHERE approved=1 AND realm LIKE ?",("Forever:"+region.upper()+":%",)).fetchall():
         matches=matched_roster(db,gid,region,people,now)
         db.execute("DELETE FROM bnet_access WHERE guild_id=? AND user_id=?",(gid,uid))
@@ -134,6 +136,50 @@ def sync_characters(db,uid,region,people,site_id=None):
             db.execute("INSERT INTO character_claims VALUES (?,?,?,?)",(gid,key,uid,member["name"]))
             db.execute("INSERT INTO bnet_claims VALUES (?,?,?,?,?)",(gid,key,uid,region,member["id"]))
     return True
+
+def character_overview(db,uid,site_id=None):
+    """Join verified identities to the current official roster by region, ID and slug.
+
+    A cached account name alone never grants eligibility. Legacy claims are
+    handled separately by the portal and cannot become Battle.net mains.
+    """
+    now=int(time.time())
+    accounts=db.execute("""SELECT c.region,c.character_id,c.slug,c.name,c.verified,COALESCE(k.class_token,'')
+        FROM bnet_characters c LEFT JOIN bnet_character_classes k
+        ON k.user_id=c.user_id AND k.region=c.region AND k.character_id=c.character_id
+        WHERE c.user_id=? ORDER BY c.region,c.name COLLATE NOCASE""",(uid,)).fetchall()
+    guilds=db.execute("""SELECT g.id,g.name,g.realm,r.enabled,r.fetched,r.payload
+        FROM guilds g LEFT JOIN bnet_rosters r ON r.guild_id=g.id
+        WHERE g.approved=1 AND (g.id=? OR (? IS NULL AND EXISTS(
+          SELECT 1 FROM bnet_claims b WHERE b.guild_id=g.id AND b.user_id=?)))""",(site_id,site_id,uid)).fetchall()
+    roster_maps={}
+    for gid,name,realm,enabled,fetched,payload in guilds:
+        if enabled and fetched and fetched>now-43200:
+            roster_maps[gid]={(p["id"],p["slug"]):p for p in json.loads(payload)}
+    proofs={(gid,region,cid):key for gid,region,cid,key in db.execute("""SELECT b.guild_id,b.region,b.character_id,b.character_key
+        FROM bnet_claims b JOIN character_claims c ON c.guild_id=b.guild_id AND c.character_key=b.character_key AND c.user_id=b.user_id
+        WHERE b.user_id=?""",(uid,))}
+    mains=dict(db.execute("SELECT guild_id,character_key FROM bnet_main WHERE user_id=?",(uid,)).fetchall())
+    result=[]
+    for region,cid,slug,name,verified,token in accounts:
+        matches=[]
+        known=False
+        for gid,guild_name,realm,enabled,fetched,payload in guilds:
+            if not realm.startswith("Forever:"+region.upper()+":"):
+                if site_id:known=True
+                continue
+            if gid not in roster_maps:continue
+            known=True
+            member=roster_maps[gid].get((cid,slug))
+            if member is None:continue
+            key=proofs.get((gid,region,cid))
+            eligible=bool(key and key==member["name"].casefold() and now-43200<verified<=now)
+            matches.append(dict(name=name,region=region,classToken=account_class(member) or token,guild_id=gid,
+                guild_name=guild_name,character_key=key or "",member=True,known=True,eligible=eligible,
+                is_main=bool(eligible and mains.get(gid)==key)))
+        result.extend(matches or [dict(name=name,region=region,classToken=token,guild_id=None,guild_name="",
+            character_key="",member=False,known=known,eligible=False,is_main=False)])
+    return sorted(result,key=lambda p:(not p["is_main"],not p["member"],p["name"].casefold(),p["region"]))
 
 def reconcile_roster(db,gid,people):
     """Update automatic membership after a successful authoritative roster refresh."""

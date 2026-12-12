@@ -12,7 +12,7 @@ import time
 import os
 from urllib.parse import urlsplit
 from security import SCHEMA as SECURITY_SCHEMA, audit, quota
-from bnet_auth import SCHEMA as BNET_AUTH_SCHEMA, migrate as migrate_auth, auto_access
+from bnet_auth import SCHEMA as BNET_AUTH_SCHEMA, migrate as migrate_auth, auto_access, character_overview
 from bnet_portal import install_routes
 from blizzard_config import settings as blizzard_config
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -861,33 +861,17 @@ def install(app, connect):
         uid=g.user["id"]
         mode=request.args.get("mode","all")
         if mode not in ("all","accepted"):mode="all"
-        from battlenet import configured, roster_snapshot
+        from battlenet import configured
         with connect() as db:
-            roster = roster_snapshot(db,g.site_id) if g.site_id else None
-        members = {p["id"]:p for p in roster["characters"]} if roster else {}
-        site = guild(g.site_id) if g.site_id else None
-        region = realm_parts(site["realm"])["region"].lower() if site else None
-        links = {r["character_id"]:r for r in rows("""
-            SELECT b.character_id,b.character_key,m.character_key AS main_key
-            FROM bnet_claims b LEFT JOIN bnet_main m USING(guild_id,user_id)
-            WHERE b.guild_id=? AND b.user_id=? AND b.region=?
-        """,(g.site_id,uid,region))}
-        account_characters = []
-        for character in rows("SELECT region,character_id,name,slug FROM bnet_characters WHERE user_id=? ORDER BY region,name",(uid,)):
-            cid = character["character_id"]
-            member = members.get(cid) if character["region"]==region else None
-            member = member if member and member["slug"]==character["slug"] else None
-            link = links.get(cid) if member else None
-            key = link["character_key"] if link else ""
-            account_characters.append(dict(
-                name=character["name"],region=character["region"],key=key,
-                eligible=bool(link),main=bool(link and key==link["main_key"]),
-                checked=bool(roster),member=bool(member),classToken=member.get("classToken","") if member else "",
-            ))
-        return render_template("portal.html",view="my-characters",bnet_enabled=configured(),
-                               account_characters=account_characters,has_main_options=any(c["eligible"] for c in account_characters),
-                               my_events=personal_events(uid,mode,50),calendar_mode=mode,
-                               account_feeds=rows("SELECT digest,mode,created FROM account_calendars WHERE user_id=?",(uid,)))
+            db.execute("BEGIN")
+            people=character_overview(db,uid,g.site_id)
+        site=one("SELECT realm FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
+        region=realm_parts(site["realm"])["region"].lower() if site else ""
+        if region not in ("eu","us"):
+            region=next((p["region"] for p in people if p["region"] in ("eu","us")),"eu")
+        return render_template("portal.html",view="my-characters",bnet_enabled=configured(),my_characters=people,
+            bnet_region=region,has_verified=bool(people),my_events=personal_events(uid,mode,50),calendar_mode=mode,
+            account_feeds=rows("SELECT digest,mode,created FROM account_calendars WHERE user_id=?",(uid,)))
     @bp.post("/my-characters/calendar")
     def account_calendar_create():
         mode=request.form.get("mode")
