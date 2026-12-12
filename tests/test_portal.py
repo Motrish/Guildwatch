@@ -666,6 +666,10 @@ class SecurityRegressionTests(PortalTest):
         self.assertIn("classicon_mage",page)
         self.assertIn("classicon_rogue",page)
         self.assertIn("Nicht in der Gilde",page)
+        self.assertIn('<th scope="col">Gildenrang</th>',page)
+        self.assertNotIn('<th scope="col">Gilde / Status</th>',page)
+        self.assertIn('<span class="character-guild-name">Rang 1</span>',page)
+        self.assertIn('<span class="character-guild-name">Rang 3</span>',page)
         self.assertIn("Other Rogue als Main auswählen (nicht verfügbar)",page)
         self.assertNotIn("Verifiziert ",page)
         self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="other rogue").status_code,403)
@@ -678,6 +682,11 @@ class SecurityRegressionTests(PortalTest):
         self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test mage").status_code,302)
         with connect() as db:
             self.assertEqual(db.execute("SELECT character_key FROM bnet_main").fetchone()[0],"test mage")
+            db.execute("UPDATE bnet_rosters SET payload=? WHERE guild_id='g1'",(json.dumps([dict(person,rank=0),dict(alt,rank=None)]),))
+        page=self.c.get("/my-characters").text
+        self.assertIn('<span class="character-guild-name">Rang 0</span>',page)
+        self.assertIn('<span class="character-guild-name">Rang unbekannt</span>',page)
+        with connect() as db:
             reconcile_roster(db,"g1",[])
         self.assertEqual(self.c.get("/guild/g1").status_code,404)
 

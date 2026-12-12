@@ -128,7 +128,7 @@
   {% endfor %}
   <div class="my-character-table-wrap">
     <table class="my-character-table">
-      <thead><tr><th scope="col">Main</th><th scope="col">Charakter</th><th scope="col">Gilde / Status</th><th scope="col">Region</th><th scope="col"><span class="muted">Aktionen</span></th></tr></thead>
+      <thead><tr><th scope="col">Main</th><th scope="col">Charakter</th><th scope="col">Gildenrang</th><th scope="col">Region</th><th scope="col"><span class="muted">Aktionen</span></th></tr></thead>
       <tbody>{% for p in my_characters %}
         <tr class="{{'is-main' if p.is_main else ''}} {{'not-member' if not p.member else ''}}">
           <td class="main-select-cell">
@@ -137,7 +137,7 @@
             </label>
           </td>
           <td>{{character_ref(p,gid=p.guild_id)}}{% if p.is_main %}<span class="character-main-tag">MAIN</span>{% endif %}{% if p.classToken %}<small class="my-character-class">{{p.classToken|class_label}}</small>{% endif %}</td>
-          <td>{% if p.member %}<span class="character-guild-name">{{p.guild_name}}</span><small class="character-membership {{'member-confirmed' if p.eligible else ''}}">{{'Gildenmitglied' if p.eligible else ('Manuell verknüpft' if p.legacy else 'Verifizierung / Zuordnung erforderlich')}}</small>{% elif p.known %}<span class="character-membership">Nicht in der Gilde</span>{% else %}<span class="character-membership">Gildenmitgliedschaft nicht bestätigt</span>{% endif %}</td>
+          <td>{% if p.member %}<span class="character-guild-name">{{'Rang ' ~ p.rank if p.rank is not none else 'Rang unbekannt'}}</span>{% if not p.eligible %}<small class="character-membership">{{'Manuell verknüpft' if p.legacy else 'Verifizierung / Zuordnung erforderlich'}}</small>{% endif %}{% elif p.known %}<span class="character-membership">Nicht in der Gilde</span>{% else %}<span class="character-membership">Gildenmitgliedschaft nicht bestätigt</span>{% endif %}</td>
           <td>{{p.region|upper or '–'}}</td>
           <td>{% if p.can_release %}<form method="post" action="{{url_for('portal.release_claim',gid=p.guild_id)}}">{{hidden_csrf()}}<input type="hidden" name="name" value="{{p.name}}"><button class="danger character-release">Verknüpfung lösen</button></form>{% else %}<span class="muted">–</span>{% endif %}</td>
         </tr>

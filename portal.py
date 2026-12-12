@@ -1055,6 +1055,7 @@ def install(app, connect, valid):
             person=next((p for p in (roster or {}).get("characters",[]) if p["name"].casefold()==claim["name"].casefold()),{})
             people.append(dict(name=claim["name"],region=realm_parts(claim["realm"])["region"].lower(),
                 classToken=person.get("classToken",""),guild_id=claim["guild_id"],guild_name=claim["guild_name"],
+                rank=person.get("rank") if roster and roster.get("source")=="Blizzard" else None,
                 character_key=claim["character_key"],member=True,known=True,eligible=False,is_main=False,can_release=True,legacy=True))
         site=one("SELECT realm FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
         region=realm_parts(site["realm"])["region"].lower() if site else ""
