@@ -63,7 +63,7 @@ def refresh_catalog(connect):
             db.executemany("INSERT OR REPLACE INTO recipe_game_catalog VALUES (?,?,?,?,?,?)",records)
     except (OSError,ValueError,TypeError,KeyError):return
 
-def refresh_recipe_products(connect,limit=4):
+def refresh_recipe_products(connect,limit=2):
     """Fill products missing from the auction house catalog, in bounded batches."""
     from wow_assets import fetch_item_tooltip, SAFE, QUALITY
     now=int(time.time())

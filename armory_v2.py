@@ -51,6 +51,7 @@ def stat_value(v):
 def names(values):
     result=[]
     for v in arr(values):
+        if isinstance(v,str) and v.strip():result.append(v.strip()[:300]);continue
         if type(v) is int and v>0:result.append("#"+str(v));continue
         d=obj(v); name=label(d.get("name")) or next((label(d.get(k)) for k in ("achievement","quest","mount","pet","toy","species","recipe","spell") if label(d.get(k))),"")
         if not name and type(d.get("id")) is int:name="#"+str(d["id"])
