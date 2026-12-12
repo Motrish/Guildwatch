@@ -302,6 +302,7 @@ def install(app, connect, valid):
             if not privileged and (is_hidden or (not obj["history"] and dt.datetime.fromisoformat(e["startTime"]).date()<now.date())): continue
             item={k:e.get(k,"") for k in ("id","title","startTime","eventType")}
             item["hidden"]=is_hidden
+            item["native"]=bool(e.get("source")=="web" and e["id"].startswith("web-"))
             if privileged or obj["description"]: item["description"]=e.get("description","")
             if e.get("participantsComplete") and isinstance(e.get("participants"),list):
                 ps=e["participants"]
@@ -1187,6 +1188,77 @@ def install(app, connect, valid):
                 db.execute("DELETE FROM ginvite_rosters WHERE guild_id=?",(gid,))
                 db.execute("UPDATE snapshots SET payload=json_remove(payload,'$.guildMembers') WHERE (realm,guild)=(SELECT realm,name FROM guilds WHERE id=?)",(gid,))
         return redirect(url_for("portal.settings",gid=gid))
+    @bp.route("/guild/<gid>/events/edit", methods=["GET", "POST"])
+    def native_event(gid):
+        obj = manage(gid)
+        if g.site_id != gid or not obj["approved"]:
+            abort(404)
+        def read_data(db, obj):
+            row = db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",
+                             (obj["realm"], obj["name"])).fetchone()
+            return json.loads(row[0]) if row else dict(schemaVersion=1, realm=obj["realm"], guild=obj["name"], exportedAt=0, events=[])
+        def find_event(data, eid):
+            return next((e for e in data["events"] if e["id"] == eid and eid.startswith("web-") and e.get("source") == "web"), None)
+        eid = request.args.get("id", "") if request.method == "GET" else request.form.get("id", "")
+        if request.method == "GET":
+            with connect() as db:
+                event = find_event(read_data(db, obj), eid) if eid else None
+            if eid and not event:
+                abort(404)
+            return render_template("portal.html", view="event_edit", guild=obj, event=event,
+                                   event_types={"raid":"Raid", "dungeon":"Dungeon", "community":"Gildenevent", "other":"Sonstiges"})
+        action = request.form.get("action", "")
+        if action not in ("save", "delete") or (action == "delete" and not eid):
+            abort(400)
+        with connect() as db:
+            obj = write_owner(db, gid, "event." + ("delete" if action=="delete" else "update" if eid else "create"))
+            site = db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+            if not site or site[0] != gid or not obj["approved"]:
+                abort(404)
+            data = read_data(db, obj)
+            event = find_event(data, eid) if eid else None
+            if eid and not event:
+                abort(404)
+            if event and request.form.get("revision") != str(event.get("revision", 1)):
+                abort(409, "Der Termin wurde zwischenzeitlich geändert. Bitte erneut öffnen.")
+            if action == "delete":
+                if request.form.get("confirm") != "1":
+                    abort(400, "Löschen bitte bestätigen.")
+                data["events"].remove(event)
+                db.execute("DELETE FROM hidden_events WHERE guild_id=? AND event_id=?", (gid, eid))
+            else:
+                title = request.form.get("title", "").strip()
+                description = request.form.get("description", "").strip()
+                kind = request.form.get("event_type", "")
+                start = request.form.get("start", "")
+                if not 1 <= len(title) <= 200 or len(description) > 4000 or kind not in ("raid", "dungeon", "community", "other"):
+                    abort(400, "Titel, Beschreibung oder Kategorie ungültig.")
+                try:
+                    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}", start):
+                        raise ValueError()
+                    local = dt.datetime.fromisoformat(start)
+                    if not 1901 <= local.year <= 9998:
+                        raise ValueError()
+                    zone = ZoneInfo(obj["timezone"])
+                    if local.replace(tzinfo=zone, fold=0).utcoffset() != local.replace(tzinfo=zone, fold=1).utcoffset():
+                        raise ValueError()
+                except (ValueError, ZoneInfoNotFoundError):
+                    abort(400, "Ungültige oder mehrdeutige lokale Startzeit.")
+                if event is None:
+                    if len(data["events"]) >= 5000:
+                        abort(429, "Zu viele Termine.")
+                    event = dict(id="web-"+secrets.token_urlsafe(18), source="web", revision=0,
+                                 participantsComplete=True, participants=[])
+                    data["events"].append(event)
+                event.update(title=title, description=description, eventType=kind,
+                             startTime=local.isoformat(timespec="seconds"), revision=event["revision"]+1)
+            data["exportedAt"] = int(time.time())
+            db.execute("INSERT INTO snapshots VALUES (?,?,?,?) ON CONFLICT(realm,guild) DO UPDATE SET exported=excluded.exported,payload=excluded.payload",
+                       (obj["realm"], obj["name"], data["exportedAt"], json.dumps(data, ensure_ascii=False)))
+            quota(db, gid, app.config["GUILD_STORAGE_LIMIT"])
+        flash("Termin gelöscht." if action == "delete" else "Termin gespeichert.")
+        return redirect(url_for("portal.guild_page", gid=gid))
+
     @bp.get("/guild/<gid>/month")
     def month_page(gid):
         obj=guild(gid)
@@ -1377,6 +1449,8 @@ def install(app, connect, valid):
         incoming=realm_identity(data.get("region"),data.get("ruleset"),data.get("faction"))
         with connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM portal_config WHERE name='site_guild'").fetchone():
+                abort(410)
             bound=db.execute("SELECT g.realm,g.name FROM guild_keys k JOIN guilds g ON g.id=k.guild_id WHERE k.id=? AND k.revoked=0 AND g.approved=1",(k["id"],)).fetchone()
             if not bound:abort(401)
             storage_realm,name=bound
