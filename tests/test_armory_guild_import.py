@@ -1,0 +1,71 @@
+import json
+import sqlite3
+import tempfile
+import time
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+from battlenet import SCHEMA, clean_roster, refresh_roster, roster_snapshot, suggested_guild_slug
+
+class GuildImportTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path=Path(self.tmp.name)/"test.db"
+        self.guild=dict(id="g",realm="Forever:EU:PvE:Alliance",name="Allies im Wunderland",owner=1)
+        self.meta=dict(id=12,name=self.guild["name"],ruleset=dict(name="Normal"),faction=dict(type="ALLIANCE"))
+        self.member=dict(id=101,name="Test",surname="Mage",slug="test-mage",level=60,playable_class=dict(id=8))
+        self.roster=dict(guild=dict(id=12),members=[dict(character=self.member,rank=2)])
+        with self.connect() as db:
+            db.executescript("CREATE TABLE guilds(id TEXT PRIMARY KEY,realm TEXT,name TEXT,approved INTEGER,owner INTEGER); CREATE TABLE portal_config(name TEXT PRIMARY KEY,value TEXT); CREATE TABLE character_claims(guild_id TEXT,character_key TEXT,user_id INTEGER);")
+            db.executescript(SCHEMA)
+            db.execute("INSERT INTO guilds VALUES (?,?,?,1,1)",("g",self.guild["realm"],self.guild["name"]))
+            db.execute("INSERT INTO bnet_rosters(guild_id,slug,enabled) VALUES ('g','allies-im-wunderland',1)")
+    @contextmanager
+    def connect(self):
+        db=sqlite3.connect(self.path)
+        try:
+            with db:yield db
+        finally:db.close()
+    def refresh(self,*responses,force=False):
+        with patch("battlenet.configured",return_value=True),patch("battlenet.credentials",return_value="test"),patch("battlenet.read_json",side_effect=responses) as reader:
+            status=refresh_roster(self.connect,self.guild,force=force)
+            return status,reader.call_count
+    def test_slug_suggestion(self):
+        self.assertEqual(suggested_guild_slug("Allies im Wunderland"),"allies-im-wunderland")
+        self.assertEqual(suggested_guild_slug("Kael’s Chosen"),"kaels-chosen")
+        self.assertEqual(suggested_guild_slug("bad/path"),"")
+    def test_import_and_cache(self):
+        self.assertEqual(self.refresh(self.meta,self.roster),("imported",2))
+        with self.connect() as db:
+            result=roster_snapshot(db,"g")
+        self.assertGreater(result["exportedAt"],0)
+        self.assertEqual(result["characters"][0]["rank"],2)
+        self.assertEqual(result["characters"][0]["classToken"],"MAGE")
+        self.assertEqual(self.refresh(),("fresh",0))
+        self.assertEqual(self.refresh(force=True),("cooldown",0))
+    def test_failed_refresh_preserves_last_good_data(self):
+        self.refresh(self.meta,self.roster)
+        with self.connect() as db:
+            db.execute("UPDATE bnet_rosters SET attempted=0 WHERE guild_id='g'")
+            db.execute("DELETE FROM portal_config")
+            old=roster_snapshot(db,"g")
+        self.assertEqual(self.refresh(dict(self.meta,id=99),self.roster,force=True),("invalid",2))
+        with self.connect() as db:self.assertEqual(roster_snapshot(db,"g"),old)
+    def test_duplicate_names_rejected(self):
+        roster=dict(self.roster,members=self.roster["members"]+[dict(character=dict(self.member,id=102),rank=1)])
+        with self.assertRaises(ValueError):clean_roster(roster,self.guild,self.meta)
+    def test_departed_character_claim_removed_after_success(self):
+        with self.connect() as db:
+            db.execute("INSERT INTO bnet_claims VALUES ('g','old',1,'eu',42)")
+            db.execute("INSERT INTO character_claims VALUES ('g','old',1)")
+        self.assertEqual(self.refresh(self.meta,self.roster)[0],"imported")
+        with self.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_claims").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM character_claims").fetchone()[0],0)
+    def test_expired_cache_not_exposed(self):
+        with self.connect() as db:
+            db.execute("UPDATE bnet_rosters SET fetched=?,payload=? WHERE guild_id='g'",(int(time.time())-8*86400,json.dumps([self.member])))
+            self.assertIsNone(roster_snapshot(db,"g"))
