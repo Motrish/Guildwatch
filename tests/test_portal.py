@@ -20,6 +20,40 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM portal_config WHERE name LIKE 'mfa_pending:%'")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_setup_single_guild(self):
+        import hashlib
+        with connect() as db:
+            db.execute("DELETE FROM guild_keys")
+            db.execute("DELETE FROM guilds")
+            db.execute("DELETE FROM users")
+            db.execute("INSERT OR REPLACE INTO portal_config VALUES ('setup_token',?)",
+                       (hashlib.sha256(b"setup").hexdigest(),))
+        self.addCleanup(self.clear_setup_config)
+        def csrf(path):
+            return re.search(r'name="csrf" value="([^"]+)"',self.c.get(path).text).group(1)
+        data=dict(csrf=csrf("/setup"),username="leader",password="test-password-123",
+                  token="setup",name="A & B",region="EU",ruleset="PvE",faction="Alliance")
+        self.assertEqual(self.c.post("/setup",data={**data,"region":"bad"}).status_code,400)
+        self.assertEqual(self.c.post("/setup",data=data).status_code,302)
+        with connect() as db:
+            gid,visibility=db.execute("SELECT id,visibility FROM guilds").fetchone()
+            self.assertEqual(visibility,"private")
+        self.assertEqual(self.c.get("/setup").status_code,404)
+        self.assertEqual(self.c.get("/").location,"/dashboard")
+        page=app.test_client().get("/").text
+        self.assertIn("A &amp; B",page)
+        self.assertNotIn("Gilden suchen",page)
+        data["csrf"]=csrf("/dashboard")
+        self.assertEqual(self.c.post("/guilds",data=data).status_code,409)
+        self.assertEqual(self.c.post(f"/guild/{gid}/keys",data=dict(csrf=data["csrf"],kind="upload")).status_code,410)
+        self.assertEqual(self.upload().status_code,410)
+        self.assertEqual(self.c.post("/api/v1/sync/ginvite").status_code,410)
+        self.assertEqual(self.c.get("/api/v1/sync/status").status_code,410)
+
+    def clear_setup_config(self):
+        with connect() as db:
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token')")
+
     def upload(self,key="upload-key",payload=None):
         return self.c.post("/api/v1/sync/calendar",json=payload or self.payload,headers={"Authorization":"Bearer "+key})
     def login(self):
