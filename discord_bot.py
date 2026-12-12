@@ -207,6 +207,9 @@ class SignupSelection(discord.ui.View):
         person=next((p for p in self.people if p["character_key"]==self.key),{})
         options=spec_options(person.get("class_token",""),self.role_filter)
         if self.spec not in {k for k,s in options}:self.spec=""
+        if not self.spec:
+            valid={k for k,s in options}
+            self.spec=next((p for p in (person.get("main_spec"),person.get("off_spec")) if p in valid),"")
         if not self.spec and len(options)==1:self.spec=options[0][0]
         self.spec_select.options=[discord.SelectOption(label="Nicht festgelegt",value="-",default=not self.spec)]+[discord.SelectOption(label=s["label"],value=k,description=RAID_ROLES[s["roles"]],default=self.spec==k,emoji=component_emoji(self.spec_icons[k]) if self.spec_icons.get(k) else component_emoji(self.class_icons[s["class_token"]]) if s["class_token"] in self.class_icons else None) for k,s in options]
         self.spec_select.placeholder="Specc wählen" if options else "Keine passenden Speccs verfügbar"

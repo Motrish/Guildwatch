@@ -32,6 +32,13 @@ CREATE TABLE IF NOT EXISTS bnet_access (
     rank INTEGER,
     PRIMARY KEY(guild_id,user_id)
 );
+CREATE TABLE IF NOT EXISTS bnet_character_specs (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    region TEXT NOT NULL, character_id INTEGER NOT NULL,
+    main_spec TEXT NOT NULL DEFAULT '', off_spec TEXT NOT NULL DEFAULT '',
+    main_slot INTEGER NOT NULL DEFAULT 0 CHECK(main_slot IN (0,1,2)),
+    PRIMARY KEY(user_id,region,character_id)
+);
 CREATE TABLE IF NOT EXISTS bnet_main (
     guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -118,6 +125,7 @@ def sync_characters(db,uid,region,people,site_id=None):
     now=int(time.time())
     db.executemany("INSERT INTO bnet_characters VALUES (?,?,?,?,?,?)",[(uid,region,p["id"],p["slug"],p["name"],now) for p in people])
     db.executemany("INSERT INTO bnet_character_classes VALUES (?,?,?,?)",[(uid,region,p["id"],account_class(p) or previous.get(p["id"],"")) for p in people])
+    db.execute("""DELETE FROM bnet_character_specs WHERE user_id=? AND region=? AND NOT EXISTS (SELECT 1 FROM bnet_characters c WHERE c.user_id=bnet_character_specs.user_id AND c.region=bnet_character_specs.region AND c.character_id=bnet_character_specs.character_id)""",(uid,region))
     for gid,owner in db.execute("SELECT id,owner FROM guilds WHERE approved=1 AND realm LIKE ?",("Forever:"+region.upper()+":%",)).fetchall():
         matches=matched_roster(db,gid,region,people,now)
         db.execute("DELETE FROM bnet_access WHERE guild_id=? AND user_id=?",(gid,uid))
@@ -136,6 +144,14 @@ def sync_characters(db,uid,region,people,site_id=None):
             db.execute("INSERT INTO character_claims VALUES (?,?,?,?)",(gid,key,uid,member["name"]))
             db.execute("INSERT INTO bnet_claims VALUES (?,?,?,?,?)",(gid,key,uid,region,member["id"]))
     return True
+
+def character_spec_preferences(db,uid,region,cid,token=""):
+    from characters import SELECTABLE_SPECS
+    row=db.execute("SELECT main_spec,off_spec,main_slot FROM bnet_character_specs WHERE user_id=? AND region=? AND character_id=?",(uid,region,cid)).fetchone()
+    main,off,slot=tuple(row) if row else ("","",0)
+    def valid(spec):
+        return spec if SELECTABLE_SPECS.get(spec,{}).get("class_token")==token else ""
+    return dict(main_spec=valid(main),off_spec=valid(off),main_slot=slot)
 
 def character_overview(db,uid,site_id=None):
     """Join verified identities to the current official roster by region, ID and slug.
@@ -179,6 +195,11 @@ def character_overview(db,uid,site_id=None):
                 is_main=bool(eligible and mains.get(gid)==key)))
         result.extend(matches or [dict(name=name,region=region,classToken=token,guild_id=None,guild_name="",rank=None,
             character_key="",member=False,known=known,eligible=False,is_main=False)])
+    by_name={(region,name):cid for region,cid,slug,name,verified,token in accounts}
+    for p in result:
+        cid=by_name[(p["region"],p["name"])]
+        p["character_id"]=cid
+        p.update(character_spec_preferences(db,uid,p["region"],cid,p["classToken"]))
     return sorted(result,key=lambda p:(not p["is_main"],not p["member"],p["name"].casefold(),p["region"]))
 
 def reconcile_roster(db,gid,people):

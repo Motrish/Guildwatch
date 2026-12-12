@@ -201,6 +201,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
                 if not row or (existing and existing[0]!=row[0]):abort(403)
                 uid=row[0]
                 revoke_verified(db,uid)
+                db.execute("DELETE FROM bnet_character_specs WHERE user_id=?",(uid,))
                 db.execute("DELETE FROM bnet_access WHERE user_id=?",(uid,))
                 db.execute("DELETE FROM bnet_identity WHERE user_id=?",(uid,))
                 db.execute("INSERT INTO bnet_identity VALUES (?,?)",(subject,uid))
@@ -241,6 +242,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         with connect() as db:
             user=write_user(db)
             revoke_verified(db,user["id"])
+            db.execute("DELETE FROM bnet_character_specs WHERE user_id=?",(user["id"],))
             db.execute("DELETE FROM bnet_access WHERE user_id=?",(user["id"],))
             db.execute("DELETE FROM bnet_main WHERE user_id=?",(user["id"],))
             audit(db,user["id"],"bnet.characters.clear")

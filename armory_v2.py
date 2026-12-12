@@ -289,7 +289,7 @@ def history(connect,realm,name,gear):
     return result
 
 def static_data(connect,region,key,path,parser,testing,budget_prefix="armory-budget",maximum=12):
-    localized=path.startswith("/data/wow/talent-tree/")
+    localized=path.startswith(("/data/wow/talent-tree/","/data/wow/playable-class/","/data/wow/playable-specialization/"))
     locale=wow_locale(region) if localized else ("de_DE" if region=="eu" else "en_US")
     if localized:key=locale_key(key,region,locale)
     now=int(time.time())
@@ -337,11 +337,11 @@ def tree_nodes(raw):
     for v in arr(raw.get("spec_talent_nodes"),200):
         d=obj(v);ranks=arr(d.get("ranks"),20)
         row,col=d.get("display_row"),d.get("display_col")
-        if type(row) is not int or type(col) is not int or not 0<=row<=20 or not 0<=col<=8:continue
+        if type(row) is not int or type(col) is not int or not 0<=row<=1000 or not 0<=col<=1000:continue
         variants=[]
         for i,rank in enumerate(ranks):
             rank=obj(rank)
-            tips=[obj(rank.get("tooltip"))]+[obj(t) for t in arr(rank.get("choice_of_tooltips"),8)]
+            tips=[obj(rank.get("tooltip")) or rank]+[obj(t) for t in arr(rank.get("choice_of_tooltips") or rank.get("choices"),8)]
             for tip in tips:
                 talent=obj(tip.get("talent"));spell=obj(tip.get("spell_tooltip"))
                 tid=positive_talent_id(talent.get("id"))
@@ -352,9 +352,26 @@ def tree_nodes(raw):
         first=variants[0]
         result.append(dict(id=first["id"],node_id=positive_talent_id(d.get("id")),spell_id=first["spell_id"],row=row,column=col,name=first["name"],max_rank=max(v["rank"] for v in variants),description=first["description"],variants=variants,locked_by=[x for x in arr(d.get("locked_by"),100) if positive_talent_id(x)],unlocks=[x for x in arr(d.get("unlocks"),100) if positive_talent_id(x)]))
     if result:
-        for axis in ("row","column"):
-            if min(n[axis] for n in result)==0:
-                for n in result:n[axis]+=1
+        # Forever positions can be relative to the full class canvas, not to
+        # an individual four-column tree. Preserve gaps within each tree.
+        cols=sorted({n["column"] for n in result})
+        lo,hi=cols[0],cols[-1]
+        if hi-lo<=3:
+            offset=(lo-1)//4*4 if lo>0 else -1
+            if hi-offset>4 or lo-offset<1:offset=lo-1
+            for n in result:n["column"]-=offset
+        elif len(cols)<=4:
+            mapping={c:i+1 for i,c in enumerate(cols)}
+            for n in result:n["column"]=mapping[n["column"]]
+        else:
+            # Preserve the data rather than drop nodes. Wider grids are explicit.
+            for n in result:n["column"]-=lo-1
+        rows=sorted({n["row"] for n in result})
+        if rows[-1]-rows[0]>20:
+            mapping={r:i+1 for i,r in enumerate(rows)}
+            for n in result:n["row"]=mapping[n["row"]]
+        elif rows[0]==0 or rows[-1]>20:
+            for n in result:n["row"]-=rows[0]-1
     return result
 
 def layout_talent_tree(tree,nodes):
@@ -362,10 +379,31 @@ def layout_talent_tree(tree,nodes):
     chosen_nodes={t["node_id"]:t for t in tree.get("talents",[]) if t.get("node_id")}
     used=set()
     placed=[]
+    talents=tree.get("talents",[])
+    from collections import Counter
+    spell_counts=Counter()
+    name_counts=Counter()
+    for node in nodes:
+        variants=node.get("variants") or [node]
+        spell_counts.update({v["spell_id"] for v in variants if v.get("spell_id")})
+        name_counts.update({str(v["name"]).casefold() for v in variants if v.get("name")})
+    direct_ids={v["id"] for node in nodes for v in (node.get("variants") or [node])}
+    direct_nodes={node.get("node_id") for node in nodes if node.get("node_id")}
+    unmatched=[t for t in talents if t.get("id") not in direct_ids and t.get("node_id") not in direct_nodes]
+    def unique_match(n,variants):
+        spells={v.get("spell_id") for v in variants if v.get("spell_id") and spell_counts[v["spell_id"]]==1}
+        matches=[t for t in unmatched if t.get("spell_id") in spells and t.get("id") not in used]
+        if len(matches)==1:return matches[0]
+        names={str(v["name"]).casefold() for v in variants if v.get("name") and name_counts[str(v["name"]).casefold()]==1}
+        matches=[t for t in unmatched if str(t.get("name","")).casefold() in names and t.get("id") not in used]
+        return matches[0] if len(matches)==1 else None
     for n in nodes:
         variants=n.get("variants") or [n]
         known=[chosen[v["id"]] for v in variants if v["id"] in chosen]
         if n.get("node_id") in chosen_nodes:known.append(chosen_nodes[n["node_id"]])
+        if not known:
+            match=unique_match(n,variants)
+            if match:known.append(match)
         learned=max(known,key=lambda t:t.get("rank") or 0) if known else {}
         rank=learned.get("rank") or 0
         used.update(t.get("id") for t in known)
@@ -392,12 +430,71 @@ def layout_talent_tree(tree,nodes):
     tree["edges"]=edges
     tree["unplaced"]=[t for t in tree.get("talents",[]) if t.get("rank") and t.get("id") not in used]
 
-def attach_layouts(connect,realm,name,detail,testing):
+def playable_specs(raw):
+    result=[]
+    for item in arr(raw.get("specializations") or raw.get("playable_specializations"),100):
+        spec=obj(item);sid=positive_talent_id(spec.get("id"));name=label(spec)
+        if sid and name:result.append(dict(id=sid,name=name))
+    return result
+
+def complete_class_trees(groups,class_token,metadata,language):
+    from characters import TREE_NAMES,named_tree
+    names=TREE_NAMES.get(class_token,[])
+    if not names:return
+    discovered={}
+    for group in groups:
+        for tree in group.get("trees",[]):
+            key=named_tree(class_token,tree.get("name"))
+            if key and tree.get("spec_id"):discovered[key]=tree["spec_id"]
+    for spec in metadata or []:
+        key=named_tree(class_token,spec["name"])
+        if key:discovered.setdefault(key,spec["id"])
+    for group in groups:
+        existing={}
+        extras=[]
+        for tree in group.get("trees",[]):
+            key=named_tree(class_token,tree.get("name")) or next((k for k,sid in discovered.items() if sid==tree.get("spec_id")),"")
+            if key and key not in existing:existing[key]=tree
+            else:extras.append(tree)
+        ordered=[]
+        for key,de,en in names:
+            tree=existing.get(key) or dict(spec_id=discovered.get(key),name=en if language=="en" else de,points=0,talents=[])
+            tree["tree_key"]=key
+            if not tree.get("spec_id"):tree["spec_id"]=discovered.get(key)
+            ordered.append(tree)
+        group["trees"]=ordered+extras
+
+def attach_layouts(connect,realm,name,detail,testing,class_token="",preferences=None):
     key=identity(realm,name)
     if not key or not detail:return
+    from characters import CLASS_IDS, spec_tree
+    from localization import data_language
     region=key[0]
     groups=detail["data"].get("groups",[])
     index=static_data(connect,region,"tree-index-v3","/data/wow/talent-tree/index",tree_index,testing)
+    cls=CLASS_IDS.get(class_token)
+    metadata=static_data(connect,region,"class-specs-v1-"+str(cls),f"/data/wow/playable-class/{cls}",playable_specs,testing) if cls else []
+    # Some class documents omit specialization links. Use the global spec
+    # index only for names unique across classes, not ambiguous Holy/Protection.
+    if cls and len(metadata or [])<3:
+        from characters import TREE_NAMES,named_tree
+        all_specs=static_data(connect,region,"all-specs-v1","/data/wow/playable-specialization/index",playable_specs,testing) or []
+        metadata=list(metadata or [])
+        known={named_tree(class_token,s["name"]) for s in metadata}
+        known.update(named_tree(class_token,t.get("name")) for g in groups for t in g.get("trees",[]) if t.get("spec_id"))
+        def spec_class(raw):
+            cid=positive_talent_id(obj(raw.get("playable_class") or raw.get("class")).get("id"))
+            return dict(class_id=cid) if cid else None
+        for spec in all_specs:
+            tree=named_tree(class_token,spec["name"])
+            if not tree or tree in known:continue
+            if sum(bool(named_tree(c,spec["name"])) for c in TREE_NAMES)>1:
+                sid=spec["id"]
+                info=static_data(connect,region,"spec-class-v1-"+str(sid),f"/data/wow/playable-specialization/{sid}",spec_class,testing)
+                if not info or info.get("class_id")!=cls:continue
+            metadata.append(spec)
+            known.add(tree)
+    complete_class_trees(groups,class_token,metadata,data_language())
     loaded={}
     for slot,group in enumerate(groups,1):
         group["slot"]=slot
@@ -407,10 +504,22 @@ def attach_layouts(connect,realm,name,detail,testing):
             if not index or type(spec) is not int or str(spec) not in index:continue
             if spec not in loaded:
                 tid=index[str(spec)]
-                loaded[spec]=static_data(connect,region,"tree-v3-"+str(spec),f"/data/wow/talent-tree/{tid}/playable-specialization/{spec}",tree_nodes,testing)
+                loaded[spec]=static_data(connect,region,"tree-v4-"+str(spec),f"/data/wow/talent-tree/{tid}/playable-specialization/{spec}",tree_nodes,testing)
             nodes=loaded[spec]
             if nodes:layout_talent_tree(tree,nodes)
         group["points"]=sum(t.get("points") or 0 for t in group["trees"])
+    prefs=preferences or {}
+    slot=prefs.get("main_slot",0)
+    if slot not in (1,2) and len(groups)>=2:
+        main,off=spec_tree(prefs.get("main_spec","")),spec_tree(prefs.get("off_spec",""))
+        def score(g):
+            points={t.get("tree_key"):t.get("points") or 0 for t in g["trees"]}
+            return points.get(main,0)-points.get(off,0) if main!=off else 0
+        if main or off:slot=2 if score(groups[1])>score(groups[0]) else 1
+    if slot==2 and len(groups)>=2:groups[0],groups[1]=groups[1],groups[0]
+    for i,group in enumerate(groups):
+        group["preferred_spec"]=prefs.get("main_spec" if i==0 else "off_spec","")
+
 def record_stats(connect,realm,name,detail):
     key=identity(realm,name)
     if not key or not detail:return

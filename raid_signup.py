@@ -40,7 +40,7 @@ def roster_classes(db,gid):
 def choices(db,gid,uid):
     db.row_factory=sqlite3.Row
     roster=roster_classes(db,gid)
-    result=[dict(r) for r in db.execute("""SELECT c.character_key,c.name,COALESCE(k.class_token,'') AS class_token,
+    result=[dict(r) for r in db.execute("""SELECT c.character_key,c.name,COALESCE(k.class_token,'') AS class_token,b.region,b.character_id,
         EXISTS(SELECT 1 FROM bnet_main m WHERE m.guild_id=c.guild_id AND m.user_id=c.user_id AND m.character_key=c.character_key) AS main
         FROM character_claims c
         LEFT JOIN bnet_claims b ON b.guild_id=c.guild_id AND b.character_key=c.character_key AND b.user_id=c.user_id
@@ -49,6 +49,8 @@ def choices(db,gid,uid):
     for person in result:
         token=roster.get(person["name"].casefold()) or person["class_token"]
         person["class_token"]=token if token in CLASSES else ""
+        from bnet_auth import character_spec_preferences
+        person.update(character_spec_preferences(db,uid,person.pop("region"),person.pop("character_id"),person["class_token"]))
     return result
 
 def previous(db,gid,eid,uid):
@@ -75,6 +77,11 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
         same=old and old["character_key"]==key
         if spec is None or (not spec and int(status) not in ATTENDING and same and role is None):
             spec=old["spec"] if same and (role is None or old["role"]==role) else ""
+            if not spec and person and manager_actor is None:
+                for preferred in (person["main_spec"],person["off_spec"]):
+                    if preferred and (role is None or SELECTABLE_SPECS[preferred]["roles"]==role):
+                        spec=preferred
+                        break
             if not spec and role in ROLES and token:
                 matches=spec_options(token,role)
                 if len(matches)==1:spec=matches[0][0]
