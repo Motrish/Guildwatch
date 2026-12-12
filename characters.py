@@ -31,9 +31,26 @@ _SPEC_ROWS=[
 ("druid_feral","DRUID","Wilder Kampf","TM","ability_racial_bearform"),
 ("druid_restoration","DRUID","Wiederherstellung","H","spell_nature_healingtouch")]
 SPECS={key:dict(class_token=cls,label=label,roles=roles,icon=icon) for key,cls,label,roles,icon in _SPEC_ROWS}
-SPEC_ICONS={key:spec["icon"] for key,spec in SPECS.items()}
+# Keep old keys readable; new choices always resolve to exactly one raid role.
+_SPEC_VARIANTS={
+    "druid_feral":(("T","Bär","ability_racial_bearform"),("M","Katze","ability_druid_catform")),
+    "paladin_protection":(("T","Schutz (Tank)",None),("M","Schutz (Melee)",None)),
+    "hunter_survival":(("R","Überleben (Ranged)",None),("M","Überleben (Melee)",None)),
+    "shaman_enhancement":(("M","Verstärkung (Melee)",None),("T","Verstärkung (Tank)",None)),
+    "warlock_demonology":(("R","Dämonologie (Ranged)",None),("T","Dämonologie (Tank)",None)),
+}
+for original,variants in _SPEC_VARIANTS.items():
+    for role,label,icon in variants:
+        SPECS[original+"_"+role.lower()]=dict(SPECS[original],label=label,roles=role,icon=icon or SPECS[original]["icon"])
+SELECTABLE_SPECS={key:spec for key,spec in SPECS.items() if key not in _SPEC_VARIANTS}
+SPEC_ICONS={key:spec["icon"] for key,spec in SELECTABLE_SPECS.items()}
+def canonical_spec(key,role=None):
+    if key in _SPEC_VARIANTS:
+        candidate=key+"_"+str(role or "").lower()
+        return candidate if candidate in SELECTABLE_SPECS else ""
+    return key if key in SELECTABLE_SPECS else ""
 def spec_options(token,role=None):
-    return [(key,s) for key,s in SPECS.items() if s["class_token"]==token and (role is None or role in s["roles"])]
+    return [(key,s) for key,s in SELECTABLE_SPECS.items() if s["class_token"]==token and (role is None or role==s["roles"])]
 
 
 def group_characters(characters):

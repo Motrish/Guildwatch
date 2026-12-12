@@ -53,6 +53,15 @@ class FeatureTests(unittest.TestCase):
         for emoji in icons.values():
             self.assertTrue(any(emoji in field.name for field in result.fields))
 
+    def test_spec_options_have_unique_roles(self):
+        from characters import SELECTABLE_SPECS, canonical_spec, spec_options
+        self.assertTrue(all(s["roles"] in ("T","M","R","H") for s in SELECTABLE_SPECS.values()))
+        self.assertEqual(canonical_spec("druid_feral","T"),"druid_feral_t")
+        self.assertEqual(canonical_spec("druid_feral","M"),"druid_feral_m")
+        self.assertEqual(canonical_spec("druid_feral"),"")
+        self.assertIn("druid_feral_t",dict(spec_options("DRUID","T")))
+        self.assertNotIn("druid_feral_m",dict(spec_options("DRUID","T")))
+
     def test_raid_embed_limits(self):
         # The bot's rendering path is exercised without connecting to Discord.
         from discord_bot import raid_embed

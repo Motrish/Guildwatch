@@ -16,7 +16,7 @@ import raid_signup
 from discord_support import recipe_question, rank_recipes, stable_key, unlink_discord, link_guild
 from discord_oauth import bot_settings
 from wow_assets import refresh_items
-from characters import role_labels, SPECS, SPEC_ICONS, RAID_ROLES, spec_options
+from characters import role_labels, SPECS, SPEC_ICONS, RAID_ROLES, spec_options, canonical_spec
 from discord_visuals import (class_token, character_name, class_map_for, provision_icons, loot_embed,
                              provision_role_icons, role_icon, component_emoji, emoji_role)
 
@@ -112,10 +112,11 @@ def raid_embed(e,c,role_map,class_map=None,icons=None,spec_icons=None,role_icons
         buf=[];size=0
         for player in sorted(people,key=lambda x:x["name"].casefold()):
             token=class_token(player.get("classToken"),player.get("class"),player.get("className"),class_map.get(player["name"].casefold()))
-            spec=SPECS.get(player.get("spec",""))
-            icon=spec_icons.get(player.get("spec","")) or icons.get(token,"")
+            spec_key=canonical_spec(player.get("spec",""),player.get("role"))
+            spec=SPECS.get(spec_key)
+            icon=spec_icons.get(spec_key) or icons.get(token,"")
             name=character_name(player["name"],token,{token:icon} if icon else {},40)
-            if spec and player.get("spec") not in spec_icons:name+=" · "+plain(spec["label"],28)
+            if spec and spec_key not in spec_icons:name+=" · "+plain(spec["label"],28)
             if not icon and not spec and token:name+=" · "+plain(token,20)
             if size+len(name)+1>budget:break
             buf.append(name);size+=len(name)+1
@@ -171,8 +172,8 @@ class SignupSelection(discord.ui.View):
     def __init__(self,actor,context,revision,people,old,classes,icons,spec_icons=None,initial_role=None,initial_status=None,role_icons=None):
         super().__init__(timeout=180)
         self.actor=actor;self.context=context;self.revision=revision
-        self.key=None;self.role=initial_role or (old["role"] if old else "D");self.status=initial_status or (str(old["status"]) if old and str(old["status"]) in raid_signup.STATUSES else "6")
-        self.spec=old.get("spec","") if old and old["role"]==self.role else ""
+        self.key=None;self.role_filter=initial_role;self.status=initial_status or (str(old["status"]) if old and str(old["status"]) in raid_signup.STATUSES else "6")
+        self.spec=canonical_spec(old.get("spec",""),old["role"]) if old else ""
         self.spec_icons=spec_icons or {}
         self.class_icons=icons
         preferred=old["character_key"] if old else next((p["character_key"] for p in people if p["main"]),None)
@@ -192,17 +193,11 @@ class SignupSelection(discord.ui.View):
             for option in character.options:option.default=option.value==character.values[0]
             await interaction.response.edit_message(view=self)
         character.callback=set_character;self.add_item(character)
-        role=discord.ui.Select(placeholder="Rolle auswählen",row=1,options=[discord.SelectOption(label=l,value=k,emoji=component_emoji(role_icon(k,role_icons)),default=self.role==k) for k,l in (*RAID_ROLES.items(),("D","DPS · nicht zugeordnet"))])
-        async def set_role(interaction):
-            self.role=role.values[0];self.spec="";self.refresh_specs()
-            for option in role.options:option.default=option.value==self.role
-            await interaction.response.edit_message(view=self)
-        role.callback=set_role;self.add_item(role)
         status=discord.ui.Select(placeholder="Teilnahmestatus",row=2,options=[discord.SelectOption(label=STATUS[int(s)],value=s,default=self.status==s) for s in ("6","8","2","5","9")])
         async def set_status(interaction):
             self.status=status.values[0];await interaction.response.defer()
         status.callback=set_status;self.add_item(status)
-        self.spec_select=discord.ui.Select(placeholder="Specc wählen",row=3,options=[discord.SelectOption(label="Nicht festgelegt",value="-")])
+        self.spec_select=discord.ui.Select(placeholder="Specc wählen",row=1,options=[discord.SelectOption(label="Nicht festgelegt",value="-")])
         async def set_spec(interaction):
             self.spec="" if self.spec_select.values[0]=="-" else self.spec_select.values[0]
             for option in self.spec_select.options:option.default=option.value==(self.spec or "-")
@@ -210,18 +205,22 @@ class SignupSelection(discord.ui.View):
         self.spec_select.callback=set_spec;self.add_item(self.spec_select);self.refresh_specs()
     def refresh_specs(self):
         person=next((p for p in self.people if p["character_key"]==self.key),{})
-        options=spec_options(person.get("class_token",""),self.role)
+        options=spec_options(person.get("class_token",""),self.role_filter)
         if self.spec not in {k for k,s in options}:self.spec=""
-        self.spec_select.options=[discord.SelectOption(label="Nicht festgelegt",value="-",default=not self.spec)]+[discord.SelectOption(label=s["label"],value=k,default=self.spec==k,emoji=component_emoji(self.spec_icons[k] or self.class_icons.get(s["class_token"],"")) if self.spec_icons.get(k) else component_emoji(self.class_icons[s["class_token"]]) if s["class_token"] in self.class_icons else None) for k,s in options]
+        if not self.spec and len(options)==1:self.spec=options[0][0]
+        self.spec_select.options=[discord.SelectOption(label="Nicht festgelegt",value="-",default=not self.spec)]+[discord.SelectOption(label=s["label"],value=k,description=RAID_ROLES[s["roles"]],default=self.spec==k,emoji=component_emoji(self.spec_icons[k]) if self.spec_icons.get(k) else component_emoji(self.class_icons[s["class_token"]]) if s["class_token"] in self.class_icons else None) for k,s in options]
+        self.spec_select.placeholder="Specc wählen" if options else "Keine passenden Speccs verfügbar"
     async def interaction_check(self,interaction):
         return interaction.user.id==self.actor
     @discord.ui.button(label="Antwort speichern",style=discord.ButtonStyle.success,row=4)
     async def submit(self,interaction,button):
         if not self.key:
             await interaction.response.send_message("Bitte zuerst einen Charakter wählen.",ephemeral=True);return
+        if int(self.status) in raid_signup.ATTENDING and not self.spec:
+            await interaction.response.send_message("Bitte zuerst einen Specc wählen. Die Rolle wird automatisch gesetzt.",ephemeral=True);return
         await interaction.response.defer(ephemeral=True)
         try:
-            result=await asyncio.to_thread(raid_signup.discord_respond,connect,*self.context,self.status,self.role,self.key,self.revision,app.config["GUILD_STORAGE_LIMIT"],spec=self.spec)
+            result=await asyncio.to_thread(raid_signup.discord_respond,connect,*self.context,self.status,None,self.key,self.revision,app.config["GUILD_STORAGE_LIMIT"],spec=self.spec or None)
             await interaction.edit_original_response(content=signup_message(result),view=None)
             self.stop()
         except HTTPException as exc:
@@ -245,7 +244,7 @@ class SignupBoard(discord.ui.View):
             gid,revision,people,old=await asyncio.to_thread(raid_signup.discord_choices,connect,*context)
             if not people:
                 await interaction.followup.send("Keine verifizierten Gildencharaktere. "+BASE+"/my-characters",ephemeral=True);return
-            if role is None and old:
+            if role is None and old and (int(status) not in raid_signup.ATTENDING or old.get("spec")):
                 result=await asyncio.to_thread(raid_signup.discord_respond,connect,*context,status,revision=revision,limit=app.config["GUILD_STORAGE_LIMIT"])
                 await interaction.followup.send(signup_message(result),ephemeral=True);return
             classes=await asyncio.to_thread(class_map_for,one,{"guild_id":gid})
@@ -264,7 +263,7 @@ class SignupBoard(discord.ui.View):
                 await interaction.followup.send("Keine verifizierten Gildencharaktere. "+BASE+"/my-characters",ephemeral=True);return
             classes=await asyncio.to_thread(class_map_for,one,{"guild_id":gid})
             view=SignupSelection(interaction.user.id,context,revision,people,old,classes,self.bot.class_icons,self.bot.spec_icons,role_icons=self.bot.role_icons)
-            await interaction.followup.send("Wähle Charakter, Rolle, Specc und Status."+(" Weitere Charaktere findest du auf der Website." if len(people)>25 else ""),view=view,ephemeral=True)
+            await interaction.followup.send("Wähle Charakter, Specc und Status. Die Rolle wird automatisch gesetzt."+(" Weitere Charaktere findest du auf der Website." if len(people)>25 else ""),view=view,ephemeral=True)
         except HTTPException as exc:
             await interaction.followup.send(exc.description,ephemeral=True)
     @discord.ui.button(label="Zurückziehen",emoji="↩️",style=discord.ButtonStyle.secondary,custom_id="gw:raid:remove",row=2)
