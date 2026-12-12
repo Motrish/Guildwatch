@@ -6,6 +6,7 @@ from app import app, connect
 from werkzeug.security import generate_password_hash
 from unittest.mock import patch
 from urllib.parse import urlsplit, parse_qs, urlencode
+from html import unescape
 from hashlib import sha256
 from secrets import token_urlsafe
 
@@ -303,9 +304,13 @@ class PortalTest(unittest.TestCase):
             page=client.get(path,base_url=ORIGIN)
             csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
             start=client.post(path,data=dict(data or {},csrf=csrf),base_url=ORIGIN)
-            self.assertEqual(start.status_code,302)
-            self.assertEqual(urlsplit(start.location).hostname,"oauth.battle.net")
-            params=parse_qs(urlsplit(start.location).query)
+            self.assertEqual(start.status_code,200)
+            self.assertNotIn("Location",start.headers)
+            self.assertIn("form-action 'self';",start.headers["Content-Security-Policy"])
+            self.assertIn("bnet-continue.js",start.text)
+            target=unescape(re.search(r'id="bnet-continue" href="([^"]+)"',start.text).group(1))
+            self.assertEqual(urlsplit(target).hostname,"oauth.battle.net")
+            params=parse_qs(urlsplit(target).query)
             self.assertEqual(params["scope"],["openid wow.profile"])
             state=params["state"][0]
             callback="/account/battlenet/callback?"+urlencode(dict(state=state,code="fixture-code"))
@@ -647,7 +652,7 @@ class SecurityRegressionTests(PortalTest):
             self.assertEqual(self.c.post("/login",data=dict(csrf=csrf),base_url=wrong).status_code,400)
             page=self.c.get("/login",base_url=ORIGIN)
             csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
-            self.assertEqual(self.c.post("/login",data=dict(csrf=csrf),base_url=ORIGIN).status_code,302)
+            self.assertEqual(self.c.post("/login",data=dict(csrf=csrf),base_url=ORIGIN).status_code,200)
             self.assertEqual(self.c.get("/account/battlenet/callback?state=bad&code=x",base_url=ORIGIN).status_code,403)
 
     def test_quota_rolls_back(self):
@@ -839,8 +844,9 @@ class CharacterProfileTests(PortalTest):
             db.execute("INSERT INTO character_claims VALUES ('g1','manual',1,'Manual')")
         with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret"):
             start=client.post("/account/battlenet/start",data=dict(csrf=csrf,region="eu"),base_url=origin)
-        self.assertEqual(start.status_code,302)
-        state=parse_qs(urlsplit(start.location).query)["state"][0]
+        self.assertEqual(start.status_code,200)
+        target=unescape(re.search(r'id="bnet-continue" href="([^"]+)"',start.text).group(1))
+        state=parse_qs(urlsplit(target).query)["state"][0]
         callback="/account/battlenet/callback?"+urlencode(dict(state=state,code="fixture-code"))
         with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret"),patch("bnet_auth.exchange",return_value="fixture-access"),patch("bnet_auth.identity",return_value=("fixture-leader","Fixture#1234")),patch("bnet_auth.account_characters",return_value=[person]):
             self.assertEqual(client.get(callback,base_url=origin).status_code,302)

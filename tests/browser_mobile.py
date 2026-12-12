@@ -142,6 +142,31 @@ try:
             page.set_viewport_size({"width":width,"height":812})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         context.close()
+        # Exercise the actual login POST and client-side navigation with CSP
+        # enforced by Chromium. No requests reach the real Blizzard service.
+        import os
+        from unittest.mock import patch
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        previous_wsgi=app.wsgi_app
+        app.wsgi_app=ProxyFix(previous_wsgi,x_proto=1)
+        try:
+            with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=base.replace("http://","https://",1)):
+                for javascript in (True,False):
+                    context=browser.new_context(java_script_enabled=javascript,extra_http_headers={"X-Forwarded-Proto":"https"})
+                    page=context.new_page()
+                    violations=[]
+                    page.on("console",lambda msg: violations.append(msg.text) if "form-action" in msg.text else None)
+                    page.route("https://oauth.battle.net/**",lambda route:route.fulfill(status=200,content_type="text/html",body="<h1>Mock Blizzard login</h1>"))
+                    page.goto(base+"/login")
+                    page.get_by_role("button",name="Mit Battle.net anmelden").click()
+                    if not javascript:
+                        page.get_by_role("link",name="Weiter zu Battle.net").click()
+                    page.wait_for_url("https://oauth.battle.net/authorize?**")
+                    assert page.get_by_role("heading",name="Mock Blizzard login").is_visible()
+                    assert not violations,violations
+                    context.close()
+        finally:
+            app.wsgi_app=previous_wsgi
         browser.close()
 finally:
     server.shutdown();thread.join(timeout=5)
