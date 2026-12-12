@@ -26,7 +26,7 @@ class PortalTest(unittest.TestCase):
     def setUp(self):
         app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,BNET_ORIGIN=ORIGIN,GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
         with connect() as db:
-            for table in ("disabled_modules","guild_roles","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
+            for table in ("user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
                 db.execute("DELETE FROM "+table)
             db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader',?,1)",(generate_password_hash("test-password-123"),))
             db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever','Guild A',1,1,'public',1,1,1)")
@@ -37,6 +37,30 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','blizzard_settings')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_independent_language_preferences(self):
+        self.login()
+        with self.c.session_transaction() as s:csrf=s["csrf"]
+        url="/account/language"
+        self.assertEqual(self.c.post(url,data={"field":"ui_language","value":"en"}).status_code,400)
+        self.assertEqual(self.c.post(url,data={"csrf":csrf,"field":"ui_language","value":"fr"}).status_code,400)
+        result=self.c.post(url,data={"csrf":csrf,"field":"ui_language","value":"en","return_to":"/account"})
+        self.assertEqual(result.status_code,303)
+        page=self.c.get("/account").get_data(as_text=True)
+        self.assertIn('lang="en" data-wow-language="de"',page)
+        self.assertIn("My account",page)
+        self.assertIn('id="profile-menu"',page)
+        result=self.c.post(url,data={"csrf":csrf,"field":"wow_language","value":"en","return_to":"//evil.example/"})
+        self.assertEqual(result.location,"/account")
+        page=self.c.get("/account").get_data(as_text=True)
+        self.assertIn('lang="en" data-wow-language="en"',page)
+        with connect() as db:
+            self.assertEqual(tuple(db.execute("SELECT ui_language,wow_language FROM user_languages WHERE user_id=1").fetchone()),("en","en"))
+            db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
+        self.assertEqual(self.c.get("/assets/wow/item/2840/tooltip").json["name"],"Copper Bar")
+        self.c.post(url,data={"csrf":csrf,"field":"ui_language","value":"de"})
+        page=self.c.get("/account").get_data(as_text=True)
+        self.assertIn('lang="de" data-wow-language="en"',page)
+
     def test_setup_single_guild(self):
         import hashlib
         with connect() as db:
