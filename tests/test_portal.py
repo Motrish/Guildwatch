@@ -307,6 +307,32 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="")).status_code,409)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="druid_feral")).status_code,400)
 
+    def test_raidlead_defaults_to_creator_and_preserves_override(self):
+        self.addCleanup(self.clear_setup_config)
+        self.login()
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
+            db.execute("INSERT INTO bnet_main VALUES ('g1',1,'main')")
+        path="/guild/g1/events/edit"
+        page=self.c.get(path)
+        self.assertIn('name="raid_lead" maxlength="100" value="Main"',page.text)
+        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+        data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00")
+        self.assertEqual(self.c.post(path,data=data).status_code,302)
+        with connect() as db:event=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"][0]
+        self.assertEqual(event["raidLead"],"Main")
+        self.assertEqual(event["creatorName"],"Main")
+        self.assertEqual(self.c.post(path,data=dict(data,id=event["id"],revision=1,raid_lead="Other")).status_code,302)
+        self.assertIn('value="Other"',self.c.get(path+"?id="+event["id"]).text)
+        self.assertEqual(self.c.post(path,data=dict(data,id=event["id"],revision=2,raid_lead="")).status_code,302)
+        with connect() as db:event=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"][0]
+        self.assertEqual(event["raidLead"],"Main")
+        board=self.c.get("/guild/g1").text
+        self.assertIn("web-raid-roles",board)
+        self.assertIn("data-role=\"T\"",board)
+        self.assertIn("data-countdown=",board)
+
     def test_event_signup(self):
         self.addCleanup(self.clear_setup_config)
         with connect() as db:

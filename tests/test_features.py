@@ -62,6 +62,20 @@ class FeatureTests(unittest.TestCase):
         self.assertIn("druid_feral_t",dict(spec_options("DRUID","T")))
         self.assertNotIn("druid_feral_m",dict(spec_options("DRUID","T")))
 
+    def test_web_raid_groups_respect_status_and_role_visibility(self):
+        from characters import web_raid_groups
+        event=dict(rolesVisible=True,roleLimits={"T":2},participants=[
+            dict(name="Tank",role="T",status=6),dict(name="Bench",role="T",status=5),
+            dict(name="Late",role="M",status=9),dict(name="Healer",role="H",status=6)])
+        groups={key:(players,limit) for key,label,players,limit in web_raid_groups(event)}
+        self.assertEqual([p["name"] for p in groups["T"][0]],["Tank"])
+        self.assertEqual(groups["T"][1],2)
+        self.assertEqual([p["name"] for p in groups["5"][0]],["Bench"])
+        self.assertEqual([p["name"] for p in groups["9"][0]],["Late"])
+        self.assertEqual(sum(len(players) for players,limit in groups.values()),4)
+        hidden=web_raid_groups(dict(rolesVisible=False,participants=[dict(name="Hidden")]))
+        self.assertEqual([g[0] for g in hidden],["other"])
+
     def test_raid_embed_limits(self):
         # The bot's rendering path is exercised without connecting to Discord.
         from discord_bot import raid_embed
