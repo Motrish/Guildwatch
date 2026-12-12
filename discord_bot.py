@@ -119,6 +119,8 @@ def raid_embed(e,c,role_map,class_map=None,icons=None):
     else:embed.set_footer(text="Teilnehmerliste nicht verfügbar · Nur Ansicht")
     if signup_open(e,c):
         embed.add_field(name="Teilnahme",value="✅ Zusagen · 🛡️ Tank · 💚 Heiler · ⚔️ DPS\n❔ Unsicher · ❌ Absagen · 🪑 Ersatzbank · 🕒 Verspätet · ↩️ Zurückziehen\nReactions sind Aktionen. Ohne vorige Rolle gilt DPS; Charakter / Rolle erlaubt eine genaue Auswahl.",inline=False)
+        if icons:
+            embed.add_field(name="WoW-Klassen",value=" ".join(icons[k] for k in sorted(icons))+"\nKlassen-Reaction: eigenen Charakter dieser Klasse anmelden, falls verfügbar.",inline=False)
     return embed
 def lookup(c,query):
     from battlenet import cached_roster
@@ -163,7 +165,7 @@ class SignupSelection(discord.ui.View):
         elif len(self.people)==1:self.key=self.people[0]["character_key"]
         options=[]
         for idx,p in enumerate(self.people):
-            token=classes.get(p["name"].casefold(),"")
+            token=p.get("class_token") or classes.get(p["name"].casefold(),"")
             emoji=discord.PartialEmoji.from_str(icons[token]) if token in icons else None
             options.append(discord.SelectOption(label=p["name"][:100],value=str(idx),emoji=emoji,description="Main" if p["main"] else "Charakter",default=p["character_key"]==self.key))
         character=discord.ui.Select(placeholder="Charakter auswählen",options=options,row=0)
@@ -312,13 +314,19 @@ class GuildsyncBot(discord.Client):
             result=await self.search(c,q)
             await message.reply(result,mention_author=False,allowed_mentions=MENTIONS)
     async def on_raw_reaction_add(self,payload):
-        if not payload.guild_id or payload.user_id==self.user.id or (payload.member and payload.member.bot) or payload.emoji.id:return
-        action=raid_signup.REACTIONS.get(payload.emoji.name.replace("\ufe0f",""))
-        if not action:return
+        if not payload.guild_id or payload.user_id==self.user.id or (payload.member and payload.member.bot):return
+        token=None
+        if payload.emoji.id:
+            token=next((key for key,emoji in self.class_icons.items() if discord.PartialEmoji.from_str(emoji).id==payload.emoji.id),None)
+            if not token:return
+            action=("6",None)
+        else:
+            action=raid_signup.REACTIONS.get((payload.emoji.name or "").replace("\ufe0f",""))
+            if not action:return
         context=tuple(map(str,(payload.guild_id,payload.channel_id,payload.message_id,payload.user_id)))
         if not await asyncio.to_thread(one,"SELECT 1 FROM discord_raid_posts WHERE server_id=? AND channel_id=? AND message_id=?",context[:3]):return
         try:
-            result=await asyncio.to_thread(raid_signup.discord_respond,connect,*context,*action,limit=app.config["GUILD_STORAGE_LIMIT"])
+            result=await asyncio.to_thread(raid_signup.discord_respond,connect,*context,*action,limit=app.config["GUILD_STORAGE_LIMIT"],class_token=token)
             message=signup_message(result)
         except HTTPException as exc:
             message=exc.description+" "+BASE+"/account#discord-account" if exc.code==403 else exc.description
@@ -403,6 +411,14 @@ class GuildsyncBot(discord.Client):
                 try:await msg.add_reaction(emoji)
                 except discord.HTTPException:
                     log.warning("Cannot add raid reactions; check Discord permissions")
+                    return
+        existing_ids={getattr(r.emoji,"id",None) for r in msg.reactions if r.me}
+        for icon in self.class_icons.values():
+            emoji=discord.PartialEmoji.from_str(icon)
+            if emoji.id and emoji.id not in existing_ids:
+                try:await msg.add_reaction(emoji)
+                except discord.HTTPException:
+                    log.info("Class emoji reaction unavailable; use character selector")
                     break
     async def sync_news(self,c,upcoming):
         if not active(c):return

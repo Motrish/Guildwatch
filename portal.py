@@ -509,7 +509,7 @@ def install(app, connect):
         for event in snapshot(obj,owner(obj))["events"]:
             if event["hidden"] or not event["native"] or event["startTime"] <= now: continue
             reply = responses.get(event["id"])
-            if mode == "mine" and (not reply or reply["status"] != 6): continue
+            if mode == "mine" and (not reply or reply["status"] not in raid_signup.ATTENDING): continue
             if mode == "pending" and reply: continue
             calendar["events"].append((event,reply))
             if len(calendar["events"]) == 5: break

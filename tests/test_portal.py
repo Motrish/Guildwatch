@@ -230,6 +230,9 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
             db.execute("INSERT INTO bnet_main VALUES ('g1',1,'main')")
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'main','Main',?)",(int(time.time()),))
+            db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',100,'SHAMAN')")
+            db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
             db.execute("INSERT INTO discord_config(guild_id,server_id,raid_channel,enabled) VALUES ('g1',?,?,1)",(server,channel))
             db.execute("INSERT INTO discord_account_links VALUES ('fixture-leader',?,'example',0)",(did,))
         page=self.c.get("/guild/g1")
@@ -237,8 +240,17 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00",capacity="1")).status_code,302)
         event=self.c.get("/api/v1/guilds/g1/events").json["events"][0];eid=event["id"]
         with connect() as db:db.execute("INSERT INTO discord_raid_posts VALUES (?,?,?,?,?,?)",("g1",eid,server,channel,message,"1:fixture"))
-        self.assertEqual(discord_respond(connect,server,channel,message,did,"6","H"),"6")
+        self.assertEqual(discord_respond(connect,server,channel,message,did,"6","H",class_token="SHAMAN"),"6")
+        with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,did,"6","D",class_token="MAGE")
         self.assertIn("Main · Angemeldet",self.c.get("/guild/g1").text)
+        other="623456789012345678"
+        with connect() as db:
+            db.execute("INSERT INTO users VALUES (2,'second','',1)")
+            db.execute("INSERT INTO bnet_identity VALUES ('second-subject',2)")
+            db.execute("INSERT INTO character_claims VALUES ('g1','second',2,'Second')")
+            db.execute("INSERT INTO discord_account_links VALUES ('second-subject',?,'second',0)",(other,))
+        self.assertEqual(discord_respond(connect,server,channel,message,other,"6","T"),"5")
+        self.assertEqual(discord_respond(connect,server,channel,message,other,"remove"),"remove")
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(csrf=csrf,event=eid,character="main",role="T",status="8",revision="1")).status_code,302)
         with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,status FROM event_signups").fetchone()),("T",8))
         self.assertEqual(discord_respond(connect,server,channel,message,did,"remove"),"remove")
