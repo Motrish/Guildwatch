@@ -4,12 +4,27 @@ tmp = tempfile.TemporaryDirectory()
 os.environ["GUILDSYNC_DB"] = str(Path(tmp.name)/"test.db")
 from app import app, connect
 from werkzeug.security import generate_password_hash
+from unittest.mock import patch
+from urllib.parse import urlsplit, parse_qs, urlencode
+from hashlib import sha256
+from secrets import token_urlsafe
+
+ORIGIN='https://guildsync.motrish.de'
+
+def fixture_session(username='leader'):
+    sid=token_urlsafe(32)
+    with connect() as db:
+        uid=db.execute('SELECT id FROM users WHERE username=?',(username,)).fetchone()[0]
+        subject='fixture-'+username
+        db.execute('INSERT OR IGNORE INTO bnet_identity VALUES (?,?)',(subject,uid))
+        db.execute('INSERT INTO web_sessions VALUES (?,?,?,?,?)',(sha256(sid.encode()).hexdigest(),uid,int(time.time())+3600,1,sha256(subject.encode()).hexdigest()))
+    return sid
 
 class PortalTest(unittest.TestCase):
     def setUp(self):
-        app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,PASSKEY_ORIGIN='https://guildsync.motrish.de',GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
+        app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,BNET_ORIGIN=ORIGIN,GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
         with connect() as db:
-            for table in ("dashboard_calendar","event_signups","armory_quest_catalog","bnet_claims","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","claim_requests","armory_attempt","armory_cache","passkey_challenges","passkeys","totp_enrollment","web_sessions","admin_mfa","security_audit","upload_budget","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","ginvite_crafters","recipe_visibility","recipe_catalog","ginvite_rosters","ginvite_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
+            for table in ("dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","bnet_identity","bnet_claims","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","claim_requests","armory_attempt","armory_cache","web_sessions","security_audit","upload_budget","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","ginvite_crafters","recipe_visibility","recipe_catalog","ginvite_rosters","ginvite_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
                 db.execute("DELETE FROM "+table)
             db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader',?,1)",(generate_password_hash("test-password-123"),))
             db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever','Guild A',1,1,'public',1,1,1)")
@@ -17,7 +32,7 @@ class PortalTest(unittest.TestCase):
             import hashlib
             for key,kind in (("upload-key","upload"),("read-key","calendar")):
                 db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1',?,?,?,0)",(hashlib.sha256(key.encode()).hexdigest(),kind,kind))
-            db.execute("DELETE FROM portal_config WHERE name LIKE 'mfa_pending:%'")
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','blizzard_settings')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
     def test_setup_single_guild(self):
@@ -34,7 +49,7 @@ class PortalTest(unittest.TestCase):
         data=dict(csrf=csrf("/setup"),username="leader",password="test-password-123",
                   token="setup",name="A & B",region="EU",ruleset="PvE",faction="Alliance")
         self.assertEqual(self.c.post("/setup",data={**data,"region":"bad"}).status_code,400)
-        self.assertEqual(self.c.post("/setup",data=data).status_code,302)
+        self.oauth(self.c,path="/setup",subject="fixture-setup",data=data)
         with connect() as db:
             gid,visibility=db.execute("SELECT id,visibility FROM guilds").fetchone()
             self.assertEqual(visibility,"private")
@@ -176,9 +191,28 @@ class PortalTest(unittest.TestCase):
     def upload(self,key="upload-key",payload=None):
         return self.c.post("/api/v1/sync/calendar",json=payload or self.payload,headers={"Authorization":"Bearer "+key})
     def login(self):
-        r=self.c.get("/login")
-        csrf=re.search(r'name="csrf" value="([^"]+)"',r.get_data(as_text=True)).group(1)
-        self.assertEqual(self.c.post("/login",data=dict(csrf=csrf,username="leader",password="test-password-123")).status_code,302)
+        with self.c.session_transaction() as s:s["sid"]=fixture_session()
+        self.c.get("/dashboard")
+
+    def oauth(self,client,path="/login",subject="fixture-leader",data=None,people=None,expected=302,profile_error=False):
+        with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=ORIGIN),patch("bnet_auth.exchange",return_value="fixture-access"),patch("bnet_auth.identity",return_value=(subject,"Fixture#1234")),patch("bnet_auth.account_characters",return_value=people or [],side_effect=OSError() if profile_error else None),patch("bnet_portal.credentials",return_value="app-token"):
+            page=client.get(path,base_url=ORIGIN)
+            csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+            start=client.post(path,data=dict(data or {},csrf=csrf),base_url=ORIGIN)
+            self.assertEqual(start.status_code,302)
+            self.assertEqual(urlsplit(start.location).hostname,"oauth.battle.net")
+            params=parse_qs(urlsplit(start.location).query)
+            self.assertEqual(params["scope"],["openid wow.profile"])
+            state=params["state"][0]
+            callback="/account/battlenet/callback?"+urlencode(dict(state=state,code="fixture-code"))
+            self.assertEqual(app.test_client().get(callback,base_url=ORIGIN).status_code,403)
+            response=client.get(callback,base_url=ORIGIN)
+            self.assertEqual(response.status_code,expected)
+            self.assertEqual(client.get(callback,base_url=ORIGIN).status_code,403)
+        cookie=client.get_cookie("session",domain="guildsync.motrish.de")
+        if cookie:client.set_cookie("session",cookie.value)
+        return response
+
     def test_scoped_upload_and_public_redaction(self):
         self.assertEqual(self.upload("wrong").status_code,401)
         self.assertEqual(self.upload("read-key").status_code,401)
@@ -448,67 +482,70 @@ class SecurityRegressionTests(PortalTest):
     def security_post(self,path,**data):
         with self.c.session_transaction() as s:csrf=s["csrf"]
         return self.c.post(path,data=dict(csrf=csrf,**data))
-    def test_optional_totp_enrollment_and_replay(self):
-        from security import totp
+    def test_retired_auth_routes_and_credentials(self):
         self.login()
-        self.assertEqual(self.c.get("/dashboard").status_code,200)
-        self.c.get("/account")
-        self.assertEqual(self.security_post("/account/totp/start",password="test-password-123").status_code,302)
-        with connect() as db:secret=db.execute("SELECT secret FROM totp_enrollment WHERE user_id=1").fetchone()[0]
-        step=int(time.time())//30
-        self.assertEqual(self.security_post("/account/totp/enable",password="test-password-123",code="invalid").status_code,403)
-        self.assertEqual(self.security_post("/account/totp/enable",password="test-password-123",code=totp(secret,step-1)).status_code,302)
-        self.assertEqual(self.c.get("/dashboard").status_code,403)
+        self.assertNotIn("Passkey",self.c.get("/account").text)
+        for path in ("/mfa","/login/passkey/start","/account/totp/start"):
+            self.assertEqual(self.c.get(path).status_code,404)
+            self.assertEqual(self.security_post(path).status_code,404)
+        with connect() as db:
+            for table in ("passkeys","passkey_challenges","totp_enrollment","admin_mfa"):
+                self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name=?",(table,)).fetchone())
+
+    def test_oauth_registration_closed_and_existing_login(self):
+        import json
+        with connect() as db:
+            db.execute("INSERT INTO bnet_identity VALUES ('fixture-leader',1)")
+            db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_preferences',?)",(json.dumps(dict(registration="closed")),))
+        self.oauth(self.c,subject="unknown",expected=403)
+        self.oauth(app.test_client(),subject="fixture-leader",profile_error=True)
+
+    def test_oauth_recovery_preserves_roles_and_rejects_reuse(self):
+        from bnet_auth import create_recovery_token
         self.login()
-        self.assertEqual(self.c.get("/dashboard").status_code,403)
-        self.c.get("/mfa")
-        code=totp(secret,step)
-        self.assertEqual(self.security_post("/mfa",code=code).status_code,302)
-        self.assertEqual(self.c.get("/dashboard").status_code,200)
-        self.login()
-        self.c.get("/mfa")
-        self.assertEqual(self.security_post("/mfa",code=code).status_code,403)
-    def test_totp_disable_requires_password_and_code(self):
-        from security import totp,new_secret
-        self.login()
-        self.c.get("/account")
-        secret=new_secret()
-        with connect() as db:db.execute("INSERT INTO admin_mfa(user_id,secret) VALUES (1,?)",(secret,))
-        code=totp(secret,int(time.time())//30)
-        self.assertEqual(self.security_post("/account/totp/disable",password="wrong",code=code).status_code,403)
-        self.assertEqual(self.security_post("/account/totp/disable",password="test-password-123",code="000000bad").status_code,403)
-        self.assertEqual(self.security_post("/account/totp/disable",password="test-password-123",code=code).status_code,302)
-        self.login()
-        self.assertEqual(self.c.get("/dashboard").status_code,200)
-    def test_passkey_challenge_is_single_use_and_origin_bound(self):
-        path="/login/passkey/start"
-        origin="https://guildsync.motrish.de"
-        html=self.c.get("/login",base_url="https://wrong.example").get_data(as_text=True)
-        csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
-        self.assertEqual(self.c.post(path,data={"csrf":csrf},base_url="https://wrong.example").status_code,400)
+        token=create_recovery_token(connect,"leader")
         client=app.test_client()
-        html=client.get("/login",base_url=origin).get_data(as_text=True)
-        csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
-        res=client.post(path,data={"csrf":csrf},base_url=origin)
-        self.assertEqual(res.status_code,200)
-        self.assertEqual(res.json["rpId"],"guildsync.motrish.de")
-        self.assertEqual(res.json["userVerification"],"required")
-        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM passkey_challenges").fetchone()[0],1)
-        payload={"csrf":csrf,"credential":"{}"}
-        finish="/login/passkey/finish"
-        self.assertEqual(client.post(finish,data=payload,base_url=origin).status_code,400)
-        self.assertEqual(client.post(finish,data=payload,base_url=origin).status_code,403)
-        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM passkey_challenges").fetchone()[0],0)
-    def test_passkey_registration_requires_session_and_password(self):
-        origin="https://guildsync.motrish.de"
-        html=self.c.get("/login",base_url=origin).get_data(as_text=True)
-        csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
-        self.assertEqual(self.c.post("/account/passkeys/start",data={"csrf":csrf,"password":"test-password-123"},base_url=origin).status_code,403)
-        self.assertEqual(self.c.post("/login",data=dict(csrf=csrf,username="leader",password="test-password-123"),base_url=origin).status_code,302)
-        html=self.c.get("/account",base_url=origin).get_data(as_text=True)
-        csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
-        self.assertEqual(self.c.post("/account/passkeys/start",data={"csrf":csrf,"password":"bad"},base_url=origin).status_code,403)
-        self.assertEqual(self.c.post("/account/passkeys/start",data={"csrf":csrf,"password":"test-password-123"},base_url=origin).status_code,200)
+        self.oauth(client,path="/recover",subject="recovered",data=dict(token=token))
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT user_id FROM bnet_identity WHERE subject='recovered'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT admin FROM users WHERE id=1").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_recovery").fetchone()[0],0)
+        self.assertEqual(self.c.get("/dashboard").status_code,403)
+
+    def test_oauth_guild_only_and_rank_mapping(self):
+        import json
+        from bnet_auth import reconcile_roster
+        person=dict(id=42,slug="test-mage",name="Test Mage",level=60,classToken="MAGE",rank=1)
+        alt=dict(id=43,slug="test-alt",name="Test Alt",level=60,classToken="MAGE",rank=3)
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO portal_config VALUES ('site_preferences',?)",(json.dumps(dict(registration="guild",calendar_ranks=[1])),))
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance',visibility='private' WHERE id='g1'")
+            db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,int(time.time()),0,json.dumps([person,alt])))
+        self.oauth(app.test_client(),subject="outsider",expected=403)
+        self.oauth(self.c,subject="member",people=[person,alt])
+        self.assertEqual(self.c.get("/guild/g1").status_code,200)
+        self.assertEqual(self.c.get("/guild/g1/events/edit").status_code,200)
+        self.assertEqual(self.c.get("/admin").status_code,403)
+        self.assertEqual(self.c.get("/guild/g1/settings").status_code,404)
+        self.c.get("/my-characters")
+        self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test-mage").status_code,302)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT character_key FROM bnet_main").fetchone()[0],"test-mage")
+            reconcile_roster(db,"g1",[])
+        self.assertEqual(self.c.get("/guild/g1").status_code,404)
+
+    def test_oauth_origin_and_state_validation(self):
+        with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=ORIGIN):
+            wrong="https://wrong.example"
+            page=self.c.get("/login",base_url=wrong)
+            csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+            self.assertEqual(self.c.post("/login",data=dict(csrf=csrf),base_url=wrong).status_code,400)
+            page=self.c.get("/login",base_url=ORIGIN)
+            csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+            self.assertEqual(self.c.post("/login",data=dict(csrf=csrf),base_url=ORIGIN).status_code,302)
+            self.assertEqual(self.c.get("/account/battlenet/callback?state=bad&code=x",base_url=ORIGIN).status_code,403)
+
     def test_quota_rolls_back(self):
         app.config["GUILD_STORAGE_LIMIT"]=1
         self.assertEqual(self.upload().status_code,413)
@@ -554,9 +591,7 @@ class CharacterProfileTests(PortalTest):
         self.assertIn("Ausrüstung",self.c.get("/guild/g1/character/Testmage").get_data(as_text=True))
         self.assertEqual(self.c.get("/guild/g2/character/Testmage").status_code,404)
         def login(client,name):
-            client.get("/login")
-            with client.session_transaction() as s:csrf=s["csrf"]
-            self.assertEqual(client.post("/login",data=dict(csrf=csrf,username=name,password="test-password-123")).status_code,302)
+            with client.session_transaction() as s:s["sid"]=fixture_session(name)
         def post(client,path,**data):
             client.get("/my-characters")
             with client.session_transaction() as s:csrf=s["csrf"]
@@ -590,13 +625,13 @@ class CharacterProfileTests(PortalTest):
         self.assertIn("Available raid",self.c.get(path).get_data(as_text=True))
         with connect() as db:db.execute("UPDATE guild_keys SET revoked=1 WHERE id=?",(kid,))
         self.assertNotIn("Available raid",self.c.get(path).get_data(as_text=True))
-    def test_designed_duplicate_username(self):
-        self.c.get("/register")
-        with self.c.session_transaction() as s:csrf=s["csrf"]
-        response=self.c.post("/register",data=dict(csrf=csrf,username="leader",password="test-password-123"))
-        self.assertEqual(response.status_code,409)
-        self.assertIn("Benutzername bereits vergeben",response.get_data(as_text=True))
-        self.assertIn("error-page",response.get_data(as_text=True))
+    def test_same_battletag_different_subject(self):
+        self.oauth(self.c,subject="one")
+        self.oauth(app.test_client(),subject="two")
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_identity").fetchone()[0],2)
+            self.assertEqual(db.execute("SELECT count(DISTINCT username) FROM users").fetchone()[0],3)
+
     def test_armory_parser(self):
         from armory import clean_equipment,character_slug
         self.assertEqual(character_slug("Test Mage"),"test-mage")
@@ -688,7 +723,9 @@ class CharacterProfileTests(PortalTest):
         client=app.test_client()
         html=client.get("/login",base_url=origin).get_data(as_text=True)
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
-        self.assertEqual(client.post("/login",data=dict(csrf=csrf,username="leader",password="test-password-123"),base_url=origin).status_code,302)
+        sid=fixture_session()
+        serializer=app.session_interface.get_signing_serializer(app)
+        client.set_cookie("session",serializer.dumps(dict(sid=sid)),domain="guildsync.motrish.de")
         html=client.get("/my-characters",base_url=origin).get_data(as_text=True)
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
         person=dict(id=42,slug="test-mage",name="Test Mage",level=60,classToken="MAGE")
@@ -701,7 +738,7 @@ class CharacterProfileTests(PortalTest):
         self.assertEqual(start.status_code,302)
         state=parse_qs(urlsplit(start.location).query)["state"][0]
         callback="/account/battlenet/callback?"+urlencode(dict(state=state,code="fixture-code"))
-        with patch("battlenet.exchange",return_value="fixture-access"),patch("battlenet.account_characters",return_value=[person]):
+        with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret"),patch("bnet_auth.exchange",return_value="fixture-access"),patch("bnet_auth.identity",return_value=("fixture-leader","Fixture#1234")),patch("bnet_auth.account_characters",return_value=[person]):
             self.assertEqual(client.get(callback,base_url=origin).status_code,302)
             self.assertEqual(client.get(callback,base_url=origin).status_code,403)
         with connect() as db:
