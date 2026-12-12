@@ -53,6 +53,10 @@ def account_characters(token,region):
     return clean_account(read_json(Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"})))
 def guild_slug(value):
     return value if isinstance(value,str) and 1<=len(value)<=150 and all(ch.isalpha() or ch.isdigit() or ch=="-" for ch in value) else ""
+def suggested_guild_slug(name):
+    """Forever's lookup convention; always verify the returned guild identity."""
+    if not isinstance(name,str):return ""
+    return guild_slug(re.sub(r"\s+","-",name.strip().lower().replace("'","").replace("’","")))
 def normalized(value):
     return re.sub(r"[^a-z]","",label(value).lower())
 def ruleset(value):
@@ -61,61 +65,74 @@ def clean_roster(data,guild,metadata=None):
     parts=guild["realm"].split(":")
     if len(parts)!=4 or parts[1] not in ("EU","US"):raise ValueError("Unknown realm")
     stub=obj(data.get("guild"));meta=obj(metadata) if metadata is not None else stub
-    if metadata is not None and (type(stub.get("id")) is not int or stub["id"]!=meta.get("id")):raise ValueError("Guild roster ID mismatch")
+    if metadata is not None and (type(stub.get("id")) is not int or stub["id"]<=0 or type(meta.get("id")) is not int or stub["id"]!=meta.get("id")):raise ValueError("Guild roster ID mismatch")
     if label(meta.get("name")).casefold()!=guild["name"].casefold() or ruleset(meta.get("ruleset"))!=parts[2] or normalized(meta.get("faction"))!=parts[3].lower():raise ValueError("Guild identity mismatch")
     members=data.get("members")
     if not isinstance(members,list) or not members or len(members)>5000:raise ValueError("Invalid guild roster")
-    result=[];seen=set()
+    result=[];seen=set();names=set()
     for entry in members:
         entry=obj(entry);c=obj(entry.get("character"));person=clean_character(c)
-        if not person or person["id"] in seen:raise ValueError("Invalid member identity")
-        seen.add(person["id"])
+        if not person or person["id"] in seen or person["name"].casefold() in names:raise ValueError("Invalid member identity")
+        seen.add(person["id"]);names.add(person["name"].casefold())
         lv=c.get("level");cl=obj(c.get("playable_class") or c.get("character_class")).get("id");rank=entry.get("rank")
         person.update(level=lv if type(lv) is int and 1<=lv<=100 else 0,classToken=CLASSES.get(cl,"") if type(cl) is int else "",rank=rank if type(rank) is int and 0<=rank<=100 else None)
         result.append(person)
     return result
-def refresh_roster(connect,guild,testing=False):
-    if testing or not configured():return
+def refresh_roster(connect,guild,testing=False,force=False):
+    """Return a safe status. Keep the last good roster on upstream failures."""
+    if testing:return "testing"
+    if not configured():return "unconfigured"
     gid=guild["id"];now=int(time.time())
+    parts=guild["realm"].split(":")
+    if len(parts)!=4 or parts[0]!="Forever" or parts[1] not in ("EU","US"):return "unsupported"
+    region=parts[1].lower()
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         row=db.execute("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=?",(gid,)).fetchone()
-        if not row or not row[1] or now-row[2]<21600 or now-row[3]<900:return
+        if not row or not row[1]:return "disabled"
+        if not force and now-row[2]<21600:return "fresh"
+        if now-row[3]<(60 if force else 900):return "cooldown"
         slug=guild_slug(row[0])
-        if not slug:return
+        if not slug:return "invalid"
         budget="armory-budget:"+str(now//60)
         count=db.execute("SELECT value FROM portal_config WHERE name=?",(budget,)).fetchone()
-        if count and int(count[0])>10:return
+        if count and int(count[0])>10:return "budget"
         db.execute("DELETE FROM portal_config WHERE name LIKE 'armory-budget:%' AND name<>?",(budget,))
         db.execute("INSERT INTO portal_config VALUES (?, '2') ON CONFLICT(name) DO UPDATE SET value=CAST(value AS INTEGER)+2",(budget,))
         db.execute("UPDATE bnet_rosters SET attempted=? WHERE guild_id=?",(now,gid))
     try:
-        region=guild["realm"].split(":")[1].lower()
-        if region not in ("eu","us"):return
         token=credentials()
-        if not token:return
-        url=f"https://{region}.api.blizzard.com/data/wow/guild/{quote(slug,safe='')}/roster?"+urlencode({"namespace":"profile-forever-"+region,"locale":"en_US"})
+        if not token:return "unconfigured"
+        base=f"https://{region}.api.blizzard.com/data/wow/guild/{quote(slug,safe='')}"
+        query="?"+urlencode({"namespace":"profile-forever-"+region,"locale":"en_US"})
         headers={"Authorization":"Bearer "+token,"Accept":"application/json"}
-        meta_url=f"https://{region}.api.blizzard.com/data/wow/guild/{quote(slug,safe='')}?"+urlencode({"namespace":"profile-forever-"+region,"locale":"en_US"})
-        meta=read_json(Request(meta_url,headers=headers))
-        people=clean_roster(read_json(Request(url,headers=headers)),guild,meta)
+        meta=read_json(Request(base+query,headers=headers))
+        people=clean_roster(read_json(Request(base+"/roster"+query,headers=headers)),guild,meta)
         with connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            current=db.execute("SELECT realm,name,approved FROM guilds WHERE id=?",(gid,)).fetchone()
-            if not current or current[0]!=guild["realm"] or current[1]!=guild["name"] or not current[2]:return
-            updated=db.execute("UPDATE bnet_rosters SET fetched=?,payload=? WHERE guild_id=? AND slug=? AND enabled=1",(now,json.dumps(people,ensure_ascii=False),gid,slug)).rowcount
-            if updated:
-                from bnet_auth import reconcile_roster
-                reconcile_roster(db,gid,people)
-                current_ids={(p["id"],p["name"].casefold()) for p in people}
-                for key,uid,cid in db.execute("SELECT character_key,user_id,character_id FROM bnet_claims WHERE guild_id=?",(gid,)).fetchall():
-                    if (cid,key) not in current_ids:
-                        db.execute("DELETE FROM character_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,uid))
-                        db.execute("DELETE FROM bnet_claims WHERE guild_id=? AND character_key=?",(gid,key))
-    except (OSError,ValueError,TypeError,KeyError,IndexError) as exc:log.warning("Blizzard roster refresh failed (%s)",type(exc).__name__)
-def cached_roster(db,gid):
+            current=db.execute("SELECT realm,name,approved,owner FROM guilds WHERE id=?",(gid,)).fetchone()
+            if not current or current[0]!=guild["realm"] or current[1]!=guild["name"] or not current[2] or current[3]!=guild["owner"]:return "changed"
+            updated=db.execute("UPDATE bnet_rosters SET fetched=?,payload=? WHERE guild_id=? AND slug=? AND enabled=1 AND attempted=?",(now,json.dumps(people,ensure_ascii=False),gid,slug,now)).rowcount
+            if not updated:return "changed"
+            from bnet_auth import reconcile_roster
+            reconcile_roster(db,gid,people)
+            current_ids={(p["id"],p["name"].casefold()) for p in people}
+            for key,uid,cid in db.execute("SELECT character_key,user_id,character_id FROM bnet_claims WHERE guild_id=?",(gid,)).fetchall():
+                if (cid,key) not in current_ids:
+                    db.execute("DELETE FROM character_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,uid))
+                    db.execute("DELETE FROM bnet_claims WHERE guild_id=? AND character_key=?",(gid,key))
+        return "imported"
+    except (OSError,ValueError,TypeError,KeyError,IndexError,OverflowError) as exc:
+        log.warning("Blizzard roster refresh failed (%s)",type(exc).__name__)
+        return "invalid" if isinstance(exc,ValueError) else "unavailable"
+def roster_snapshot(db,gid):
     row=db.execute("SELECT fetched,payload FROM bnet_rosters WHERE guild_id=? AND enabled=1",(gid,)).fetchone()
-    return json.loads(row[1]) if row and row[0]>time.time()-7*86400 else []
+    if not row or not row[0] or row[0]<=time.time()-7*86400:return None
+    return dict(exportedAt=row[0],characters=json.loads(row[1]))
+
+def cached_roster(db,gid):
+    snapshot=roster_snapshot(db,gid)
+    return snapshot["characters"] if snapshot else []
 def revoke_verified(db,uid,region=None):
     where="user_id=?"+(" AND region=?" if region else "")
     args=(uid,region) if region else (uid,)

@@ -8,7 +8,7 @@ from flask import abort, flash, g, redirect, render_template, request, session, 
 import bnet_auth as auth
 from blizzard_config import settings, validate, save
 from armory import credentials
-from battlenet import guild_slug, refresh_roster, revoke_verified
+from battlenet import guild_slug, suggested_guild_slug, refresh_roster, revoke_verified
 from security import audit
 
 def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, site_preferences, save_preferences, session_record, write_user):
@@ -76,7 +76,8 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         if not existing:
             name=request.form.get("name","").strip()
             realm=realm_identity(request.form.get("region"),request.form.get("ruleset"),request.form.get("faction"))
-            slug=guild_slug(request.form.get("guild_slug","").strip().lower())
+            raw=request.form.get("guild_slug","").strip().lower()
+            slug=guild_slug(raw) if raw else suggested_guild_slug(name) if payload["region"] in ("eu","us") else ""
             if not 1<=len(name)<=200 or not realm:abort(400,"Gildenname, Region, Regelwerk und Fraktion sind erforderlich.")
             if request.form.get("guild_slug") and not slug:abort(400,"Ungültiger Gildenslug.")
             preferences=site_preferences()

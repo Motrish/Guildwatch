@@ -616,7 +616,7 @@ def install(app, connect, valid):
     def recipe_page(gid):
         obj=guild(gid)
         if not can_view(obj) or not (owner(obj) or recipes_visible(obj)): abort(404)
-        crafters=[json.loads(r["payload"]) for r in rows("SELECT payload FROM ginvite_crafters WHERE guild_id=?",(gid,))]
+        crafters=[] if g.site_id else [json.loads(r["payload"]) for r in rows("SELECT payload FROM ginvite_crafters WHERE guild_id=?",(gid,))]
         if crafters and not app.testing:
             refresh_catalog(connect)
             refresh_items(connect)
@@ -672,14 +672,31 @@ def install(app, connect, valid):
     def roster_visible(obj):
         row=one("SELECT visible FROM ginvite_visibility WHERE guild_id=?",(obj["id"],))
         return bool(row and row["visible"])
+    def apply_main_links(db,gid,characters):
+        links=db.execute("""SELECT c.character_key,m.character_key AS main_key FROM bnet_claims c
+            JOIN bnet_main m ON m.guild_id=c.guild_id AND m.user_id=c.user_id
+            JOIN bnet_claims proof ON proof.guild_id=m.guild_id AND proof.user_id=m.user_id AND proof.character_key=m.character_key
+            WHERE c.guild_id=?""",(gid,)).fetchall()
+        names={p["name"].casefold():p for p in characters}
+        for key,main_key in links:
+            p=names.get(key);main=names.get(main_key)
+            if p and main:p["main"]=main["name"] if p is not main else ""
+        return characters
+
     def ginvite_roster(obj):
         if not can_view(obj) or not (owner(obj) or roster_visible(obj)): return None
         row=one("SELECT exported,payload FROM ginvite_rosters WHERE guild_id=?",(obj["id"],))
         calendar_row=one("SELECT exported,payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"]))
         native=json.loads(calendar_row["payload"]).get("guildMembers",[]) if calendar_row else []
-        from battlenet import refresh_roster, cached_roster
+        from battlenet import refresh_roster, roster_snapshot
         refresh_roster(connect,obj,app.testing)
-        with connect() as db:official=cached_roster(db,obj["id"])
+        with connect() as db:imported=roster_snapshot(db,obj["id"])
+        official=imported["characters"] if imported else []
+        if g.site_id:
+            # Native installations have no Addon/Companion dependency.
+            if not imported:return None
+            with connect() as db:characters=apply_main_links(db,obj["id"],[dict(p,role="",specialization="",main="") for p in official])
+            return dict(exportedAt=imported["exportedAt"],characters=characters,groups=group_characters(characters),source="Blizzard")
         if not row and not native and not official:return None
         characters=json.loads(row["payload"]) if row else []
         by_name={p["name"].casefold():p for p in characters}
@@ -706,20 +723,16 @@ def install(app, connect, valid):
                 characters.append(p);by_name[key]=p
             for k in ("level","classToken","rank"):
                 if member.get(k) is not None:p[k]=member[k]
-        links=rows("""SELECT c.character_key,m.character_key AS main_key FROM bnet_claims c
-            JOIN bnet_main m ON m.guild_id=c.guild_id AND m.user_id=c.user_id
-            JOIN bnet_claims proof ON proof.guild_id=m.guild_id AND proof.user_id=m.user_id AND proof.character_key=m.character_key
-            WHERE c.guild_id=?""",(obj["id"],))
-        names={p["name"].casefold():p for p in characters}
-        for link in links:
-            p=names.get(link["character_key"]);main=names.get(link["main_key"])
-            if p and main:p["main"]=main["name"] if p is not main else ""
-        return dict(exportedAt=max(row["exported"] if row else 0,calendar_row["exported"] if native else 0),characters=characters,groups=group_characters(characters))
+        with connect() as db:apply_main_links(db,obj["id"],characters)
+        return dict(exportedAt=imported["exportedAt"] if imported else max(row["exported"] if row else 0,calendar_row["exported"] if native else 0),characters=characters,groups=group_characters(characters),source="Blizzard" if imported else "Legacy")
     def member_of(db,gid,uid):
         approved=db.execute("SELECT 1 FROM guilds WHERE id=? AND approved=1",(gid,)).fetchone()
         return bool(approved and (auto_access(db,gid,uid) or db.execute("""SELECT 1 FROM guilds g WHERE g.id=? AND g.approved=1 AND
         (g.owner=? OR EXISTS(SELECT 1 FROM members m JOIN guild_keys k ON k.id=m.key_id WHERE m.guild_id=g.id AND m.user_id=? AND k.guild_id=g.id AND k.kind='viewer' AND k.revoked=0))""",(gid,uid,uid)).fetchone()))
     def claim_groups(db,obj):
+        if g.site_id:
+            from battlenet import cached_roster
+            return group_characters(apply_main_links(db,obj["id"],[dict(p,role="",specialization="",main="") for p in cached_roster(db,obj["id"])]))
         row=db.execute("SELECT payload FROM ginvite_rosters WHERE guild_id=?",(obj["id"],)).fetchone()
         native=db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"])).fetchone()
         people=json.loads(row[0]) if row else []
@@ -780,7 +793,7 @@ def install(app, connect, valid):
         if privileged or own or recipes_visible(obj) or module_visible(obj,"wishlist") or module_visible(obj,"loot"):
             items={r["id"]:dict(r) for r in rows("SELECT * FROM item_catalog")}
         if privileged or own or recipes_visible(obj):
-            crafter=one("SELECT payload FROM ginvite_crafters WHERE guild_id=? AND character_key=?",(gid,key))
+            crafter=None if g.site_id else one("SELECT payload FROM ginvite_crafters WHERE guild_id=? AND character_key=?",(gid,key))
             if crafter:
                 data=json.loads(crafter["payload"]);profs=data["professions"]
                 recipe_list,_=search_recipes([data],rows("SELECT spell,item,name,english,profession FROM recipe_catalog"),items=items)
@@ -967,18 +980,33 @@ def install(app, connect, valid):
         return result[:limit]
     @bp.post("/guild/<gid>/blizzard-roster")
     def blizzard_roster_settings(gid):
-        from battlenet import guild_slug
-        slug=guild_slug(request.form.get("slug","").strip().lower())
+        from battlenet import guild_slug,suggested_guild_slug,refresh_roster
+        obj=manage(gid)
+        raw=request.form.get("slug","").strip().lower()
+        slug=guild_slug(raw) if raw else suggested_guild_slug(obj["name"])
         enabled="enabled" in request.form
         if enabled and not slug:abort(400,"Gültigen Blizzard-Gildenslug eintragen.")
+        if enabled and realm_parts(obj["realm"])["region"] not in ("EU","US"):abort(400,"Armory-Import unterstützt derzeit EU und US.")
         with connect() as db:
             obj=write_owner(db,gid,"blizzard.roster.settings")
             if not obj["approved"]:abort(403)
-            for key,uid in db.execute("SELECT character_key,user_id FROM bnet_claims WHERE guild_id=?",(gid,)).fetchall():
-                db.execute("DELETE FROM character_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,uid))
-            db.execute("DELETE FROM bnet_claims WHERE guild_id=?",(gid,))
-            db.execute("DELETE FROM bnet_access WHERE guild_id=?",(gid,))
-            db.execute("INSERT INTO bnet_rosters(guild_id,slug,enabled) VALUES (?,?,?) ON CONFLICT(guild_id) DO UPDATE SET slug=excluded.slug,enabled=excluded.enabled,fetched=0,attempted=0,payload='[]'",(gid,slug,int(enabled)))
+            previous=db.execute("SELECT slug,enabled FROM bnet_rosters WHERE guild_id=?",(gid,)).fetchone()
+            if not previous or (previous[0],previous[1])!=(slug,int(enabled)):
+                for key,uid in db.execute("SELECT character_key,user_id FROM bnet_claims WHERE guild_id=?",(gid,)).fetchall():
+                    db.execute("DELETE FROM character_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,uid))
+                db.execute("DELETE FROM bnet_claims WHERE guild_id=?",(gid,))
+                db.execute("DELETE FROM bnet_access WHERE guild_id=?",(gid,))
+                db.execute("INSERT INTO bnet_rosters(guild_id,slug,enabled) VALUES (?,?,?) ON CONFLICT(guild_id) DO UPDATE SET slug=excluded.slug,enabled=excluded.enabled,fetched=0,attempted=0,payload='[]'",(gid,slug,int(enabled)))
+        if enabled:
+            result=refresh_roster(connect,obj,app.testing,force=request.form.get("action")=="import")
+            messages={"imported":"Gilde erfolgreich aus dem Blizzard-Arsenal importiert.",
+                      "fresh":"Mitgliederliste ist aktuell.","cooldown":"Import bereits gestartet oder kürzlich versucht. Bitte später erneut abrufen.",
+                      "budget":"API-Limit erreicht. Bitte später erneut abrufen.","unconfigured":"Blizzard-API noch nicht eingerichtet.",
+                      "invalid":"Gilde konnte nicht eindeutig zugeordnet werden. Name, Slug, Ruleset und Fraktion prüfen.",
+                      "unavailable":"Blizzard-Arsenal derzeit nicht erreichbar. Vorhandene Daten bleiben erhalten.",
+                      "changed":"Gildeneinstellungen wurden zwischenzeitlich geändert.","unsupported":"Region wird derzeit nicht unterstützt."}
+            flash(messages.get(result,"Armory-Einstellungen gespeichert."))
+        else:flash("Armory-Import deaktiviert.")
         return redirect(url_for("portal.settings",gid=gid))
     @bp.get("/my-characters")
     def my_characters():
@@ -1213,7 +1241,8 @@ def install(app, connect, valid):
             return redirect(url_for("portal.settings",gid=gid))
         from armory_v2 import SECTIONS
         av=one("SELECT public_sections FROM armory_visibility WHERE guild_id=?",(gid,))
-        return render_template("portal.html",view="settings",bnet_roster=one("SELECT slug,enabled,fetched FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True),roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),module_flags=[(key,label[0],module_visible(obj,key)) for key,label in MODULES.items() if key not in g.disabled],keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? ORDER BY id DESC",(gid,)))
+        from battlenet import suggested_guild_slug,configured
+        return render_template("portal.html",view="settings",bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured(),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True),roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),module_flags=[(key,label[0],module_visible(obj,key)) for key,label in MODULES.items() if key not in g.disabled],keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? ORDER BY id DESC",(gid,)))
     @bp.post("/guild/<gid>/keys")
     def create_key(gid):
         obj=manage(gid)
