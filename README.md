@@ -9,7 +9,7 @@ docker compose up -d --build
 docker compose exec guildsync python app.py setup-token
 ```
 
-Open `/setup` on your own host. Select the guild, region, ruleset and faction and create the administrator. The guild name is public on the sign-in page. Guild content starts private. This installation manages one guild. Desktop uploads, GInvite sync and upload key creation are disabled. Native event editing is still in development.
+Open `/setup` on your own host. Select the guild, region, ruleset and faction and create the administrator. The guild name is public on the sign-in page. Guild content starts private. This installation manages one guild. Desktop uploads, GInvite sync and upload key creation are disabled. Guild administrators can create, edit and delete native events from the calendar list or create them from the month view. Events use the configured guild time zone, support raid/dungeon/community/other categories and retain the existing visibility and ICS controls. Ambiguous or nonexistent DST times are rejected. Concurrent edits are protected by a revision check. Native events reuse the snapshot storage format for compatibility with existing calendar consumers; legacy events are not editable and remain intact. Member signup is not yet implemented.
 
 Administrators can open the Control Center at `/admin` from the dashboard. Choose a palette, public welcome message and registration policy. Upload a PNG, JPEG or WebP logo (up to 1 MiB and 2048 pixels per side) for the header and favicon. Reset restores the default branding. Closing registration preserves existing accounts.
 
