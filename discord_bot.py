@@ -37,13 +37,24 @@ def one(sql,args=()):
     return result[0] if result else None
 def write(sql,args=()):
     with connect() as db: db.execute(sql,args)
+def bot_configs(gid=None):
+    query = """SELECT d.*,g.name,g.realm,g.timezone,g.approved,
+               EXISTS(SELECT 1 FROM disabled_modules m WHERE m.guild_id=g.id AND m.module='loot') AS loot_disabled
+               FROM discord_config d JOIN guilds g ON g.id=d.guild_id
+               WHERE NOT EXISTS(SELECT 1 FROM disabled_modules m WHERE m.guild_id=g.id AND m.module='discord')"""
+    records = rows(query) if gid is None else rows(query+" AND g.id=?", (gid,))
+    for record in records:
+        if record.pop("loot_disabled"):
+            record["loot_news"] = 0
+    return records
+
 def configs():
-    return rows("SELECT d.*,g.name,g.realm,g.timezone,g.approved FROM discord_config d JOIN guilds g ON g.id=d.guild_id")
+    return bot_configs()
 def allowed(c,channel):
     # A configured channel must belong to the administrator-approved Discord server.
     return isinstance(channel,discord.TextChannel) and str(channel.guild.id)==c["server_id"]
 def current_config(gid):
-    return one("SELECT d.*,g.name,g.realm,g.timezone,g.approved FROM discord_config d JOIN guilds g ON g.id=d.guild_id WHERE d.guild_id=?",(gid,))
+    return next(iter(bot_configs(gid)), None)
 def active(c):
     return c and c["approved"] and c["enabled"]
 def events(c):
