@@ -125,7 +125,7 @@
   {% endfor %}
   <div class="my-character-table-wrap">
     <table class="my-character-table">
-      <thead><tr><th scope="col">Main</th><th scope="col">Charakter</th><th scope="col">Gilde / Status</th><th scope="col">Region</th></tr></thead>
+      <thead><tr><th scope="col">Main</th><th scope="col">Charakter</th><th scope="col">Gildenrang</th><th scope="col">Region</th></tr></thead>
       <tbody>{% for p in my_characters %}
         <tr class="{{'is-main' if p.is_main else ''}} {{'not-member' if not p.member else ''}}">
           <td class="main-select-cell">
@@ -134,7 +134,7 @@
             </label>
           </td>
           <td>{{character_ref(p,gid=p.guild_id)}}{% if p.is_main %}<span class="character-main-tag">MAIN</span>{% endif %}{% if p.classToken %}<small class="my-character-class">{{p.classToken|class_label}}</small>{% endif %}</td>
-          <td>{% if p.member %}<span class="character-guild-name">{{p.guild_name}}</span><small class="character-membership {{'member-confirmed' if p.eligible else ''}}">{{'Gildenmitglied' if p.eligible else 'Verifizierung erforderlich'}}</small>{% elif p.known %}<span class="character-membership">Nicht in der Gilde</span>{% else %}<span class="character-membership">Gildenmitgliedschaft nicht bestätigt</span>{% endif %}</td>
+          <td>{% if p.member %}<span class="character-guild-name">{{'Rang ' ~ p.rank if p.rank is not none else 'Rang unbekannt'}}</span>{% if not p.eligible %}<small class="character-membership">Verifizierung erforderlich</small>{% endif %}{% elif p.known %}<span class="character-membership">Nicht in der Gilde</span>{% else %}<span class="character-membership">Gildenmitgliedschaft nicht bestätigt</span>{% endif %}</td>
           <td>{{p.region|upper or '–'}}</td>
         </tr>
       {% endfor %}</tbody>
