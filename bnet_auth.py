@@ -136,13 +136,31 @@ def sync_characters(db,uid,region,people,site_id=None):
     return True
 
 def reconcile_roster(db,gid,people):
-    # Revoke membership and update rank on a successful authoritative roster refresh.
-    for uid,expires in db.execute("SELECT user_id,expires FROM bnet_access WHERE guild_id=?",(gid,)).fetchall():
-        region=db.execute("SELECT realm FROM guilds WHERE id=?",(gid,)).fetchone()[0].split(":")[1].lower()
-        ids=dict(db.execute("SELECT character_id,slug FROM bnet_characters WHERE user_id=? AND region=?",(uid,region)))
-        matches=[p for p in people if ids.get(p["id"])==p["slug"]]
-        if not matches:
-            db.execute("DELETE FROM bnet_access WHERE guild_id=? AND user_id=?",(gid,uid))
-        else:
-            ranks=[p["rank"] for p in matches if type(p.get("rank")) is int]
-            db.execute("UPDATE bnet_access SET rank=? WHERE guild_id=? AND user_id=?",(min(ranks) if ranks else None,gid,uid))
+    """Update automatic membership after a successful authoritative roster refresh."""
+    realm=db.execute("SELECT realm FROM guilds WHERE id=?",(gid,)).fetchone()[0]
+    region=realm.split(":")[1].lower()
+    site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+    if not site or site[0]!=gid:
+        db.execute("DELETE FROM bnet_access WHERE guild_id=?",(gid,))
+        return
+    now=int(time.time())
+    roster={p["id"]:p for p in people}
+    matches={}
+    for uid,cid,slug,verified in db.execute("""SELECT c.user_id,c.character_id,c.slug,c.verified FROM bnet_characters c
+        JOIN bnet_identity i ON i.user_id=c.user_id WHERE c.region=? AND c.verified>? AND c.verified<=?""",
+        (region,now-43200,now)):
+        member=roster.get(cid)
+        if member and member["slug"]==slug:
+            matches.setdefault(uid,[]).append((member,verified))
+    db.execute("DELETE FROM bnet_access WHERE guild_id=?",(gid,))
+    for uid,entries in matches.items():
+        ranks=[p["rank"] for p,_ in entries if type(p.get("rank")) is int]
+        # An Armory refresh never extends the original account proof lifetime.
+        expiry=min(verified for _,verified in entries)+43200
+        db.execute("INSERT INTO bnet_access VALUES (?,?,?,?)",(gid,uid,expiry,min(ranks) if ranks else None))
+        for member,_ in entries:
+            key=member["name"].casefold()
+            if db.execute("SELECT 1 FROM character_claims WHERE guild_id=? AND character_key=?",(gid,key)).fetchone():continue
+            if db.execute("SELECT count(*) FROM character_claims WHERE user_id=?",(uid,)).fetchone()[0]>=200:break
+            db.execute("INSERT INTO character_claims(guild_id,character_key,user_id,name) VALUES (?,?,?,?)",(gid,key,uid,member["name"]))
+            db.execute("INSERT INTO bnet_claims VALUES (?,?,?,?,?)",(gid,key,uid,region,member["id"]))
