@@ -16,7 +16,7 @@ ALIASES = {"KRIEGER":"WARRIOR","JÄGER":"HUNTER","SCHURKE":"ROGUE","PRIESTER":"P
 COLORS = {"y":"#ffd100","g":"#1eff00","gr":"#9d9d9d","r":"#ff4040","b":"#71d5ff"}
 
 # User-selected role emoji sources; IDs are public asset identifiers, not credentials.
-ROLE_EMOJI_IDS={"H":898011741735235645,"T":878310168289505301,"R":592446395596931072,"M":734439523328720913}
+from characters import ROLE_EMOJI_IDS
 ROLE_FALLBACK={"T":"🛡️","H":"💚","R":"🏹","M":"⚔️","D":"🎯"}
 
 def role_icon(role,icons=None):

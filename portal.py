@@ -51,8 +51,8 @@ def install(app, connect):
     app.jinja_env.filters["wow"]=pass_context(lambda context,value:wow(value))
     app.jinja_env.filters['realm_label']=realm_label
     app.jinja_env.filters['raid_role_groups']=raid_role_groups
-    from characters import SPECS, RAID_ROLES, SELECTABLE_SPECS, canonical_spec
-    app.jinja_env.globals.update(raid_specs=SPECS,raid_roles=RAID_ROLES,selectable_specs=SELECTABLE_SPECS,canonical_spec=canonical_spec)
+    from characters import SPECS, RAID_ROLES, SELECTABLE_SPECS, canonical_spec, web_raid_groups, ROLE_EMOJI_IDS
+    app.jinja_env.globals.update(raid_specs=SPECS,raid_roles=RAID_ROLES,selectable_specs=SELECTABLE_SPECS,canonical_spec=canonical_spec,web_raid_groups=web_raid_groups,role_emoji_ids=ROLE_EMOJI_IDS)
     bp = Blueprint("portal", __name__)
     with connect() as db:
         db.executescript("""
@@ -409,7 +409,11 @@ def install(app, connect):
             item["native"]=native
             if native and (detail_access or obj["description"]):item["raidLead"]=e.get("raidLead","")
             if item["native"] and request.endpoint=="portal.guild_page":
-                item.update(revision=e["revision"],capacity=e.get("capacity",0),signupDeadline=e.get("signupDeadline",0),roleLimits=e.get("roleLimits",{}))
+                item.update(revision=e["revision"],capacity=e.get("capacity",0),signupDeadline=e.get("signupDeadline",0),roleLimits=e.get("roleLimits",{}),rolesVisible=bool(show_roles))
+                local_start=dt.datetime.fromisoformat(e["startTime"])
+                zone=ZoneInfo(obj["timezone"])
+                item["startEpoch"]=int(local_start.replace(tzinfo=zone).timestamp())
+                item["deadlineEpoch"]=int((local_start-dt.timedelta(minutes=e.get("signupDeadline",0))).replace(tzinfo=zone).timestamp())
             if detail_access or obj["description"]: item["description"]=e.get("description","")
             if e.get("participantsComplete") and isinstance(e.get("participants"),list):
                 ps=e["participants"]
@@ -1042,6 +1046,10 @@ def install(app, connect):
         if result=="5" and status!="5":flash("Raid voll: Du stehst auf der Ersatzbank.")
         return redirect(url_for("portal.guild_page",gid=gid,_anchor=eid))
 
+    def default_raid_lead(db,gid,user):
+        main=db.execute("SELECT c.name FROM bnet_main m JOIN character_claims c USING(guild_id,user_id,character_key) WHERE m.guild_id=? AND m.user_id=?",(gid,user["id"])).fetchone()
+        return (main[0] if main else user["username"])[:100]
+
     @bp.route("/guild/<gid>/events/edit", methods=["GET", "POST"])
     def native_event(gid):
         obj = manage(gid, "events")
@@ -1052,6 +1060,7 @@ def install(app, connect):
             with connect() as db:
                 db.row_factory=sqlite3.Row
                 event = find_event(read_data(db, obj), eid) if eid else None
+                default_lead=(event.get("raidLead") or event.get("creatorName","")) if event else default_raid_lead(db,gid,g.user)
                 signups=[dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY name",(gid,eid))] if event else []
                 for signup in signups:
                     signup["spec"]=canonical_spec(signup["spec"],signup["role"])
@@ -1059,7 +1068,7 @@ def install(app, connect):
                     signup["class_token"]=person.get("class_token","")
             if eid and not event:
                 abort(404)
-            return render_template("portal.html", view="event_edit", guild=obj, event=event,signups=signups,
+            return render_template("portal.html", view="event_edit", guild=obj, event=event,signups=signups,default_lead=default_lead,
                                    event_types={"raid":"Raid", "dungeon":"Dungeon", "community":"Gildenevent", "other":"Sonstiges"})
         action = request.form.get("action", "")
         if action not in ("save", "delete", "roster") or (action in ("delete","roster") and not eid):
@@ -1126,10 +1135,13 @@ def install(app, connect):
                 if event is None:
                     if len(data["events"])+repeats > 5000:
                         abort(429, "Zu viele Termine.")
+                    creator=session_record(db)
+                    if not creator:abort(403)
                     event = dict(id="web-"+secrets.token_urlsafe(18), source="web", revision=0,
-                                 participantsComplete=True, participants=[])
+                                 creatorName=default_raid_lead(db,gid,creator),participantsComplete=True, participants=[])
                     data["events"].append(event)
-                lead=request.form.get("raid_lead",event.get("raidLead","") if event else "").strip()
+                # Never replace the original creator with the last editor.
+                lead=request.form.get("raid_lead",event.get("raidLead","")).strip() or event.get("creatorName","")
                 if len(lead)>100 or any(ord(ch)<32 for ch in lead):abort(400,"Ungültiger Raidlead.")
                 event.update(title=title, description=description, eventType=kind,raidLead=lead,
                              startTime=local.isoformat(timespec="seconds"), revision=event["revision"]+1, capacity=capacity, signupDeadline=deadline,roleLimits=limits,reminderMinutes=reminder)

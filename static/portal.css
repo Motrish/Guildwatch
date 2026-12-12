@@ -145,3 +145,37 @@ button.talent-listed{display:grid;grid-template-columns:32px minmax(0,1fr) auto;
 .talent-missing{padding-bottom:8px}
 @media(max-width:900px){.talent-trees{gap:7px}.talent-tree-head{grid-template-columns:28px minmax(0,1fr);padding:12px 6px 8px;min-height:57px}.talent-tree-head img{width:28px;height:28px}.talent-tree-head h4{font-size:13px}.talent-tree-body{padding:12px 8px 18px}.talent-node .talent-rank{font-size:10px;padding:0 4px;line-height:17px}}
 @media(max-width:720px){.talent-trees{grid-template-columns:minmax(0,1fr);gap:22px}.talent-tree-panel{min-height:0}.talent-tree-head{grid-template-columns:36px minmax(0,1fr) 36px;padding:12px;min-height:60px}.talent-tree-head img{width:36px;height:36px}.talent-tree-head h4{font-size:18px}.talent-tree-body{padding:15px 13px 20px}.talent-nodes.exact-tree{max-width:290px}.talent-node .talent-rank{font-size:11px;line-height:19px}.talent-build-head h3{font-size:20px}}
+
+/* Discord-inspired full-width web raid board */
+.web-raid-grid{grid-template-columns:minmax(0,1fr);gap:22px}
+.web-raid-card .event-header{padding:18px 22px}
+.web-raid-card .event-body{display:grid;gap:14px;padding:20px 22px}
+.web-raid-card .description{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.raid-meta{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;font-size:.88rem;color:var(--muted)}
+.raid-meta strong{color:var(--text);font-weight:600}
+.raid-countdown:not(:empty){border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--gold)}
+.raid-deadline{margin:0;font-size:.85rem}
+.web-raid-roster{display:grid;gap:12px}
+.web-raid-roles,.web-raid-statuses{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.web-raid-statuses:empty{display:none}
+.web-raid-group{min-width:0;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--bg)}
+.web-raid-group h4{display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:.9rem;font-weight:650;color:var(--text)}
+.raid-role-icon{width:22px;height:22px;object-fit:contain;flex:none}
+.raid-role-symbol{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid var(--line);flex:none;color:var(--muted)}
+.raid-group-count{margin-left:auto;font-size:.75rem;font-variant-numeric:tabular-nums;color:var(--muted)}
+.web-raid-person{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap;padding:4px 0;min-width:0}
+.web-raid-person+.web-raid-person{border-top:1px solid var(--line)}
+.web-raid-person .character-link{min-width:0;max-width:100%;font-size:.87rem;overflow-wrap:anywhere}
+.web-raid-person .character-link strong{font-weight:550;min-width:0;overflow-wrap:anywhere}
+.web-raid-person .raid-spec{font-size:.72rem;max-width:100%;gap:4px}
+.web-raid-person .raid-spec small{overflow-wrap:anywhere}
+.raid-empty{font-size:.82rem}
+.web-raid-signup{border-top:1px solid var(--line);padding-top:14px}
+.raid-signup-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.raid-own-status{font-size:.85rem}
+.raid-signup-fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.raid-spec-preview{display:flex;align-items:center;gap:8px;font-size:.85rem}
+.raid-status-actions button{min-height:38px;flex:1 1 100px;gap:6px}
+.raid-status-actions button[aria-current=true]{outline:1px solid var(--gold);outline-offset:2px}
+@media(max-width:850px){.web-raid-roles,.web-raid-statuses{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.web-raid-card .event-body{padding:14px}.raid-signup-fields{grid-template-columns:1fr}.web-raid-roles,.web-raid-statuses{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.web-raid-group{padding:7px}.web-raid-group h4{font-size:.8rem;gap:4px}.raid-role-icon{width:18px;height:18px}}
