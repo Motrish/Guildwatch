@@ -5,7 +5,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import json,threading,time
 from playwright.sync_api import sync_playwright
 from werkzeug.serving import make_server
-from test_portal import PortalTest,app,connect
+from test_portal import PortalTest,app,connect,fixture_session
 
 fixture=PortalTest()
 fixture.setUp()
@@ -37,6 +37,9 @@ with connect() as db:
 server=make_server("127.0.0.1",0,app,threaded=True)
 thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
 base=f"http://127.0.0.1:{server.server_port}"
+def browser_login(context):
+    serializer=app.session_interface.get_signing_serializer(app)
+    context.add_cookies([dict(name="session",value=serializer.dumps(dict(sid=fixture_session())),url=base)])
 try:
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
@@ -110,42 +113,18 @@ try:
                 recipe.hover()
                 page.locator(".wow-tooltip").get_by_text("Handwerksmaterial").wait_for()
             visit("/login")
-            page.locator('input[name="username"]').fill("leader")
-            page.locator('input[name="password"]').fill("test-password-123")
-            page.locator('form.stack button').click()
-            page.wait_for_url("**/dashboard")
+            assert page.get_by_role("button",name="Mit Battle.net anmelden").is_visible()
+            assert page.locator('input[name="password"]').count()==0
+            browser_login(context)
             visit("/dashboard")
             visit("/guild/g1/settings")
             visit("/guild/g1/claims")
             visit("/my-characters")
             context.close()
-        # A real WebAuthn ceremony using Chromium's virtual CTAP2 authenticator.
-        origin=f"http://localhost:{server.server_port}"
-        app.config["PASSKEY_ORIGIN"]=origin
+        origin=base
         context=browser.new_context()
         page=context.new_page()
-        cdp=context.new_cdp_session(page)
-        cdp.send("WebAuthn.enable")
-        auth=cdp.send("WebAuthn.addVirtualAuthenticator",{"options":{"protocol":"ctap2","transport":"internal","hasResidentKey":True,"hasUserVerification":True,"isUserVerified":True,"automaticPresenceSimulation":True}})["authenticatorId"]
-        page.goto(origin+"/login")
-        page.locator('input[name="username"]').fill("leader")
-        page.locator('input[name="password"]').fill("test-password-123")
-        page.locator('form.stack button').click()
-        page.wait_for_url("**/dashboard")
-        page.goto(origin+"/account")
-        form=page.locator("[data-passkey-register]")
-        form.locator('input[name="label"]').fill("Test authenticator")
-        form.locator('input[name="password"]').fill("test-password-123")
-        with page.expect_navigation():form.get_by_role("button",name="Passkey erstellen").click()
-        assert page.get_by_text("Test authenticator · localhost").is_visible()
-        assert len(cdp.send("WebAuthn.getCredentials",{"authenticatorId":auth})["credentials"])==1
-        with page.expect_navigation():page.locator(".desktop-nav").get_by_role("button",name="Abmelden").click()
-        page.goto(origin+"/login")
-        with page.expect_navigation():page.locator("[data-passkey-login]").click()
-        assert page.url.endswith("/dashboard")
-        page.goto(origin+"/account")
-        assert page.get_by_text("Test authenticator · localhost").is_visible()
-        cdp.send("WebAuthn.removeVirtualAuthenticator",{"authenticatorId":auth})
+        browser_login(context)
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         page.goto(origin+"/dashboard")

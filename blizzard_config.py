@@ -1,0 +1,41 @@
+"""Shared Blizzard client settings. GUI values are stored in the protected SQLite volume."""
+import json
+import os
+import sqlite3
+from pathlib import Path
+from urllib.parse import urlsplit
+
+def validate(client, secret, origin):
+    if not isinstance(client,str) or not 1<=len(client)<=256 or any(not 33<=ord(c)<=126 or c==":" for c in client):
+        raise ValueError("Invalid client ID")
+    if not isinstance(secret,str) or not 1<=len(secret)<=512 or any(not 33<=ord(c)<=126 for c in secret):
+        raise ValueError("Invalid client secret")
+    p=urlsplit(origin)
+    if p.scheme!="https" or not p.hostname or p.username or p.password or p.path or p.query or p.fragment or len(origin)>300 or any(ord(c)<33 for c in origin):
+        raise ValueError("Invalid HTTPS origin")
+    return dict(client=client,secret=secret,origin=origin)
+
+def settings(db=None):
+    if db is not None:
+        row=db.execute("SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
+        if row:
+            return json.loads(row[0])
+    else:
+        path=Path(os.environ.get("GUILDSYNC_DB","/data/calendar.db"))
+        if path.is_file():
+            try:
+                with sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=4) as connection:
+                    row=connection.execute("SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
+                    if row:return json.loads(row[0])
+            except sqlite3.Error:
+                pass
+            finally:
+                if 'connection' in locals():connection.close()
+    return dict(client=os.getenv("BLIZZARD_CLIENT_ID",""),secret=os.getenv("BLIZZARD_CLIENT_SECRET",""),origin=os.getenv("GUILDWATCH_PUBLIC_ORIGIN") or os.getenv("GUILDWATCH_PASSKEY_ORIGIN",""))
+
+def configured():
+    s=settings()
+    return bool(s["client"] and s["secret"])
+
+def save(db, config):
+    db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(config),))

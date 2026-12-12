@@ -127,17 +127,10 @@ if __name__ == '__main__':
     import sys
     if sys.argv[1:] == ['setup-token']:
         create_setup_token()
-    elif len(sys.argv)==3 and sys.argv[1]=="reset-admin-mfa":
-        from security import audit
-        with connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row=db.execute("SELECT id FROM users WHERE username=? AND admin=1",(sys.argv[2],)).fetchone()
-            if not row:raise SystemExit("Admin not found")
-            db.execute("DELETE FROM admin_mfa WHERE user_id=?",(row[0],))
-            db.execute("DELETE FROM totp_enrollment WHERE user_id=?",(row[0],))
-            db.execute("DELETE FROM portal_config WHERE name=?",("mfa_pending:"+str(row[0]),))
-            db.execute("DELETE FROM web_sessions WHERE user_id=?",(row[0],))
-            audit(db,row[0],"mfa.local_reset")
-        print("MFA reset; optional re-enrollment in account settings.")
-    else:
+    elif len(sys.argv)==3 and sys.argv[1]=="bnet-recovery":
+        from bnet_auth import create_recovery_token
+        print("One-time Battle.net recovery code (15 minutes):",create_recovery_token(connect,sys.argv[2]))
+    elif not sys.argv[1:]:
         app.run(host='127.0.0.1', port=8080)
+    else:
+        raise SystemExit("Usage: python app.py [setup-token | bnet-recovery USERNAME]")

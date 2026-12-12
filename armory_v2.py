@@ -3,6 +3,7 @@ import json, time, os, re, math, sqlite3
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request
 from urllib.error import HTTPError
+from blizzard_config import configured
 from armory import credentials, read_json, character_slug, character_matches, log
 
 SECTIONS={"statistics":"Werte","specializations":"Talente","professions":"Berufe","reputations":"Ruf","pvp-summary":"PvP","quests":"Quests","quests/completed":"Abgeschlossene Quests","character-media":"Charakterbild"}
@@ -135,7 +136,7 @@ def section_data(connect,realm,name,section,testing=False):
         cached=json.loads(row[1])
         current=(section!="character-media" or ((cached.get("render") or cached.get("avatar")) and "fallbacks" in cached)) and (section!="quests" or "active_records" in cached) and (section!="quests/completed" or "records" in cached) and (section!="pvp-summary" or "rank" in cached) and (section!="specializations" or all("spell_id" in t for g in cached.get("groups",[]) for tree in g.get("trees",[]) for t in tree.get("talents",[])))
         if current or testing:return dict(stamp=row[0],data=cached)
-    if testing or not os.getenv("BLIZZARD_CLIENT_ID") or not os.getenv("BLIZZARD_CLIENT_SECRET"):return None
+    if testing or not configured():return None
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         budget="armory-budget:"+str(now//60)
@@ -187,7 +188,7 @@ def static_data(connect,region,key,path,parser,testing,budget_prefix="armory-bud
     with connect() as db:
         row=db.execute("SELECT fetched,payload FROM armory_static WHERE region=? AND key=?",(region,key)).fetchone()
         if row and now-row[0]<86400:return json.loads(row[1])
-    if testing or not os.getenv("BLIZZARD_CLIENT_ID") or not os.getenv("BLIZZARD_CLIENT_SECRET"):return json.loads(row[1]) if row else None
+    if testing or not configured():return json.loads(row[1]) if row else None
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         budget=budget_prefix+":"+str(now//60)

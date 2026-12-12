@@ -19,8 +19,10 @@ class GuildImportTest(unittest.TestCase):
         self.member=dict(id=101,name="Test",surname="Mage",slug="test-mage",level=60,playable_class=dict(id=8))
         self.roster=dict(guild=dict(id=12),members=[dict(character=self.member,rank=2)])
         with self.connect() as db:
-            db.executescript("CREATE TABLE guilds(id TEXT PRIMARY KEY,realm TEXT,name TEXT,approved INTEGER,owner INTEGER); CREATE TABLE portal_config(name TEXT PRIMARY KEY,value TEXT); CREATE TABLE character_claims(guild_id TEXT,character_key TEXT,user_id INTEGER);")
+            db.executescript("CREATE TABLE guilds(id TEXT PRIMARY KEY,realm TEXT,name TEXT,approved INTEGER,owner INTEGER); CREATE TABLE portal_config(name TEXT PRIMARY KEY,value TEXT); CREATE TABLE character_claims(guild_id TEXT,character_key TEXT,user_id INTEGER,name TEXT);")
             db.executescript(SCHEMA)
+            from bnet_auth import SCHEMA as AUTH_SCHEMA
+            db.executescript(AUTH_SCHEMA)
             db.execute("INSERT INTO guilds VALUES (?,?,?,1,1)",("g",self.guild["realm"],self.guild["name"]))
             db.execute("INSERT INTO bnet_rosters(guild_id,slug,enabled) VALUES ('g','allies-im-wunderland',1)")
     @contextmanager
@@ -60,7 +62,7 @@ class GuildImportTest(unittest.TestCase):
     def test_departed_character_claim_removed_after_success(self):
         with self.connect() as db:
             db.execute("INSERT INTO bnet_claims VALUES ('g','old',1,'eu',42)")
-            db.execute("INSERT INTO character_claims VALUES ('g','old',1)")
+            db.execute("INSERT INTO character_claims VALUES ('g','old',1,'Old')")
         self.assertEqual(self.refresh(self.meta,self.roster)[0],"imported")
         with self.connect() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM bnet_claims").fetchone()[0],0)
@@ -69,3 +71,19 @@ class GuildImportTest(unittest.TestCase):
         with self.connect() as db:
             db.execute("UPDATE bnet_rosters SET fetched=?,payload=? WHERE guild_id='g'",(int(time.time())-8*86400,json.dumps([self.member])))
             self.assertIsNone(roster_snapshot(db,"g"))
+
+    def test_native_import_reconciles_recent_account_proof(self):
+        verified=int(time.time())-300
+        with self.connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g')")
+            db.execute("INSERT INTO bnet_identity VALUES ('subject',1)")
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',101,'test-mage','Test Mage',?)",(verified,))
+        self.assertEqual(self.refresh(self.meta,self.roster)[0],"imported")
+        with self.connect() as db:
+            self.assertEqual(db.execute("SELECT user_id,expires,rank FROM bnet_access").fetchone(),(1,verified+43200,2))
+            self.assertEqual(db.execute("SELECT character_key,user_id FROM bnet_claims").fetchone(),("test mage",1))
+            db.execute("UPDATE bnet_rosters SET attempted=0 WHERE guild_id='g'")
+            db.execute("UPDATE bnet_characters SET verified=?",(int(time.time())-43201,))
+        self.assertEqual(self.refresh(self.meta,self.roster,force=True)[0],"imported")
+        with self.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_access").fetchone()[0],0)

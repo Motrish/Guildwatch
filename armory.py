@@ -6,6 +6,7 @@ import os
 import re
 import threading
 import time
+from blizzard_config import settings, configured
 from urllib.parse import quote, urlencode
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, HTTPRedirectHandler
@@ -31,18 +32,19 @@ def character_slug(name):
     if not isinstance(name,str) or not 1<=len(name)<=100:return ""
     slug=re.sub(r"\s+","-",name.strip().lower())
     return slug if slug and all(ch.isalpha() or ch=="-" for ch in slug) else ""
-def credentials():
+def credentials(config=None,force=False):
     global _token
-    client=os.environ.get("BLIZZARD_CLIENT_ID","")
-    secret=os.environ.get("BLIZZARD_CLIENT_SECRET","")
+    config=config or settings()
+    client,secret=config["client"],config["secret"]
     if not client or not secret:return None
     now=time.monotonic()
-    if _token and _token[1]>now:return _token[0]
+    key=(client,secret)
+    if not force and _token and _token[1]>now and _token[2]==key:return _token[0]
     basic=base64.b64encode((client+":"+secret).encode()).decode("ascii")
     result=read_json(Request("https://oauth.battle.net/token",data=b"grant_type=client_credentials",headers={"Authorization":"Basic "+basic,"Content-Type":"application/x-www-form-urlencoded","Accept":"application/json"}))
     token=result["access_token"]
     if not isinstance(token,str) or not 1<=len(token)<=8192 or "\n" in token or "\r" in token:raise ValueError("Invalid OAuth token")
-    _token=(token,now+max(0,min(int(result.get("expires_in",300)),86400)-60))
+    _token=(token,now+max(0,min(int(result.get("expires_in",300)),86400)-60),key)
     return token
 def character_matches(character,slug):
     if not isinstance(character,dict):return False
@@ -124,7 +126,7 @@ def equipment(connect,realm,name,class_token="",testing=False):
             if not row:return None
             return row[0],json.loads(row[1])
     old=cached()
-    if not testing and (not os.environ.get("BLIZZARD_CLIENT_ID") or not os.environ.get("BLIZZARD_CLIENT_SECRET")):
+    if not testing and not configured():
         if not testing:log.warning("Armory skipped: Blizzard client credentials missing")
         result["message"]="Blizzard-API noch nicht eingerichtet."
         return result
