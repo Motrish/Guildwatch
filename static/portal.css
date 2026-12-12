@@ -102,6 +102,8 @@
 
 .status-9{color:#e9b64d}.reply-actions{flex-wrap:wrap}
 
+.raid-spec{display:inline-flex;align-items:center;gap:4px;font-size:.8rem;color:var(--muted)}.raid-spec .wow-icon{width:20px;height:20px}.raid-lead{font-size:.9rem;color:var(--muted)}.raid-role-grid{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
+
 /* Classic Forever talent sheet: two complete builds with independent ranks. */
 .talent-builds{min-width:0;display:grid;gap:26px}
 .talent-legend{display:flex;align-items:center;gap:9px 18px;flex-wrap:wrap;color:var(--muted);font-size:12px}

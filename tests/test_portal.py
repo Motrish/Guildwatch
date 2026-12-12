@@ -240,7 +240,8 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00",capacity="1")).status_code,302)
         event=self.c.get("/api/v1/guilds/g1/events").json["events"][0];eid=event["id"]
         with connect() as db:db.execute("INSERT INTO discord_raid_posts VALUES (?,?,?,?,?,?)",("g1",eid,server,channel,message,"1:fixture"))
-        self.assertEqual(discord_respond(connect,server,channel,message,did,"6","H",class_token="SHAMAN"),"6")
+        self.assertEqual(discord_respond(connect,server,channel,message,did,"6",class_token="SHAMAN",spec="shaman_restoration"),"6")
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("H","shaman_restoration"))
         with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,did,"6","D",class_token="MAGE")
         self.assertIn("Main · Angemeldet",self.c.get("/guild/g1").text)
         other="623456789012345678"
@@ -279,6 +280,32 @@ class PortalTest(unittest.TestCase):
         with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,status FROM event_signups").fetchone()),("H",3))
         self.assertEqual(self.c.post(path,data=dict(csrf=csrf,action="roster",id=eid,revision="1",participant="1",role="H",status="remove")).status_code,302)
         with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
+
+    def test_raid_specialization_and_raidlead(self):
+        self.addCleanup(self.clear_setup_config)
+        self.login()
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'main','Main',?)",(int(time.time()),))
+            db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',100,'DRUID')")
+            db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
+        csrf=re.search(r'name="csrf" value="([^"]+)"',self.c.get("/guild/g1").text).group(1)
+        self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",raid_lead="Main",event_type="raid",start="2099-12-11T20:00",limit_R="5")).status_code,302)
+        event=self.c.get("/api/v1/guilds/g1/events").json["events"][0]
+        self.assertEqual(event["raidLead"],"Main")
+        args=dict(csrf=csrf,event=event["id"],character="main",spec="druid_balance",status="6",revision="1")
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=args).status_code,302)
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("R","druid_balance"))
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="mage_fire")).status_code,400)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,role="T")).status_code,400)
+        self.assertIn("Gleichgewicht (Eule)",self.c.get("/guild/g1").text)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="druid_feral_t")).status_code,302)
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("T","druid_feral_t"))
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="druid_feral_m")).status_code,302)
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("M","druid_feral_m"))
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="")).status_code,409)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="druid_feral")).status_code,400)
 
     def test_event_signup(self):
         self.addCleanup(self.clear_setup_config)

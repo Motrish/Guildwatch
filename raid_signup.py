@@ -7,13 +7,14 @@ from zoneinfo import ZoneInfo
 from flask import abort
 from discord_support import link_member, discord_event_user
 from security import audit, quota
-from characters import CLASSES
+from characters import CLASSES, SPECS, SELECTABLE_SPECS, canonical_spec, spec_options
 
 STATUSES=("6","8","2","5","9","remove")
-ROLES=("T","H","D")
+ROLES=("T","M","R","H")
+VALID_ROLES=ROLES+("D",)
 ATTENDING=(1,3,6,9)
-REACTIONS={"✅":("6",None),"🛡":("6","T"),"💚":("6","H"),"⚔":("6","D"),"❔":("8",None),"❌":("2",None),"🪑":("5",None),"🕒":("9",None),"↩":("remove",None)}
-REACTION_DISPLAY=("✅","🛡️","💚","⚔️","❔","❌","🪑","🕒","↩️")
+REACTIONS={"✅":("6",None),"🛡":("6","T"),"💚":("6","H"),"⚔":("6","M"),"🏹":("6","R"),"❔":("8",None),"❌":("2",None),"🪑":("5",None),"🕒":("9",None),"↩":("remove",None)}
+REACTION_DISPLAY=("✅","🛡️","💚","⚔️","🏹","❔","❌","🪑","🕒","↩️")
 
 def load_event(db,gid,eid,uid,revision,manager=False):
     db.row_factory=sqlite3.Row
@@ -52,9 +53,12 @@ def choices(db,gid,uid):
 
 def previous(db,gid,eid,uid):
     row=db.execute("SELECT * FROM event_signups WHERE guild_id=? AND event_id=? AND user_id=?",(gid,eid,uid)).fetchone()
-    return dict(row) if row else None
+    if not row:return None
+    result=dict(row)
+    result["spec"]=canonical_spec(result["spec"],result["role"])
+    return result
 
-def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web",manager_actor=None):
+def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web",manager_actor=None,spec=None):
     if status not in STATUSES and not (manager_actor is not None and status=="3"):abort(400)
     obj,data,event=load_event(db,gid,eid,uid,revision,manager=manager_actor is not None)
     if manager_actor is not None and not previous(db,gid,eid,uid):abort(404)
@@ -62,24 +66,49 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
     if status=="remove":
         db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=? AND user_id=?",identity)
     else:
-        if role not in ROLES:abort(400)
+        if role is not None and role not in VALID_ROLES:abort(400)
         claim=db.execute("SELECT name FROM character_claims WHERE guild_id=? AND user_id=? AND character_key=?",(gid,uid,key)).fetchone()
         if not claim:abort(403)
+        old=previous(db,gid,eid,uid)
+        person=next((p for p in choices(db,gid,uid) if p["character_key"]==key),None)
+        token=person["class_token"] if person else ""
+        same=old and old["character_key"]==key
+        if spec is None or (not spec and int(status) not in ATTENDING and same and role is None):
+            spec=old["spec"] if same and (role is None or old["role"]==role) else ""
+            if not spec and role in ROLES and token:
+                matches=spec_options(token,role)
+                if len(matches)==1:spec=matches[0][0]
+        if spec:
+            spec=canonical_spec(spec,role)
+            selected=SELECTABLE_SPECS.get(spec)
+            if not selected or selected["class_token"]!=token or (role is not None and role!=selected["roles"]):
+                abort(400,"Spezialisierung passt nicht zur Klasse oder Rolle.")
+            role=selected["roles"]
+        elif int(status) in ATTENDING and manager_actor is None and (token or role is None):
+            abort(409,"Bitte zuerst einen Specc auswählen. Nutze den Specc-Button oder Guildwatch.")
+        else:
+            # Existing legacy replies and non-attendance can be preserved without guessing a spec.
+            role=role or (old["role"] if same else "D")
         maximum=event.get("capacity",0)
         if int(status) in ATTENDING:
             occupied=db.execute("SELECT count(*) FROM event_signups WHERE guild_id=? AND event_id=? AND user_id<>? AND character_key<>? AND status IN (1,3,6,9)",(*identity,key)).fetchone()[0]
             role_max=event.get("roleLimits",{}).get(role,0)
             role_used=db.execute("SELECT count(*) FROM event_signups WHERE guild_id=? AND event_id=? AND user_id<>? AND character_key<>? AND role=? AND status IN (1,3,6,9)",(*identity,key,role)).fetchone()[0]
-            if (maximum and occupied>=maximum) or (role_max and role_used>=role_max):status="5"
+            dps_max=event.get("roleLimits",{}).get("D",0) if role in ("D","M","R") else 0
+            dps_used=db.execute("SELECT count(*) FROM event_signups WHERE guild_id=? AND event_id=? AND user_id<>? AND character_key<>? AND role IN ('D','M','R') AND status IN (1,3,6,9)",(*identity,key)).fetchone()[0]
+            if (maximum and occupied>=maximum) or (role_max and role_used>=role_max) or (dps_max and dps_used>=dps_max):status="5"
         db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=? AND character_key=?",(gid,eid,key))
-        db.execute("""INSERT INTO event_signups VALUES (?,?,?,?,?,?,?) ON CONFLICT(guild_id,event_id,user_id)
-            DO UPDATE SET character_key=excluded.character_key,name=excluded.name,role=excluded.role,status=excluded.status""",
-            (*identity,key,claim["name"],role,int(status)))
+        db.execute("""INSERT INTO event_signups(guild_id,event_id,user_id,character_key,name,role,status,spec) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(guild_id,event_id,user_id)
+            DO UPDATE SET character_key=excluded.character_key,name=excluded.name,role=excluded.role,status=excluded.status,spec=excluded.spec""",
+            (*identity,key,claim["name"],role,int(status),spec))
     roster=roster_classes(db,gid)
-    event["participants"]=[dict(r) for r in db.execute("SELECT name,role,status FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY name",(gid,eid))]
+    event["participants"]=[dict(r) for r in db.execute("""SELECT s.name,s.role,s.status,s.spec,COALESCE(k.class_token,'') AS account_class FROM event_signups s LEFT JOIN bnet_claims b ON b.guild_id=s.guild_id AND b.character_key=s.character_key AND b.user_id=s.user_id LEFT JOIN bnet_character_classes k ON k.user_id=b.user_id AND k.region=b.region AND k.character_id=b.character_id WHERE s.guild_id=? AND s.event_id=? ORDER BY s.name""",(gid,eid))]
     for person in event["participants"]:
-        token=roster.get(person["name"].casefold())
+        account_class=person.pop("account_class")
+        token=roster.get(person["name"].casefold()) or account_class
         if token in CLASSES:person["class"]=token
+        person["spec"]=canonical_spec(person["spec"],person["role"])
+        if not person["spec"]:person.pop("spec",None)
     data["exportedAt"]=int(time.time())
     db.execute("UPDATE snapshots SET exported=?,payload=? WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(data["exportedAt"],json.dumps(data,ensure_ascii=False),obj["realm"],obj["name"]))
     quota(db,gid,limit)
@@ -103,7 +132,7 @@ def discord_choices(connect,server,channel,message,discord_id):
         gid,eid,uid,revision=discord_context(db,server,channel,message,discord_id)
         return gid,revision,choices(db,gid,uid),previous(db,gid,eid,uid)
 
-def discord_respond(connect,server,channel,message,discord_id,status,role=None,key=None,revision=None,limit=16*1024*1024,class_token=None):
+def discord_respond(connect,server,channel,message,discord_id,status,role=None,key=None,revision=None,limit=16*1024*1024,class_token=None,spec=None):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         gid,eid,uid,rev=discord_context(db,server,channel,message,discord_id,revision)
@@ -119,6 +148,6 @@ def discord_respond(connect,server,channel,message,discord_id,status,role=None,k
             if key is None:
                 key=old["character_key"] if old and old["character_key"] in available else next((p["character_key"] for p in people if p["main"]),None)
                 if key is None and len(people)==1:key=people[0]["character_key"]
-                if key is None:abort(409,"Wähle zuerst deinen Charakter über Charakter / Rolle oder auf der Website.")
-            if role is None:role=old["role"] if old and old["character_key"]==key else "D"
-        return respond(db,gid,eid,uid,rev,key,role,status,limit,source="discord")
+                if key is None:abort(409,"Wähle zuerst deinen Charakter über den Specc-Button oder auf der Website.")
+            # No default DPS: the shared service derives the role from the chosen spec.
+        return respond(db,gid,eid,uid,rev,key,role,status,limit,source="discord",spec=spec)

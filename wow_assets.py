@@ -123,7 +123,8 @@ def install_assets(app,connect):
     def wow_icon(name):
         if not SAFE.fullmatch(name):abort(404)
         with connect() as db:
-            known=name in set(CLASS_ICONS.values())|set(PROF_ICONS.values())|{FALLBACK} or db.execute("SELECT 1 FROM item_catalog WHERE icon=? LIMIT 1",(name,)).fetchone()
+            from characters import SPEC_ICONS
+            known=name in set(CLASS_ICONS.values())|set(SPEC_ICONS.values())|set(PROF_ICONS.values())|{FALLBACK} or db.execute("SELECT 1 FROM item_catalog WHERE icon=? LIMIT 1",(name,)).fetchone()
         if not known:abort(404)
         file=cache/(name+".jpg")
         if file.is_file():return send_file(file,mimetype="image/jpeg",max_age=86400)

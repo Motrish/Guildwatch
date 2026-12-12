@@ -1,5 +1,57 @@
 CLASSES={"WARRIOR","PALADIN","HUNTER","ROGUE","PRIEST","SHAMAN","MAGE","WARLOCK","DRUID"}
-ROLES={"T":"Tank","H":"Heiler","D":"DD"}
+ROLES={"T":"Tank","H":"Heiler","D":"DD","M":"Melee","R":"Ranged"}
+RAID_ROLES={"T":"Tank","M":"Melee","R":"Ranged","H":"Heiler"}
+# Player-declared Classic talent trees; not a live talent validation.
+_SPEC_ROWS=[
+("warrior_arms","WARRIOR","Waffen","M","ability_warrior_savageblow"),
+("warrior_fury","WARRIOR","Furor","M","ability_warrior_innerrage"),
+("warrior_protection","WARRIOR","Schutz","T","inv_shield_06"),
+("paladin_holy","PALADIN","Heilig","H","spell_holy_holybolt"),
+("paladin_protection","PALADIN","Schutz","TM","spell_holy_devotionaura"),
+("paladin_retribution","PALADIN","Vergeltung","M","spell_holy_auraoflight"),
+("hunter_beast","HUNTER","Tierherrschaft","R","ability_hunter_beasttaming"),
+("hunter_marks","HUNTER","Treffsicherheit","R","ability_marksmanship"),
+("hunter_survival","HUNTER","Überleben","RM","ability_hunter_swiftstrike"),
+("rogue_assassination","ROGUE","Meucheln","M","ability_rogue_eviscerate"),
+("rogue_combat","ROGUE","Kampf","M","ability_backstab"),
+("rogue_subtlety","ROGUE","Täuschung","M","ability_stealth"),
+("priest_discipline","PRIEST","Disziplin","H","spell_holy_powerwordshield"),
+("priest_holy","PRIEST","Heilig","H","spell_holy_guardianspirit"),
+("priest_shadow","PRIEST","Schatten","R","spell_shadow_shadowwordpain"),
+("shaman_elemental","SHAMAN","Elementar","R","spell_nature_lightning"),
+("shaman_enhancement","SHAMAN","Verstärkung","MT","spell_nature_lightningshield"),
+("shaman_restoration","SHAMAN","Wiederherstellung","H","spell_nature_magicimmunity"),
+("mage_arcane","MAGE","Arkan","R","spell_holy_magicalsentry"),
+("mage_fire","MAGE","Feuer","R","spell_fire_firebolt02"),
+("mage_frost","MAGE","Frost","R","spell_frost_frostbolt02"),
+("warlock_affliction","WARLOCK","Gebrechen","R","spell_shadow_deathcoil"),
+("warlock_demonology","WARLOCK","Dämonologie","RT","spell_shadow_metamorphosis"),
+("warlock_destruction","WARLOCK","Zerstörung","R","spell_shadow_rainoffire"),
+("druid_balance","DRUID","Gleichgewicht (Eule)","R","spell_nature_starfall"),
+("druid_feral","DRUID","Wilder Kampf","TM","ability_racial_bearform"),
+("druid_restoration","DRUID","Wiederherstellung","H","spell_nature_healingtouch")]
+SPECS={key:dict(class_token=cls,label=label,roles=roles,icon=icon) for key,cls,label,roles,icon in _SPEC_ROWS}
+# Keep old keys readable; new choices always resolve to exactly one raid role.
+_SPEC_VARIANTS={
+    "druid_feral":(("T","Bär","ability_racial_bearform"),("M","Katze","ability_druid_catform")),
+    "paladin_protection":(("T","Schutz (Tank)",None),("M","Schutz (Melee)",None)),
+    "hunter_survival":(("R","Überleben (Ranged)",None),("M","Überleben (Melee)",None)),
+    "shaman_enhancement":(("M","Verstärkung (Melee)",None),("T","Verstärkung (Tank)",None)),
+    "warlock_demonology":(("R","Dämonologie (Ranged)",None),("T","Dämonologie (Tank)",None)),
+}
+for original,variants in _SPEC_VARIANTS.items():
+    for role,label,icon in variants:
+        SPECS[original+"_"+role.lower()]=dict(SPECS[original],label=label,roles=role,icon=icon or SPECS[original]["icon"])
+SELECTABLE_SPECS={key:spec for key,spec in SPECS.items() if key not in _SPEC_VARIANTS}
+SPEC_ICONS={key:spec["icon"] for key,spec in SELECTABLE_SPECS.items()}
+def canonical_spec(key,role=None):
+    if key in _SPEC_VARIANTS:
+        candidate=key+"_"+str(role or "").lower()
+        return candidate if candidate in SELECTABLE_SPECS else ""
+    return key if key in SELECTABLE_SPECS else ""
+def spec_options(token,role=None):
+    return [(key,s) for key,s in SELECTABLE_SPECS.items() if s["class_token"]==token and (role is None or role==s["roles"])]
+
 
 def group_characters(characters):
     by_name={p["name"].casefold():p for p in characters}
@@ -28,10 +80,10 @@ def role_labels(value):
 
 def raid_role_groups(event):
     """Group each visible participant exactly once; never infer a role from class."""
-    groups={"T":[], "H":[], "D":[], "multi":[], "unknown":[]}
+    groups={"T":[], "H":[], "D":[], "M":[], "R":[], "multi":[], "unknown":[]}
     for p in event.get("participants",[]):
         roles={code for code in (p.get("role") or "") if code in ROLES}
         key=next(iter(roles)) if len(roles)==1 else "multi" if roles else "unknown"
         groups[key].append(p)
-    order={"T":"Tanks","H":"Heiler","D":"DPS","multi":"Mehrere Rollen","unknown":"Rolle unbekannt"}
-    return [(key,order[key],sorted(groups[key],key=lambda p:p["name"].casefold())) for key in order if groups[key] or key in ("T","H","D")]
+    order={"T":"Tanks","M":"Melee","R":"Ranged","H":"Heiler","D":"DPS (nicht zugeordnet)","multi":"Mehrere Rollen","unknown":"Rolle unbekannt"}
+    return [(key,order[key],sorted(groups[key],key=lambda p:p["name"].casefold())) for key in order if groups[key] or key in ("T","H","M","R")]
