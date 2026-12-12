@@ -180,14 +180,20 @@ def install(app, connect, valid):
         return username,password
     @app.before_request
     def load_user():
-        with connect() as db:g.user=session_record(db) if session.get("sid") else None
+        with connect() as db:
+            g.user=session_record(db) if session.get("sid") else None
+            site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+            g.site_id=site[0] if site else None
+        if g.site_id and request.path.startswith("/api/v1/sync/"):
+            return jsonify(error="Legacy sync disabled"),410
         if request.method=="POST" and not request.path.startswith("/api/"):
             token=session.get("csrf","")
             if not token or not hmac.compare_digest(token,request.form.get("csrf","")): abort(400,"Ungültiges Formular.")
     @app.context_processor
     def common():
         if "csrf" not in session: session["csrf"]=secrets.token_urlsafe(24)
-        return dict(guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
+        site=one("SELECT id,name,visibility FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
+        return dict(site=site,guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
     @app.after_request
     def headers(response):
         if request.is_secure:response.headers["Strict-Transport-Security"]="max-age=31536000"
@@ -252,6 +258,10 @@ def install(app, connect, valid):
 
     @bp.get("/")
     def home():
+        if g.site_id:
+            if g.user:
+                return redirect(url_for("portal.dashboard"))
+            return render_template("portal.html",view="landing")
         q=request.args.get("q","").strip()[:100]
         gs=rows("SELECT * FROM guilds WHERE approved=1 AND visibility='public' ORDER BY name")
         if q: gs=[obj for obj in gs if q.casefold() in obj["name"].casefold()]
@@ -270,8 +280,17 @@ def install(app, connect, valid):
                 if db.execute("SELECT id FROM users WHERE admin=1").fetchone(): abort(409)
                 if not db.execute("DELETE FROM portal_config WHERE name='setup_token' AND value=?",(digest(token),)).rowcount: abort(403)
                 uid=db.execute("INSERT INTO users(username,password,admin) VALUES (?,?,1)",(username,generate_password_hash(password))).lastrowid
+                if not db.execute("SELECT 1 FROM guilds LIMIT 1").fetchone():
+                    name=request.form.get("name","").strip()
+                    realm=realm_identity(request.form.get("region"),request.form.get("ruleset"),request.form.get("faction"))
+                    if not 1<=len(name)<=200 or not realm:
+                        abort(400,"Gildenname, Region, Regelwerk und Fraktion sind erforderlich.")
+                    gid=secrets.token_urlsafe(15)
+                    db.execute("INSERT INTO guilds(id,realm,name,owner,approved) VALUES (?,?,?,?,1)",(gid,realm,name,uid))
+                    db.execute("INSERT INTO portal_config VALUES ('site_guild',?)",(gid,))
+                    audit(db,uid,"site.setup",gid)
             return begin_login(uid,one("SELECT password FROM users WHERE id=?",(uid,))["password"],1)
-        return render_template("portal.html",view="setup")
+        return render_template("portal.html",view="setup",existing=one("SELECT 1 FROM guilds LIMIT 1"))
     @bp.route("/register",methods=["GET","POST"])
     def register():
         if not one("SELECT id FROM users WHERE admin=1"): abort(403)
@@ -525,6 +544,7 @@ def install(app, connect, valid):
     @bp.post("/guilds")
     def create_guild():
         require_login()
+        if g.site_id: abort(409,"Diese Installation verwaltet bereits eine Gilde.")
         rate("guild:"+str(g.user["id"]),20,3600)
         name=request.form.get("name","").strip()
         realm=realm_identity(request.form.get("region"),request.form.get("ruleset"),request.form.get("faction"))
@@ -1149,6 +1169,7 @@ def install(app, connect, valid):
         obj=manage(gid)
         if not obj["approved"]: abort(403)
         kind=request.form.get("kind")
+        if g.site_id and kind=="upload": abort(410)
         if kind not in ("upload","viewer","calendar"): abort(400)
         label=request.form.get("label","").strip()[:80] or kind
         token={"upload":"gsu_","viewer":"gsv_","calendar":"gsc_"}[kind]+secrets.token_urlsafe(32)

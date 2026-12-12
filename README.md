@@ -1,17 +1,19 @@
-# Guildwatch Server v0.3
+# Guildwatch · 0.7 development
 
-Public and private guild portal, owner accounts, scoped upload keys and subscribable iCalendar feeds.
+## New installation
 
-## Upgrade
-Back up the existing calendar volume before deploying. The SQLite database is retained. Existing imported guilds become private and unclaimed; assign each to its registered leader in the platform admin dashboard. The legacy global upload token is no longer accepted.
+Start the server behind HTTPS and generate the one-time setup code.
 
 ```bash
-git switch feature/v0.3
 docker compose up -d --build
 docker compose exec guildsync python app.py setup-token
 ```
 
-Open https://guildsync.motrish.de/setup via HTTPS and enter the one-time setup code. Register a leader account, then use the admin dashboard to assign the existing guild or approve a new one. Create an upload key and enter it in the new desktop client. Old PowerShell clients also support the new key via GUILDSYNC_TOKEN.
+Open `/setup` on your own host. Select the guild, region, ruleset and faction and create the administrator. The guild name is public on the sign-in page. Guild content starts private. This installation manages one guild. Desktop uploads, GInvite sync and upload key creation are disabled. Native event editing is still in development.
+
+## Existing installations
+
+Back up the SQLite volume before upgrading. Existing guilds retain their previous access and sync behavior pending migration. Instructions below concerning upload clients and multiple guilds apply only to legacy installations.
 
 If using a trusted reverse proxy set GUILDSYNC_TRUST_PROXY=1 in .env and recreate the container. Ensure only the trusted proxy can reach port 8080 and that it overwrites forwarded headers. HTTPS is required for session cookies. Redact private ICS paths from proxy access logs. Do not expose the database.
 
