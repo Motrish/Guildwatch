@@ -187,8 +187,28 @@ TALENT_BACKGROUNDS={71:161,72:164,73:163,65:382,66:383,70:381,253:361,254:363,25
 def talent_background(spec):
     n=TALENT_BACKGROUNDS.get(spec) if type(spec) is int else None
     return f"https://wow.zamimg.com/images/wow/talents/backgrounds/classic/{n}.jpg" if n else ""
+# Forever uses its own specialization IDs. Resolve art by class and localized tree name.
+SPEC_ART = {
+    "WARRIOR":[("arms|waffen",161,"ability_warrior_savageblow"),("fury|furor",164,"ability_warrior_innerrage"),("protection|schutz",163,"ability_warrior_defensivestance")],
+    "PALADIN":[("holy|heilig",382,"spell_holy_holybolt"),("protection|schutz",383,"spell_holy_devotionaura"),("retribution|vergeltung",381,"spell_holy_auraoflight")],
+    "HUNTER":[("beast mastery|tierherrschaft",361,"ability_hunter_beasttaming"),("marksmanship|treffsicherheit",363,"ability_marksmanship"),("survival|überleben",362,"ability_hunter_swiftstrike")],
+    "ROGUE":[("assassination|meucheln",182,"ability_rogue_eviscerate"),("combat|kampf|outlaw",181,"ability_backstab"),("subtlety|täuschung",183,"ability_stealth")],
+    "PRIEST":[("discipline|disziplin",201,"spell_holy_wordfortitude"),("holy|heilig",202,"spell_holy_guardianspirit"),("shadow|schatten",203,"spell_shadow_shadowwordpain")],
+    "SHAMAN":[("elemental combat|elemental|elementarkampf|elementar",261,"spell_nature_lightning"),("enhancement|verstärkung",263,"spell_nature_lightningshield"),("restoration|wiederherstellung",262,"spell_nature_magicimmunity")],
+    "MAGE":[("arcane|arkan",81,"spell_holy_magicalsentry"),("fire|feuer",41,"spell_fire_firebolt02"),("frost",61,"spell_frost_frostbolt02")],
+    "WARLOCK":[("affliction|gebrechen",302,"spell_shadow_deathcoil"),("demonology|dämonologie",303,"spell_shadow_metamorphosis"),("destruction|zerstörung",301,"spell_shadow_rainoffire")],
+    "DRUID":[("balance|gleichgewicht",283,"spell_nature_starfall"),("feral combat|feral|wildheit|wilder kampf",281,"ability_racial_bearform"),("restoration|wiederherstellung",282,"spell_nature_healingtouch")],
+}
+def talent_art(tree,class_token):
+    name=str(tree.get("name","")).casefold().strip()
+    for aliases,art,icon in SPEC_ART.get(str(class_token).upper(),[]):
+        if name in aliases.split("|"):
+            return dict(background=f"https://wow.zamimg.com/images/wow/talents/backgrounds/classic/{art}.jpg",icon=f"https://wow.zamimg.com/images/wow/icons/large/{icon}.jpg")
+    return dict(background=talent_background(tree.get("spec_id")),icon="")
+
 def install_ui_assets(app,connect):
     app.add_template_filter(talent_background,"talent_background")
+    app.add_template_filter(talent_art,"talent_art")
     def signature(region,kind,id):
         secret=app.secret_key.encode() if isinstance(app.secret_key,str) else app.secret_key
         return hmac.new(secret,f"armory-asset-v1:{region}:{kind}:{id}".encode(),hashlib.sha256).hexdigest()

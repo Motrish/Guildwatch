@@ -5,6 +5,7 @@ from urllib.request import Request
 from urllib.error import HTTPError
 from blizzard_config import configured
 from armory import credentials, read_json, character_slug, character_matches, log
+from localization import wow_locale, locale_key
 
 SECTIONS={"statistics":"Werte","specializations":"Talente","professions":"Berufe","reputations":"Ruf","pvp-summary":"PvP","quests":"Quests","quests/completed":"Abgeschlossene Quests","character-media":"Charakterbild"}
 SCHEMA="""
@@ -29,9 +30,18 @@ def arr(x,n=3000):return x[:n] if isinstance(x,list) else []
 def label(x):
     if isinstance(x,str):return x[:300]
     if isinstance(x,dict):
-        for k in ("name","de_DE","en_US","type"):
+        from localization import data_language
+        langs=("en_US","de_DE") if data_language()=="en" else ("de_DE","en_US")
+        if isinstance(x.get("name"),dict):
+            value=label(x["name"])
+            if value:return value
+        for k in ("name",*langs,"type"):
             if isinstance(x.get(k),str):return x[k][:300]
     return ""
+def positive_talent_id(x):
+    return x if type(x) is int and 0<x<=2147483647 else 0
+def talent_rank(x):
+    return x if type(x) is int and 0<=x<=100 else None
 def number(x):
     return x if type(x) in (int,float) and math.isfinite(x) and abs(x)<=10**15 else None
 def media_url(value,region):
@@ -84,14 +94,19 @@ def clean(section,data,slug,region):
             for t in arr(d.get("specializations") or d.get("talent_trees"),12):
                 tr=obj(t);talents=[]
                 for a in arr(tr.get("talents") or tr.get("selected_talents"),200):
-                    a=obj(a);talent=obj(a.get("talent"));spell=obj(a.get("spell_tooltip"))
+                    a=obj(a);tip=obj(a.get("tooltip"))
+                    talent=obj(a.get("talent")) or obj(tip.get("talent"))
+                    spell=obj(a.get("spell_tooltip")) or obj(tip.get("spell_tooltip"))
                     name=label(talent) or label(spell.get("spell")) or label(a.get("name"))
-                    tid=talent.get("id")
-                    if not name and type(tid) is int:name="#"+str(tid)
-                    if name:talents.append(dict(id=tid if type(tid) is int else 0,spell_id=obj(spell.get("spell")).get("id"),name=name,description=label(spell.get("description")),rank=number(a.get("rank",a.get("talent_rank"))),row=number(a.get("row")),column=number(a.get("column"))))
-                trees.append(dict(spec_id=obj(tr.get("specialization")).get("id"),name=label(tr.get("specialization_name")) or label(tr.get("specialization")) or label(tr.get("talent_tree")) or label(tr.get("name")) or "Talentgruppe",points=number(tr.get("spent_points",tr.get("points_spent"))),talents=talents))
-            groups.append(dict(active=d.get("is_active") is True,name=label(d.get("name")) or "Skillung "+str(len(groups)+1),trees=trees))
-        return {"groups":groups}
+                    tid=positive_talent_id(talent.get("id"))
+                    node_id=positive_talent_id(a.get("node_id") or obj(a.get("node")).get("id"))
+                    if not name and tid:name="#"+str(tid)
+                    if name or tid or node_id:
+                        talents.append(dict(id=tid,node_id=node_id,spell_id=positive_talent_id(obj(spell.get("spell")).get("id")),name=name,description=label(spell.get("description")),rank=talent_rank(a.get("rank",a.get("talent_rank"))),row=number(a.get("row")),column=number(a.get("column"))))
+                points=talent_rank(tr.get("spent_points",tr.get("points_spent")))
+                trees.append(dict(spec_id=positive_talent_id(obj(tr.get("specialization")).get("id")),name=label(tr.get("specialization_name")) or label(tr.get("specialization")) or label(tr.get("talent_tree")) or label(tr.get("name")) or "Talentgruppe",points=points,talents=talents))
+            groups.append(dict(active=d.get("is_active") is True,name=label(d.get("name")),slot=len(groups)+1,trees=trees))
+        return {"groups":groups,"layout_version":3}
     if section=="professions":
         if not any(isinstance(data.get(key),list) for key in ("primaries","secondaries")):
             raise ValueError("Unexpected profession response")
@@ -144,12 +159,15 @@ def clean(section,data,slug,region):
 def section_data(connect,realm,name,section,testing=False,*,background=False):
     key=identity(realm,name)
     if not key or section not in SECTIONS:return None
-    region,slug=key;now=int(time.time());args=(region,slug,section)
+    region,slug=key;now=int(time.time())
+    locale=wow_locale(region)
+    cache_section=locale_key(section,region,locale) if section=="specializations" else section
+    args=(region,slug,cache_section)
     with connect() as db:
         row=db.execute("SELECT fetched,payload FROM armory_sections WHERE region=? AND slug=? AND section=?",args).fetchone()
     if row and now-row[0]<21600:
         cached=json.loads(row[1])
-        current=(section!="character-media" or ((cached.get("render") or cached.get("avatar")) and "fallbacks" in cached)) and (section!="quests" or "active_records" in cached) and (section!="quests/completed" or "records" in cached) and (section!="pvp-summary" or "rank" in cached) and (section!="specializations" or all("spell_id" in t for g in cached.get("groups",[]) for tree in g.get("trees",[]) for t in tree.get("talents",[])))
+        current=(section!="character-media" or ((cached.get("render") or cached.get("avatar")) and "fallbacks" in cached)) and (section!="quests" or "active_records" in cached) and (section!="quests/completed" or "records" in cached) and (section!="pvp-summary" or "rank" in cached) and (section!="specializations" or cached.get("layout_version")==3)
         if current or testing:return dict(stamp=row[0],data=cached)
     if testing or not configured():return None
     with connect() as db:
@@ -169,7 +187,7 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
         try:
             token=credentials()
             if token:
-                url=f"https://{region}.api.blizzard.com/profile/wow/character/{quote(slug,safe='')}/{section}?"+urlencode({"namespace":"profile-forever-"+region,"locale":"de_DE" if region=="eu" else "en_US"})
+                url=f"https://{region}.api.blizzard.com/profile/wow/character/{quote(slug,safe='')}/{section}?"+urlencode({"namespace":"profile-forever-"+region,"locale":locale if section=="specializations" else ("de_DE" if region=="eu" else "en_US")})
                 data=clean(section,read_json(Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"})),slug,region)
                 payload=json.dumps(data,ensure_ascii=False,allow_nan=False)
                 if len(payload.encode())>256*1024:raise ValueError("Section too large")
@@ -271,6 +289,9 @@ def history(connect,realm,name,gear):
     return result
 
 def static_data(connect,region,key,path,parser,testing,budget_prefix="armory-budget",maximum=12):
+    localized=path.startswith("/data/wow/talent-tree/")
+    locale=wow_locale(region) if localized else ("de_DE" if region=="eu" else "en_US")
+    if localized:key=locale_key(key,region,locale)
     now=int(time.time())
     with connect() as db:
         row=db.execute("SELECT fetched,payload FROM armory_static WHERE region=? AND key=?",(region,key)).fetchone()
@@ -289,7 +310,7 @@ def static_data(connect,region,key,path,parser,testing,budget_prefix="armory-bud
         db.execute("DELETE FROM armory_section_attempt WHERE rowid IN (SELECT rowid FROM armory_section_attempt ORDER BY attempted DESC LIMIT -1 OFFSET 30000)")
     try:
         token=credentials()
-        data=parser(read_json(Request(f"https://{region}.api.blizzard.com"+path+"?"+urlencode({"namespace":"static-forever-"+region,"locale":"de_DE" if region=="eu" else "en_US"}),headers={"Authorization":"Bearer "+token,"Accept":"application/json"})))
+        data=parser(read_json(Request(f"https://{region}.api.blizzard.com"+path+"?"+urlencode({"namespace":"static-forever-"+region,"locale":locale}),headers={"Authorization":"Bearer "+token,"Accept":"application/json"})))
         if not data:raise ValueError("Empty static data")
         payload=json.dumps(data,ensure_ascii=False,allow_nan=False)
         if len(payload.encode())>256*1024:raise ValueError("Static data too large")
@@ -311,35 +332,85 @@ def tree_index(raw):
         if match:out[match[2]]=int(match[1])
     return out
 def tree_nodes(raw):
-    out=[]
+    """Retain the real trait node IDs, rank variants and prerequisite links."""
+    result=[]
     for v in arr(raw.get("spec_talent_nodes"),200):
         d=obj(v);ranks=arr(d.get("ranks"),20)
-        if not ranks:continue
-        tip=obj(obj(ranks[0]).get("tooltip"));talent=obj(tip.get("talent"));spell=obj(tip.get("spell_tooltip"))
-        tid=talent.get("id");row=d.get("display_row");col=d.get("display_col")
-        if type(tid) is not int or type(row) is not int or type(col) is not int or not 1<=row<=20 or not 1<=col<=8:continue
-        name=label(talent) or label(spell.get("spell"))
-        if name:out.append(dict(id=tid,spell_id=obj(spell.get("spell")).get("id"),row=row,column=col,name=name,max_rank=len(ranks),description=label(spell.get("description"))))
-    return out
+        row,col=d.get("display_row"),d.get("display_col")
+        if type(row) is not int or type(col) is not int or not 0<=row<=20 or not 0<=col<=8:continue
+        variants=[]
+        for i,rank in enumerate(ranks):
+            rank=obj(rank)
+            tips=[obj(rank.get("tooltip"))]+[obj(t) for t in arr(rank.get("choice_of_tooltips"),8)]
+            for tip in tips:
+                talent=obj(tip.get("talent"));spell=obj(tip.get("spell_tooltip"))
+                tid=positive_talent_id(talent.get("id"))
+                name=label(talent) or label(spell.get("spell"))
+                if not name or not tid:continue
+                variants.append(dict(id=tid,rank=talent_rank(rank.get("rank")) or i+1,spell_id=positive_talent_id(obj(spell.get("spell")).get("id")),name=name,description=label(spell.get("description"))))
+        if not variants:continue
+        first=variants[0]
+        result.append(dict(id=first["id"],node_id=positive_talent_id(d.get("id")),spell_id=first["spell_id"],row=row,column=col,name=first["name"],max_rank=max(v["rank"] for v in variants),description=first["description"],variants=variants,locked_by=[x for x in arr(d.get("locked_by"),100) if positive_talent_id(x)],unlocks=[x for x in arr(d.get("unlocks"),100) if positive_talent_id(x)]))
+    if result:
+        for axis in ("row","column"):
+            if min(n[axis] for n in result)==0:
+                for n in result:n[axis]+=1
+    return result
+
+def layout_talent_tree(tree,nodes):
+    chosen={t["id"]:t for t in tree.get("talents",[]) if t.get("id")}
+    chosen_nodes={t["node_id"]:t for t in tree.get("talents",[]) if t.get("node_id")}
+    used=set()
+    placed=[]
+    for n in nodes:
+        variants=n.get("variants") or [n]
+        known=[chosen[v["id"]] for v in variants if v["id"] in chosen]
+        if n.get("node_id") in chosen_nodes:known.append(chosen_nodes[n["node_id"]])
+        learned=max(known,key=lambda t:t.get("rank") or 0) if known else {}
+        rank=learned.get("rank") or 0
+        used.update(t.get("id") for t in known)
+        variant=next((v for v in variants if v.get("id")==learned.get("id") and v.get("rank")==rank),None) or next((v for v in variants if v.get("rank")==rank),None) or variants[0]
+        node=dict(n,rank=rank,name=learned.get("name") or variant.get("name") or n["name"],spell_id=learned.get("spell_id") or variant.get("spell_id"),description=learned.get("description") or variant.get("description",""))
+        placed.append(node)
+    if not placed:return
+    tree["nodes"]=placed
+    tree["columns"]=max(4,max(n["column"] for n in placed))
+    tree["rows"]=max(7,max(n["row"] for n in placed))
+    by_node={n["node_id"]:n for n in placed if n.get("node_id")}
+    pairs={(before,n["node_id"]) for n in placed if n.get("node_id") for before in n.get("locked_by",[])}
+    pairs.update((n["node_id"],after) for n in placed if n.get("node_id") for after in n.get("unlocks",[]))
+    edges=[]
+    for source,target in sorted(pairs):
+        s,t=by_node.get(source),by_node.get(target)
+        if not s or not t or source==target or t["row"]<=s["row"]:continue
+        x1,y1=s["column"]*100-50,s["row"]*100-17
+        x2,y2=t["column"]*100-50,t["row"]*100-88
+        mid=(y1+y2)/2
+        points=f"{x1},{y1} {x1},{mid} {x2},{mid} {x2},{y2}"
+        head=f"{x2-8},{y2-9} {x2},{y2} {x2+8},{y2-9}"
+        edges.append(dict(points=points,head=head,active=s["rank"]>=s["max_rank"] and t["rank"]>0))
+    tree["edges"]=edges
+    tree["unplaced"]=[t for t in tree.get("talents",[]) if t.get("rank") and t.get("id") not in used]
+
 def attach_layouts(connect,realm,name,detail,testing):
     key=identity(realm,name)
     if not key or not detail:return
     region=key[0]
-    index=static_data(connect,region,"tree-index","/data/wow/talent-tree/index",tree_index,testing)
-    if not index:return
+    groups=detail["data"].get("groups",[])
+    index=static_data(connect,region,"tree-index-v3","/data/wow/talent-tree/index",tree_index,testing)
     loaded={}
-    for group in detail["data"].get("groups",[]):
+    for slot,group in enumerate(groups,1):
+        group["slot"]=slot
         for tree in group["trees"]:
+            if tree.get("points") is None:tree["points"]=sum(t.get("rank") or 0 for t in tree.get("talents",[]))
             spec=tree.get("spec_id")
-            if type(spec) is not int or str(spec) not in index:continue
+            if not index or type(spec) is not int or str(spec) not in index:continue
             if spec not in loaded:
                 tid=index[str(spec)]
-                loaded[spec]=static_data(connect,region,"tree-v2-"+str(spec),f"/data/wow/talent-tree/{tid}/playable-specialization/{spec}",tree_nodes,testing)
+                loaded[spec]=static_data(connect,region,"tree-v3-"+str(spec),f"/data/wow/talent-tree/{tid}/playable-specialization/{spec}",tree_nodes,testing)
             nodes=loaded[spec]
-            if not nodes:continue
-            chosen={t.get("id"):t for t in tree["talents"] if t.get("id")}
-            tree["nodes"]=[dict(n,rank=chosen.get(n["id"],{}).get("rank") or 0) for n in nodes]
-            tree["columns"]=max(n["column"] for n in nodes)
+            if nodes:layout_talent_tree(tree,nodes)
+        group["points"]=sum(t.get("points") or 0 for t in group["trees"])
 def record_stats(connect,realm,name,detail):
     key=identity(realm,name)
     if not key or not detail:return
