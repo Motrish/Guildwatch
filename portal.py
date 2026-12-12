@@ -43,8 +43,10 @@ def realm_label(value):
 
 def install(app, connect):
     from localization import SCHEMA as LANGUAGE_SCHEMA, ui, wow, item_catalog_row
-    app.jinja_env.filters["ui"]=ui
-    app.jinja_env.filters["wow"]=wow
+    from jinja2 import pass_context
+    # Request-specific filters must not be constant-folded by Jinja.
+    app.jinja_env.filters["ui"]=pass_context(lambda context,value:ui(value))
+    app.jinja_env.filters["wow"]=pass_context(lambda context,value:wow(value))
     app.jinja_env.filters['realm_label']=realm_label
     app.jinja_env.filters['raid_role_groups']=raid_role_groups
     bp = Blueprint("portal", __name__)
@@ -687,7 +689,13 @@ def install(app, connect):
             cached_guild_professions(connect,obj["realm"],roster["characters"])
             if show_armory and roster else []
         )
-        bnet_recipes = search_guild_recipes(armory_profiles,q,prof,char)
+        from recipe_assets import refresh_catalog, load_resolver, profession_name
+        from wow_assets import refresh_items
+        if armory_profiles and not app.testing:
+            refresh_catalog(connect)
+            refresh_items(connect)
+        resolver=load_resolver(connect)
+        bnet_recipes = search_guild_recipes(armory_profiles,q,prof,char,resolver=resolver)
         def enrich(person):
             known=metadata.get(person["name"].casefold(),{})
             for field in ("classToken","level","role","specialization","main"):
@@ -700,8 +708,9 @@ def install(app, connect):
                 pid = profession["id"]
                 if not pid:
                     continue
-                armory_professions[pid] = profession["name"]
-                entry = overview.setdefault(pid,dict(id=pid,name=profession["name"],people=[],recipes=set()))
+                localized=profession_name(pid,profession["name"])
+                armory_professions[pid] = localized
+                entry = overview.setdefault(pid,dict(id=pid,name=localized,people=[],recipes=set()))
                 skill, maximum = profession["skill"], profession["maximum"]
                 existing = next((person for person in entry["people"] if person["name"]==profile["name"]),None)
                 if existing is None:
@@ -812,7 +821,14 @@ def install(app, connect):
         d=detail["data"] if detail else {}
         compact_stats=filter_stats(d.get("rows",[]),person.get("classToken",""),person.get("role",""),person.get("specialization","")) if tab=="statistics" else []
         reputations=reputation_groups(d.get("reputations",[])) if tab=="reputations" else []
-        merged_profs=merge_professions(d.get("professions",[]),request.args.get("q","")[:150]) if tab=="professions" else []
+        if tab=="professions" and d.get("professions"):
+            from recipe_assets import refresh_catalog, load_resolver
+            from wow_assets import refresh_items
+            if not app.testing:
+                refresh_catalog(connect)
+                refresh_items(connect)
+            merged_profs=merge_professions(d["professions"],request.args.get("q","")[:150],resolver=load_resolver(connect))
+        else:merged_profs=[]
         quest_completed=section_data(connect,obj["realm"],person["name"],"quests/completed",app.testing) if tab=="quests" else None
         active_quests=grouped_quests(connect,d.get("active_records",[]),app.testing) if tab=="quests" else []
         completed_quests=grouped_quests(connect,quest_completed["data"].get("records",[]),app.testing) if quest_completed else []

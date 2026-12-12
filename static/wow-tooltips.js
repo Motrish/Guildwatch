@@ -36,6 +36,14 @@
   }
   function item(target,data){
     const d=target.dataset;
+    if(target.closest("[data-recipe-product]")&&data?.lines?.length){
+      const name=target.querySelector("strong");
+      if(name&&data.name){name.textContent=data.name;name.style.color=quality[data.quality]||quality[1];}
+      if(data.name)d.wowName=data.name;
+      d.wowQuality=String(data.quality);
+      const img=target.querySelector("img.wow-icon");
+      if(img&&/^[a-z0-9_]{1,100}$/.test(data.icon||""))img.src="https://wow.zamimg.com/images/wow/icons/large/"+data.icon+".jpg";
+    }
     header(target,data?.name||d.wowName||"Item #"+d.wowItem,quality[data?.quality??Number(d.wowQuality)]||quality[1]);
     let armoryLines=[];
     try{if(d.armoryLines)armoryLines=JSON.parse(d.armoryLines);}catch{}
