@@ -32,14 +32,14 @@ def character_slug(name):
     if not isinstance(name,str) or not 1<=len(name)<=100:return ""
     slug=re.sub(r"\s+","-",name.strip().lower())
     return slug if slug and all(ch.isalpha() or ch=="-" for ch in slug) else ""
-def credentials(config=None):
+def credentials(config=None,force=False):
     global _token
     config=config or settings()
     client,secret=config["client"],config["secret"]
     if not client or not secret:return None
     now=time.monotonic()
     key=(client,secret)
-    if _token and _token[1]>now and _token[2]==key:return _token[0]
+    if not force and _token and _token[1]>now and _token[2]==key:return _token[0]
     basic=base64.b64encode((client+":"+secret).encode()).decode("ascii")
     result=read_json(Request("https://oauth.battle.net/token",data=b"grant_type=client_credentials",headers={"Authorization":"Basic "+basic,"Content-Type":"application/x-www-form-urlencoded","Accept":"application/json"}))
     token=result["access_token"]

@@ -24,7 +24,7 @@
 <label>Farbvorlage<select name="theme">{% for key,label in themes.items() %}<option value="{{key}}" {% if preferences.theme==key %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
 <label>Begrüßung auf der Startseite<textarea name="welcome" rows="3" maxlength="280" placeholder="Willkommen im Gildenportal">{{preferences.welcome or ''}}</textarea></label>
 <label>Neue Konten<select name="registration"><option value="open" {% if preferences.get('registration','open')=='open' %}selected{% endif %}>Neue Battle.net-Konten erlauben</option><option value="guild" {% if preferences.get('registration')=='guild' %}selected{% endif %}>Nur bestätigte Gildenmitglieder</option><option value="closed" {% if not registration_open %}selected{% endif %}>Registrierung sperren</option></select></label>
-<label>Gildenränge mit Kalenderverwaltung (optional)<input name="calendar_ranks" value="{{preferences.get('calendar_ranks',[])|join(', ')}}" placeholder="z. B. 0, 1" maxlength="120"></label><small class="muted">Nur Termine bearbeiten; keine Server- oder Gildenadministration.</small>
+<label>Gildenränge mit Kalenderverwaltung (optional)<input name="calendar_ranks" value="{{preferences.get('calendar_ranks',[])|join(', ')}}" placeholder="z. B. 0, 1" maxlength="120"></label><label>Gildenränge für Charakterzuordnungen (optional)<input name="officer_ranks" value="{{preferences.get('officer_ranks',[])|join(', ')}}" placeholder="z. B. 0, 1" maxlength="120"></label><small class="muted">Nur Termine bzw. Charakterzuordnungen verwalten; keine Server- oder Gildenadministration.</small>
 {% endmacro %}
 {% macro blizzard_fields() %}
 <label>Öffentliche HTTPS-Adresse<input type="url" name="origin" value="{{bnet_origin}}" required maxlength="300"></label>

@@ -34,7 +34,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
             if origin!=request.host_url.rstrip("/"):raise ValueError()
         except ValueError:abort(400,"Gültige Blizzard-Zugangsdaten und exakte öffentliche HTTPS-Adresse erforderlich.")
         try:
-            if not credentials(value):raise ValueError()
+            if not credentials(value,force=True):raise ValueError()
         except (OSError,ValueError,TypeError,KeyError,OverflowError):
             abort(400,"Blizzard-Verbindungstest fehlgeschlagen. Zugangsdaten prüfen.")
         return value
@@ -80,7 +80,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
             if not 1<=len(name)<=200 or not realm:abort(400,"Gildenname, Region, Regelwerk und Fraktion sind erforderlich.")
             if request.form.get("guild_slug") and not slug:abort(400,"Ungültiger Gildenslug.")
             preferences=site_preferences()
-            if preferences["registration"]=="guild" and not slug:abort(400,"Für Gildenregistrierung ist ein Blizzard-Gildenslug erforderlich.")
+            if preferences["registration"]=="guild" and (not slug or payload["region"] not in ("eu","us")):abort(400,"Für die Gildenregistrierung sind ein Blizzard-Gildenslug und eine unterstützte EU/US-Region erforderlich.")
             payload.update(name=name,realm=realm,slug=slug,preferences=preferences)
         cfg=config()
         if request.form.get("client_id") or request.form.get("client_secret") or request.form.get("origin"):

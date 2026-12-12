@@ -633,9 +633,9 @@ class SecurityRegressionTests(PortalTest):
         self.assertEqual(self.c.get("/admin").status_code,403)
         self.assertEqual(self.c.get("/guild/g1/settings").status_code,404)
         self.c.get("/my-characters")
-        self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test-mage").status_code,302)
+        self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test mage").status_code,302)
         with connect() as db:
-            self.assertEqual(db.execute("SELECT character_key FROM bnet_main").fetchone()[0],"test-mage")
+            self.assertEqual(db.execute("SELECT character_key FROM bnet_main").fetchone()[0],"test mage")
             reconcile_roster(db,"g1",[])
         self.assertEqual(self.c.get("/guild/g1").status_code,404)
 

@@ -145,8 +145,9 @@ def install(app, connect, valid):
         if not site or site[0]!=obj["id"] or not member_of(db,obj["id"],user["id"]):return False
         access=auto_access(db,obj["id"],user["id"])
         prefs=db.execute("SELECT value FROM portal_config WHERE name='site_preferences'").fetchone()
-        ranks=json.loads(prefs[0]).get("calendar_ranks",[]) if prefs else []
-        if permission=="events" and access and access[0] in ranks:return True
+        field={"events":"calendar_ranks","claims":"officer_ranks"}.get(permission)
+        ranks=json.loads(prefs[0]).get(field,[]) if prefs and field else []
+        if access and access[0] in ranks:return True
         return db.execute("SELECT 1 FROM guild_roles WHERE guild_id=? AND user_id=? AND role=?",(obj["id"],user["id"],required_role)).fetchone() is not None
 
     def write_owner(db,gid,action,admin_only=False,permission=None):
@@ -212,11 +213,13 @@ def install(app, connect, valid):
         registration = request.form.get("registration", "open")
         if theme not in themes or registration not in ("open", "closed", "guild") or len(welcome) > 280:
             abort(400, "Ungültige Portaleinstellungen.")
-        ranks=request.form.get("calendar_ranks","").strip()
-        if ranks and not re.fullmatch(r"[0-9]{1,3}(?: *, *[0-9]{1,3}){0,30}",ranks):abort(400,"Gildenränge als kommaseparierte Zahlen eingeben.")
-        ranks=sorted(set(int(v) for v in ranks.split(","))) if ranks else []
-        if any(v>100 for v in ranks):abort(400,"Ungültige Gildenränge.")
-        return dict(theme=theme, welcome=welcome, registration=registration, calendar_ranks=ranks)
+        def ranks(field):
+            raw=request.form.get(field,"").strip()
+            if raw and not re.fullmatch(r"[0-9]{1,3}(?: *, *[0-9]{1,3}){0,30}",raw):abort(400,"Gildenränge als kommaseparierte Zahlen eingeben.")
+            values=sorted(set(int(v) for v in raw.split(","))) if raw else []
+            if any(v>100 for v in values):abort(400,"Ungültige Gildenränge.")
+            return values
+        return dict(theme=theme,welcome=welcome,registration=registration,calendar_ranks=ranks("calendar_ranks"),officer_ranks=ranks("officer_ranks"))
 
     def save_preferences(db, preferences):
         db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_preferences',?)",
