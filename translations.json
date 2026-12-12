@@ -336,5 +336,10 @@
   "Verspätet": "Late",
   "Anmeldeschluss": "Signup deadline",
   "Verknüpfte Konten": "Linked accounts",
-  "Teilnehmerlimit": "Participant limit"
+  "Teilnehmerlimit": "Participant limit",
+  "DPS (nicht zugeordnet)": "DPS (unassigned)",
+  "Melee": "Melee",
+  "Ranged": "Ranged",
+  "Specc": "Specialization",
+  "Nicht festgelegt": "Not selected"
 }
