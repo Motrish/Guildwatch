@@ -475,7 +475,8 @@ class PortalTest(unittest.TestCase):
         self.assertIn("inv_misc_stonetablet_05",page)
         self.assertIn("Alchimie",page)
         self.assertIn("Arkanitbarren",self.c.get("/guild/g1/recipes?q=Arcanite").text)
-        self.security_post("/account/language",field="wow_language",value="en")
+        with self.c.session_transaction() as session:csrf=session["csrf"]
+        self.assertEqual(self.c.post("/account/language",data=dict(csrf=csrf,field="wow_language",value="en")).status_code,303)
         page=self.c.get("/guild/g1/recipes?q=Arkanitbarren").text
         self.assertIn("Arcanite Bar",page)
         self.assertIn('data-wow-item="12360"',page)
