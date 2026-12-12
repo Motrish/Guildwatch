@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from flask import abort
 from discord_support import link_member, discord_event_user
 from security import audit, quota
+from characters import CLASSES
 
 STATUSES=("6","8","2","5","9","remove")
 ROLES=("T","H","D")
@@ -14,36 +15,49 @@ ATTENDING=(1,3,6,9)
 REACTIONS={"✅":("6",None),"🛡":("6","T"),"💚":("6","H"),"⚔":("6","D"),"❔":("8",None),"❌":("2",None),"🪑":("5",None),"🕒":("9",None),"↩":("remove",None)}
 REACTION_DISPLAY=("✅","🛡️","💚","⚔️","❔","❌","🪑","🕒","↩️")
 
-def load_event(db,gid,eid,uid,revision):
+def load_event(db,gid,eid,uid,revision,manager=False):
     db.row_factory=sqlite3.Row
     site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
     obj=db.execute("SELECT * FROM guilds WHERE id=? AND approved=1",(gid,)).fetchone()
     if not site or site[0]!=gid or not obj:abort(404)
     if db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='signups'",(gid,)).fetchone():abort(404)
-    if not link_member(db,gid,uid):abort(403)
+    if not manager and not link_member(db,gid,uid):abort(403)
     row=db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"])).fetchone()
     data=json.loads(row[0]) if row else {"events":[]}
     event=next((e for e in data["events"] if e["id"]==eid and eid.startswith("web-") and e.get("source")=="web"),None)
-    if not event or db.execute("SELECT 1 FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,eid)).fetchone():abort(404)
+    if not event or (not manager and db.execute("SELECT 1 FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,eid)).fetchone()):abort(404)
     now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None)
     closes=dt.datetime.fromisoformat(event["startTime"])-dt.timedelta(minutes=event.get("signupDeadline",0))
-    if now>=closes:abort(409,"Anmeldung geschlossen.")
+    if not manager and now>=closes:abort(409,"Anmeldung geschlossen.")
     if str(event["revision"])!=str(revision):abort(409,"Termin geändert. Bitte erneut öffnen.")
     return obj,data,event
 
+def roster_classes(db,gid):
+    row=db.execute("SELECT payload FROM bnet_rosters WHERE guild_id=? AND enabled=1 AND fetched>?",(gid,int(time.time())-7*86400)).fetchone()
+    return {p["name"].casefold():p.get("classToken","") for p in json.loads(row[0]) if p.get("name")} if row else {}
+
 def choices(db,gid,uid):
     db.row_factory=sqlite3.Row
-    return [dict(r) for r in db.execute("""SELECT c.character_key,c.name,
+    roster=roster_classes(db,gid)
+    result=[dict(r) for r in db.execute("""SELECT c.character_key,c.name,COALESCE(k.class_token,'') AS class_token,
         EXISTS(SELECT 1 FROM bnet_main m WHERE m.guild_id=c.guild_id AND m.user_id=c.user_id AND m.character_key=c.character_key) AS main
-        FROM character_claims c WHERE c.guild_id=? AND c.user_id=? ORDER BY main DESC,c.name""",(gid,uid))]
+        FROM character_claims c
+        LEFT JOIN bnet_claims b ON b.guild_id=c.guild_id AND b.character_key=c.character_key AND b.user_id=c.user_id
+        LEFT JOIN bnet_character_classes k ON k.user_id=b.user_id AND k.region=b.region AND k.character_id=b.character_id
+        WHERE c.guild_id=? AND c.user_id=? ORDER BY main DESC,c.name""",(gid,uid))]
+    for person in result:
+        token=roster.get(person["name"].casefold()) or person["class_token"]
+        person["class_token"]=token if token in CLASSES else ""
+    return result
 
 def previous(db,gid,eid,uid):
     row=db.execute("SELECT * FROM event_signups WHERE guild_id=? AND event_id=? AND user_id=?",(gid,eid,uid)).fetchone()
     return dict(row) if row else None
 
-def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web"):
-    if status not in STATUSES:abort(400)
-    obj,data,event=load_event(db,gid,eid,uid,revision)
+def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web",manager_actor=None):
+    if status not in STATUSES and not (manager_actor is not None and status=="3"):abort(400)
+    obj,data,event=load_event(db,gid,eid,uid,revision,manager=manager_actor is not None)
+    if manager_actor is not None and not previous(db,gid,eid,uid):abort(404)
     identity=(gid,eid,uid)
     if status=="remove":
         db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=? AND user_id=?",identity)
@@ -52,18 +66,24 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
         claim=db.execute("SELECT name FROM character_claims WHERE guild_id=? AND user_id=? AND character_key=?",(gid,uid,key)).fetchone()
         if not claim:abort(403)
         maximum=event.get("capacity",0)
-        if maximum and int(status) in ATTENDING:
+        if int(status) in ATTENDING:
             occupied=db.execute("SELECT count(*) FROM event_signups WHERE guild_id=? AND event_id=? AND user_id<>? AND character_key<>? AND status IN (1,3,6,9)",(*identity,key)).fetchone()[0]
-            if occupied>=maximum:status="5"
+            role_max=event.get("roleLimits",{}).get(role,0)
+            role_used=db.execute("SELECT count(*) FROM event_signups WHERE guild_id=? AND event_id=? AND user_id<>? AND character_key<>? AND role=? AND status IN (1,3,6,9)",(*identity,key,role)).fetchone()[0]
+            if (maximum and occupied>=maximum) or (role_max and role_used>=role_max):status="5"
         db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=? AND character_key=?",(gid,eid,key))
         db.execute("""INSERT INTO event_signups VALUES (?,?,?,?,?,?,?) ON CONFLICT(guild_id,event_id,user_id)
             DO UPDATE SET character_key=excluded.character_key,name=excluded.name,role=excluded.role,status=excluded.status""",
             (*identity,key,claim["name"],role,int(status)))
+    roster=roster_classes(db,gid)
     event["participants"]=[dict(r) for r in db.execute("SELECT name,role,status FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY name",(gid,eid))]
+    for person in event["participants"]:
+        token=roster.get(person["name"].casefold())
+        if token in CLASSES:person["class"]=token
     data["exportedAt"]=int(time.time())
     db.execute("UPDATE snapshots SET exported=?,payload=? WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(data["exportedAt"],json.dumps(data,ensure_ascii=False),obj["realm"],obj["name"]))
     quota(db,gid,limit)
-    audit(db,uid,"event.respond.discord" if source=="discord" else "event.respond",gid)
+    audit(db,manager_actor if manager_actor is not None else uid,"event.roster.adjust" if manager_actor is not None else "event.respond.discord" if source=="discord" else "event.respond",gid)
     return status
 
 def discord_context(db,server,channel,message,discord_id,expected_revision=None):
@@ -83,14 +103,19 @@ def discord_choices(connect,server,channel,message,discord_id):
         gid,eid,uid,revision=discord_context(db,server,channel,message,discord_id)
         return gid,revision,choices(db,gid,uid),previous(db,gid,eid,uid)
 
-def discord_respond(connect,server,channel,message,discord_id,status,role=None,key=None,revision=None,limit=16*1024*1024):
+def discord_respond(connect,server,channel,message,discord_id,status,role=None,key=None,revision=None,limit=16*1024*1024,class_token=None):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         gid,eid,uid,rev=discord_context(db,server,channel,message,discord_id,revision)
         old=previous(db,gid,eid,uid)
         if status!="remove":
             people=choices(db,gid,uid)
+            if class_token is not None:
+                if class_token not in CLASSES:abort(400)
+                people=[p for p in people if p["class_token"]==class_token]
+                if not people:abort(403,"Kein bestätigter Gildencharakter dieser Klasse.")
             available={p["character_key"]:p for p in people}
+            if key is not None and key not in available:abort(403,"Charakter nicht verfügbar.")
             if key is None:
                 key=old["character_key"] if old and old["character_key"] in available else next((p["character_key"] for p in people if p["main"]),None)
                 if key is None and len(people)==1:key=people[0]["character_key"]

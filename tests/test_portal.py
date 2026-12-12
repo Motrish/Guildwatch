@@ -230,6 +230,9 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
             db.execute("INSERT INTO bnet_main VALUES ('g1',1,'main')")
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'main','Main',?)",(int(time.time()),))
+            db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',100,'SHAMAN')")
+            db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
             db.execute("INSERT INTO discord_config(guild_id,server_id,raid_channel,enabled) VALUES ('g1',?,?,1)",(server,channel))
             db.execute("INSERT INTO discord_account_links VALUES ('fixture-leader',?,'example',0)",(did,))
         page=self.c.get("/guild/g1")
@@ -237,14 +240,45 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00",capacity="1")).status_code,302)
         event=self.c.get("/api/v1/guilds/g1/events").json["events"][0];eid=event["id"]
         with connect() as db:db.execute("INSERT INTO discord_raid_posts VALUES (?,?,?,?,?,?)",("g1",eid,server,channel,message,"1:fixture"))
-        self.assertEqual(discord_respond(connect,server,channel,message,did,"6","H"),"6")
+        self.assertEqual(discord_respond(connect,server,channel,message,did,"6","H",class_token="SHAMAN"),"6")
+        with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,did,"6","D",class_token="MAGE")
         self.assertIn("Main · Angemeldet",self.c.get("/guild/g1").text)
+        other="623456789012345678"
+        with connect() as db:
+            db.execute("INSERT INTO users VALUES (2,'second','',1)")
+            db.execute("INSERT INTO bnet_identity VALUES ('second-subject',2)")
+            db.execute("INSERT INTO character_claims VALUES ('g1','second',2,'Second')")
+            db.execute("INSERT INTO discord_account_links VALUES ('second-subject',?,'second',0)",(other,))
+        self.assertEqual(discord_respond(connect,server,channel,message,other,"6","T"),"5")
+        self.assertEqual(discord_respond(connect,server,channel,message,other,"remove"),"remove")
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(csrf=csrf,event=eid,character="main",role="T",status="8",revision="1")).status_code,302)
         with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,status FROM event_signups").fetchone()),("T",8))
         self.assertEqual(discord_respond(connect,server,channel,message,did,"remove"),"remove")
         with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
         with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,"523456789012345678","6","T")
         with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,did,"6","T",revision="2")
+
+    def test_raid_series_role_cap_and_manager_adjustment(self):
+        self.addCleanup(self.clear_setup_config)
+        self.login()
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
+        page=self.c.get("/guild/g1")
+        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+        path="/guild/g1/events/edit"
+        data=dict(csrf=csrf,action="save",title="Weekly raid",event_type="raid",start="2099-12-11T20:00",repeat_count="3",repeat_days="7",limit_T="1",reminder_minutes="30")
+        self.assertEqual(self.c.post(path,data=data).status_code,302)
+        with connect() as db:
+            events=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"]
+            self.assertEqual([e["startTime"][:10] for e in events],["2099-12-11","2099-12-18","2099-12-25"])
+            self.assertTrue(all(e["roleLimits"]["T"]==1 and e["reminderMinutes"]==30 for e in events))
+            eid=events[0]["id"]
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(csrf=csrf,event=eid,character="main",role="T",status="6",revision="1")).status_code,302)
+        self.assertEqual(self.c.post(path,data=dict(csrf=csrf,action="roster",id=eid,revision="1",participant="1",role="H",status="3")).status_code,302)
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,status FROM event_signups").fetchone()),("H",3))
+        self.assertEqual(self.c.post(path,data=dict(csrf=csrf,action="roster",id=eid,revision="1",participant="1",role="H",status="remove")).status_code,302)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
 
     def test_event_signup(self):
         self.addCleanup(self.clear_setup_config)
