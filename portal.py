@@ -843,7 +843,12 @@ def install(app, connect):
         quest_completed=section_data(connect,obj["realm"],person["name"],"quests/completed",app.testing) if tab=="quests" else None
         active_quests=grouped_quests(connect,d.get("active_records",[]),app.testing) if tab=="quests" else []
         completed_quests=grouped_quests(connect,quest_completed["data"].get("records",[]),app.testing) if quest_completed else []
-        if tab=="specializations":attach_layouts(connect,obj["realm"],person["name"],detail,app.testing,person.get("classToken",""))
+        if tab=="specializations":
+            from bnet_auth import character_spec_preferences
+            with connect() as db:
+                proof=db.execute("SELECT user_id,region,character_id FROM bnet_claims WHERE guild_id=? AND character_key=?",(gid,key)).fetchone()
+                prefs=character_spec_preferences(db,*proof,person.get("classToken","")) if proof else {}
+            attach_layouts(connect,obj["realm"],person["name"],detail,app.testing,person.get("classToken",""),prefs)
         if tab=="statistics" and (privileged or own):record_stats(connect,obj["realm"],person["name"],detail)
         gear_history=history(connect,obj["realm"],person["name"],gear) if tab in ("gear","history") and (privileged or own) else []
         stats_history=stat_history(connect,obj["realm"],person["name"]) if tab=="history" else []
@@ -970,6 +975,24 @@ def install(app, connect):
         return render_template("portal.html",view="my-characters",bnet_enabled=configured(),my_characters=people,
             bnet_region=region,has_verified=bool(people),my_events=personal_events(uid,mode,50),calendar_mode=mode,
             account_feeds=rows("SELECT digest,mode,created FROM account_calendars WHERE user_id=?",(uid,)))
+    @bp.post("/my-characters/specializations")
+    def character_specializations():
+        from characters import SELECTABLE_SPECS
+        require_login()
+        region=request.form.get("region","")
+        cid=request.form.get("character_id",type=int)
+        main=request.form.get("main_spec","")
+        off=request.form.get("off_spec","")
+        slot=request.form.get("main_slot",type=int)
+        if region not in ("eu","us") or not cid or slot not in (0,1,2):abort(400)
+        with connect() as db:
+            user=write_user(db)
+            person=next((p for p in character_overview(db,user["id"],g.site_id) if p["region"]==region and p["character_id"]==cid),None)
+            if not person:abort(403)
+            token=person["classToken"]
+            if any(s and SELECTABLE_SPECS.get(s,{}).get("class_token")!=token for s in (main,off)):abort(400)
+            db.execute("""INSERT INTO bnet_character_specs VALUES (?,?,?,?,?,?) ON CONFLICT(user_id,region,character_id) DO UPDATE SET main_spec=excluded.main_spec,off_spec=excluded.off_spec,main_slot=excluded.main_slot""",(user["id"],region,cid,main,off,slot))
+        return redirect(url_for("portal.my_characters"),code=303)
     @bp.post("/my-characters/calendar")
     def account_calendar_create():
         mode=request.form.get("mode")
