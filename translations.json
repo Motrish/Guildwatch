@@ -336,5 +336,14 @@
   "Verspätet": "Late",
   "Anmeldeschluss": "Signup deadline",
   "Verknüpfte Konten": "Linked accounts",
-  "Teilnehmerlimit": "Participant limit"
+  "Teilnehmerlimit": "Participant limit",
+  "Spezialisierungen": "Specializations",
+  "Voll ausgeskillt": "Fully learned",
+  "Teilweise gelernt": "Partially learned",
+  "Nicht gelernt": "Not learned",
+  "Skillung": "Build",
+  "Aktiv": "Active",
+  "Talentpunkte": "Talent points",
+  "Weitere gelernte Talente": "Other learned talents",
+  "Blizzard hat keine zweite Skillung geliefert.": "Blizzard did not return a second talent build."
 }

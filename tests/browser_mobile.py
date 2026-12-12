@@ -36,7 +36,18 @@ with connect() as db:
     slug="verylongmaincharactername-example"
     db.execute("INSERT INTO armory_cache VALUES (?,?,?,?)",("eu",slug,stamp,json.dumps([dict(id=2840,name="Sehr langer Ausrüstungsgegenstand mit Testwerten",slot="Kopf",slotType="HEAD",quality=3,level=60,tooltip=["+19 Intelligenz","Setbonus: Test"])])))
     db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"statistics",stamp,json.dumps(dict(rows=[dict(name="Intelligenz",value="314")]))))
-    db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"specializations",stamp,json.dumps(dict(groups=[dict(name="Skillung 1",active=True,trees=[dict(name="Heilig",points=31,talents=[dict(name="Testtalent",rank=5,id=42)])])]))))
+    from armory_v2 import tree_nodes
+    specs=[(650,"Heilig"),(651,"Schutz"),(652,"Vergeltung")]
+    def test_tree(sid,name,rank):
+        return dict(spec_id=sid,name=name,points=rank,talents=[dict(id=sid*10+1,name="Testtalent "+name,rank=rank,spell_id=2840,description="Talentbeschreibung")] if rank else [])
+    groups=[dict(active=True,trees=[test_tree(sid,name,2 if i==0 else 0) for i,(sid,name) in enumerate(specs)]),dict(active=False,trees=[test_tree(sid,name,1 if i==2 else 0) for i,(sid,name) in enumerate(specs)])]
+    db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"specializations",stamp,json.dumps(dict(groups=groups,layout_version=3))))
+    db.execute("INSERT INTO armory_static VALUES (?,?,?,?)",("eu","tree-index-v3",stamp,json.dumps({str(sid):123 for sid,_ in specs})))
+    for sid,name in specs:
+        def tip(tid,rank):
+            return dict(rank=rank,tooltip=dict(talent=dict(id=tid,name="Testtalent "+name),spell_tooltip=dict(spell=dict(id=2840),description="Talentbeschreibung")))
+        nodes=tree_nodes(dict(spec_talent_nodes=[dict(id=sid*10,display_row=1,display_col=2,ranks=[tip(sid*10+1,1),tip(sid*10+1,2)],unlocks=[sid*10+9]),dict(id=sid*10+9,display_row=3,display_col=2,ranks=[tip(sid*10+2,1)],locked_by=[sid*10])]))
+        db.execute("INSERT INTO armory_static VALUES (?,?,?,?)",("eu","tree-v3-"+str(sid),stamp,json.dumps(nodes)))
     db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"quests",stamp,json.dumps(dict(active_count=1,active_records=[dict(id=42,name="Eine sehr lange aktive Quest im Testgebiet",zone="Testgebiet",level=60,status="")]))))
     db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"quests/completed",stamp,json.dumps(dict(total=1,records=[dict(id=43,name="Erledigte Quest",zone="Testgebiet",level=60,status="")]))))
     db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"reputations",stamp,json.dumps(dict(reputations=[dict(id=21,name="Beutebucht",standing="Wohlwollend",value=50,maximum=100,percent=50)]))))
@@ -76,8 +87,19 @@ try:
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=statistics")
             assert page.get_by_text("314",exact=True).is_visible()
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=specializations")
-            assert page.locator(".talent-node").filter(has_text="Testtalent").is_visible()
-            assert page.locator(".talent-node strong").inner_text()=="5"
+            assert page.locator(".talent-spec").count()==2
+            assert page.locator(".talent-tree-panel").count()==6
+            assert page.locator(".talent-edges").count()==6
+            assert page.locator(".talent-node.maxed").count()==1
+            assert page.locator(".talent-node.learned").count()==1
+            node=page.locator(".talent-node.maxed").first
+            assert node.locator("strong").inner_text()=="2/2"
+            if mobile:node.tap()
+            else:node.hover()
+            assert page.get_by_role("tooltip").is_visible()
+            assert "Talentbeschreibung" in page.get_by_role("tooltip").inner_text()
+            columns=page.locator(".talent-trees").first.evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")
+            assert columns==(1 if width<=720 else 3),(width,columns)
             for tab in ("professions","quests","reputations","pvp-summary"):
                 visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab="+tab)
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=quests")

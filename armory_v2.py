@@ -7,7 +7,7 @@ from blizzard_config import configured
 from armory import credentials, read_json, character_slug, character_matches, log
 from localization import wow_locale, locale_key
 
-SECTIONS={"statistics":"Werte","specializations":"Talente","professions":"Berufe","reputations":"Ruf","pvp-summary":"PvP","quests":"Quests","quests/completed":"Abgeschlossene Quests","character-media":"Charakterbild"}
+SECTIONS={"statistics":"Werte","specializations":"Spezialisierungen","professions":"Berufe","reputations":"Ruf","pvp-summary":"PvP","quests":"Quests","quests/completed":"Abgeschlossene Quests","character-media":"Charakterbild"}
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS armory_visibility(guild_id TEXT PRIMARY KEY REFERENCES guilds(id),public_sections TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS armory_sections(region TEXT,slug TEXT,section TEXT,fetched INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(region,slug,section));

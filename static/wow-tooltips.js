@@ -1,6 +1,6 @@
 (() => {
   "use strict";
-  const selector="[data-wow-item],[data-wow-character],[data-wow-spell],[data-wow-quest]";
+  const selector="[data-wow-item],[data-wow-character],[data-wow-spell],[data-wow-quest],[data-wow-talent]";
   const tip=document.createElement("div");
   tip.className="wow-tooltip";tip.id="guildsync-wow-tooltip";tip.setAttribute("role","tooltip");tip.hidden=true;
   document.body.append(tip);
@@ -89,6 +89,16 @@
     tip.append(el("div","wow-tooltip-note","Für dieses Rezept ist kein Gegenstands-Tooltip vorhanden."));
     position();
   }
+  function talent(target){
+    const d=target.dataset;
+    const en=document.documentElement.dataset.wowLanguage==="en";
+    const rank=Number(d.talentRank||0),max=Number(d.talentMax||0);
+    header(target,d.wowName||"Talent",rank?(max&&rank>=max?"#f2bb59":"#a6e85b"):"#b9bac6");
+    line((en?"Rank: ":"Rang: ")+rank+(max?"/"+max:""));
+    if(d.talentDescription)line(d.talentDescription,"","y","desc");
+    if(!rank)line(en?"Not learned":"Nicht gelernt","","gr");
+    tip.append(el("div","wow-tooltip-footer","Blizzard Armory"));position();
+  }
   function load(id){
     if(cache.has(id))return Promise.resolve(cache.get(id));
     if(pending.has(id))return pending.get(id);
@@ -105,6 +115,7 @@
     tip.hidden=false;target.setAttribute("aria-describedby",tip.id);
     if(target.dataset.wowCharacter){character(target);return;}
     if(target.dataset.wowQuest){quest(target,version);return;}
+    if(target.dataset.wowTalent){talent(target);return;}
     if(target.dataset.wowSpell){spell(target);return;}
     const id=target.dataset.wowItem;
     item(target,cache.get(id));

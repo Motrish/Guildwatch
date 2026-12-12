@@ -842,6 +842,33 @@ class CharacterProfileTests(PortalTest):
         self.assertEqual(tree_index(dict(spec_talent_trees=[dict(key=dict(href="https://example.invalid/data/wow/talent-tree/123/playable-specialization/7?namespace=x"))])),{"7":123})
         nodes=tree_nodes(dict(spec_talent_nodes=[dict(display_row=2,display_col=3,ranks=[dict(tooltip=dict(talent=dict(id=42,name="Talent")))])]))
         self.assertEqual(nodes[0]["column"],3)
+    def test_dual_spec_tree_prerequisites_and_rank_variants(self):
+        from armory_v2 import clean, tree_nodes, layout_talent_tree
+        from armory_ui import talent_art
+        def rank(tid,points):
+            return dict(rank=points,tooltip=dict(talent=dict(id=tid,name="Test talent"),spell_tooltip=dict(spell=dict(id=tid+100),description="Rank "+str(points))))
+        nodes=tree_nodes(dict(spec_talent_nodes=[
+            dict(id=100,display_row=1,display_col=2,ranks=[rank(11,1),rank(12,2)],unlocks=[101]),
+            dict(id=101,display_row=3,display_col=2,ranks=[rank(21,1)],locked_by=[100,999]),
+            dict(id=102,display_row=2,display_col=4,ranks=[rank(31,1)])]))
+        def group(active,ranks):
+            return dict(is_active=active,specializations=[dict(specialization=dict(id=1500),specialization_name="Elemental Combat",spent_points=sum(p for _,p in ranks),talents=[dict(talent=dict(id=i,name="Learned"),talent_rank=p) for i,p in ranks])])
+        data=clean("specializations",dict(specialization_groups=[group(False,[(12,2),(21,1)]),group(True,[(11,1)])]),"test-mage","eu")
+        self.assertEqual([g["active"] for g in data["groups"]],[False,True])
+        self.assertEqual([g["slot"] for g in data["groups"]],[1,2])
+        main,off=[g["trees"][0] for g in data["groups"]]
+        for tree in (main,off):layout_talent_tree(tree,nodes)
+        self.assertEqual([n["rank"] for n in main["nodes"]],[2,1,0])
+        self.assertEqual([n["rank"] for n in off["nodes"]],[1,0,0])
+        self.assertEqual(main["nodes"][0]["max_rank"],2)
+        self.assertEqual(main["nodes"][0]["description"],"Rank 2")
+        self.assertEqual((main["rows"],main["columns"]),(7,4))
+        self.assertEqual(len(main["edges"]),1)
+        self.assertTrue(main["edges"][0]["active"])
+        self.assertFalse(off["edges"][0]["active"])
+        self.assertIn("/261.jpg",talent_art(main,"SHAMAN")["background"])
+        self.assertTrue(talent_art(main,"SHAMAN")["icon"])
+
     def test_bnet_account_and_roster_identity(self):
         from battlenet import clean_account,clean_roster
         p=dict(id=123,name="Test",surname="Mage",slug="test-mage",level=60,playable_class=dict(id=8))
