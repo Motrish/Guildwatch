@@ -848,7 +848,7 @@ def install(app, connect):
             merged_profs=merge_professions(d["professions"],recipe_query,resolver=load_resolver(connect))
             # Keep the character sidebar independent from the search result.
             if recipe_query:
-                character_professions=[p for p in merged_profs]
+                character_professions=merged_profs
                 merged_profs=[p for p in merged_profs if p["recipes"]]
             else:character_professions=merged_profs
         else:merged_profs=[];character_professions=[]

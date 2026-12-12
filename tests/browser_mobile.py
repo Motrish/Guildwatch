@@ -30,7 +30,7 @@ with connect() as db:
         db.execute("INSERT INTO bnet_claims VALUES ('g1',?,1,'eu',?)",(key,player["id"]))
         db.execute("INSERT INTO bnet_characters VALUES (1,'eu',?,?,?,?)",(player["id"],player["slug"],player["name"],stamp))
     db.execute("INSERT INTO bnet_main VALUES ('g1',1,'verylongmaincharactername example')")
-    data=dict(professions=[dict(id=186,name="Bergbau",skill=300,maximum=300,recipes=["Kupfer verhütten"])])
+    data=dict(professions=[dict(id=186,name="Bergbau",skill=300,maximum=300,recipes=["Kupfer verhütten","Bronze verhütten"])])
     db.execute("INSERT INTO armory_sections VALUES ('eu','verylongmaincharactername-example','professions',?,?)",(stamp,json.dumps(data)))
     db.execute("INSERT INTO armory_visibility VALUES (?,?)",("g1",json.dumps(["gear","statistics","specializations","professions","quests","reputations","pvp-summary"])))
     slug="verylongmaincharactername-example"
@@ -130,6 +130,19 @@ try:
             assert columns==(1 if mobile else 2),(width,columns)
             visit("/guild/g1/recipes")
             assert page.get_by_text("Kupfer verhütten",exact=False).first.is_visible()
+            assert page.locator(".profession-heading").count()==1
+            assert not page.locator("[data-recipe-submit]").is_visible()
+            page.locator('[data-recipe-search] input[name=q]').fill("Bronze")
+            page.wait_for_function("() => document.querySelector('[data-recipe-results]').textContent.includes('Bronze verhütten') && !document.querySelector('[data-recipe-results]').textContent.includes('Kupfer verhütten')")
+            page.locator("[data-recipe-reset]").click()
+            page.wait_for_function("() => document.querySelector('[data-recipe-results]').textContent.includes('Kupfer verhütten')")
+            visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=professions")
+            assert page.locator(".profession-heading").count()==1
+            assert "Blizzard" not in page.locator("[data-recipe-results]").inner_text()
+            page.locator('[data-recipe-search] input[name=q]').fill("Bronze")
+            page.wait_for_function("() => document.querySelector('[data-recipe-results]').textContent.includes('Bronze verhütten') && !document.querySelector('[data-recipe-results]').textContent.includes('Kupfer verhütten')")
+            page.locator('[data-recipe-search] input[name=q]').fill("NoMatchingRecipe")
+            assert page.locator("[data-recipe-empty]").is_visible(timeout=5000) or page.locator("[data-recipe-empty]").wait_for(state="visible",timeout=5000) is None
             visit("/login")
             assert page.get_by_role("button",name="Mit Battle.net anmelden").is_visible()
             assert page.locator('input[name="password"]').count()==0

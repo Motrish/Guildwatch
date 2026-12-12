@@ -78,7 +78,7 @@ def fetch_item_tooltip(item_id,language):
 
 def install_assets(app,connect):
     versions={}
-    for filename in ("portal.css","wow-tooltips.css","wow-tooltips.js","guild-views.js","profile-menu.js","passkeys.js"):
+    for filename in ("portal.css","wow-tooltips.css","wow-tooltips.js","guild-views.js","recipe-search.js","profile-menu.js","passkeys.js"):
         try:versions[filename]=hashlib.sha256((Path(app.static_folder)/filename).read_bytes()).hexdigest()[:12]
         except OSError:versions[filename]="missing"
     @app.context_processor

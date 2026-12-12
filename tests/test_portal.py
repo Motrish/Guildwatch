@@ -556,6 +556,8 @@ class PortalTest(unittest.TestCase):
         result = self.c.get(path,query_string=dict(profession="171")).text
         self.assertIn("Berufsdaten von 1 / 2",result)
         self.assertIn("Arkanitbarren",result)
+        self.assertIn('class="prof-link profession-heading"',result)
+        self.assertIn("data-recipe-search",result)
         self.assertIn("300/300",result)
         self.assertNotIn("Arkanitbarren",self.c.get(path,query_string=dict(profession="164")).text.split("Berufe der Gilde")[0])
         self.assertEqual(app.test_client().get(path).status_code,404)
