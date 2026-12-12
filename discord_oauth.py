@@ -65,7 +65,7 @@ def bot_settings(connect):
 def bot_invite(cfg, server_id=""):
     if not cfg["client"]:
         return ""
-    args = dict(client_id=cfg["client"], scope="bot applications.commands", permissions="84992", integration_type="0")
+    args = dict(client_id=cfg["client"], scope="bot applications.commands", permissions="93248", integration_type="0")
     if snowflake(server_id,False):
         args.update(guild_id=server_id, disable_guild_select="true")
     return AUTHORIZE+"?"+urlencode(args)
