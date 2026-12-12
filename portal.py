@@ -403,7 +403,7 @@ def install(app, connect):
             item["hidden"]=is_hidden
             item["native"]=native
             if item["native"] and request.endpoint=="portal.guild_page":
-                item.update(revision=e["revision"],capacity=e.get("capacity",0),signupDeadline=e.get("signupDeadline",0))
+                item.update(revision=e["revision"],capacity=e.get("capacity",0),signupDeadline=e.get("signupDeadline",0),roleLimits=e.get("roleLimits",{}))
             if detail_access or obj["description"]: item["description"]=e.get("description","")
             if e.get("participantsComplete") and isinstance(e.get("participants"),list):
                 ps=e["participants"]
@@ -1043,16 +1043,18 @@ def install(app, connect):
         eid = request.args.get("id", "") if request.method == "GET" else request.form.get("id", "")
         if request.method == "GET":
             with connect() as db:
+                db.row_factory=sqlite3.Row
                 event = find_event(read_data(db, obj), eid) if eid else None
+                signups=db.execute("SELECT * FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY name",(gid,eid)).fetchall() if event else []
             if eid and not event:
                 abort(404)
-            return render_template("portal.html", view="event_edit", guild=obj, event=event,
+            return render_template("portal.html", view="event_edit", guild=obj, event=event,signups=signups,
                                    event_types={"raid":"Raid", "dungeon":"Dungeon", "community":"Gildenevent", "other":"Sonstiges"})
         action = request.form.get("action", "")
-        if action not in ("save", "delete") or (action == "delete" and not eid):
+        if action not in ("save", "delete", "roster") or (action in ("delete","roster") and not eid):
             abort(400)
         with connect() as db:
-            obj = write_owner(db, gid, "event." + ("delete" if action=="delete" else "update" if eid else "create"),
+            obj = write_owner(db, gid, "event." + ("delete" if action=="delete" else "roster" if action=="roster" else "update" if eid else "create"),
                               permission="events")
             site = db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
             if not site or site[0] != gid or not obj["approved"]:
@@ -1063,6 +1065,17 @@ def install(app, connect):
                 abort(404)
             if event and request.form.get("revision") != str(event.get("revision", 1)):
                 abort(409, "Der Termin wurde zwischenzeitlich geändert. Bitte erneut öffnen.")
+            if action=="roster":
+                try:uid=int(request.form.get("participant",""))
+                except ValueError:abort(400)
+                if not 0<uid<2**63:abort(400)
+                old=raid_signup.previous(db,gid,eid,uid)
+                if not old:abort(404)
+                manager=session_record(db)
+                if not manager:abort(403)
+                status=raid_signup.respond(db,gid,eid,uid,event["revision"],old["character_key"],request.form.get("role"),request.form.get("status"),app.config["GUILD_STORAGE_LIMIT"],manager_actor=manager["id"])
+                flash("Teilnahme aktualisiert." if status!="5" else "Teilnehmer auf Ersatzbank.")
+                return redirect(url_for("portal.native_event",gid=gid,id=eid))
             if action == "delete":
                 if request.form.get("confirm") != "1":
                     abort(400, "Löschen bitte bestätigen.")
@@ -1090,16 +1103,27 @@ def install(app, connect):
                 try:
                     capacity=int(request.form.get("capacity",0))
                     deadline=int(request.form.get("signup_deadline",0))
-                    if not 0<=capacity<=100 or not 0<=deadline<=10080:raise ValueError()
-                except ValueError:abort(400,"Ungültiges Teilnehmerlimit oder Anmeldeschluss.")
+                    reminder=int(request.form.get("reminder_minutes",0))
+                    limits={r:int(request.form.get("limit_"+r,0)) for r in raid_signup.ROLES}
+                    repeats=int(request.form.get("repeat_count",1)) if event is None else 1
+                    interval=int(request.form.get("repeat_days",7)) if event is None else 7
+                    if not 0<=capacity<=100 or not 0<=deadline<=10080 or not 0<=reminder<=10080 or any(not 0<=v<=100 for v in limits.values()) or not 1<=repeats<=26 or not 1<=interval<=365:raise ValueError()
+                except ValueError:abort(400,"Ungültiges Limit, Erinnerungszeit oder Terminserie.")
                 if event is None:
-                    if len(data["events"]) >= 5000:
+                    if len(data["events"])+repeats > 5000:
                         abort(429, "Zu viele Termine.")
                     event = dict(id="web-"+secrets.token_urlsafe(18), source="web", revision=0,
                                  participantsComplete=True, participants=[])
                     data["events"].append(event)
                 event.update(title=title, description=description, eventType=kind,
-                             startTime=local.isoformat(timespec="seconds"), revision=event["revision"]+1, capacity=capacity, signupDeadline=deadline)
+                             startTime=local.isoformat(timespec="seconds"), revision=event["revision"]+1, capacity=capacity, signupDeadline=deadline,roleLimits=limits,reminderMinutes=reminder)
+                if repeats>1:
+                    for n in range(1,repeats):
+                        try:
+                            occurrence=local+dt.timedelta(days=n*interval)
+                            if occurrence.year>9998 or occurrence.replace(tzinfo=zone,fold=0).utcoffset()!=occurrence.replace(tzinfo=zone,fold=1).utcoffset():raise ValueError()
+                        except (ValueError,OverflowError):abort(400,"Terminserie enthält eine ungültige oder mehrdeutige lokale Zeit.")
+                        data["events"].append(dict(event,id="web-"+secrets.token_urlsafe(18),startTime=occurrence.isoformat(timespec="seconds"),revision=1,participants=[]))
             save_events(db, obj, data)
         flash("Termin gelöscht." if action == "delete" else "Termin gespeichert.")
         return redirect(url_for("portal.guild_page", gid=gid))

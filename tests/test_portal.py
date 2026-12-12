@@ -258,6 +258,28 @@ class PortalTest(unittest.TestCase):
         with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,"523456789012345678","6","T")
         with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,did,"6","T",revision="2")
 
+    def test_raid_series_role_cap_and_manager_adjustment(self):
+        self.addCleanup(self.clear_setup_config)
+        self.login()
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
+        page=self.c.get("/guild/g1")
+        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+        path="/guild/g1/events/edit"
+        data=dict(csrf=csrf,action="save",title="Weekly raid",event_type="raid",start="2099-12-11T20:00",repeat_count="3",repeat_days="7",limit_T="1",reminder_minutes="30")
+        self.assertEqual(self.c.post(path,data=data).status_code,302)
+        with connect() as db:
+            events=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"]
+            self.assertEqual([e["startTime"][:10] for e in events],["2099-12-11","2099-12-18","2099-12-25"])
+            self.assertTrue(all(e["roleLimits"]["T"]==1 and e["reminderMinutes"]==30 for e in events))
+            eid=events[0]["id"]
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(csrf=csrf,event=eid,character="main",role="T",status="6",revision="1")).status_code,302)
+        self.assertEqual(self.c.post(path,data=dict(csrf=csrf,action="roster",id=eid,revision="1",participant="1",role="H",status="3")).status_code,302)
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,status FROM event_signups").fetchone()),("H",3))
+        self.assertEqual(self.c.post(path,data=dict(csrf=csrf,action="roster",id=eid,revision="1",participant="1",role="H",status="remove")).status_code,302)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
+
     def test_event_signup(self):
         self.addCleanup(self.clear_setup_config)
         with connect() as db:

@@ -95,7 +95,9 @@ def raid_embed(e,c,role_map,class_map=None,icons=None):
         signed=[p for p in ps if p.get("status") in raid_signup.ATTENDING]
         total=f"{len(signed)} / {e['capacity']}" if e.get("capacity") else str(len(signed))
         roles=[sum(p.get("role")==r for p in signed) for r in raid_signup.ROLES]
-        embed.add_field(name="Zusagen · "+total,value=f"🛡️ Tanks {roles[0]} · 💚 Heiler {roles[1]} · ⚔️ DPS {roles[2]} · {len(ps)} Antworten",inline=False)
+        limits=e.get("roleLimits",{})
+        counts=[str(n)+(f"/{limits[r]}" if limits.get(r) else "") for r,n in zip(raid_signup.ROLES,roles)]
+        embed.add_field(name="Zusagen · "+total,value=f"🛡️ Tanks {counts[0]} · 💚 Heiler {counts[1]} · ⚔️ DPS {counts[2]} · {len(ps)} Antworten",inline=False)
         if c["participant_names"]:
             groups={}
             for p in ps:
@@ -118,6 +120,9 @@ def raid_embed(e,c,role_map,class_map=None,icons=None):
         else:embed.set_footer(text="Guildwatch · Anmeldung offen" if signup_open(e,c) else "Guildwatch · Anmeldung geschlossen / Nur Ansicht")
     else:embed.set_footer(text="Teilnehmerliste nicht verfügbar · Nur Ansicht")
     if signup_open(e,c):
+        if e.get("signupDeadline"):
+            deadline=time_stamp(e["startTime"],c)-e["signupDeadline"]*60
+            embed.add_field(name="Anmeldeschluss",value=f"<t:{deadline}:R>",inline=False)
         embed.add_field(name="Teilnahme",value="✅ Zusagen · 🛡️ Tank · 💚 Heiler · ⚔️ DPS\n❔ Unsicher · ❌ Absagen · 🪑 Ersatzbank · 🕒 Verspätet · ↩️ Zurückziehen\nReactions sind Aktionen. Ohne vorige Rolle gilt DPS; Charakter / Rolle erlaubt eine genaue Auswahl.",inline=False)
         if icons:
             embed.add_field(name="WoW-Klassen",value=" ".join(icons[k] for k in sorted(icons))+"\nKlassen-Reaction: eigenen Charakter dieser Klasse anmelden, falls verfügbar.",inline=False)
@@ -471,6 +476,27 @@ class GuildsyncBot(discord.Client):
                     sent+=1
                 finally:
                     if attachment:attachment.close()
+    async def sync_reminders(self,c):
+        if not active(c):return
+        channel=await self.channel(c,"raid_channel")
+        if not channel:return
+        now=int(time.time())
+        gid=c["guild_id"];channel_id=str(channel.id)
+        for e in events(c):
+            minutes=e.get("reminderMinutes",0)
+            if not minutes or e.get("source")!="web":continue
+            start=time_stamp(e["startTime"],c)
+            # Do not send outdated reminders after a long downtime or event start.
+            if not start-minutes*60<=now<start:continue
+            key=stable_key([e["id"],e["startTime"],minutes])
+            if one("SELECT 1 FROM discord_seen WHERE guild_id=? AND kind='reminder' AND channel=? AND event_key=?",(gid,channel_id,key)):continue
+            latest=current_config(gid)
+            if not active(latest) or latest["raid_channel"]!=channel_id or latest["server_id"]!=c["server_id"]:return
+            current=next((x for x in events(latest) if x["id"]==e["id"] and x.get("revision")==e.get("revision")),None)
+            if not current:continue
+            embed=discord.Embed(title="⏰ Raid-Erinnerung: "+plain(e["title"],220),description=f"Beginn <t:{start}:R> · <t:{start}:F>\n[Termin in Guildwatch]({BASE}/guild/{gid}#{e['id']})",color=0xc6a568)
+            await channel.send(embed=embed,allowed_mentions=MENTIONS)
+            write("INSERT OR IGNORE INTO discord_seen VALUES (?,?,?,?)",(gid,"reminder",channel_id,key))
     @tasks.loop(seconds=30)
     async def sync_loop(self):
         for c in configs():
@@ -487,6 +513,10 @@ class GuildsyncBot(discord.Client):
                 await self.sync_news(c,upcoming)
             except Exception:
                 log.exception("Discord news failed for guild %s",c["guild_id"])
+            try:
+                await self.sync_reminders(c)
+            except Exception:
+                log.exception("Discord reminders failed for guild %s",c["guild_id"])
     @sync_loop.before_loop
     async def before_sync(self):
         await self.wait_until_ready()
