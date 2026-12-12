@@ -11,15 +11,17 @@ import discord
 from discord import app_commands
 from discord.ext import tasks
 from app import connect, STATUS
-from discord_support import recipe_question, rank_recipes, stable_key, issue_link_code, unlink_discord
+from discord_support import recipe_question, rank_recipes, stable_key, unlink_discord, link_guild
+from discord_oauth import bot_settings
 from wow_assets import refresh_items
 from characters import role_labels
 from discord_visuals import class_token, character_name, class_map_for, provision_icons, loot_embed
 
 logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("guildsync.discord")
-TOKEN=os.environ.get("DISCORD_BOT_TOKEN","").strip()
-BASE=os.environ.get("GUILDSYNC_PUBLIC_URL","https://guildsync.motrish.de").rstrip("/")
+TOKEN=bot_settings(connect)["token"].strip()
+from blizzard_config import settings as blizzard_settings
+BASE=(blizzard_settings()["origin"] or os.environ.get("GUILDSYNC_PUBLIC_URL","https://guildsync.motrish.de")).rstrip("/")
 READ_CONTENT=os.environ.get("DISCORD_MESSAGE_CONTENT","0")=="1"
 MENTIONS=discord.AllowedMentions.none()
 intents=discord.Intents.none()
@@ -164,15 +166,9 @@ class GuildsyncBot(discord.Client):
             if not interaction.guild_id or interaction.user.bot:
                 await interaction.response.send_message("Nur auf einem verbundenen Gildenserver verfügbar.",ephemeral=True);return
             await interaction.response.defer(ephemeral=True,thinking=True)
-            status,code=await asyncio.to_thread(issue_link_code,connect,str(interaction.guild_id),str(interaction.user.id),interaction.user.name)
-            messages={"unavailable":"Guildwatch ist auf diesem Discord-Server nicht aktiv.",
-                      "linked":"Dein Discord-Konto ist bereits verknüpft. Trenne es zuerst, falls du wechseln möchtest.",
-                      "cooldown":"Bitte warte 30 Sekunden, bevor du einen neuen Code erzeugst.",
-                      "busy":"Zu viele offene Verknüpfungen. Versuche es später erneut."}
-            message=messages.get(status,"")
-            if status=="created":
-                message=("Öffne in Guildwatch **Mein Account → Discord** und füge diesen einmaligen Code ein. "
-                         "Er ist 10 Minuten gültig. Teile ihn mit niemandem.\n\n`"+code+"`")
+            with connect() as db:
+                available=link_guild(db,str(interaction.guild_id))
+            message=("Verbinde dein Discord-Konto sicher über OAuth2: "+BASE+"/account#discord-account" if available else "Guildwatch ist auf diesem Discord-Server nicht aktiv.")
             await interaction.followup.send(message,ephemeral=True,allowed_mentions=MENTIONS)
 
         @self.tree.command(name="guildwatch-trennen",description="Deine Guildwatch-Kontoverknüpfung entfernen")

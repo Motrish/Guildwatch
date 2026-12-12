@@ -19,7 +19,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, session, url_for, Response
 from wow_assets import initialize as initialize_assets, install_assets, FALLBACK
 from characters import group_characters, role_labels, raid_role_groups
-from discord_support import SCHEMA as DISCORD_SCHEMA, snowflake, account_link, redeem_link, unlink_account, link_guild
+from discord_support import SCHEMA as DISCORD_SCHEMA, snowflake, account_link, unlink_account, link_guild
+import discord_oauth
 
 REGIONS=("EU","US","KR","TW","CN")
 RULESETS=("PvE","PvP","RP-PvE","RP-PvP","Hardcore")
@@ -92,6 +93,8 @@ def install(app, connect):
         db.executescript(BNET_AUTH_SCHEMA)
         initialize_assets(db)
         db.executescript(DISCORD_SCHEMA)
+        db.executescript(discord_oauth.SCHEMA)
+        db.execute("DELETE FROM discord_link_codes")
         db.executescript(SECURITY_SCHEMA)
         db.executescript("""
         CREATE TABLE IF NOT EXISTS character_claims (guild_id TEXT NOT NULL REFERENCES guilds(id),character_key TEXT NOT NULL,user_id INTEGER NOT NULL REFERENCES users(id),name TEXT NOT NULL,PRIMARY KEY(guild_id,character_key));
@@ -282,7 +285,8 @@ def install(app, connect):
                     db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_logo',?)",(logo,))
             return redirect(url_for("portal.control_center", saved=1))
         cfg=blizzard_config()
-        return render_template("portal.html",view="control",bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
+        with connect() as db: dc=discord_oauth.config(db)
+        return render_template("portal.html",view="control",discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
 
     features = {
         "signups": ("Terminantworten", "Zusagen, Absagen und Charakterwechsel im Webkalender"),
@@ -357,7 +361,7 @@ def install(app, connect):
         response.headers["X-Frame-Options"]="DENY"
         response.headers["Referrer-Policy"]="no-referrer"
         response.headers["Cache-Control"]="private, no-store"
-        response.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://render.worldofwarcraft.com https://wow.zamimg.com; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+        response.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://render.worldofwarcraft.com https://wow.zamimg.com https://cdn.discordapp.com; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
         return response
 
     @app.errorhandler(400)
@@ -434,22 +438,11 @@ def install(app, connect):
         require_login()
         with connect() as db:
             discord_link=account_link(db,g.user["id"])
-            discord_ready=any(link_guild(db,r[0]) for r in db.execute("SELECT server_id FROM discord_config WHERE enabled=1").fetchall())
-        return render_template("portal.html",view="account",discord_link=discord_link,discord_ready=discord_ready,feeds=rows("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=?",(g.user["id"],)))
+            discord_ready=discord_oauth.ready(discord_oauth.config(db)) and bool(discord_oauth.eligible_servers(db,g.user["id"]))
+            discord_profile=discord_oauth.profile(db,discord_link)
+        return render_template("portal.html",view="account",discord_link=discord_link,discord_ready=discord_ready,discord_profile=discord_profile,feeds=rows("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=?",(g.user["id"],)))
 
-    @bp.post("/account/discord/link")
-    def discord_link_account():
-        require_login()
-        rate("discord-link:"+str(g.user["id"]),8,600)
-        with connect() as db:
-            user=write_user(db)
-            result=redeem_link(db,user["id"],request.form.get("code","").strip())
-        messages={"linked":"Discord-Konto erfolgreich verknüpft.",
-                  "invalid":"Verknüpfungscode ungültig oder abgelaufen.",
-                  "unavailable":"Verknüpfung nicht möglich. Prüfe deinen Gildenzugang und die Discord-Integration.",
-                  "conflict":"Ein Konto ist bereits verknüpft. Trenne die bestehende Zuordnung zuerst."}
-        flash(messages[result])
-        return redirect(url_for("portal.account",_anchor="discord-account"))
+    discord_oauth.install(bp,app,connect,rate,write_user,require_login)
 
     @bp.post("/account/discord/unlink")
     def discord_unlink_account():
@@ -457,6 +450,7 @@ def install(app, connect):
         with connect() as db:
             user=write_user(db)
             unlink_account(db,user["id"])
+            db.execute("DELETE FROM discord_oauth_flows WHERE subject=?",(user["subject"],))
         flash("Discord-Kontoverknüpfung entfernt.")
         return redirect(url_for("portal.account",_anchor="discord-account"))
 
@@ -636,6 +630,8 @@ def install(app, connect):
             if not g.user["admin"]:abort(403)
             server_id=request.form.get("server_id","").strip()
             if not snowflake(server_id,False):abort(400,"Ungültige Discord-Server-ID.")
+            with connect() as db: dc=discord_oauth.config(db)
+            if dc["token"] and not any(s["id"]==server_id for s in discord_oauth.catalog(dc)["servers"]):abort(400,"Bot ist nicht auf diesem Discord-Server installiert.")
             try:
                 with connect() as db:
                     write_owner(db,gid,"discord.bind",True)
@@ -649,6 +645,12 @@ def install(app, connect):
         else:
             channels=[request.form.get(k,"").strip() for k in ("news_channel","raid_channel","recipe_channel")]
             if not all(snowflake(k) for k in channels):abort(400,"Ungültige Discord-Kanal-ID.")
+            with connect() as db:
+                dc=discord_oauth.config(db)
+                bound=db.execute("SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
+            if dc["token"] and bound and any(channels):
+                available={c["id"] for c in discord_oauth.catalog(dc,bound[0])["channels"]}
+                if any(c and c not in available for c in channels):abort(400,"Discord-Kanal nicht verfügbar oder falscher Server.")
             flags=[int(k in request.form) for k in ("enabled","event_news","loot_news","participant_names")]
             with connect() as db:
                 current=write_owner(db,gid,"discord.settings")
@@ -1182,7 +1184,11 @@ def install(app, connect):
         from armory_v2 import SECTIONS
         av=one("SELECT public_sections FROM armory_visibility WHERE guild_id=?",(gid,))
         from battlenet import suggested_guild_slug,configured
-        return render_template("portal.html",view="settings",bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured(),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True),roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),loot_visible=module_visible(obj,"loot"),keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? AND kind<>'upload' ORDER BY id DESC",(gid,)))
+        with connect() as db:
+            dc=discord_oauth.config(db)
+            bound=db.execute("SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
+        discord_catalog=discord_oauth.catalog(dc,bound[0] if bound else "") if dc["token"] and "discord" not in g.disabled else dict(servers=[],channels=[],error=True)
+        return render_template("portal.html",view="settings",discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured(),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True),roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),loot_visible=module_visible(obj,"loot"),keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? AND kind<>'upload' ORDER BY id DESC",(gid,)))
     @bp.post("/guild/<gid>/keys")
     def create_key(gid):
         obj=manage(gid)
