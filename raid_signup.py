@@ -73,7 +73,7 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
         person=next((p for p in choices(db,gid,uid) if p["character_key"]==key),None)
         token=person["class_token"] if person else ""
         same=old and old["character_key"]==key
-        if spec is None:
+        if spec is None or (not spec and int(status) not in ATTENDING and same and role is None):
             spec=old["spec"] if same and (role is None or old["role"]==role) else ""
             if not spec and role in ROLES and token:
                 matches=spec_options(token,role)
@@ -148,6 +148,6 @@ def discord_respond(connect,server,channel,message,discord_id,status,role=None,k
             if key is None:
                 key=old["character_key"] if old and old["character_key"] in available else next((p["character_key"] for p in people if p["main"]),None)
                 if key is None and len(people)==1:key=people[0]["character_key"]
-                if key is None:abort(409,"Wähle zuerst deinen Charakter über Charakter / Rolle oder auf der Website.")
+                if key is None:abort(409,"Wähle zuerst deinen Charakter über den Specc-Button oder auf der Website.")
             # No default DPS: the shared service derives the role from the chosen spec.
         return respond(db,gid,eid,uid,rev,key,role,status,limit,source="discord",spec=spec)
