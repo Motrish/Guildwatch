@@ -21,3 +21,4 @@
 .stack textarea{width:100%;padding:10px;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;resize:vertical}
 .brand span{overflow-wrap:anywhere}
 .dashboard-grid > .panel.stack,.stack input[type=file]{min-width:0;max-width:100%}
+.reply-actions{display:flex;flex-wrap:wrap;gap:6px}.reply-actions button{flex:1;padding:8px}.event-card:target{outline:2px solid var(--gold);scroll-margin-top:100px}

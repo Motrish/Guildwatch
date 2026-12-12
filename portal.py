@@ -54,6 +54,13 @@ def install(app, connect, valid):
         CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, password TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS guilds (id TEXT PRIMARY KEY, realm TEXT NOT NULL COLLATE NOCASE, name TEXT NOT NULL COLLATE NOCASE, owner INTEGER REFERENCES users(id), approved INTEGER NOT NULL DEFAULT 0, visibility TEXT NOT NULL DEFAULT 'private', timezone TEXT NOT NULL DEFAULT 'Europe/Berlin', description INTEGER NOT NULL DEFAULT 1, names INTEGER NOT NULL DEFAULT 0, counts INTEGER NOT NULL DEFAULT 1, classes INTEGER NOT NULL DEFAULT 0, statuses INTEGER NOT NULL DEFAULT 0, levels INTEGER NOT NULL DEFAULT 0, history INTEGER NOT NULL DEFAULT 0, calendar INTEGER NOT NULL DEFAULT 0, UNIQUE(realm,name));
         CREATE TABLE IF NOT EXISTS guild_keys (id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL REFERENCES guilds(id), digest TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER, revoked INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS dashboard_calendar (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            mode TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS event_signups (
+            guild_id TEXT NOT NULL, event_id TEXT NOT NULL, user_id INTEGER NOT NULL,
+            character_key TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, status INTEGER NOT NULL,
+            PRIMARY KEY(guild_id,event_id,user_id), UNIQUE(guild_id,event_id,character_key));
         CREATE TABLE IF NOT EXISTS members (guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, key_id INTEGER NOT NULL, PRIMARY KEY(guild_id,user_id));
         CREATE TABLE IF NOT EXISTS hidden_events (guild_id TEXT NOT NULL, event_id TEXT NOT NULL, PRIMARY KEY(guild_id,event_id));
         CREATE TABLE IF NOT EXISTS ginvite_rosters (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), exported INTEGER NOT NULL, payload TEXT NOT NULL);
@@ -294,7 +301,8 @@ def install(app, connect, valid):
         now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None)
         events=[]
         role_map={}
-        if privileged or (obj["names"] and raid_roles_visible(obj)):
+        show_roles = privileged or (obj["names"] and raid_roles_visible(obj))
+        if show_roles:
             roster=one("SELECT payload FROM ginvite_rosters WHERE guild_id=?",(obj["id"],))
             if roster: role_map={p["name"].casefold():p.get("role","") for p in json.loads(roster["payload"])}
         for e in data["events"]:
@@ -303,6 +311,7 @@ def install(app, connect, valid):
             item={k:e.get(k,"") for k in ("id","title","startTime","eventType")}
             item["hidden"]=is_hidden
             item["native"]=bool(e.get("source")=="web" and e["id"].startswith("web-"))
+            if item["native"] and request.endpoint=="portal.guild_page": item["revision"]=e["revision"]
             if privileged or obj["description"]: item["description"]=e.get("description","")
             if e.get("participantsComplete") and isinstance(e.get("participants"),list):
                 ps=e["participants"]
@@ -313,7 +322,10 @@ def install(app, connect, valid):
                 if privileged or obj["names"]:
                     item["participantsComplete"]=True
                     item["participants"]=[{k:p[k] for k in ("name","class","className","status","level") if k in p and (privileged or k=="name" or (k in ("class","className") and obj["classes"]) or (k=="status" and obj["statuses"]) or (k=="level" and obj["levels"]))} for p in ps]
-                    if role_map:
+                    if item["native"] and show_roles:
+                        for player, raw in zip(item["participants"], ps):
+                            player["role"] = raw.get("role","")
+                    elif role_map:
                         for p in item["participants"]:
                             p["role"]=role_map.get(p["name"].casefold(),"")
             events.append(item)
@@ -603,12 +615,43 @@ def install(app, connect, valid):
             if g.user:audit(db,g.user["id"],"logout")
         session.clear()
         return redirect(url_for("portal.home"))
+    @bp.post("/dashboard/calendar")
+    def dashboard_calendar():
+        require_login()
+        mode = request.form.get("mode")
+        if not g.site_id or mode not in ("all","mine","pending","off"): abort(400)
+        with connect() as db:
+            user = write_user(db)
+            db.execute("INSERT OR REPLACE INTO dashboard_calendar VALUES (?,?)",(user["id"],mode))
+        return redirect(url_for("portal.dashboard"))
+
+    def upcoming_events():
+        if not g.site_id: return None
+        obj = guild(g.site_id)
+        if not can_view(obj): return None
+        args = (g.site_id,g.user["id"])
+        setting = one("SELECT mode FROM dashboard_calendar WHERE user_id=?",args[1:])
+        mode = setting[0] if setting else "all"
+        calendar = dict(mode=mode,events=[],zone=obj["timezone"])
+        if mode == "off": return calendar
+        responses = {r["event_id"]:r for r in rows(
+            "SELECT event_id,name,status FROM event_signups WHERE guild_id=? AND user_id=?",args)}
+        now = dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
+        for event in snapshot(obj,owner(obj))["events"]:
+            if event["hidden"] or not event["native"] or event["startTime"] <= now: continue
+            reply = responses.get(event["id"])
+            if mode == "mine" and (not reply or reply["status"] != 6): continue
+            if mode == "pending" and reply: continue
+            calendar["events"].append((event,reply))
+            if len(calendar["events"]) == 5: break
+        return calendar
+
     @bp.get("/dashboard")
     def dashboard():
         require_login()
         gs=rows("SELECT * FROM guilds ORDER BY name") if g.user["admin"] else rows("SELECT * FROM guilds WHERE owner=? ORDER BY name",(g.user["id"],))
         member_guilds=rows("SELECT DISTINCT g.* FROM guilds g JOIN members m ON g.id=m.guild_id JOIN guild_keys k ON m.key_id=k.id WHERE m.user_id=? AND k.revoked=0 AND g.approved=1",(g.user["id"],))
-        return render_template("portal.html",view="dashboard",guilds=gs,member_guilds=member_guilds)
+        return render_template("portal.html",view="dashboard",upcoming=upcoming_events(),guilds=gs,member_guilds=member_guilds)
     @bp.post("/guilds")
     def create_guild():
         require_login()
@@ -1188,17 +1231,72 @@ def install(app, connect, valid):
                 db.execute("DELETE FROM ginvite_rosters WHERE guild_id=?",(gid,))
                 db.execute("UPDATE snapshots SET payload=json_remove(payload,'$.guildMembers') WHERE (realm,guild)=(SELECT realm,name FROM guilds WHERE id=?)",(gid,))
         return redirect(url_for("portal.settings",gid=gid))
+    def read_data(db, obj):
+        row = db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",
+                         (obj["realm"], obj["name"])).fetchone()
+        return json.loads(row[0]) if row else dict(schemaVersion=1, realm=obj["realm"], guild=obj["name"], exportedAt=0, events=[])
+    def find_event(data, eid):
+        return next((e for e in data["events"] if e["id"] == eid and eid.startswith("web-") and e.get("source") == "web"), None)
+
+    def save_events(db, obj, data):
+        data["exportedAt"] = int(time.time())
+        db.execute("INSERT INTO snapshots VALUES (?,?,?,?) ON CONFLICT(realm,guild) DO UPDATE SET exported=excluded.exported,payload=excluded.payload",
+                   (obj["realm"], obj["name"], data["exportedAt"], json.dumps(data, ensure_ascii=False)))
+        quota(db, obj["id"], app.config["GUILD_STORAGE_LIMIT"])
+
+    def signup_access(db, obj, user):
+        return user["admin"] or user["id"] == obj["owner"] or db.execute("""
+            SELECT 1 FROM members m JOIN guild_keys k ON k.id=m.key_id AND k.guild_id=m.guild_id
+            WHERE m.guild_id=? AND m.user_id=? AND k.kind='viewer' AND k.revoked=0
+        """, (obj["id"], user["id"])).fetchone()
+
+    @bp.post("/guild/<gid>/events/respond")
+    def respond(gid):
+        require_login()
+        eid = request.form.get("event", "")
+        key = request.form.get("character", "")
+        role = request.form.get("role")
+        status = request.form.get("status")
+        if gid != g.site_id: abort(404)
+        if status not in ("6","8","2","remove"): abort(400)
+        with connect() as db:
+            user = write_user(db)
+            obj = db.execute("SELECT * FROM guilds WHERE id=? AND approved=1",(gid,)).fetchone()
+            if not obj or not signup_access(db, obj, user): abort(403)
+            data = read_data(db, obj)
+            event = find_event(data, eid)
+            if not event or db.execute("SELECT 1 FROM hidden_events WHERE guild_id=? AND event_id=?", (gid,eid)).fetchone():
+                abort(404)
+            if event["startTime"] <= dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat():
+                abort(409, "Der Termin hat bereits begonnen.")
+            if request.form.get("revision") != str(event["revision"]):
+                abort(409, "Termin geändert. Bitte prüfe die neuen Angaben.")
+            identity = (gid, eid, user["id"])
+            if status == "remove":
+                db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=? AND user_id=?", identity)
+            else:
+                if role not in ("T","H","D"): abort(400)
+                claim = db.execute("SELECT name FROM character_claims WHERE guild_id=? AND user_id=? AND character_key=?",
+                                   (gid,user["id"],key)).fetchone()
+                if not claim: abort(403)
+                # A confirmed transfer replaces the former owner's entry for this character.
+                db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=? AND character_key=?", (gid,eid,key))
+                db.execute("""INSERT INTO event_signups VALUES (?,?,?,?,?,?,?)
+                    ON CONFLICT(guild_id,event_id,user_id) DO UPDATE SET character_key=excluded.character_key,
+                    name=excluded.name,role=excluded.role,status=excluded.status""",
+                    (*identity,key,claim["name"],role,int(status)))
+            event["participants"] = [dict(row) for row in db.execute(
+                "SELECT name,role,status FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY name",
+                (gid,eid))]
+            save_events(db,obj,data)
+            audit(db,user["id"],"event.respond",gid)
+        return redirect(url_for("portal.guild_page",gid=gid,_anchor=eid))
+
     @bp.route("/guild/<gid>/events/edit", methods=["GET", "POST"])
     def native_event(gid):
         obj = manage(gid)
         if g.site_id != gid or not obj["approved"]:
             abort(404)
-        def read_data(db, obj):
-            row = db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",
-                             (obj["realm"], obj["name"])).fetchone()
-            return json.loads(row[0]) if row else dict(schemaVersion=1, realm=obj["realm"], guild=obj["name"], exportedAt=0, events=[])
-        def find_event(data, eid):
-            return next((e for e in data["events"] if e["id"] == eid and eid.startswith("web-") and e.get("source") == "web"), None)
         eid = request.args.get("id", "") if request.method == "GET" else request.form.get("id", "")
         if request.method == "GET":
             with connect() as db:
@@ -1225,6 +1323,7 @@ def install(app, connect, valid):
                 if request.form.get("confirm") != "1":
                     abort(400, "Löschen bitte bestätigen.")
                 data["events"].remove(event)
+                db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=?", (gid,eid))
                 db.execute("DELETE FROM hidden_events WHERE guild_id=? AND event_id=?", (gid, eid))
             else:
                 title = request.form.get("title", "").strip()
@@ -1252,10 +1351,7 @@ def install(app, connect, valid):
                     data["events"].append(event)
                 event.update(title=title, description=description, eventType=kind,
                              startTime=local.isoformat(timespec="seconds"), revision=event["revision"]+1)
-            data["exportedAt"] = int(time.time())
-            db.execute("INSERT INTO snapshots VALUES (?,?,?,?) ON CONFLICT(realm,guild) DO UPDATE SET exported=excluded.exported,payload=excluded.payload",
-                       (obj["realm"], obj["name"], data["exportedAt"], json.dumps(data, ensure_ascii=False)))
-            quota(db, gid, app.config["GUILD_STORAGE_LIMIT"])
+            save_events(db, obj, data)
         flash("Termin gelöscht." if action == "delete" else "Termin gespeichert.")
         return redirect(url_for("portal.guild_page", gid=gid))
 
@@ -1281,7 +1377,19 @@ def install(app, connect, valid):
     def guild_page(gid):
         obj=guild(gid)
         if not can_view(obj): abort(404)
-        return render_template("portal.html",view="guild",guild=obj,data=snapshot(obj,owner(obj)),manage=owner(obj),personal=False,show_roster=bool(owner(obj) or roster_visible(obj)),show_recipes=bool(owner(obj) or recipes_visible(obj)))
+        data = snapshot(obj,owner(obj))
+        choices, responses = [], {}
+        if g.user and gid == g.site_id and obj["approved"]:
+            with connect() as db:
+                db.row_factory = sqlite3.Row
+                if signup_access(db,obj,g.user):
+                    args = (gid,g.user["id"])
+                    choices = db.execute("SELECT character_key,name FROM character_claims WHERE guild_id=? AND user_id=? ORDER BY name",args).fetchall()
+                    responses = {r["event_id"]:r for r in db.execute("SELECT * FROM event_signups WHERE guild_id=? AND user_id=?",args)}
+                    now = dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
+                    for event in data["events"]:
+                        event["can_reply"] = event["native"] and not event["hidden"] and event["startTime"] > now
+        return render_template("portal.html",view="guild",guild=obj,data=data,choices=choices,responses=responses,manage=owner(obj),personal=False,show_roster=bool(owner(obj) or roster_visible(obj)),show_recipes=bool(owner(obj) or recipes_visible(obj)))
     @bp.route("/guild/<gid>/settings",methods=["GET","POST"])
     def settings(gid):
         obj=manage(gid)

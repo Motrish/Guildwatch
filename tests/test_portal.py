@@ -9,7 +9,7 @@ class PortalTest(unittest.TestCase):
     def setUp(self):
         app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,PASSKEY_ORIGIN='https://guildsync.motrish.de',GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
         with connect() as db:
-            for table in ("armory_quest_catalog","bnet_claims","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","claim_requests","armory_attempt","armory_cache","passkey_challenges","passkeys","totp_enrollment","web_sessions","admin_mfa","security_audit","upload_budget","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","ginvite_crafters","recipe_visibility","recipe_catalog","ginvite_rosters","ginvite_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
+            for table in ("dashboard_calendar","event_signups","armory_quest_catalog","bnet_claims","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","claim_requests","armory_attempt","armory_cache","passkey_challenges","passkeys","totp_enrollment","web_sessions","admin_mfa","security_audit","upload_budget","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","ginvite_crafters","recipe_visibility","recipe_catalog","ginvite_rosters","ginvite_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
                 db.execute("DELETE FROM "+table)
             db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader',?,1)",(generate_password_hash("test-password-123"),))
             db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever','Guild A',1,1,'public',1,1,1)")
@@ -82,6 +82,58 @@ class PortalTest(unittest.TestCase):
         with connect() as db:
             db.execute("UPDATE users SET admin=0 WHERE id=1")
         self.assertEqual(self.c.post("/admin",data=data).status_code,403)
+
+    def test_event_signup(self):
+        self.addCleanup(self.clear_setup_config)
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.executemany("INSERT INTO character_claims VALUES ('g1',?,1,?)",[("main","Main"),("alt","Alt")])
+        self.login()
+        csrf=re.search(r'name="csrf" value="([^"]+)"',self.c.get("/guild/g1").text).group(1)
+        self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00"))
+        def event():
+            return app.test_client().get("/api/v1/guilds/g1/events").json["events"][0]
+        eid=event()["id"]
+        self.assertIn('name="revision" value="1"',self.c.get("/guild/g1").text)
+        def reply(**changes):
+            data=dict(csrf=csrf,event=eid,character="main",role="H",status="6",revision="1")
+            return self.c.post("/guild/g1/events/respond",data={**data,**changes}).status_code
+        self.assertEqual(reply(csrf="bad"),400)
+        self.assertEqual(reply(character="unclaimed"),403)
+        self.assertEqual(reply(revision="2"),409)
+        self.assertEqual(reply(role="bad"),400)
+        self.assertEqual(reply(),302)
+        self.assertEqual(event()["signedCount"],1)
+        def change(mode):
+            return self.c.post("/dashboard/calendar",data=dict(csrf=csrf,mode=mode))
+        self.assertEqual(change("invalid").status_code,400)
+        self.assertEqual(change("mine").status_code,302)
+        self.assertIn("#"+eid,self.c.get("/dashboard").text)
+        self.assertEqual(change("pending").status_code,302)
+        self.assertNotIn("#"+eid,self.c.get("/dashboard").text)
+        self.assertEqual(change("all").status_code,302)
+        self.assertNotIn("role",event()["participants"][0])
+        self.assertIn("Main · Angemeldet",self.c.get("/guild/g1").text)
+        with connect() as db:
+            db.execute("UPDATE guilds SET owner=NULL WHERE id='g1'")
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+            db.execute("INSERT INTO raid_role_visibility VALUES ('g1',1)")
+        self.assertEqual(reply(),403)
+        with connect() as db:
+            key=db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','test','viewer','test',0)").lastrowid
+            db.execute("INSERT INTO members VALUES ('g1',1,?)",(key,))
+        self.assertEqual(reply(character="alt",role="T",status="8"),302)
+        self.assertEqual(event()["participants"],[dict(name="Alt",role="T",status=8)])
+        self.assertEqual(event()["signedCount"],0)
+        self.assertEqual(reply(status="2"),302)
+        self.assertEqual(reply(status="remove"),302)
+        self.assertEqual(event()["participants"],[])
+        with connect() as db:
+            db.execute("INSERT INTO hidden_events VALUES ('g1',?)",(eid,))
+        self.assertEqual(reply(),404)
+        with connect() as db:
+            db.execute("UPDATE guild_keys SET revoked=1 WHERE id=?",(key,))
+        self.assertEqual(reply(),403)
 
     def test_native_calendar_crud(self):
         self.addCleanup(self.clear_setup_config)
