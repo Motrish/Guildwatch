@@ -83,6 +83,40 @@ class PortalTest(unittest.TestCase):
             db.execute("UPDATE users SET admin=0 WHERE id=1")
         self.assertEqual(self.c.post("/admin",data=data).status_code,403)
 
+    def test_native_calendar_crud(self):
+        self.addCleanup(self.clear_setup_config)
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        path="/guild/g1/events/edit"
+        self.assertEqual(self.c.get(path).status_code,404)
+        self.login()
+        page=self.c.get(path)
+        self.assertEqual(page.status_code,200)
+        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+        data=dict(csrf=csrf,action="save",title="Web raid",description="<Test>",event_type="raid",start="2099-12-11T20:00")
+        self.assertEqual(self.c.post(path,data={**data,"csrf":"wrong"}).status_code,400)
+        self.assertEqual(self.c.post(path,data={**data,"start":"invalid"}).status_code,400)
+        self.assertEqual(self.c.post("/guild/g2/events/edit",data=data).status_code,404)
+        self.assertEqual(self.c.post(path,data=data).status_code,302)
+        event=self.c.get("/api/v1/guilds/g1/events").json["events"][0]
+        self.assertTrue(event["native"])
+        self.assertTrue(event["id"].startswith("web-"))
+        self.assertIn("Web raid",app.test_client().get("/guild/g1/calendar.ics").text)
+        edit={**data,"id":event["id"],"revision":"1","title":"Updated raid"}
+        self.assertEqual(self.c.get(path,query_string={"id":event["id"]}).status_code,200)
+        self.assertEqual(self.c.post(path,data=edit).status_code,302)
+        self.assertEqual(self.c.post(path,data=edit).status_code,409)
+        self.assertIn("Updated raid",self.c.get("/guild/g1").text)
+        self.assertEqual(self.c.post("/guild/g1/event-visibility",data=dict(csrf=csrf,event_id=event["id"],hidden="1")).status_code,302)
+        self.assertNotIn("Updated raid",app.test_client().get("/guild/g1/calendar.ics").text)
+        delete=dict(csrf=csrf,action="delete",id=event["id"],revision="2")
+        self.assertEqual(self.c.post(path,data=delete).status_code,400)
+        self.assertEqual(self.c.post(path,data={**delete,"confirm":"1"}).status_code,302)
+        self.assertEqual(self.c.get("/api/v1/guilds/g1/events").json["events"],[])
+        with connect() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM hidden_events WHERE event_id=?",(event["id"],)).fetchone())
+        self.assertEqual(self.upload().status_code,410)
+
     def clear_setup_config(self):
         with connect() as db:
             db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences')")
