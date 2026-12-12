@@ -12,7 +12,7 @@ import time
 import os
 from urllib.parse import urlsplit
 from security import SCHEMA as SECURITY_SCHEMA, audit, charge, quota
-from bnet_auth import SCHEMA as BNET_AUTH_SCHEMA, migrate as migrate_auth, auto_access
+from bnet_auth import SCHEMA as BNET_AUTH_SCHEMA, migrate as migrate_auth, auto_access, character_overview
 from bnet_portal import install_routes
 from blizzard_config import settings as blizzard_config
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -1038,7 +1038,32 @@ def install(app, connect, valid):
         mode=request.args.get("mode","all")
         if mode not in ("all","accepted"):mode="all"
         from battlenet import configured
-        return render_template("portal.html",view="my-characters",bnet_enabled=configured(),bnet_choices=rows("SELECT c.guild_id,c.character_key,c.name,g.name AS guild_name,m.character_key AS main_key FROM bnet_claims b JOIN character_claims c ON c.guild_id=b.guild_id AND c.character_key=b.character_key AND c.user_id=b.user_id JOIN guilds g ON g.id=c.guild_id LEFT JOIN bnet_main m ON m.guild_id=c.guild_id AND m.user_id=c.user_id WHERE c.user_id=? ORDER BY g.name,c.name",(uid,)),bnet_characters=rows("SELECT region,name,verified FROM bnet_characters WHERE user_id=? ORDER BY region,name",(uid,)),my_events=personal_events(uid,mode,50),calendar_mode=mode,claims=owned_characters(uid),pending=rows("SELECT c.*,g.name AS guild_name FROM claim_requests c JOIN guilds g ON c.guild_id=g.id WHERE c.user_id=?",(uid,)),account_feeds=rows("SELECT digest,mode,created FROM account_calendars WHERE user_id=?",(uid,)))
+        with connect() as db:
+            db.execute("BEGIN")
+            people=character_overview(db,uid,g.site_id)
+        claims=owned_characters(uid)
+        linked={(p["guild_id"],p["name"].casefold()) for p in people if p["member"]}
+        verified_claims={(p["guild_id"],p["character_key"]) for p in people if p["character_key"]}
+        for p in people:
+            p["can_release"]=(p["guild_id"],p["name"].casefold()) in linked and any(
+                c["guild_id"]==p["guild_id"] and c["name"].casefold()==p["name"].casefold() for c in claims)
+        for claim in claims:
+            if (claim["guild_id"],claim["name"].casefold()) in linked or (claim["guild_id"],claim["character_key"]) in verified_claims:continue
+            obj=one("SELECT * FROM guilds WHERE id=?",(claim["guild_id"],))
+            roster=ginvite_roster(obj) if obj else None
+            # Legacy claims remain visible and releasable, but are never selectable as Battle.net mains.
+            person=next((p for p in (roster or {}).get("characters",[]) if p["name"].casefold()==claim["name"].casefold()),{})
+            people.append(dict(name=claim["name"],region=realm_parts(claim["realm"])["region"].lower(),
+                classToken=person.get("classToken",""),guild_id=claim["guild_id"],guild_name=claim["guild_name"],
+                character_key=claim["character_key"],member=True,known=True,eligible=False,is_main=False,can_release=True,legacy=True))
+        site=one("SELECT realm FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
+        region=realm_parts(site["realm"])["region"].lower() if site else ""
+        if region not in ("eu","us"):region=next((p["region"] for p in people if p["region"] in ("eu","us")),"eu")
+        return render_template("portal.html",view="my-characters",bnet_enabled=configured(),my_characters=people,
+            bnet_region=region,has_verified=bool(one("SELECT 1 FROM bnet_characters WHERE user_id=?",(uid,))),
+            my_events=personal_events(uid,mode,50),calendar_mode=mode,
+            pending=rows("SELECT c.*,g.name AS guild_name FROM claim_requests c JOIN guilds g ON c.guild_id=g.id WHERE c.user_id=?",(uid,)),
+            account_feeds=rows("SELECT digest,mode,created FROM account_calendars WHERE user_id=?",(uid,)))
     @bp.post("/my-characters/calendar")
     def account_calendar_create():
         mode=request.form.get("mode")

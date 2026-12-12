@@ -252,7 +252,9 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         key=request.form.get("character","").casefold()
         with connect() as db:
             user=write_user(db)
-            if not db.execute("SELECT 1 FROM bnet_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,user["id"])).fetchone():abort(403)
+            db.execute("BEGIN IMMEDIATE") if not db.in_transaction else None
+            if not any(p["eligible"] and p["guild_id"]==gid and p["character_key"]==key
+                       for p in auth.character_overview(db,user["id"],g.site_id)):abort(403)
             db.execute("INSERT INTO bnet_main VALUES (?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET character_key=excluded.character_key",(gid,user["id"],key))
             audit(db,user["id"],"bnet.main",gid)
         return redirect(url_for("portal.my_characters"))
