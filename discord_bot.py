@@ -262,7 +262,7 @@ class SignupBoard(discord.ui.View):
                 await interaction.followup.send("Keine verifizierten Gildencharaktere. "+BASE+"/my-characters",ephemeral=True);return
             classes=await asyncio.to_thread(class_map_for,one,{"guild_id":gid})
             view=SignupSelection(interaction.user.id,context,revision,people,old,classes,self.bot.class_icons,self.bot.spec_icons)
-            await interaction.followup.send("Wähle Charakter, Rolle und Status."+(" Weitere Charaktere findest du auf der Website." if len(people)>25 else ""),view=view,ephemeral=True)
+            await interaction.followup.send("Wähle Charakter, Rolle, Specc und Status."+(" Weitere Charaktere findest du auf der Website." if len(people)>25 else ""),view=view,ephemeral=True)
         except HTTPException as exc:
             await interaction.followup.send(exc.description,ephemeral=True)
     @discord.ui.button(label="Zurückziehen",emoji="↩️",style=discord.ButtonStyle.secondary,custom_id="gw:raid:remove",row=2)

@@ -1113,6 +1113,7 @@ def install(app, connect):
                     reminder=int(request.form.get("reminder_minutes",0))
                     limits={r:int(request.form.get("limit_"+r,0)) for r in raid_signup.ROLES}
                     legacy_limit=int(request.form.get("limit_D",event.get("roleLimits",{}).get("D",0) if event else 0))
+                    if not 0<=legacy_limit<=100:raise ValueError()
                     if legacy_limit:limits["D"]=legacy_limit
                     repeats=int(request.form.get("repeat_count",1)) if event is None else 1
                     interval=int(request.form.get("repeat_days",7)) if event is None else 7

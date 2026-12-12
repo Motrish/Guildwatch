@@ -23,6 +23,21 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(sum(1+len(g["twinks"]) for g in groups),len(people))
         self.assertEqual(role_labels("TH"),["Tank","Heiler"])
 
+    def test_raidboard_metadata_and_specialization_icons(self):
+        from discord_bot import raid_embed
+        e=dict(id="web-example",source="web",revision=1,title="Raid",raidLead="Leader",startTime="2099-12-11T20:00:00",participantsComplete=True,participants=[dict(name="Druid",role="R",status=6,spec="druid_balance",**{"class":"DRUID"})])
+        c=dict(guild_id="g1",timezone="Europe/Berlin",participant_names=1)
+        icon="<:spec_druid_balance:123456789012345678>"
+        result=raid_embed(e,c,{},spec_icons={"druid_balance":icon})
+        self.assertIn("Leader",result.description)
+        self.assertIn(":D>",result.description)
+        self.assertIn(":t>",result.description)
+        self.assertIn(":R>",result.description)
+        self.assertIn(icon,str(result.to_dict()))
+        self.assertIn("Ranged",str(result.to_dict()))
+        c["participant_names"]=0
+        self.assertNotIn("Druid",str(raid_embed(e,c,{},spec_icons={"druid_balance":icon}).to_dict()))
+
     def test_raid_embed_limits(self):
         # The bot's rendering path is exercised without connecting to Discord.
         from discord_bot import raid_embed
