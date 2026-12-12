@@ -51,6 +51,8 @@ def install(app, connect):
     app.jinja_env.filters["wow"]=pass_context(lambda context,value:wow(value))
     app.jinja_env.filters['realm_label']=realm_label
     app.jinja_env.filters['raid_role_groups']=raid_role_groups
+    from characters import SPECS, RAID_ROLES
+    app.jinja_env.globals.update(raid_specs=SPECS,raid_roles=RAID_ROLES)
     bp = Blueprint("portal", __name__)
     with connect() as db:
         db.executescript("""
@@ -70,7 +72,7 @@ def install(app, connect):
             PRIMARY KEY(guild_id,user_id));
         CREATE TABLE IF NOT EXISTS event_signups (
             guild_id TEXT NOT NULL, event_id TEXT NOT NULL, user_id INTEGER NOT NULL,
-            character_key TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, status INTEGER NOT NULL,
+            character_key TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, status INTEGER NOT NULL, spec TEXT NOT NULL DEFAULT '',
             PRIMARY KEY(guild_id,event_id,user_id), UNIQUE(guild_id,event_id,character_key));
         CREATE TABLE IF NOT EXISTS members (guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, key_id INTEGER NOT NULL, PRIMARY KEY(guild_id,user_id));
         CREATE TABLE IF NOT EXISTS hidden_events (guild_id TEXT NOT NULL, event_id TEXT NOT NULL, PRIMARY KEY(guild_id,event_id));
@@ -93,6 +95,9 @@ def install(app, connect):
         db.executescript(BNET_SCHEMA)
         db.executescript(BNET_AUTH_SCHEMA)
         initialize_assets(db)
+        db.execute("BEGIN IMMEDIATE")
+        if "spec" not in {r[1] for r in db.execute("PRAGMA table_info(event_signups)")}:db.execute("ALTER TABLE event_signups ADD COLUMN spec TEXT NOT NULL DEFAULT ''")
+        db.commit()
         db.executescript(DISCORD_SCHEMA)
         db.executescript(discord_oauth.SCHEMA)
         db.execute("DELETE FROM discord_link_codes")
@@ -402,6 +407,7 @@ def install(app, connect):
             item={k:e.get(k,"") for k in ("id","title","startTime","eventType")}
             item["hidden"]=is_hidden
             item["native"]=native
+            if native and (detail_access or obj["description"]):item["raidLead"]=e.get("raidLead","")
             if item["native"] and request.endpoint=="portal.guild_page":
                 item.update(revision=e["revision"],capacity=e.get("capacity",0),signupDeadline=e.get("signupDeadline",0),roleLimits=e.get("roleLimits",{}))
             if detail_access or obj["description"]: item["description"]=e.get("description","")
@@ -417,6 +423,7 @@ def install(app, connect):
                     if item["native"] and show_roles:
                         for player, raw in zip(item["participants"], ps):
                             player["role"] = raw.get("role","")
+                            if (detail_access or obj["classes"]) and raw.get("spec") in SPECS:player["spec"]=raw["spec"]
             events.append(item)
         return dict(guild=obj["name"],realm=obj["realm"],guildId=obj["id"],exportedAt=data["exportedAt"],events=sorted(events,key=lambda e:e["startTime"]))
 
@@ -1031,7 +1038,7 @@ def install(app, connect):
         if gid != g.site_id: abort(404)
         with connect() as db:
             user=write_user(db)
-            result=raid_signup.respond(db,gid,eid,user["id"],request.form.get("revision"),key,role,status,app.config["GUILD_STORAGE_LIMIT"])
+            result=raid_signup.respond(db,gid,eid,user["id"],request.form.get("revision"),key,role,status,app.config["GUILD_STORAGE_LIMIT"],spec=request.form.get("spec"))
         if result=="5" and status!="5":flash("Raid voll: Du stehst auf der Ersatzbank.")
         return redirect(url_for("portal.guild_page",gid=gid,_anchor=eid))
 
@@ -1105,6 +1112,8 @@ def install(app, connect):
                     deadline=int(request.form.get("signup_deadline",0))
                     reminder=int(request.form.get("reminder_minutes",0))
                     limits={r:int(request.form.get("limit_"+r,0)) for r in raid_signup.ROLES}
+                    legacy_limit=int(request.form.get("limit_D",event.get("roleLimits",{}).get("D",0) if event else 0))
+                    if legacy_limit:limits["D"]=legacy_limit
                     repeats=int(request.form.get("repeat_count",1)) if event is None else 1
                     interval=int(request.form.get("repeat_days",7)) if event is None else 7
                     if not 0<=capacity<=100 or not 0<=deadline<=10080 or not 0<=reminder<=10080 or any(not 0<=v<=100 for v in limits.values()) or not 1<=repeats<=26 or not 1<=interval<=365:raise ValueError()
@@ -1115,7 +1124,9 @@ def install(app, connect):
                     event = dict(id="web-"+secrets.token_urlsafe(18), source="web", revision=0,
                                  participantsComplete=True, participants=[])
                     data["events"].append(event)
-                event.update(title=title, description=description, eventType=kind,
+                lead=request.form.get("raid_lead",event.get("raidLead","") if event else "").strip()
+                if len(lead)>100 or any(ord(ch)<32 for ch in lead):abort(400,"Ungültiger Raidlead.")
+                event.update(title=title, description=description, eventType=kind,raidLead=lead,
                              startTime=local.isoformat(timespec="seconds"), revision=event["revision"]+1, capacity=capacity, signupDeadline=deadline,roleLimits=limits,reminderMinutes=reminder)
                 if repeats>1:
                     for n in range(1,repeats):
@@ -1159,7 +1170,7 @@ def install(app, connect):
                 db.row_factory = sqlite3.Row
                 if signup_access(db,obj,g.user):
                     args = (gid,g.user["id"])
-                    choices = db.execute("SELECT character_key,name FROM character_claims WHERE guild_id=? AND user_id=? ORDER BY name",args).fetchall()
+                    choices = raid_signup.choices(db,*args)
                     responses = {r["event_id"]:r for r in db.execute("SELECT * FROM event_signups WHERE guild_id=? AND user_id=?",args)}
                     now = dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
                     for event in data["events"]:
