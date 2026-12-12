@@ -146,6 +146,17 @@ try:
         page.goto(origin+"/account")
         assert page.get_by_text("Test authenticator · localhost").is_visible()
         cdp.send("WebAuthn.removeVirtualAuthenticator",{"authenticatorId":auth})
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        page.goto(origin+"/dashboard")
+        page.get_by_role("link",name="Control Center").click()
+        page.locator('[name="theme"]').select_option("violet")
+        with page.expect_navigation():
+            page.get_by_role("button",name="Änderungen speichern").click()
+        assert page.locator("html").get_attribute("data-theme")=="violet"
+        for width in (375,1280):
+            page.set_viewport_size({"width":width,"height":812})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         context.close()
         browser.close()
 finally:

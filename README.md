@@ -11,6 +11,8 @@ docker compose exec guildsync python app.py setup-token
 
 Open `/setup` on your own host. Select the guild, region, ruleset and faction and create the administrator. The guild name is public on the sign-in page. Guild content starts private. This installation manages one guild. Desktop uploads, GInvite sync and upload key creation are disabled. Native event editing is still in development.
 
+Administrators can open the Control Center at `/admin` from the dashboard. Choose a palette, public welcome message and registration policy. Upload a PNG, JPEG or WebP logo (up to 1 MiB and 2048 pixels per side) for the header and favicon. Reset restores the default branding. Closing registration preserves existing accounts.
+
 ## Existing installations
 
 Back up the SQLite volume before upgrading. Existing guilds retain their previous access and sync behavior pending migration. Instructions below concerning upload clients and multiple guilds apply only to legacy installations.
