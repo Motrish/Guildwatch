@@ -105,6 +105,22 @@
 {% elif view=='dashboard' %}
 {% if site and user.admin %}<a class="btn secondary" href="{{url_for('portal.control_center')}}">Control Center</a>{% endif %}
 <div class="section-title"><div><p class="eyebrow">VERWALTUNG</p><h1>{{'Mein Dashboard' if site else 'Plattformverwaltung' if user.admin else 'Meine Gilden'}}</h1></div></div>
+{% if upcoming %}
+<section class="panel">
+<div class="section-title"><h2>Meine Termine</h2><a href="{{url_for('portal.guild_page',gid=site.id)}}">Zum Kalender →</a></div>
+<details><summary>Anzeige anpassen</summary>
+<form method="post" class="reply-actions" action="{{url_for('portal.dashboard_calendar')}}">{{hidden_csrf()}}
+<select name="mode" aria-label="Terminfilter">{% for value,text in [('all','Alle kommenden Termine'),('mine','Meine Zusagen'),('pending','Ohne Antwort'),('off','Liste ausblenden')] %}<option value="{{value}}" {% if upcoming.mode==value %}selected{% endif %}>{{text}}</option>{% endfor %}</select>
+<button class="secondary">Speichern</button></form></details>
+{% if upcoming.mode!='off' %}
+<small class="muted">Zeitzone · {{upcoming.zone}}</small>
+{% for e,reply in upcoming.events %}
+<a class="manage-row" href="{{url_for('portal.guild_page',gid=site.id,_anchor=e.id)}}"><strong>{{e.title}}</strong>
+<span>{{e.startTime[8:10]}}.{{e.startTime[5:7]}}.{{e.startTime[:4]}} · {{e.startTime[11:16]}}</span>
+<span>{{(reply.name ~ ' · ' ~ (reply.status|invite_label)) if reply else 'Ohne Antwort'}} →</span></a>
+{% else %}<p class="muted">Keine kommenden Termine für diese Auswahl.</p>{% endfor %}
+{% endif %}</section>
+{% endif %}
 <div class="dashboard-grid"><section class="panel"><h2>{{'Gildenverwaltung' if site else 'Alle Gilden' if user.admin else 'Deine Gilden'}}</h2>
 {% for g in guilds %}<div class="manage-row"><div><strong>{{g.name}}</strong><div class="muted">{{g.realm|realm_label}} · {{'Freigegeben' if g.approved else 'Freigabe ausstehend'}}</div></div><a class="btn secondary" href="{{url_for('portal.settings',gid=g.id)}}">Verwalten</a></div>{% else %}<p class="muted">Noch keine Gilde angelegt.</p>{% endfor %}</section>
 <div class="stack">{% if not site %}<section class="panel"><h2>Gilde anlegen</h2><form class="stack" method="post" action="{{url_for('portal.create_guild')}}">{{hidden_csrf()}}<label>Gildenname (exakt wie im Spiel)<input name="name" required maxlength="200"></label><div class="identity-fields"><label>Region<select name="region" required><option value="">Auswählen</option>{% for region in ['EU','US','KR','TW','CN'] %}<option>{{region}}</option>{% endfor %}</select></label><label>Regelwerk<select name="ruleset" required><option value="">Auswählen</option>{% for rule in ['PvE','PvP','RP-PvE','RP-PvP','Hardcore'] %}<option>{{rule}}</option>{% endfor %}</select></label><label>Fraktion<select name="faction" required><option value="">Auswählen</option><option value="Alliance">Allianz</option><option value="Horde">Horde</option></select></label></div><button>Gilde anlegen</button></form><p class="muted">Neue Gilden werden durch den Plattformadministrator freigegeben.</p></section>{% endif %}
@@ -145,9 +161,22 @@
 {% if personal %}<section class="panel"><h2>Mein persönlicher Raidkalender</h2><form method="post" class="inline" action="{{url_for('portal.personal_create',gid=guild.id)}}">{{hidden_csrf()}}<label>Charaktername<input name="character" maxlength="200" required></label><button>Kalenderlink erstellen</button></form><p class="muted">Nur sichtbare Termine mit Zusage für den ausgewählten Charakter. Der Name ist ein Filter, keine verifizierte Charakterverknüpfung.</p></section>{% endif %}
 <div class="stats"><div><span>Termine</span><strong>{{data.events|length}}</strong></div><div><span>{{"Letzte Änderung" if site else "Letzter Export"}}</span><strong class="stamp">{{data.exportedAt|stamp if data.exportedAt else 'Noch keiner'}}</strong></div><div><span>Region · Regelwerk · Fraktion</span><strong class="stamp">{{guild.realm|realm_label}}</strong></div></div>
 <div class="section-title"><h2>Gildenveranstaltungen</h2>{% if manage and site and site.id==guild.id %}<a class="btn" href="{{url_for('portal.native_event',gid=guild.id)}}">+ Neuer Termin</a>{% endif %}<a class="btn secondary" href="{{url_for('portal.month_page',gid=guild.id)}}">Monatsansicht</a><span class="muted">Spielzeit · {{guild.timezone}}</span></div>
-<div class="event-grid">{% for e in data.events %}<article class="event-card"><div class="event-header"><div class="date-block"><strong>{{e.startTime[8:10]}}</strong><span>{{e.startTime[5:7]}}/{{e.startTime[:4]}}</span></div><div class="event-heading"><div class="eyebrow">{{e.startTime[11:16]}} UHR {% if e.hidden %} · VERBORGEN{% endif %}</div><h3>{{e.title}}</h3></div></div><div class="event-body">{% if e.description %}<p class="description">{{e.description}}</p>{% endif %}
+<div class="event-grid">{% for e in data.events %}<article class="event-card" id="{{e.id}}"><div class="event-header"><div class="date-block"><strong>{{e.startTime[8:10]}}</strong><span>{{e.startTime[5:7]}}/{{e.startTime[:4]}}</span></div><div class="event-heading"><div class="eyebrow">{{e.startTime[11:16]}} UHR {% if e.hidden %} · VERBORGEN{% endif %}</div><h3>{{e.title}}</h3></div></div><div class="event-body">{% if e.description %}<p class="description">{{e.description}}</p>{% endif %}
 {% if e.participantsStale %}<p class="muted">Teilnehmerliste aus vorherigem Export.</p>{% endif %}
 {% if e.participantCount is defined %}<div class="event-stats"><span><strong>{{e.signedCount}}</strong> Zusagen</span><span><strong>{{e.participantCount}}</strong> Charaktere</span></div>{% endif %}
+{% if e.can_reply %}
+{% set reply=responses.get(e.id) %}
+<details class="roster"><summary>{{ (reply.name ~ ' · ' ~ (reply.status|invite_label)) if reply else 'Meine Teilnahme' }}</summary>
+<form method="post" class="stack" action="{{url_for('portal.respond',gid=guild.id)}}">
+{{hidden_csrf()}}<input type="hidden" name="event" value="{{e.id}}"><input type="hidden" name="revision" value="{{e.revision}}">
+{% if choices %}
+<label>Charakter<select name="character">{% for c in choices %}<option value="{{c.character_key}}" {% if reply and reply.character_key==c.character_key %}selected{% endif %}>{{c.name}}</option>{% endfor %}</select></label>
+<label>Rolle<select name="role" required><option value="">Auswählen</option>{% for key,label in [('T','Tank'),('H','Heiler'),('D','DPS')] %}<option value="{{key}}" {% if reply and reply.role==key %}selected{% endif %}>{{label}}</option>{% endfor %}</select></label>
+<div class="reply-actions">{% for code,label in [(6,'Zusagen'),(8,'Unsicher'),(2,'Absagen')] %}<button name="status" value="{{code}}" class="{{'secondary' if code!=6 else ''}}">{{label}}</button>{% endfor %}</div>
+{% else %}<a href="{{url_for('portal.my_characters')}}">Zuerst einen Charakter bestätigen lassen</a>{% endif %}
+{% if reply %}<button class="ghost" formnovalidate name="status" value="remove">Antwort zurückziehen</button>{% endif %}
+</form></details>
+{% endif %}
 {{raid_participants(e,manage or guild.statuses)}}{% if manage and site and site.id==guild.id and e.native %}<a class="btn secondary" href="{{url_for('portal.native_event',gid=guild.id,id=e.id)}}">Bearbeiten</a>{% endif %}</div></article>{% else %}<div class="empty">Keine sichtbaren Termine vorhanden.</div>{% endfor %}</div>
 
 {% elif view=='roster' %}
