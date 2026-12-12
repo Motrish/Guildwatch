@@ -1,5 +1,9 @@
 (() => {
   "use strict";
+  for(const radio of document.querySelectorAll("[data-main-radio]")){
+    radio.addEventListener("change",()=>{if(radio.checked && radio.form)radio.form.requestSubmit();});
+  }
+  for(const button of document.querySelectorAll("[data-main-save]"))button.hidden=true;
   const panel=document.querySelector("[data-member-panel]");
   if(!panel)return;
   const controls=panel.querySelector("[data-member-controls]");

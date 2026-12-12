@@ -35,17 +35,3 @@ def raid_role_groups(event):
         groups[key].append(p)
     order={"T":"Tanks","H":"Heiler","D":"DPS","multi":"Mehrere Rollen","unknown":"Rolle unbekannt"}
     return [(key,order[key],sorted(groups[key],key=lambda p:p["name"].casefold())) for key in order if groups[key] or key in ("T","H","D")]
-
-def community_segments(message, characters):
-    """Render plain text as escaped template segments with known character colors."""
-    import re
-    known={p["name"].casefold():p["classToken"] for p in characters if p.get("name") and p.get("classToken") in CLASSES}
-    if not known or not message:return [(message,"")]
-    pattern=re.compile(r"(?<!\w)(?:"+"|".join(re.escape(n) for n in sorted(known,key=len,reverse=True))+r")(?!\w)",re.IGNORECASE)
-    result=[];end=0
-    for match in pattern.finditer(message):
-        if match.start()>end:result.append((message[end:match.start()],""))
-        result.append((match.group(),known.get(match.group().casefold(),"")))
-        end=match.end()
-    if end<len(message):result.append((message[end:],""))
-    return result

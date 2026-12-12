@@ -10,19 +10,28 @@ from test_portal import PortalTest,app,connect,fixture_session
 fixture=PortalTest()
 fixture.setUp()
 stamp=int(time.time())
-assert fixture.upload(payload=dict(fixture.payload,region="EU",ruleset="PvE",faction="Alliance")).status_code==200
 with connect() as db:
-    db.execute("INSERT INTO ginvite_visibility VALUES ('g1',1)")
+    db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+fixture.seed_events()
+with connect() as db:
+    db.execute("INSERT INTO roster_visibility VALUES ('g1',1)")
     db.execute("INSERT INTO recipe_visibility VALUES ('g1',1)")
-    db.execute("INSERT INTO raid_role_visibility VALUES ('g1',1)")
-    for module in ("loot","community","groups"):
-        db.execute("INSERT INTO guild_view_visibility VALUES (?,?,1)",("g1",module))
-        entry=dict(title="Eintrag",character="VeryLongMainCharacterName Example",detail="VeryLongMainCharacterName Example hat etwas erreicht.",timestamp=stamp,itemId=2840 if module=="loot" else 0,classToken="PALADIN",value=1)
-        db.execute("INSERT INTO guild_view_data VALUES (?,?,?,?)",("g1",module,stamp,json.dumps([entry])))
-    db.execute("INSERT INTO guild_view_visibility VALUES ('g1','wishlist',1)")
-    db.execute("INSERT INTO ginvite_rosters VALUES (?,?,?)",("g1",stamp,json.dumps([dict(name="VeryLongMainCharacterName Example",level=60,role="TH",specialization="Protection / Holy",classToken="PALADIN"),dict(name="VeryLongTwinkCharacterName Example",main="VeryLongMainCharacterName Example",level=42,role="D",classToken="MAGE")])))
-    db.execute("INSERT INTO ginvite_crafters VALUES (?,?,?,?)",("g1","verylongmaincharactername example",stamp,json.dumps(dict(name="VeryLongMainCharacterName Example",updatedAt=stamp,professions=[dict(professionId=186,name="Mining",skill=300,maxSkill=300,recipes=[dict(spellId=2657,itemId=2840)])]))))
-    db.execute("INSERT INTO recipe_catalog VALUES (2657,2840,'Kupfer verhütten','Smelt Copper','mining')")
+    db.execute("INSERT INTO guild_view_visibility VALUES ('g1','loot',1)")
+    entry=dict(title="Eintrag",character="VeryLongMainCharacterName Example",detail="",timestamp=stamp,itemId=2840,classToken="PALADIN",value=1)
+    db.execute("INSERT INTO guild_view_data VALUES ('g1','loot',?,?)",(stamp,json.dumps([entry])))
+    roster=[
+        dict(id=42,slug="verylongmaincharactername-example",name="VeryLongMainCharacterName Example",level=60,classToken="PALADIN"),
+        dict(id=43,slug="verylongtwinkcharactername-example",name="VeryLongTwinkCharacterName Example",level=42,classToken="MAGE"),
+    ]
+    db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,0,?)",(stamp,json.dumps(roster)))
+    for player in roster:
+        key=player["name"].casefold()
+        db.execute("INSERT INTO character_claims VALUES ('g1',?,1,?)",(key,player["name"]))
+        db.execute("INSERT INTO bnet_claims VALUES ('g1',?,1,'eu',?)",(key,player["id"]))
+        db.execute("INSERT INTO bnet_characters VALUES (1,'eu',?,?,?,?)",(player["id"],player["slug"],player["name"],stamp))
+    db.execute("INSERT INTO bnet_main VALUES ('g1',1,'verylongmaincharactername example')")
+    data=dict(professions=[dict(id=186,name="Bergbau",skill=300,maximum=300,recipes=["Kupfer verhütten"])])
+    db.execute("INSERT INTO armory_sections VALUES ('eu','verylongmaincharactername-example','professions',?,?)",(stamp,json.dumps(data)))
     db.execute("INSERT INTO armory_visibility VALUES (?,?)",("g1",json.dumps(["gear","statistics","specializations","professions","quests","reputations","pvp-summary"])))
     slug="verylongmaincharactername-example"
     db.execute("INSERT INTO armory_cache VALUES (?,?,?,?)",("eu",slug,stamp,json.dumps([dict(id=2840,name="Sehr langer Ausrüstungsgegenstand mit Testwerten",slot="Kopf",slotType="HEAD",quality=3,level=60,tooltip=["+19 Intelligenz","Setbonus: Test"])])))
@@ -53,7 +62,7 @@ try:
                 page.wait_for_load_state("networkidle")
                 dimensions=page.evaluate("({w:document.documentElement.clientWidth,s:document.documentElement.scrollWidth})")
                 assert dimensions["s"]<=dimensions["w"]+1,(width,path,dimensions)
-            for path in ("/","/guild/g1/overview","/guild/g1","/guild/g1/roster","/guild/g1/recipes","/guild/g1/month?month=2099-12","/guild/g1/modules/wishlist"):
+            for path in ("/","/guild/g1/overview","/guild/g1","/guild/g1/roster","/guild/g1/recipes","/guild/g1/month?month=2099-12","/guild/g1/modules/loot"):
                 visit(path)
             visit("/guild/g1/month?month=2099-12")
             assert page.locator(".month-agenda").is_visible()==mobile
@@ -94,31 +103,18 @@ try:
             assert page.locator("[data-member-empty]").is_visible()
             page.locator("[data-member-reset]").click()
             assert not twink.is_visible()
-            for module in ("loot","community","groups"):
-                visit("/guild/g1/modules/"+module)
             visit("/guild/g1/modules/loot")
             columns=page.locator(".loot-columns").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")
             assert columns==(1 if mobile else 2),(width,columns)
             visit("/guild/g1/recipes")
-            recipe=page.locator(".craft-ref").first
-            if mobile:
-                recipe.tap()
-                page.locator(".wow-tooltip.touch-open").wait_for(state="visible")
-                page.locator(".wow-tooltip").get_by_text("Handwerksmaterial").wait_for()
-                page.locator(".wow-tooltip-close").tap()
-                assert not page.locator(".wow-tooltip").is_visible()
-                page.locator(".craft-chevron").first.tap()
-                assert page.locator(".craft-detail").first.is_visible()
-            else:
-                recipe.hover()
-                page.locator(".wow-tooltip").get_by_text("Handwerksmaterial").wait_for()
+            assert page.get_by_text("Kupfer verhütten",exact=False).first.is_visible()
             visit("/login")
             assert page.get_by_role("button",name="Mit Battle.net anmelden").is_visible()
             assert page.locator('input[name="password"]').count()==0
             browser_login(context)
             visit("/dashboard")
             visit("/guild/g1/settings")
-            visit("/guild/g1/claims")
+            visit("/guild/g1/roster")
             visit("/my-characters")
             context.close()
         origin=base
@@ -133,10 +129,10 @@ try:
         with page.expect_navigation():
             page.get_by_role("button",name="Änderungen speichern").click()
         assert page.locator("html").get_attribute("data-theme")=="violet"
-        page.locator('#modules input[type="checkbox"][value="groups"]').uncheck()
+        page.locator('#modules input[type="checkbox"][value="loot"]').uncheck()
         with page.expect_navigation():
             page.get_by_role("button",name="Module speichern").click()
-        assert not page.locator('#modules input[type="checkbox"][value="groups"]').is_checked()
+        assert not page.locator('#modules input[type="checkbox"][value="loot"]').is_checked()
         assert page.locator("html").get_attribute("data-theme")=="violet"
         for width in (375,1280):
             page.set_viewport_size({"width":width,"height":812})

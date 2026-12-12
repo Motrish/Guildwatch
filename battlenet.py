@@ -9,6 +9,7 @@ from armory_v2 import obj, arr, label
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS bnet_state(binding TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),state TEXT NOT NULL,region TEXT NOT NULL,expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS bnet_characters(user_id INTEGER NOT NULL REFERENCES users(id),region TEXT NOT NULL,character_id INTEGER NOT NULL,slug TEXT NOT NULL,name TEXT NOT NULL,verified INTEGER NOT NULL,PRIMARY KEY(user_id,region,character_id),UNIQUE(region,character_id));
+CREATE TABLE IF NOT EXISTS bnet_character_classes(user_id INTEGER NOT NULL,region TEXT NOT NULL,character_id INTEGER NOT NULL,class_token TEXT NOT NULL,PRIMARY KEY(user_id,region,character_id),FOREIGN KEY(user_id,region,character_id) REFERENCES bnet_characters(user_id,region,character_id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS bnet_claims(guild_id TEXT NOT NULL,character_key TEXT NOT NULL,user_id INTEGER NOT NULL,region TEXT NOT NULL,character_id INTEGER NOT NULL,PRIMARY KEY(guild_id,character_key));
 CREATE TABLE IF NOT EXISTS bnet_rosters(guild_id TEXT PRIMARY KEY REFERENCES guilds(id),slug TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,fetched INTEGER NOT NULL DEFAULT 0,attempted INTEGER NOT NULL DEFAULT 0,payload TEXT NOT NULL DEFAULT '[]');
 """
@@ -36,6 +37,14 @@ def clean_character(c):
     slug=character_slug(name)
     if not slug or ("slug" in c and c["slug"]!=slug):return None
     return dict(id=cid,name=name,slug=slug)
+def account_class(character):
+    for field in ("playable_class","character_class","class"):
+        value=character.get(field)
+        cid=obj(value).get("id") if isinstance(value,dict) else value
+        if type(cid) is int and cid in CLASSES:return CLASSES[cid]
+    token=character.get("classToken")
+    return token if isinstance(token,str) and token in CLASSES.values() else ""
+
 def clean_account(data):
     if not isinstance(data.get("wow_accounts"),list):raise ValueError("Unexpected account schema")
     result={}
@@ -44,6 +53,8 @@ def clean_account(data):
         for character in arr(account["characters"],1000):
             c=clean_character(character)
             if not c:raise ValueError("Invalid character identity in account response")
+            token=account_class(character)
+            if token:c["classToken"]=token
             result[c["id"]]=c
     if len(result)>200:raise ValueError("Too many characters")
     return list(result.values())
@@ -139,4 +150,5 @@ def revoke_verified(db,uid,region=None):
     for gid,key in db.execute("SELECT guild_id,character_key FROM bnet_claims WHERE "+where,args).fetchall():
         db.execute("DELETE FROM character_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,uid))
     db.execute("DELETE FROM bnet_claims WHERE "+where,args)
+    db.execute("DELETE FROM bnet_character_classes WHERE "+where,args)
     db.execute("DELETE FROM bnet_characters WHERE "+where,args)

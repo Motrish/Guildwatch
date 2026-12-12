@@ -2,6 +2,7 @@
 import sqlite3
 import time
 
+from armory import equipment
 from armory_v2 import identity, section_data
 from battlenet import refresh_roster, roster_snapshot
 from blizzard_config import configured
@@ -53,7 +54,16 @@ def refresh_once(connect):
             AND NOT EXISTS (SELECT 1 FROM armory_section_attempt a
                             WHERE a.region=p.region AND a.slug=p.slug AND a.section=p.section)
         """)}
+        gear = {(region,slug):(fetched or 0,attempted or 0) for region,slug,fetched,attempted in db.execute("""
+            SELECT a.region,a.slug,p.fetched,a.attempted FROM armory_attempt a
+            LEFT JOIN armory_cache p USING(region,slug)
+            UNION ALL
+            SELECT p.region,p.slug,p.fetched,0 FROM armory_cache p
+            WHERE NOT EXISTS (SELECT 1 FROM armory_attempt a WHERE a.region=p.region AND a.slug=p.slug)
+        """)}
+        loot_enabled = not db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='loot'",(gid,)).fetchone()
     candidates = []
+    gear_candidates = []
     for character in snapshot["characters"]:
         key = identity(realm, character["name"])
         if not key:
@@ -61,13 +71,26 @@ def refresh_once(connect):
         fetched, attempted = cache.get(key, (0, 0))
         if now - fetched >= PROFESSIONS_TTL and now - attempted >= 900:
             candidates.append((attempted, fetched, character["name"]))
-    candidates.sort()
-    for _, _, name in candidates[:BATCH_SIZE]:
+        fetched, attempted = gear.get(key,(0,0))
+        if loot_enabled and now-fetched > 21600 and now-attempted >= 900:
+            gear_candidates.append((attempted,fetched,character["name"],character.get("classToken","")))
+    jobs = []
+    professions = sorted(candidates)[:BATCH_SIZE]
+    equipment_profiles = sorted(gear_candidates)[:2]
+    for index in range(max(len(professions),len(equipment_profiles))):
+        if index < len(professions):
+            jobs.append((professions[index][2],None))
+        if index < len(equipment_profiles):
+            jobs.append(equipment_profiles[index][2:])
+    for name, character_class in jobs:
         with connect() as db:
             if not db.execute("SELECT 1 FROM bnet_rosters WHERE guild_id=? AND enabled=1 AND fetched=?",
-                              (gid, snapshot["exportedAt"])).fetchone():
+                              (gid,snapshot["exportedAt"])).fetchone():
                 break
-        section_data(connect, realm, name, "professions", background=True)
+        if character_class is None:
+            section_data(connect,realm,name,"professions",background=True)
+        else:
+            equipment(connect,realm,name,character_class,background=True)
 
 
 def run(should_continue, logger, connect):
