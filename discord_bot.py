@@ -12,7 +12,6 @@ from discord import app_commands
 from discord.ext import tasks
 from app import connect, STATUS
 from discord_support import recipe_question, rank_recipes, stable_key
-from recipes import search_recipes, refresh_catalog
 from wow_assets import refresh_items
 from characters import role_labels
 from discord_visuals import class_token, character_name, class_map_for, provision_icons, loot_embed
@@ -67,9 +66,6 @@ def events(c):
 def loot(c):
     row=one("SELECT payload FROM guild_view_data WHERE guild_id=? AND module='loot'",(c["guild_id"],))
     return json.loads(row["payload"]) if row else []
-def roles(c):
-    row=one("SELECT payload FROM ginvite_rosters WHERE guild_id=?",(c["guild_id"],))
-    return {p["name"].casefold():p.get("role","") for p in json.loads(row["payload"])} if row else {}
 def time_stamp(value,c):
     return int(dt.datetime.fromisoformat(value).replace(tzinfo=ZoneInfo(c["timezone"])).timestamp())
 def plain(s,limit=250):
@@ -91,7 +87,7 @@ def raid_embed(e,c,role_map,class_map=None,icons=None):
             groups={}
             for p in ps:
                 label=STATUS.get(p.get("status"),"Unbekannt")
-                role=" / ".join(role_labels(role_map.get(p["name"].casefold(),"")))
+                role=" / ".join(role_labels(p.get("role") or role_map.get(p["name"].casefold(),"")))
                 token=class_token(p.get("classToken"),p.get("class"),p.get("className"),class_map.get(p["name"].casefold()))
                 name=character_name(p["name"],token,icons)
                 cls="" if token in icons else plain(p.get("className","") or token,35)
@@ -106,29 +102,17 @@ def raid_embed(e,c,role_map,class_map=None,icons=None):
                 if len(buf)<len(names):buf.append(f"… +{len(names)-len(buf)} weitere")
                 embed.add_field(name=f"{label} ({len(names)})",value="\n".join(buf) or "–",inline=True)
         if e.get("participantsStale"):embed.set_footer(text="Teilnehmerdaten aus vorherigem Export · Nur Ansicht")
-        else:embed.set_footer(text="Guildwatch · Nur Ansicht · Anmeldung in WoW")
+        else:embed.set_footer(text="Guildwatch · Nur Ansicht · Anmeldung in Guildwatch")
     else:embed.set_footer(text="Teilnehmerliste nicht verfügbar · Nur Ansicht")
     return embed
 def lookup(c,query):
+    from battlenet import cached_roster
+    from armory_v2 import cached_guild_professions, search_guild_recipes
     with connect() as db:
-        native = db.execute("SELECT 1 FROM portal_config WHERE name='site_guild' AND value=?",
-                            (c["guild_id"],)).fetchone()
-        if native:
-            from battlenet import cached_roster
-            roster = cached_roster(db,c["guild_id"])
-    if native:
-        from armory_v2 import cached_guild_professions, search_guild_recipes
-        profiles = cached_guild_professions(connect,c["realm"],roster)
-        return rank_recipes(search_guild_recipes(profiles,q=query),query)
+        roster = cached_roster(db,c["guild_id"])
+    profiles = cached_guild_professions(connect,c["realm"],roster)
+    return rank_recipes(search_guild_recipes(profiles,q=query),query)
 
-    crafters=[json.loads(r["payload"]) for r in rows("SELECT payload FROM ginvite_crafters WHERE guild_id=?",(c["guild_id"],))]
-    if not crafters:return []
-    refresh_catalog(connect)
-    refresh_items(connect)
-    catalog=[tuple(r[k] for k in ("spell","item","name","english","profession")) for r in rows("SELECT * FROM recipe_catalog")]
-    items={r["id"]:r for r in rows("SELECT * FROM item_catalog")}
-    all_recipes,_=search_recipes(crafters,catalog,items=items)
-    return rank_recipes(all_recipes,query)
 def answer(matches,class_map=None,icons=None):
     class_map=class_map or {}
     icons=icons or {}
@@ -249,7 +233,7 @@ class GuildsyncBot(discord.Client):
                 await self.remove_post(p)
         if not channel:return
         verify=time.monotonic()-self.board_verified.get(gid,-600)>=600
-        role_map=roles(c) if c["participant_names"] else {}
+        role_map={}
         class_map=class_map_for(one,c) if c["participant_names"] else {}
         for e in selected:
             latest=current_config(gid)

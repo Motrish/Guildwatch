@@ -5,7 +5,6 @@ from urllib.request import Request
 from flask import abort, redirect, jsonify, url_for
 from armory import _opener, log
 from armory_v2 import obj, arr, label, number, static_data, identity, STAT_LABELS
-from recipes import PROFESSIONS
 
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS armory_quest_catalog(id INTEGER PRIMARY KEY,name TEXT NOT NULL,zone TEXT NOT NULL,level INTEGER,details TEXT NOT NULL);
@@ -75,36 +74,25 @@ def reputation_groups(rows):
             }.items() if name in terms),group)
         groups.setdefault(group,[]).append(r)
     return [(g,sorted(groups[g],key=lambda r:r["name"].casefold())) for g in (*REPUTATION_GROUPS,"Weitere Fraktionen") if g in groups]
-def merge_professions(blizzard,ginvite,recipes,q=""):
-    result={}
-    for source,profs in (("Blizzard",blizzard or []),("Ginvite",ginvite or [])):
-        for p in profs:
-            pid=p.get("id") if source=="Blizzard" else p.get("professionId")
-            name=p.get("name") or PROFESSIONS.get(pid,("","Unbekannter Beruf"))[1]
-            k=pid or name.casefold()
-            entry=result.setdefault(k,dict(id=pid or 0,name=name,skill=None,maximum=None,sources=[],recipes={}))
-            if source not in entry["sources"]:entry["sources"].append(source)
-            skill=p.get("skill");maximum=p.get("maximum") if source=="Blizzard" else p.get("maxSkill")
-            if skill is not None and (entry["skill"] is None or skill>=entry["skill"]):
-                entry.update(skill=skill,maximum=maximum)
-            if source=="Blizzard":
-                for n in p.get("recipes",[]):
-                    if isinstance(n,str) and n.strip():entry["recipes"].setdefault(n.casefold(),dict(name=n,itemId=0,icon="",quality=1,source="Blizzard"))
-    for r in recipes or []:
-        pid=r.get("professionId");name=r.get("profession") or PROFESSIONS.get(pid,("","Unbekannter Beruf"))[1]
-        k=pid or name.casefold()
-        entry=result.setdefault(k,dict(id=pid or 0,name=name,skill=None,maximum=None,sources=["Ginvite"],recipes={}))
-        if "Ginvite" not in entry["sources"]:entry["sources"].append("Ginvite")
-        nk=r["name"].casefold()
-        previous=entry["recipes"].get(nk)
-        entry["recipes"][nk]=dict(r,source="Blizzard + Ginvite" if previous else "Ginvite")
-    out=[]
-    for p in result.values():
-        values=list(p["recipes"].values())
-        p["count"]=len(values)
-        p["recipes"]=sorted([r for r in values if not q or q.casefold() in r["name"].casefold()],key=lambda r:r["name"].casefold())
-        if not q or p["recipes"]:out.append(p)
-    return sorted(out,key=lambda p:p["name"].casefold())
+def merge_professions(professions,q=""):
+    result = {}
+    q = q.casefold()
+    for profession in professions:
+        name = profession["name"]
+        key = profession.get("id") or name.casefold()
+        entry = result.setdefault(key,dict(id=profession["id"],name=name,skill=None,maximum=None,
+                                           sources=["Blizzard"],recipes=[]))
+        skill, maximum = profession.get("skill"), profession.get("maximum")
+        if (maximum or 0, skill or 0) > (entry["maximum"] or 0, entry["skill"] or 0):
+            entry.update(skill=skill,maximum=maximum)
+        seen = {recipe["name"] for recipe in entry["recipes"]}
+        for recipe in profession.get("recipes",[]):
+            if recipe not in seen and (not q or q in (recipe+" "+name).casefold()):
+                entry["recipes"].append(dict(name=recipe,source="Blizzard"))
+                seen.add(recipe)
+    for entry in result.values():
+        entry["count"] = len(entry["recipes"])
+    return sorted(result.values(),key=lambda entry:entry["name"].casefold())
 
 def quest_records(values):
     out=[]

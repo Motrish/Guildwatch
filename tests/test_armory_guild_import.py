@@ -50,6 +50,7 @@ class GuildImportTest(unittest.TestCase):
         self.assertEqual(self.refresh(force=True),("cooldown",0))
     def test_background_refresh_loads_professions_without_page_visits(self):
         from armory_refresh import refresh_once
+        from armory import SCHEMA as GEAR_SCHEMA
         from armory_v2 import SCHEMA as ARMORY_SCHEMA, cached_guild_professions, search_guild_recipes
         professions = dict(
             character=dict(name="Test",surname="Mage"),
@@ -58,13 +59,15 @@ class GuildImportTest(unittest.TestCase):
             secondaries=[],
         )
         with self.connect() as db:
-            db.executescript(ARMORY_SCHEMA)
+            db.executescript(ARMORY_SCHEMA+GEAR_SCHEMA)
+            db.execute("CREATE TABLE disabled_modules (guild_id TEXT,module TEXT)")
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g')")
-        with patch("armory_refresh.configured",return_value=True), patch("battlenet.configured",return_value=True), patch("battlenet.credentials",return_value="test"), patch("battlenet.read_json",side_effect=[self.meta,self.roster]) as roster_reader, patch("armory_v2.configured",return_value=True), patch("armory_v2.credentials",return_value="test"), patch("armory_v2.read_json",return_value=professions) as profession_reader:
+        with patch("armory_refresh.configured",return_value=True), patch("battlenet.configured",return_value=True), patch("battlenet.credentials",return_value="test"), patch("battlenet.read_json",side_effect=[self.meta,self.roster]) as roster_reader, patch("armory_v2.configured",return_value=True), patch("armory_v2.credentials",return_value="test"), patch("armory_v2.read_json",return_value=professions) as profession_reader, patch("armory_refresh.equipment") as gear_reader:
             refresh_once(self.connect)
             refresh_once(self.connect)
             self.assertEqual(roster_reader.call_count,2)
             self.assertEqual(profession_reader.call_count,1)
+            self.assertEqual(gear_reader.call_count,1)
             self.assertIn("/test-mage/professions?",profession_reader.call_args.args[0].full_url)
             with self.connect() as db:
                 profiles = cached_guild_professions(self.connect,self.guild["realm"],roster_snapshot(db,"g")["characters"])

@@ -13,6 +13,10 @@ CREATE TABLE IF NOT EXISTS armory_sections(region TEXT,slug TEXT,section TEXT,fe
 CREATE TABLE IF NOT EXISTS armory_section_attempt(region TEXT,slug TEXT,section TEXT,attempted INTEGER NOT NULL,PRIMARY KEY(region,slug,section));
 CREATE TABLE IF NOT EXISTS armory_static(region TEXT,key TEXT,fetched INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(region,key));
 CREATE TABLE IF NOT EXISTS armory_stat_history(region TEXT,slug TEXT,day INTEGER,payload TEXT NOT NULL,PRIMARY KEY(region,slug,day));
+CREATE TABLE IF NOT EXISTS armory_gear_samples(
+    region TEXT NOT NULL, slug TEXT NOT NULL, fetched INTEGER NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY(region,slug,fetched));
+CREATE INDEX IF NOT EXISTS armory_gear_samples_fetched ON armory_gear_samples(fetched);
 CREATE TABLE IF NOT EXISTS armory_history(region TEXT,slug TEXT,day INTEGER,payload TEXT NOT NULL,PRIMARY KEY(region,slug,day));
 """
 def identity(realm,name):
@@ -169,6 +173,75 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
                 return dict(stamp=now,data=data)
         except (OSError,ValueError,TypeError,KeyError,OverflowError) as exc:log.warning("Armory section %s failed (%s, HTTP %s)",section,type(exc).__name__,exc.code if isinstance(exc,HTTPError) else "-")
     return dict(stamp=row[0],data=json.loads(row[1])) if row and now-row[0]<7*86400 else None
+def record_equipment(db,region,slug,stamp,items):
+    """Keep distinct successful equipment states so same-day changes stay visible."""
+    payload = json.dumps([
+        dict(slot=i.get("slot",""),slotType=i.get("slotType",""),id=i["id"],
+             name=i["name"],quality=i.get("quality",1),level=i.get("level",0))
+        for i in items
+    ],ensure_ascii=False)
+    previous = db.execute("""SELECT payload FROM armory_gear_samples
+        WHERE region=? AND slug=? ORDER BY fetched DESC LIMIT 1""",(region,slug)).fetchone()
+    if not previous or payload != previous[0]:
+        db.execute("INSERT OR IGNORE INTO armory_gear_samples VALUES (?,?,?,?)",(region,slug,stamp,payload))
+    db.execute("DELETE FROM armory_gear_samples WHERE fetched<?",(stamp-90*86400,))
+    db.execute("""DELETE FROM armory_gear_samples WHERE rowid IN
+        (SELECT rowid FROM armory_gear_samples ORDER BY fetched DESC LIMIT -1 OFFSET 20000)""")
+
+
+def guild_equipment_changes(connect,realm,roster):
+    """Compare consecutive known states. A first observation cannot prove a change."""
+    from wow_assets import FALLBACK
+
+    people = {key[1]: player for player in roster if (key := identity(realm,player["name"]))}
+    if not people:
+        return []
+    region = identity(realm,next(iter(people.values()))["name"])[0]
+    since = int(time.time())-90*86400
+    with connect() as db:
+        records = db.execute("""
+            WITH members(slug) AS (SELECT value FROM json_each(?))
+            SELECT s.slug,s.fetched,s.payload FROM members m JOIN armory_gear_samples s USING(slug)
+            WHERE s.region=? AND s.fetched>=?
+            UNION ALL
+            SELECT h.slug,h.day*86400,h.payload FROM members m JOIN armory_history h USING(slug)
+            WHERE h.region=? AND h.day*86400>=?
+            AND h.day<COALESCE((SELECT MIN(s.fetched)/86400 FROM armory_gear_samples s
+                               WHERE s.region=h.region AND s.slug=h.slug),9999999)
+            ORDER BY 1,2
+        """,(json.dumps(list(people)),region,since,region,since)).fetchall()
+        catalog = {item:(name,icon,quality) for item,name,icon,quality in db.execute(
+            "SELECT id,name,icon,quality FROM item_catalog")}
+    result = []
+    previously_seen = set()
+    previous_slots = {}
+    previous_slug = None
+    for slug,stamp,payload in records:
+        current = json.loads(payload)
+        current_items = {i["id"] for i in current}
+        if slug != previous_slug:
+            previously_seen = set()
+        else:
+            added = current_items - previously_seen
+            person = people[slug]
+            for item in current:
+                if item["id"] not in added:
+                    continue
+                added.remove(item["id"])
+                name,icon,quality = catalog.get(item["id"],(item["name"],FALLBACK,0))
+                quality = item.get("quality",quality)
+                if quality >= 4:
+                    prior = previous_slots.get(item.get("slotType")) or previous_slots.get(item.get("slot"))
+                    result.append(dict(character=person["name"],classToken=person.get("classToken",""),
+                                       itemId=item["id"],itemName=item.get("name") or name,quality=quality,
+                                       icon=icon or FALLBACK,timestamp=stamp,detail=item.get("slot",""),
+                                       previous=prior["name"] if prior else "",source="armory"))
+        previously_seen.update(current_items)
+        previous_slots = {slot: item for item in current for slot in (item.get("slotType"),item.get("slot")) if slot}
+        previous_slug = slug
+    return result
+
+
 def history(connect,realm,name,gear):
     key=identity(realm,name)
     if not key:return []
