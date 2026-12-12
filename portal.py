@@ -21,7 +21,7 @@ from recipes import clean_crafters, refresh_catalog, search_recipes, PROFESSIONS
 from wow_assets import initialize as initialize_assets, install_assets, refresh_items, FALLBACK
 from guild_views import MODULES, clean_views
 from characters import CLASSES, group_characters, role_labels, raid_role_groups, community_segments
-from discord_support import SCHEMA as DISCORD_SCHEMA, snowflake
+from discord_support import SCHEMA as DISCORD_SCHEMA, snowflake, account_link, redeem_link, unlink_account, link_guild
 
 REGIONS=("EU","US","KR","TW","CN")
 RULESETS=("PvE","PvP","RP-PvE","RP-PvP","Hardcore")
@@ -409,7 +409,34 @@ def install(app, connect, valid):
     @bp.get("/account")
     def account():
         require_login()
-        return render_template("portal.html",view="account",feeds=rows("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=?",(g.user["id"],)))
+        with connect() as db:
+            discord_link=account_link(db,g.user["id"])
+            discord_ready=any(link_guild(db,r[0]) for r in db.execute("SELECT server_id FROM discord_config WHERE enabled=1").fetchall())
+        return render_template("portal.html",view="account",discord_link=discord_link,discord_ready=discord_ready,feeds=rows("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=?",(g.user["id"],)))
+
+    @bp.post("/account/discord/link")
+    def discord_link_account():
+        require_login()
+        rate("discord-link:"+str(g.user["id"]),8,600)
+        with connect() as db:
+            user=write_user(db)
+            result=redeem_link(db,user["id"],request.form.get("code","").strip())
+        messages={"linked":"Discord-Konto erfolgreich verknüpft.",
+                  "invalid":"Verknüpfungscode ungültig oder abgelaufen.",
+                  "unavailable":"Verknüpfung nicht möglich. Prüfe deinen Gildenzugang und die Discord-Integration.",
+                  "conflict":"Ein Konto ist bereits verknüpft. Trenne die bestehende Zuordnung zuerst."}
+        flash(messages[result])
+        return redirect(url_for("portal.account",_anchor="discord-account"))
+
+    @bp.post("/account/discord/unlink")
+    def discord_unlink_account():
+        require_login()
+        with connect() as db:
+            user=write_user(db)
+            unlink_account(db,user["id"])
+        flash("Discord-Kontoverknüpfung entfernt.")
+        return redirect(url_for("portal.account",_anchor="discord-account"))
+
     @bp.post("/logout")
     def logout():
         with connect() as db:
