@@ -57,6 +57,8 @@ def install(app, connect, valid):
         CREATE TABLE IF NOT EXISTS dashboard_calendar (
             user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
             mode TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS disabled_modules (
+            guild_id TEXT NOT NULL, module TEXT NOT NULL, PRIMARY KEY(guild_id,module));
         CREATE TABLE IF NOT EXISTS event_signups (
             guild_id TEXT NOT NULL, event_id TEXT NOT NULL, user_id INTEGER NOT NULL,
             character_key TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, status INTEGER NOT NULL,
@@ -246,12 +248,43 @@ def install(app, connect, valid):
             return redirect(url_for("portal.control_center", saved=1))
         return render_template("portal.html", view="control")
 
+    features = {
+        "signups": ("Terminantworten", "Zusagen, Absagen und Charakterwechsel im Webkalender"),
+        "dashboard": ("Meine Termine", "Persönliche Terminliste und Filter im Dashboard"),
+        "discord": ("Discord", "Bot-Nachrichten, Raidübersicht und Rezeptanfragen"),
+        "community": ("Gemeinschaft", "Gildenneuigkeiten und Vorschau auf der Übersicht"),
+        "groups": ("Gruppen", "Gruppen und Dungeonplanung"),
+        "loot": ("Raid & Loot", "Beutehistorie, Charakteransicht und Discord-Beutemeldungen"),
+        "wishlist": ("Wunschliste", "Gesuchte Gegenstände und Interessenten"),
+    }
+
+    def disabled_modules(db, gid):
+        return {r[0] for r in db.execute("SELECT module FROM disabled_modules WHERE guild_id=?", (gid,))}
+
+    @bp.post("/admin/modules")
+    def update_modules():
+        if not g.site_id or not g.user or not g.user["admin"]: abort(403)
+        enabled = set(request.form.getlist("enabled"))
+        if request.form.get("confirm") != "modules" or not enabled <= features.keys(): abort(400)
+        with connect() as db:
+            write_owner(db, g.site_id, "site.modules", admin_only=True)
+            previous = disabled_modules(db, g.site_id)
+            if request.form.get("previous") != ",".join(sorted(previous)):
+                abort(409, "Module wurden zwischenzeitlich geändert. Bitte neu laden.")
+            for key in features:
+                if key in enabled:
+                    db.execute("DELETE FROM disabled_modules WHERE guild_id=? AND module=?", (g.site_id,key))
+                else:
+                    db.execute("INSERT OR IGNORE INTO disabled_modules VALUES (?,?)", (g.site_id,key))
+        return redirect(url_for("portal.control_center", saved=1, _anchor="modules"))
+
     @app.before_request
     def load_user():
         with connect() as db:
             g.user=session_record(db) if session.get("sid") else None
             config = dict(db.execute("SELECT name,value FROM portal_config WHERE name IN ('site_guild','site_preferences')"))
             g.site_id = config.get("site_guild")
+            g.disabled = disabled_modules(db, g.site_id) if g.site_id else set()
             g.preferences = json.loads(config.get("site_preferences", "{}"))
         if g.site_id and request.path.startswith("/api/v1/sync/"):
             return jsonify(error="Legacy sync disabled"),410
@@ -262,7 +295,7 @@ def install(app, connect, valid):
     def common():
         if "csrf" not in session: session["csrf"]=secrets.token_urlsafe(24)
         site=one("SELECT id,name,visibility,EXISTS(SELECT 1 FROM portal_config WHERE name='site_logo') AS custom_logo FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
-        return dict(site=site,preferences=g.preferences,themes=themes,guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
+        return dict(site=site,features=features,disabled=g.disabled,preferences=g.preferences,themes=themes,guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
     @app.after_request
     def headers(response):
         if request.is_secure:response.headers["Strict-Transport-Security"]="max-age=31536000"
@@ -619,6 +652,7 @@ def install(app, connect, valid):
     def dashboard_calendar():
         require_login()
         mode = request.form.get("mode")
+        if "dashboard" in g.disabled: abort(404)
         if not g.site_id or mode not in ("all","mine","pending","off"): abort(400)
         with connect() as db:
             user = write_user(db)
@@ -626,7 +660,7 @@ def install(app, connect, valid):
         return redirect(url_for("portal.dashboard"))
 
     def upcoming_events():
-        if not g.site_id: return None
+        if not g.site_id or "dashboard" in g.disabled: return None
         obj = guild(g.site_id)
         if not can_view(obj): return None
         args = (g.site_id,g.user["id"])
@@ -705,7 +739,7 @@ def install(app, connect, valid):
         if privileged:
             result.append(("claims","Charakterzuordnung",url_for("portal.claim_admin",gid=gid)))
             result.append(("settings","Einstellungen",url_for("portal.settings",gid=gid)))
-        return result
+        return [entry for entry in result if entry[0] not in g.disabled]
     @bp.get("/guild/<gid>/overview")
     def guild_overview(gid):
         obj=guild(gid)
@@ -713,7 +747,7 @@ def install(app, connect, valid):
         data=snapshot(obj,owner(obj))
         roster=ginvite_roster(obj)
         community=None
-        if owner(obj) or module_visible(obj,"community"):
+        if "community" not in g.disabled and (owner(obj) or module_visible(obj,"community")):
             row=one("SELECT payload FROM guild_view_data WHERE guild_id=? AND module='community'",(gid,))
             community=json.loads(row["payload"])[:6] if row else []
             for entry in community:entry["segments"]=community_segments(entry.get("detail",""),roster["characters"] if roster else [])
@@ -721,7 +755,7 @@ def install(app, connect, valid):
     @bp.get("/guild/<gid>/modules/<module>")
     def module_page(gid,module):
         obj=guild(gid)
-        if module not in MODULES or not can_view(obj) or not (owner(obj) or module_visible(obj,module)):abort(404)
+        if module in g.disabled or module not in MODULES or not can_view(obj) or not (owner(obj) or module_visible(obj,module)):abort(404)
         row=one("SELECT exported,payload FROM guild_view_data WHERE guild_id=? AND module=?",(gid,module))
         values=json.loads(row["payload"]) if row else []
         if module in ("loot","wishlist") and values and not app.testing:refresh_items(connect)
@@ -751,6 +785,7 @@ def install(app, connect, valid):
         return render_template("portal.html",view="module",module=module,guild=obj,heading=MODULES[module][0],subtitle=MODULES[module][1],values=enriched[(page-1)*50:page*50],total=total,page=page,pages=pages,q=q,exported=row["exported"] if row else 0,demand=sorted(demand.values(),key=lambda d:(-len(d["people"]),d["name"].casefold())),manage=owner(obj))
     @bp.post("/guild/<gid>/discord")
     def discord_settings(gid):
+        if "discord" in g.disabled: abort(404)
         obj=manage(gid)
         if not obj["approved"]:abort(403)
         if request.form.get("action")=="bind":
@@ -760,6 +795,7 @@ def install(app, connect, valid):
             try:
                 with connect() as db:
                     write_owner(db,gid,"discord.bind",True)
+                    if "discord" in disabled_modules(db,gid): abort(404)
                     old=db.execute("SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
                     if not old:
                         db.execute("INSERT INTO discord_config(guild_id,server_id) VALUES (?,?)",(gid,server_id))
@@ -772,6 +808,11 @@ def install(app, connect, valid):
             flags=[int(k in request.form) for k in ("enabled","event_news","loot_news","participant_names")]
             with connect() as db:
                 current=write_owner(db,gid,"discord.settings")
+                disabled = disabled_modules(db,gid)
+                if "discord" in disabled: abort(404)
+                if "loot" in disabled:
+                    saved = db.execute("SELECT loot_news FROM discord_config WHERE guild_id=?", (gid,)).fetchone()
+                    flags[2] = saved[0] if saved else 0
                 if not current["approved"]:abort(403)
                 if not db.execute("UPDATE discord_config SET news_channel=?,raid_channel=?,recipe_channel=?,enabled=?,event_news=?,loot_news=?,participant_names=? WHERE guild_id=?",(*channels,*flags,gid)).rowcount:abort(400,"Discord-Server zuerst durch Plattformadministrator zuordnen.")
         flash("Discord-Einstellungen gespeichert.")
@@ -781,12 +822,15 @@ def install(app, connect, valid):
         manage(gid)
         with connect() as db:
             write_owner(db,gid,"module.settings")
+            disabled = disabled_modules(db, gid)
+            if request.form.get("delete") in disabled: abort(404)
             if request.form.get("delete") in MODULES:
                 module=request.form["delete"]
                 db.execute("DELETE FROM guild_view_data WHERE guild_id=? AND module=?",(gid,module))
                 db.execute("INSERT INTO guild_view_visibility VALUES (?,?,0) ON CONFLICT(guild_id,module) DO UPDATE SET visible=0",(gid,module))
             else:
                 for module in MODULES:
+                    if module in disabled: continue
                     db.execute("INSERT INTO guild_view_visibility VALUES (?,?,?) ON CONFLICT(guild_id,module) DO UPDATE SET visible=excluded.visible",(gid,module,int(module in request.form)))
         return redirect(url_for("portal.settings",gid=gid))
     def recipes_visible(obj):
@@ -956,7 +1000,7 @@ def install(app, connect, valid):
                 data=json.loads(crafter["payload"]);profs=data["professions"]
                 recipe_list,_=search_recipes([data],rows("SELECT spell,item,name,english,profession FROM recipe_catalog"),items=items)
         for module,target in (("wishlist",wish),("loot",loot_rows)):
-            if not (privileged or module_visible(obj,module)):continue
+            if module in g.disabled or not (privileged or module_visible(obj,module)):continue
             row=one("SELECT payload FROM guild_view_data WHERE guild_id=? AND module=?",(gid,module))
             for v in json.loads(row["payload"]) if row else []:
                 if v["character"].casefold()!=key:continue
@@ -1262,6 +1306,7 @@ def install(app, connect, valid):
         with connect() as db:
             user = write_user(db)
             obj = db.execute("SELECT * FROM guilds WHERE id=? AND approved=1",(gid,)).fetchone()
+            if "signups" in disabled_modules(db, gid): abort(404)
             if not obj or not signup_access(db, obj, user): abort(403)
             data = read_data(db, obj)
             event = find_event(data, eid)
@@ -1379,7 +1424,7 @@ def install(app, connect, valid):
         if not can_view(obj): abort(404)
         data = snapshot(obj,owner(obj))
         choices, responses = [], {}
-        if g.user and gid == g.site_id and obj["approved"]:
+        if g.user and gid == g.site_id and obj["approved"] and "signups" not in g.disabled:
             with connect() as db:
                 db.row_factory = sqlite3.Row
                 if signup_access(db,obj,g.user):
@@ -1410,7 +1455,7 @@ def install(app, connect, valid):
             return redirect(url_for("portal.settings",gid=gid))
         from armory_v2 import SECTIONS
         av=one("SELECT public_sections FROM armory_visibility WHERE guild_id=?",(gid,))
-        return render_template("portal.html",view="settings",bnet_roster=one("SELECT slug,enabled,fetched FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True),roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),module_flags=[(key,label[0],module_visible(obj,key)) for key,label in MODULES.items()],keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? ORDER BY id DESC",(gid,)))
+        return render_template("portal.html",view="settings",bnet_roster=one("SELECT slug,enabled,fetched FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True),roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),module_flags=[(key,label[0],module_visible(obj,key)) for key,label in MODULES.items() if key not in g.disabled],keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? ORDER BY id DESC",(gid,)))
     @bp.post("/guild/<gid>/keys")
     def create_key(gid):
         obj=manage(gid)
