@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 from urllib.request import Request, urlopen
 from flask import abort, send_file, jsonify
+from localization import data_language, wow
 
 ITEMS_URL="https://umbralmarket.com/api/forever/v1/items?region=eu&set=B&faction=alliance&loc=de"
 ICON_ROOT="https://wow.zamimg.com/images/wow/icons/large/"
@@ -18,6 +19,7 @@ QUALITY={0:"#9d9d9d",1:"#ffffff",2:"#1eff00",3:"#0070dd",4:"#a335ee",5:"#ff8000"
 
 def initialize(db):
     db.execute("CREATE TABLE IF NOT EXISTS item_tooltips (id INTEGER PRIMARY KEY, fetched INTEGER NOT NULL, payload TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS item_tooltips_en (id INTEGER PRIMARY KEY, fetched INTEGER NOT NULL, payload TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS item_catalog (id INTEGER PRIMARY KEY,name TEXT NOT NULL,english TEXT NOT NULL,icon TEXT NOT NULL,quality INTEGER NOT NULL)")
 def refresh_items(connect):
     now=int(time.time())
@@ -66,7 +68,7 @@ def clean_tooltip(data,item_id):
 
 def install_assets(app,connect):
     versions={}
-    for filename in ("portal.css","wow-tooltips.css","wow-tooltips.js","guild-views.js","passkeys.js"):
+    for filename in ("portal.css","wow-tooltips.css","wow-tooltips.js","guild-views.js","profile-menu.js","passkeys.js"):
         try:versions[filename]=hashlib.sha256((Path(app.static_folder)/filename).read_bytes()).hexdigest()[:12]
         except OSError:versions[filename]="missing"
     @app.context_processor
@@ -80,9 +82,11 @@ def install_assets(app,connect):
     @app.get("/assets/wow/item/<int:item_id>/tooltip")
     def wow_item_tooltip(item_id):
         if not 0<item_id<=2147483647:abort(404)
+        language=data_language()
+        table="item_tooltips_en" if language=="en" else "item_tooltips"
         with connect() as db:
-            item=db.execute("SELECT name,quality FROM item_catalog WHERE id=?",(item_id,)).fetchone()
-            cached=db.execute("SELECT fetched,payload FROM item_tooltips WHERE id=?",(item_id,)).fetchone()
+            item=db.execute("SELECT COALESCE(NULLIF(english,''),name),quality FROM item_catalog WHERE id=?" if language=="en" else "SELECT name,quality FROM item_catalog WHERE id=?",(item_id,)).fetchone()
+            cached=db.execute("SELECT fetched,payload FROM "+table+" WHERE id=?",(item_id,)).fetchone()
         if not item:abort(404)
         now=int(time.time())
         previous=json.loads(cached[1]) if cached else None
@@ -92,7 +96,7 @@ def install_assets(app,connect):
         if app.testing or not fetch_lock.acquire(blocking=False):
             return jsonify(previous or fallback)
         try:
-            url=f"https://umbralmarket.com/api/forever/v1/item/{item_id}/tooltip?loc=de"
+            url=f"https://umbralmarket.com/api/forever/v1/item/{item_id}/tooltip?loc={language}"
             try:
                 with urlopen(Request(url,headers={"User-Agent":"Guildsync/0.4 tooltip","Accept":"application/json"}),timeout=5) as response:
                     raw=response.read(256*1024+1)
@@ -102,7 +106,7 @@ def install_assets(app,connect):
             except (OSError,ValueError,TypeError,KeyError):
                 value=previous or fallback
             with connect() as db:
-                db.execute("INSERT INTO item_tooltips VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(value,ensure_ascii=False)))
+                db.execute("INSERT INTO "+table+" VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(value,ensure_ascii=False)))
             return jsonify(value)
         finally:fetch_lock.release()
 
@@ -142,7 +146,7 @@ def install_assets(app,connect):
         return CLASS_ICONS.get(str(value).upper(),FALLBACK)
     @app.template_filter("class_label")
     def class_label(value):
-        return {"WARRIOR":"Krieger","PALADIN":"Paladin","HUNTER":"Jäger","ROGUE":"Schurke","PRIEST":"Priester","SHAMAN":"Schamane","MAGE":"Magier","WARLOCK":"Hexenmeister","DRUID":"Druide"}.get(str(value).upper(),"")
+        return wow({"WARRIOR":"Krieger","PALADIN":"Paladin","HUNTER":"Jäger","ROGUE":"Schurke","PRIEST":"Priester","SHAMAN":"Schamane","MAGE":"Magier","WARLOCK":"Hexenmeister","DRUID":"Druide"}.get(str(value).upper(),""))
     @app.template_filter("profession_icon")
     def profession_icon(value):
         return PROF_ICONS.get(value,FALLBACK)

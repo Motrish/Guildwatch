@@ -42,6 +42,9 @@ def realm_label(value):
     return " · ".join((p["region"],p["ruleset"],"Allianz" if p["faction"]=="Alliance" else "Horde"))
 
 def install(app, connect):
+    from localization import SCHEMA as LANGUAGE_SCHEMA, ui, wow, item_catalog_row
+    app.jinja_env.filters["ui"]=ui
+    app.jinja_env.filters["wow"]=wow
     app.jinja_env.filters['realm_label']=realm_label
     app.jinja_env.filters['raid_role_groups']=raid_role_groups
     bp = Blueprint("portal", __name__)
@@ -106,6 +109,7 @@ def install(app, connect):
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ginvite_visibility'").fetchone():
             db.execute("INSERT OR IGNORE INTO roster_visibility SELECT guild_id,visible FROM ginvite_visibility")
         migrate_auth(db)
+        db.executescript(LANGUAGE_SCHEMA)
         db.execute("INSERT OR IGNORE INTO portal_config VALUES ('session_secret',?)",(secrets.token_hex(32),))
         for realm,name in db.execute("SELECT realm,guild FROM snapshots").fetchall():
             db.execute("INSERT OR IGNORE INTO guilds(id,realm,name) VALUES (?,?,?)",(secrets.token_urlsafe(15),realm,name))
@@ -309,6 +313,8 @@ def install(app, connect):
     def load_user():
         with connect() as db:
             g.user=session_record(db) if session.get("sid") else None
+            langs=db.execute("SELECT ui_language,wow_language FROM user_languages WHERE user_id=?",(g.user["id"],)).fetchone() if g.user else None
+            g.ui_language,g.wow_language=tuple(langs) if langs else ("de","de")
             config = dict(db.execute("SELECT name,value FROM portal_config WHERE name IN ('site_guild','site_preferences')"))
             g.site_id = config.get("site_guild")
             g.disabled = disabled_modules(db, g.site_id) if g.site_id else set()
@@ -318,11 +324,30 @@ def install(app, connect):
         if request.method=="POST" and not request.path.startswith("/api/"):
             token=session.get("csrf","")
             if not token or not hmac.compare_digest(token,request.form.get("csrf","")): abort(400,"Ungültiges Formular.")
+    def profile_avatar():
+        if not g.user:return ""
+        from armory_v2 import identity, media_url, section_data
+        main=one("""SELECT c.name,gu.realm FROM bnet_main m
+            JOIN character_claims c ON c.guild_id=m.guild_id AND c.character_key=m.character_key AND c.user_id=m.user_id
+            JOIN bnet_claims b ON b.guild_id=c.guild_id AND b.character_key=c.character_key AND b.user_id=c.user_id
+            JOIN guilds gu ON gu.id=m.guild_id AND gu.approved=1
+            WHERE m.user_id=? ORDER BY (m.guild_id=?) DESC,m.guild_id LIMIT 1""",(g.user["id"],g.site_id or ""))
+        if not main:return ""
+        key=identity(main["realm"],main["name"])
+        if not key:return ""
+        cached=one("SELECT payload FROM armory_sections WHERE region=? AND slug=? AND section='character-media' AND fetched>?",(*key,int(time.time())-7*86400))
+        try:
+            if cached:return media_url(json.loads(cached["payload"]).get("avatar"),key[0])
+        except (ValueError,TypeError,AttributeError):pass
+        if request.endpoint in ("portal.dashboard","portal.account") and not app.testing:
+            data=section_data(connect,main["realm"],main["name"],"character-media")
+            if data:return media_url(data["data"].get("avatar"),key[0])
+        return ""
     @app.context_processor
     def common():
         if "csrf" not in session: session["csrf"]=secrets.token_urlsafe(24)
         site=one("SELECT id,name,visibility,EXISTS(SELECT 1 FROM portal_config WHERE name='site_logo') AS custom_logo FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
-        return dict(site=site,features=features,disabled=g.disabled & features.keys(),preferences=g.preferences,themes=themes,guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
+        return dict(ui_language=g.ui_language,wow_language=g.wow_language,profile_avatar=profile_avatar(),site=site,features=features,disabled=g.disabled & features.keys(),preferences=g.preferences,themes=themes,guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
     @app.after_request
     def headers(response):
         if request.is_secure:response.headers["Strict-Transport-Security"]="max-age=31536000"
@@ -406,6 +431,25 @@ def install(app, connect):
     def account():
         require_login()
         return render_template("portal.html",view="account",feeds=rows("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=?",(g.user["id"],)))
+    @bp.post("/account/language")
+    def language_preferences():
+        from urllib.parse import urlsplit
+        require_login()
+        field=request.form.get("field")
+        value=request.form.get("value")
+        if field not in ("ui_language","wow_language") or value not in ("de","en"):abort(400)
+        with connect() as db:
+            user=write_user(db)
+            db.execute("INSERT OR IGNORE INTO user_languages(user_id) VALUES (?)",(user["id"],))
+            db.execute("UPDATE user_languages SET "+field+"=? WHERE user_id=?",(value,user["id"]))
+        target=request.form.get("return_to","")
+        try:
+            parsed=urlsplit(target)
+            safe=(target.startswith("/") and not target.startswith("//") and not parsed.netloc and not parsed.scheme
+                  and "\\" not in target and not any(ord(ch)<32 for ch in target) and len(target)<=2048
+                  and parsed.path not in ("/logout","/account/language"))
+        except ValueError:safe=False
+        return redirect(target if safe else url_for("portal.account"),code=303)
     @bp.post("/logout")
     def logout():
         with connect() as db:
@@ -510,7 +554,7 @@ def install(app, connect):
             result.append(("roles","Rollen",url_for("portal.roles",gid=gid)))
         if privileged:
             result.append(("settings","Einstellungen",url_for("portal.settings",gid=gid)))
-        return [entry for entry in result if entry[0] not in g.disabled]
+        return [(key,ui(label),href) for key,label,href in result if key not in g.disabled]
     @bp.get("/guild/<gid>/overview")
     def guild_overview(gid):
         obj=guild(gid)
@@ -522,7 +566,7 @@ def install(app, connect):
     def loot_history(obj, character=None):
         row = one("SELECT payload FROM guild_view_data WHERE guild_id=? AND module='loot'",(obj["id"],))
         values = json.loads(row["payload"]) if row else []
-        items = {r["id"]:dict(r) for r in rows("SELECT id,name,icon,quality FROM item_catalog")} if values else {}
+        items = {r["id"]:item_catalog_row(r) for r in rows("SELECT id,name,english,icon,quality FROM item_catalog")} if values else {}
         return [
             dict(v,itemName=items.get(v["itemId"],{}).get("name","Item #"+str(v["itemId"])),
                  icon=items.get(v["itemId"],{}).get("icon",FALLBACK),
