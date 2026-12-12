@@ -130,5 +130,7 @@ if __name__ == '__main__':
     elif len(sys.argv)==3 and sys.argv[1]=="bnet-recovery":
         from bnet_auth import create_recovery_token
         print("One-time Battle.net recovery code (15 minutes):",create_recovery_token(connect,sys.argv[2]))
-    else:
+    elif not sys.argv[1:]:
         app.run(host='127.0.0.1', port=8080)
+    else:
+        raise SystemExit("Usage: python app.py [setup-token | bnet-recovery USERNAME]")
