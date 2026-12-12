@@ -738,7 +738,9 @@ def install(app, connect):
             entry["count"]=len(entry["recipes"])
         profession_overview=sorted(overview.values(),key=lambda p:p["name"].casefold())
         profs = sorted(armory_professions.items(),key=lambda entry:entry[1].casefold())
-        return render_template("portal.html",view="recipes",bnet_recipes=bnet_recipes,
+        from armory_ui import group_guild_recipes
+        recipe_groups=group_guild_recipes(bnet_recipes,profession_overview,prof,bool(q or char))
+        return render_template("portal.html",view="recipes",bnet_recipes=bnet_recipes,recipe_groups=recipe_groups,
                                armory_coverage=(len(armory_profiles),len(metadata)) if show_armory else None,
                                guild=obj,professions=profs,q=q,profession=prof,character=char,
                                profession_overview=profession_overview)
@@ -842,8 +844,14 @@ def install(app, connect):
             if not app.testing:
                 refresh_catalog(connect)
                 refresh_items(connect)
-            merged_profs=merge_professions(d["professions"],request.args.get("q","")[:150],resolver=load_resolver(connect))
-        else:merged_profs=[]
+            recipe_query=request.args.get("q","").strip()[:150]
+            merged_profs=merge_professions(d["professions"],recipe_query,resolver=load_resolver(connect))
+            # Keep the character sidebar independent from the search result.
+            if recipe_query:
+                character_professions=[p for p in merged_profs]
+                merged_profs=[p for p in merged_profs if p["recipes"]]
+            else:character_professions=merged_profs
+        else:merged_profs=[];character_professions=[]
         quest_completed=section_data(connect,obj["realm"],person["name"],"quests/completed",app.testing) if tab=="quests" else None
         active_quests=grouped_quests(connect,d.get("active_records",[]),app.testing) if tab=="quests" else []
         completed_quests=grouped_quests(connect,quest_completed["data"].get("records",[]),app.testing) if quest_completed else []
@@ -856,7 +864,7 @@ def install(app, connect):
         if tab=="statistics" and (privileged or own):record_stats(connect,obj["realm"],person["name"],detail)
         gear_history=history(connect,obj["realm"],person["name"],gear) if tab in ("gear","history") and (privileged or own) else []
         stats_history=stat_history(connect,obj["realm"],person["name"]) if tab=="history" else []
-        return render_template("portal.html",view="character",compact_stats=compact_stats,reputation_groups=reputations,merged_profs=merged_profs,quest_completed=quest_completed,active_quests=active_quests,completed_quests=completed_quests,armory_tab=tab,armory_tabs=tabs,armory_detail=detail,armory_media=media,gear_history=gear_history,stats_history=stats_history,gear_layout=equipment_layout(gear["items"]),guild=obj,person=person,group=group,character_loot=sorted(loot_rows,key=lambda v:-v["timestamp"])[:30],gear=gear,own_claim=own,manage=privileged)
+        return render_template("portal.html",view="character",compact_stats=compact_stats,reputation_groups=reputations,merged_profs=merged_profs,character_professions=character_professions,quest_completed=quest_completed,active_quests=active_quests,completed_quests=completed_quests,armory_tab=tab,armory_tabs=tabs,armory_detail=detail,armory_media=media,gear_history=gear_history,stats_history=stats_history,gear_layout=equipment_layout(gear["items"]),guild=obj,person=person,group=group,character_loot=sorted(loot_rows,key=lambda v:-v["timestamp"])[:30],gear=gear,own_claim=own,manage=privileged)
     @bp.get("/guild/<gid>/roles")
     def roles(gid):
         obj = manage(gid)

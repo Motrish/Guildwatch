@@ -96,6 +96,22 @@ def merge_professions(professions,q="",resolver=None):
         entry["count"] = len(entry["recipes"])
     return sorted(result.values(),key=lambda entry:entry["name"].casefold())
 
+def group_guild_recipes(recipes,overview,profession="",filtered=False):
+    """Use the same profession-group model as the character view."""
+    groups={}
+    for entry in overview:
+        if profession and str(entry["id"])!=profession:continue
+        groups[entry["id"]]=dict(id=entry["id"],name=entry["name"],recipes=[],people=entry["people"],skill=None,maximum=None)
+    for recipe in recipes:
+        pid=recipe["professionId"]
+        entry=groups.setdefault(pid,dict(id=pid,name=recipe["profession"],recipes=[],people=[],skill=None,maximum=None))
+        entry["recipes"].append(recipe)
+    result=[]
+    for entry in groups.values():
+        entry["count"]=len(entry["recipes"])
+        if entry["count"] or not filtered:result.append(entry)
+    return sorted(result,key=lambda p:p["name"].casefold())
+
 def quest_records(values):
     out=[]
     for v in arr(values,10000):
