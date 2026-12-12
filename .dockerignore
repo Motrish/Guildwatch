@@ -1,6 +1,7 @@
 *
 !requirements.txt
 !*.py
+!translations.json
 !templates/
 !templates/**
 !static/
