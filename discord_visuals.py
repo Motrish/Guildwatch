@@ -32,9 +32,9 @@ def character_name(name, token, icons, limit=80):
     return (icon+" " if icon else "") + safe_text(name, limit)
 
 def class_map_for(one, config):
-    roster = one("SELECT payload FROM ginvite_rosters WHERE guild_id=?", (config["guild_id"],))
-    snapshot = one("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE", (config["realm"],config["name"]))
-    people = (json.loads(roster["payload"]) if roster else []) + (json.loads(snapshot["payload"]).get("guildMembers",[]) if snapshot else [])
+    roster = one("SELECT payload FROM bnet_rosters WHERE guild_id=? AND enabled=1 AND fetched>?",
+                 (config["guild_id"],int(time.time())-7*86400))
+    people = json.loads(roster["payload"]) if roster else []
     return {p["name"].casefold():class_token(p.get("classToken")) for p in people if p.get("name") and class_token(p.get("classToken"))}
 
 def fetch_icon(name):
