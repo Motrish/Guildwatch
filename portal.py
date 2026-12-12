@@ -12,6 +12,7 @@ import time
 import os
 from urllib.parse import urlsplit
 from security import SCHEMA as SECURITY_SCHEMA, audit, quota
+import raid_signup
 from bnet_auth import SCHEMA as BNET_AUTH_SCHEMA, migrate as migrate_auth, auto_access, character_overview
 from bnet_portal import install_routes
 from blizzard_config import settings as blizzard_config
@@ -401,13 +402,14 @@ def install(app, connect):
             item={k:e.get(k,"") for k in ("id","title","startTime","eventType")}
             item["hidden"]=is_hidden
             item["native"]=native
-            if item["native"] and request.endpoint=="portal.guild_page": item["revision"]=e["revision"]
+            if item["native"] and request.endpoint=="portal.guild_page":
+                item.update(revision=e["revision"],capacity=e.get("capacity",0),signupDeadline=e.get("signupDeadline",0))
             if detail_access or obj["description"]: item["description"]=e.get("description","")
             if e.get("participantsComplete") and isinstance(e.get("participants"),list):
                 ps=e["participants"]
                 if detail_access or obj["counts"]:
                     item["participantCount"]=len(ps)
-                    item["signedCount"]=sum(p.get("status") in (1,3,6) for p in ps)
+                    item["signedCount"]=sum(p.get("status") in (1,3,6,9) for p in ps)
                 if e.get("participantsStale"): item["participantsStale"]=True
                 if detail_access or obj["names"]:
                     item["participantsComplete"]=True
@@ -908,7 +910,7 @@ def install(app, connect):
                 for e in data["events"]:
                     local=dt.datetime.fromisoformat(e["startTime"])
                     if e["id"] in hidden or local.date()<now or not e.get("participantsComplete"):continue
-                    matched=[p for p in e.get("participants",[]) if p["name"].casefold() in keys and (mode=="all" or p.get("status") in (1,3,6))]
+                    matched=[p for p in e.get("participants",[]) if p["name"].casefold() in keys and (mode=="all" or p.get("status") in (1,3,6,9))]
                     if not matched:continue
                     start=local.replace(tzinfo=tz).astimezone(dt.timezone.utc)
                     result.append(dict(guild_id=gid,guild=obj["name"],id=e["id"],title=e["title"],start=start.strftime("%Y%m%dT%H%M%SZ"),display_start=local.strftime("%d.%m.%Y %H:%M")+" · "+obj["timezone"],stamp=stamp,people=matched))
@@ -1027,39 +1029,10 @@ def install(app, connect):
         role = request.form.get("role")
         status = request.form.get("status")
         if gid != g.site_id: abort(404)
-        if status not in ("6","8","2","remove"): abort(400)
         with connect() as db:
-            user = write_user(db)
-            obj = db.execute("SELECT * FROM guilds WHERE id=? AND approved=1",(gid,)).fetchone()
-            if "signups" in disabled_modules(db, gid): abort(404)
-            if not obj or not signup_access(db, obj, user): abort(403)
-            data = read_data(db, obj)
-            event = find_event(data, eid)
-            if not event or db.execute("SELECT 1 FROM hidden_events WHERE guild_id=? AND event_id=?", (gid,eid)).fetchone():
-                abort(404)
-            if event["startTime"] <= dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat():
-                abort(409, "Der Termin hat bereits begonnen.")
-            if request.form.get("revision") != str(event["revision"]):
-                abort(409, "Termin geändert. Bitte prüfe die neuen Angaben.")
-            identity = (gid, eid, user["id"])
-            if status == "remove":
-                db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=? AND user_id=?", identity)
-            else:
-                if role not in ("T","H","D"): abort(400)
-                claim = db.execute("SELECT name FROM character_claims WHERE guild_id=? AND user_id=? AND character_key=?",
-                                   (gid,user["id"],key)).fetchone()
-                if not claim: abort(403)
-                # A confirmed transfer replaces the former owner's entry for this character.
-                db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=? AND character_key=?", (gid,eid,key))
-                db.execute("""INSERT INTO event_signups VALUES (?,?,?,?,?,?,?)
-                    ON CONFLICT(guild_id,event_id,user_id) DO UPDATE SET character_key=excluded.character_key,
-                    name=excluded.name,role=excluded.role,status=excluded.status""",
-                    (*identity,key,claim["name"],role,int(status)))
-            event["participants"] = [dict(row) for row in db.execute(
-                "SELECT name,role,status FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY name",
-                (gid,eid))]
-            save_events(db,obj,data)
-            audit(db,user["id"],"event.respond",gid)
+            user=write_user(db)
+            result=raid_signup.respond(db,gid,eid,user["id"],request.form.get("revision"),key,role,status,app.config["GUILD_STORAGE_LIMIT"])
+        if result=="5" and status!="5":flash("Raid voll: Du stehst auf der Ersatzbank.")
         return redirect(url_for("portal.guild_page",gid=gid,_anchor=eid))
 
     @bp.route("/guild/<gid>/events/edit", methods=["GET", "POST"])
@@ -1114,6 +1087,11 @@ def install(app, connect):
                         raise ValueError()
                 except (ValueError, ZoneInfoNotFoundError):
                     abort(400, "Ungültige oder mehrdeutige lokale Startzeit.")
+                try:
+                    capacity=int(request.form.get("capacity",0))
+                    deadline=int(request.form.get("signup_deadline",0))
+                    if not 0<=capacity<=100 or not 0<=deadline<=10080:raise ValueError()
+                except ValueError:abort(400,"Ungültiges Teilnehmerlimit oder Anmeldeschluss.")
                 if event is None:
                     if len(data["events"]) >= 5000:
                         abort(429, "Zu viele Termine.")
@@ -1121,7 +1099,7 @@ def install(app, connect):
                                  participantsComplete=True, participants=[])
                     data["events"].append(event)
                 event.update(title=title, description=description, eventType=kind,
-                             startTime=local.isoformat(timespec="seconds"), revision=event["revision"]+1)
+                             startTime=local.isoformat(timespec="seconds"), revision=event["revision"]+1, capacity=capacity, signupDeadline=deadline)
             save_events(db, obj, data)
         flash("Termin gelöscht." if action == "delete" else "Termin gespeichert.")
         return redirect(url_for("portal.guild_page", gid=gid))
@@ -1161,7 +1139,7 @@ def install(app, connect):
                     responses = {r["event_id"]:r for r in db.execute("SELECT * FROM event_signups WHERE guild_id=? AND user_id=?",args)}
                     now = dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
                     for event in data["events"]:
-                        event["can_reply"] = event["native"] and not event["hidden"] and event["startTime"] > now
+                        event["can_reply"] = event["native"] and not event["hidden"] and (dt.datetime.fromisoformat(event["startTime"])-dt.timedelta(minutes=event.get("signupDeadline",0))).isoformat() > now
         return render_template("portal.html",view="guild",guild=obj,data=data,choices=choices,responses=responses,manage=owner(obj),calendar_manager=calendar_manager,personal=False,show_roster=bool(owner(obj) or roster_visible(obj)),show_recipes=bool(owner(obj) or recipes_visible(obj)))
     @bp.route("/guild/<gid>/settings",methods=["GET","POST"])
     def settings(gid):
@@ -1269,7 +1247,7 @@ def install(app, connect):
         stamp=dt.datetime.fromtimestamp(data["exportedAt"],dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Guildsync//WoW Guild Calendar//DE","CALSCALE:GREGORIAN","X-WR-CALNAME:"+escape_ics(obj["name"])]
         for e in data["events"]:
-            if character is not None and not any(p.get("name","").casefold()==character.casefold() and p.get("status") in (1,3,6) for p in e.get("participants",[])): continue
+            if character is not None and not any(p.get("name","").casefold()==character.casefold() and p.get("status") in (1,3,6,9) for p in e.get("participants",[])): continue
             uid=hashlib.sha256((obj["id"]+":"+e["id"]).encode()).hexdigest()+"@guildsync"
             start=dt.datetime.fromisoformat(e["startTime"]).replace(tzinfo=tz).astimezone(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             lines+=["BEGIN:VEVENT","UID:"+uid,"DTSTAMP:"+stamp,"LAST-MODIFIED:"+stamp,"DTSTART:"+start,"SUMMARY:"+escape_ics(e["title"])]

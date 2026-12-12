@@ -220,6 +220,32 @@ class PortalTest(unittest.TestCase):
             db.execute("UPDATE users SET admin=0 WHERE id=1")
         self.assertEqual(self.c.post("/admin",data=data).status_code,403)
 
+    def test_discord_and_web_share_signup(self):
+        from raid_signup import discord_respond
+        from werkzeug.exceptions import HTTPException
+        self.addCleanup(self.clear_setup_config)
+        self.login()
+        server="123456789012345678";channel="223456789012345678";message="323456789012345678";did="423456789012345678"
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
+            db.execute("INSERT INTO bnet_main VALUES ('g1',1,'main')")
+            db.execute("INSERT INTO discord_config(guild_id,server_id,raid_channel,enabled) VALUES ('g1',?,?,1)",(server,channel))
+            db.execute("INSERT INTO discord_account_links VALUES ('fixture-leader',?,'example',0)",(did,))
+        page=self.c.get("/guild/g1")
+        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+        self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00",capacity="1")).status_code,302)
+        event=self.c.get("/api/v1/guilds/g1/events").json["events"][0];eid=event["id"]
+        with connect() as db:db.execute("INSERT INTO discord_raid_posts VALUES (?,?,?,?,?,?)",("g1",eid,server,channel,message,"1:fixture"))
+        self.assertEqual(discord_respond(connect,server,channel,message,did,"6","H"),"6")
+        self.assertIn("Main · Angemeldet",self.c.get("/guild/g1").text)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(csrf=csrf,event=eid,character="main",role="T",status="8",revision="1")).status_code,302)
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,status FROM event_signups").fetchone()),("T",8))
+        self.assertEqual(discord_respond(connect,server,channel,message,did,"remove"),"remove")
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
+        with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,"523456789012345678","6","T")
+        with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,did,"6","T",revision="2")
+
     def test_event_signup(self):
         self.addCleanup(self.clear_setup_config)
         with connect() as db:

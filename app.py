@@ -31,8 +31,8 @@ def health():
         return jsonify(status="unavailable"),503
 
 CLASS_COLORS = {"WARRIOR":"#C79C6E","PALADIN":"#F58CBA","HUNTER":"#ABD473","ROGUE":"#FFF569","PRIEST":"#FFFFFF","SHAMAN":"#0070DE","MAGE":"#69CCF0","WARLOCK":"#9482C9","DRUID":"#FF7D0A","DEATHKNIGHT":"#C41F3B","MONK":"#00FF96","DEMONHUNTER":"#A330C9","EVOKER":"#33937F"}
-STATUS = {0:"Eingeladen",1:"Verfügbar",2:"Abgelehnt",3:"Bestätigt",4:"Nicht dabei",5:"Ersatzbank",6:"Angemeldet",7:"Nicht angemeldet",8:"Unsicher"}
-STATUS_ORDER = [3,6,1,8,5,0,7,2,4,-1]
+STATUS = {0:"Eingeladen",1:"Verfügbar",2:"Abgelehnt",3:"Bestätigt",4:"Nicht dabei",5:"Ersatzbank",6:"Angemeldet",7:"Nicht angemeldet",8:"Unsicher",9:"Verspätet"}
+STATUS_ORDER = [3,6,1,9,8,5,0,7,2,4,-1]
 
 @app.template_filter("invite_label")
 def invite_label(value):
@@ -55,7 +55,7 @@ def class_color(value):
 
 @app.template_filter("signed_count")
 def signed_count(event):
-    return sum(p.get("status") in (1,3,6) for p in event.get("participants",[]))
+    return sum(p.get("status") in (1,3,6,9) for p in event.get("participants",[]))
 
 @app.template_filter("stamp")
 def stamp(ts):
