@@ -168,6 +168,12 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         except (OSError,ValueError,TypeError,KeyError):
             flash("Battle.net-Anmeldung fehlgeschlagen.")
             return redirect(url_for(target))
+        # Validate the account/session before a manual refresh can trigger shared
+        # Blizzard requests. Repeat the check in the final write transaction.
+        if mode=="refresh":
+            with connect() as db:
+                user=session_record(db)
+                if not user or user["subject"]!=subject or auth.digest(session["sid"])!=payload["session"]:abort(403)
         r=payload.get("region","")
         people=None
         if r in ("eu","us"):
@@ -176,7 +182,26 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
                 flash("Charakterdaten momentan nicht verfügbar.")
         if g.site_id:
             obj=one("SELECT * FROM guilds WHERE id=?",(g.site_id,))
-            if obj:refresh_roster(connect,obj,app.testing)
+            if obj:
+                manual=mode=="refresh" and people is not None and realm_parts(obj["realm"])["region"].lower()==r
+                if mode!="refresh" or manual:
+                    # An explicit character refresh must not reuse the six-hour
+                    # roster cache. The existing per-guild cooldown and shared
+                    # API budget still apply.
+                    status=refresh_roster(connect,obj,app.testing,force=manual)
+                    if manual:
+                        messages={
+                            "imported":"Gildenmitgliederliste aktualisiert.",
+                            "cooldown":"Gildenmitgliederliste wurde gerade abgerufen oder wird aktualisiert. Bitte frühestens nach 60 Sekunden erneut versuchen.",
+                            "budget":"Blizzard-API-Limit erreicht. Gildenmitgliederliste nicht neu abgerufen.",
+                            "unavailable":"Blizzard-Arsenal derzeit nicht erreichbar. Letzte Gildenmitgliederliste wird weiter verwendet.",
+                            "invalid":"Blizzard-Gildenmitgliederliste konnte nicht validiert werden. Letzte Daten werden weiter verwendet.",
+                            "changed":"Gildeneinstellungen wurden geändert. Bitte erneut aktualisieren.",
+                            "disabled":"Blizzard-Gildenimport ist deaktiviert.",
+                            "unconfigured":"Blizzard-API ist nicht eingerichtet.",
+                            "unsupported":"Gildenregion wird nicht unterstützt.",
+                        }
+                        if status in messages:flash(messages[status])
         with connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if auth.fingerprint(config(db))!=payload["config"]:abort(403)
