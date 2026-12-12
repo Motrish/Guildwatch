@@ -2,6 +2,7 @@
 for (const form of document.querySelectorAll("[data-raid-signup]")) {
     const character=form.elements.character, spec=form.elements.spec;
     const hint=form.querySelector("[data-derived-role]");
+    const preview=form.querySelector("[data-selected-spec-icon]");
     if (!character || !spec) continue;
     function update() {
         const token=character.selectedOptions[0]?.dataset.class;
@@ -12,6 +13,12 @@ for (const form of document.querySelectorAll("[data-raid-signup]")) {
         }
         if (spec.selectedOptions[0]?.disabled) spec.value="";
         const role=spec.selectedOptions[0]?.dataset.role;
+        if(preview){
+            const icon=spec.selectedOptions[0]?.dataset.icon;
+            preview.hidden=!icon;
+            if(icon)preview.src=icon;
+            else preview.removeAttribute("src");
+        }
         if (hint) hint.textContent=role?"Rolle: "+role:"Die Rolle ergibt sich automatisch aus dem Specc.";
     }
     character.addEventListener("change",()=>{spec.value="";update();});
@@ -26,3 +33,17 @@ for (const form of document.querySelectorAll("[data-raid-signup]")) {
         }
     });
 }
+
+const countdowns=document.querySelectorAll("[data-countdown]");
+function updateRaidCountdowns(){
+    const fmt=new Intl.RelativeTimeFormat(document.documentElement.lang||"de",{numeric:"auto"});
+    for(const node of countdowns){
+        const seconds=Number(node.dataset.countdown)-Date.now()/1000;
+        if(!Number.isFinite(seconds))continue;
+        const abs=Math.abs(seconds);
+        const unit=abs>=86400?"day":abs>=3600?"hour":"minute";
+        const divisor=unit==="day"?86400:unit==="hour"?3600:60;
+        node.textContent=fmt.format(Math.round(seconds/divisor),unit);
+    }
+}
+if(countdowns.length){updateRaidCountdowns();setInterval(updateRaidCountdowns,30000);}

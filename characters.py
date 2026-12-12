@@ -1,6 +1,32 @@
 CLASSES={"WARRIOR","PALADIN","HUNTER","ROGUE","PRIEST","SHAMAN","MAGE","WARLOCK","DRUID"}
 ROLES={"T":"Tank","H":"Heiler","D":"DD","M":"Melee","R":"Ranged"}
 RAID_ROLES={"T":"Tank","M":"Melee","R":"Ranged","H":"Heiler"}
+ROLE_EMOJI_IDS={"H":898011741735235645,"T":878310168289505301,"R":592446395596931072,"M":734439523328720913}
+
+def web_raid_groups(event):
+    """Use only the already visibility-filtered participant fields."""
+    groups={key:[] for key in ("T","M","R","H","D","5","9","8","2","other")}
+    players=event.get("participants",[])
+    roles_visible=event.get("rolesVisible",False)
+    for player in players:
+        status=player.get("status")
+        role=player.get("role","")
+        if status in (5,9,8,2):
+            key=str(status)
+        elif status is not None and status not in (1,3,6):
+            key="other"
+        elif roles_visible and role in RAID_ROLES:
+            key=role
+        elif roles_visible and role=="D":
+            key="D"
+        else:
+            key="other"
+        groups[key].append(player)
+    labels={**RAID_ROLES,"D":"DPS (nicht zugeordnet)","5":"Ersatzbank","9":"Verspätet","8":"Unsicher","2":"Abwesend","other":"Weitere Teilnehmer"}
+    limits=event.get("roleLimits",{})
+    return [(key,labels[key],sorted(groups[key],key=lambda p:p["name"].casefold()),limits.get(key,0) if key in RAID_ROLES else 0)
+            for key in groups if groups[key] or (roles_visible and key in RAID_ROLES)]
+
 # Player-declared Classic talent trees; not a live talent validation.
 _SPEC_ROWS=[
 ("warrior_arms","WARRIOR","Waffen","M","ability_warrior_savageblow"),
