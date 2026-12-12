@@ -491,9 +491,9 @@ class SecurityRegressionTests(PortalTest):
         with connect() as db:
             db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',?,1)",(server,))
             db.execute("INSERT INTO portal_config VALUES ('discord_oauth',?)",(json.dumps(dict(client=server,secret="fixture",token="fixture",enabled=True,membership=True)),))
-        self.login()
-        self.assertIn("Mit Discord verbinden",self.c.get("/account").text)
-        with self.c.session_transaction() as s:csrf=s["csrf"]
+        with self.c.session_transaction(base_url=ORIGIN) as s:s["sid"]=fixture_session()
+        self.assertIn("Mit Discord verbinden",self.c.get("/account",base_url=ORIGIN).text)
+        with self.c.session_transaction(base_url=ORIGIN) as s:csrf=s["csrf"]
         start=self.c.post("/account/discord/link",data=dict(csrf=csrf),base_url=ORIGIN)
         self.assertEqual(start.status_code,200)
         target=unescape(re.search(r'id="discord-continue" href="([^"]+)"',start.text).group(1))
@@ -513,12 +513,12 @@ class SecurityRegressionTests(PortalTest):
             callback=self.c.get("/auth/discord/callback?"+urlencode(dict(state=state,code="test")),base_url=ORIGIN)
             self.assertEqual(callback.status_code,302)
             self.assertEqual(self.c.get("/auth/discord/callback?"+urlencode(dict(state=state,code="test")),base_url=ORIGIN).status_code,400)
-        self.assertIn(discord_id,self.c.get("/account").text)
+        self.assertIn(discord_id,self.c.get("/account",base_url=ORIGIN).text)
         with connect() as db:
             self.assertEqual(account_link(db,1)["discord_id"],discord_id)
             self.assertEqual(discord_event_user(db,server,discord_id,"g1"),1)
             self.assertIsNone(discord_event_user(db,server,discord_id,"g2"))
-        self.assertEqual(self.security_post("/account/discord/unlink").status_code,302)
+        self.assertEqual(self.c.post("/account/discord/unlink",data=dict(csrf=csrf),base_url=ORIGIN).status_code,302)
         with connect() as db:self.assertIsNone(account_link(db,1))
 
     def test_discord_link_expiry_conflict_and_recovery(self):
