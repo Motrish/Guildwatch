@@ -1,6 +1,7 @@
 """Guildsync v0.3 portal. All read and write permissions are enforced server-side."""
 import datetime as dt
 import calendar
+import io
 import hashlib
 import hmac
 import json
@@ -178,12 +179,73 @@ def install(app, connect, valid):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{3,48}",username) or not 12<=len(password)<=128:
             abort(400,"Benutzername: 3–48 Zeichen. Passwort: 12–128 Zeichen.")
         return username,password
+    themes = {"classic": "Nachtblau & Gold", "forest": "Smaragd", "violet": "Amethyst"}
+
+    def site_preferences():
+        theme = request.form.get("theme", "classic")
+        welcome = request.form.get("welcome", "").strip()
+        registration = request.form.get("registration", "open")
+        if theme not in themes or registration not in ("open", "closed") or len(welcome) > 280:
+            abort(400, "Ungültige Portaleinstellungen.")
+        return dict(theme=theme, welcome=welcome, registration=registration)
+
+    def save_preferences(db, preferences):
+        db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_preferences',?)",
+                   (json.dumps(preferences),))
+
+    def uploaded_logo():
+        from PIL import Image, ImageOps
+        file = request.files.get("logo")
+        if not file or not file.filename:
+            return None
+        raw = file.stream.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            abort(413, "Das Logo darf maximal 1 MiB groß sein.")
+        try:
+            with Image.open(io.BytesIO(raw), formats=["PNG", "JPEG", "WEBP"]) as image:
+                if max(image.size) > 2048:
+                    abort(400, "Maximal 2048 Pixel pro Seite.")
+                image = ImageOps.exif_transpose(image).convert("RGBA")
+                image.thumbnail((256, 256), Image.Resampling.LANCZOS)
+                canvas = Image.new("RGBA", (256, 256))
+                canvas.paste(image, ((256-image.width)//2, (256-image.height)//2))
+                out = io.BytesIO()
+                canvas.save(out, format="PNG")
+                return out.getvalue()
+        except (OSError, ValueError, Image.DecompressionBombError):
+            abort(400, "Ungültige Bilddatei.")
+
+    @bp.get("/site/logo.png")
+    def site_logo():
+        logo = one("SELECT value FROM portal_config WHERE name='site_logo'")
+        if not g.site_id or not logo:
+            abort(404)
+        return Response(logo[0], mimetype="image/png")
+
+    @bp.route("/admin", methods=["GET", "POST"])
+    def control_center():
+        if not g.site_id or not g.user or not g.user["admin"]:
+            abort(403)
+        if request.method == "POST":
+            preferences = site_preferences()
+            logo = uploaded_logo()
+            with connect() as db:
+                write_owner(db, g.site_id, "site.preferences", admin_only=True)
+                save_preferences(db, preferences)
+                if request.form.get("reset_logo"):
+                    db.execute("DELETE FROM portal_config WHERE name='site_logo'")
+                elif logo:
+                    db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_logo',?)",(logo,))
+            return redirect(url_for("portal.control_center", saved=1))
+        return render_template("portal.html", view="control")
+
     @app.before_request
     def load_user():
         with connect() as db:
             g.user=session_record(db) if session.get("sid") else None
-            site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
-            g.site_id=site[0] if site else None
+            config = dict(db.execute("SELECT name,value FROM portal_config WHERE name IN ('site_guild','site_preferences')"))
+            g.site_id = config.get("site_guild")
+            g.preferences = json.loads(config.get("site_preferences", "{}"))
         if g.site_id and request.path.startswith("/api/v1/sync/"):
             return jsonify(error="Legacy sync disabled"),410
         if request.method=="POST" and not request.path.startswith("/api/"):
@@ -192,8 +254,8 @@ def install(app, connect, valid):
     @app.context_processor
     def common():
         if "csrf" not in session: session["csrf"]=secrets.token_urlsafe(24)
-        site=one("SELECT id,name,visibility FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
-        return dict(site=site,guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
+        site=one("SELECT id,name,visibility,EXISTS(SELECT 1 FROM portal_config WHERE name='site_logo') AS custom_logo FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
+        return dict(site=site,preferences=g.preferences,themes=themes,guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
     @app.after_request
     def headers(response):
         if request.is_secure:response.headers["Strict-Transport-Security"]="max-age=31536000"
@@ -288,17 +350,22 @@ def install(app, connect, valid):
                     gid=secrets.token_urlsafe(15)
                     db.execute("INSERT INTO guilds(id,realm,name,owner,approved) VALUES (?,?,?,?,1)",(gid,realm,name,uid))
                     db.execute("INSERT INTO portal_config VALUES ('site_guild',?)",(gid,))
+                    save_preferences(db, site_preferences())
                     audit(db,uid,"site.setup",gid)
             return begin_login(uid,one("SELECT password FROM users WHERE id=?",(uid,))["password"],1)
         return render_template("portal.html",view="setup",existing=one("SELECT 1 FROM guilds LIMIT 1"))
     @bp.route("/register",methods=["GET","POST"])
     def register():
+        if g.preferences.get("registration") == "closed": abort(403)
         if not one("SELECT id FROM users WHERE admin=1"): abort(403)
         if request.method=="POST":
             rate("register:"+str(request.remote_addr),10,3600)
             username,password=form_user()
             try:
                 with connect() as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    current=db.execute("SELECT value FROM portal_config WHERE name='site_preferences'").fetchone()
+                    if current and json.loads(current[0]).get("registration") == "closed": abort(403)
                     uid=db.execute("INSERT INTO users(username,password) VALUES (?,?)",(username,generate_password_hash(password))).lastrowid
             except sqlite3.IntegrityError:
                 abort(409,"Benutzername bereits vergeben.")

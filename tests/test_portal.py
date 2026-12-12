@@ -50,9 +50,42 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/api/v1/sync/ginvite").status_code,410)
         self.assertEqual(self.c.get("/api/v1/sync/status").status_code,410)
 
+    def test_control_center(self):
+        import io
+        from PIL import Image
+        self.addCleanup(self.clear_setup_config)
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.assertEqual(self.c.get("/admin").status_code,403)
+        self.login()
+        page=self.c.get("/admin")
+        self.assertEqual(page.status_code,200)
+        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+        data=dict(csrf=csrf,theme="forest",registration="closed",welcome="<Test>")
+        self.assertEqual(self.c.post("/admin",data={**data,"theme":"bad"}).status_code,400)
+        self.assertEqual(self.c.post("/admin",data={**data,"logo":(io.BytesIO(b"bad"),"x.png")}).status_code,400)
+        self.assertEqual(app.test_client().get("/register").status_code,200)
+        logo=io.BytesIO()
+        Image.new("RGB",(400,200),"red").save(logo,"JPEG")
+        logo.seek(0)
+        self.assertEqual(self.c.post("/admin",data={**data,"logo":(logo,"x.jpg")}).status_code,302)
+        guest=app.test_client()
+        home=guest.get("/").text
+        self.assertIn('data-theme="forest"',home)
+        self.assertIn("&lt;Test&gt;",home)
+        self.assertNotIn("Registrieren",home)
+        self.assertEqual(guest.get("/register").status_code,403)
+        self.assertEqual(self.c.post("/register",data=data).status_code,403)
+        self.assertEqual(Image.open(io.BytesIO(guest.get("/site/logo.png").data)).size,(256,256))
+        self.assertEqual(self.c.post("/admin",data={**data,"reset_logo":"1"}).status_code,302)
+        self.assertEqual(guest.get("/site/logo.png").status_code,404)
+        with connect() as db:
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+        self.assertEqual(self.c.post("/admin",data=data).status_code,403)
+
     def clear_setup_config(self):
         with connect() as db:
-            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token')")
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences')")
 
     def upload(self,key="upload-key",payload=None):
         return self.c.post("/api/v1/sync/calendar",json=payload or self.payload,headers={"Authorization":"Bearer "+key})

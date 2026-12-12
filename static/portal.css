@@ -13,3 +13,11 @@
 
 /* Guildwatch identity; WoW class and quality colors remain unchanged. */
 .brand .mark{display:block;width:44px;height:44px;flex-shrink:0;object-fit:contain;background:none;border:0;border-radius:0}.brand{color:#e2e9f1}.brand small{color:var(--muted)}
+
+/* Installation-wide palettes */
+:root[data-theme=forest]{--bg:#081e1b;--panel:#10352e;--line:#386459;--gold:#8ce6bf;--muted:#aecbc1;--accent-end:#56b799}
+:root[data-theme=violet]{--bg:#181428;--panel:#292040;--line:#51416f;--gold:#d8b8ff;--muted:#c0b5d6;--accent-end:#af8dea}
+:root:is([data-theme=forest],[data-theme=violet]) :is(button,.btn):not(.secondary,.ghost){background:linear-gradient(var(--gold),var(--accent-end));border-color:var(--gold)}
+.stack textarea{width:100%;padding:10px;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;resize:vertical}
+.brand span{overflow-wrap:anywhere}
+.dashboard-grid > .panel.stack,.stack input[type=file]{min-width:0;max-width:100%}
