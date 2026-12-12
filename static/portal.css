@@ -95,3 +95,5 @@
 .language-flag{width:22px;height:15px;border-radius:2px;box-shadow:0 0 0 1px #ffffff20;flex:none}
 .account-languages{display:grid;gap:15px;max-width:480px}
 @media(max-width:700px){.topbar nav{flex-direction:row;align-items:center;flex-wrap:wrap;gap:8px}.topbar .brand{flex:1;min-width:0}.topbar .brand span{overflow-wrap:anywhere}.profile-menu{margin-left:0}.profile-popup{right:0}.profile-avatar{width:40px;height:40px}}
+
+.recipe-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}.recipe-title .wow-ref{min-width:0;white-space:normal}.recipe-spell{background:none;border:0;padding:0;color:var(--gold);font:inherit;text-align:left;justify-content:flex-start}.recipe-unresolved{color:var(--muted)}

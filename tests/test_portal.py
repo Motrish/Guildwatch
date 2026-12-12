@@ -26,7 +26,7 @@ class PortalTest(unittest.TestCase):
     def setUp(self):
         app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,BNET_ORIGIN=ORIGIN,GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
         with connect() as db:
-            for table in ("user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
+            for table in ("recipe_game_catalog","recipe_product_attempt","user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
                 db.execute("DELETE FROM "+table)
             db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader',?,1)",(generate_password_hash("test-password-123"),))
             db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever','Guild A',1,1,'public',1,1,1)")
@@ -447,6 +447,43 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("Arkanitbarren",self.c.get(path,query_string=dict(profession="164")).text.split("Berufe der Gilde")[0])
         self.assertEqual(app.test_client().get(path).status_code,404)
         self.assertEqual(lookup(dict(guild_id="g1",realm=realm),"Arkanitbarren")[0]["crafters"][0]["name"],"Test Mage")
+
+    def test_recipe_product_metadata_and_language(self):
+        from recipe_assets import parse_catalog, load_resolver
+        from armory_v2 import clean
+        self.login()
+        self.addCleanup(self.clear_setup_config)
+        now=int(time.time())
+        realm="Forever:EU:PvE:Alliance"
+        roster=[dict(id=101,name="Test Mage",slug="test-mage",classToken="MAGE",level=60)]
+        raw=dict(primaries=[dict(profession=dict(id=171,name="Alchemy"),skill_points=300,
+                 max_skill_points=300,known_recipes=[dict(id=12345,name="Transmute: Arcanite")])],secondaries=[])
+        cache=clean("professions",raw,"test-mage","eu")
+        self.assertEqual(cache["professions"][0]["recipe_ids"],{"Transmute: Arcanite":12345})
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm=? WHERE id='g1'",(realm,))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,?,?)",(now,now,json.dumps(roster)))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',?,?)",(now,json.dumps(cache)))
+            db.executemany("INSERT INTO recipe_game_catalog VALUES (?,?,?,?,?,?)",parse_catalog({"recipes":[
+                dict(recipe=12345,spell=17187,product=12360,profession="alchemy",name="Transmutieren: Arkanit",name_en="Transmute: Arcanite")]}))
+            db.execute("INSERT INTO item_catalog VALUES (12360,'Arkanitbarren','Arcanite Bar','inv_misc_stonetablet_05',2)")
+        page=self.c.get("/guild/g1/recipes").text
+        self.assertIn("Arkanitbarren",page)
+        self.assertIn('data-wow-item="12360"',page)
+        self.assertIn('data-wow-quality="2"',page)
+        self.assertIn("inv_misc_stonetablet_05",page)
+        self.assertIn("Alchimie",page)
+        self.assertIn("Arkanitbarren",self.c.get("/guild/g1/recipes?q=Arcanite").text)
+        self.security_post("/account/language",field="wow_language",value="en")
+        page=self.c.get("/guild/g1/recipes?q=Arkanitbarren").text
+        self.assertIn("Arcanite Bar",page)
+        self.assertIn('data-wow-item="12360"',page)
+        self.assertIn("Alchemy",page)
+        self.assertIn('lang="de" data-wow-language="en"',page)
+        resolver=load_resolver(connect,"de")
+        self.assertEqual(resolver.resolve({"id":171,"name":"Alchemy"},"Transmute: Arcanite")["itemId"],12360)
+        self.assertEqual(resolver.resolve({"id":171,"name":"Alchemy"},"Transmute: Arcanite",99999)["itemId"],0)
 
     def test_mobile_markup(self):
         self.seed_events()
