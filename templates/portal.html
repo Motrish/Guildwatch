@@ -119,9 +119,42 @@
 {% elif view=='claims' %}
 <section class="panel"><h1>Charakterzuordnungen</h1><p class="muted">Prüfe die tatsächliche Identität des Mitglieds im Spiel vor der Freigabe.</p>{% for r in pending %}<div class="manage-row"><div><strong>{{r.username}}</strong><p>{% for name in r.characters %}{{character_ref(dict(name=name))}}{% if not loop.last %} · {% endif %}{% endfor %}</p></div><form method="post" action="{{url_for('portal.decide_claim',gid=guild.id,rid=r.id)}}">{{hidden_csrf()}}<button name="action" value="approve">Freigeben</button> <button class="danger" name="action" value="reject">Ablehnen</button></form></div>{% else %}<p>Keine offenen Anträge.</p>{% endfor %}<h2>Verknüpfte Charaktere</h2>{% for p in assigned %}<div class="manage-row"><span>{{character_ref(dict(name=p.name))}} · {{p.username}}</span><form method="post" action="{{url_for('portal.release_claim',gid=guild.id)}}">{{hidden_csrf()}}<input type="hidden" name="name" value="{{p.name}}"><button class="danger">Lösen</button></form></div>{% endfor %}</section>
 {% elif view=='my-characters' %}
-<section class="panel"><h2>Battle.net-Verknüpfung</h2>{% if bnet_enabled %}<p>Aktualisiere deine eigenen Forever-Charaktere über dein angemeldetes Battle.net-Konto. Die Gildenmitgliedschaft wird anhand des bestätigten Blizzard-Rosters geprüft.</p><form class="inline" method="post" action="{{url_for('portal.battlenet_start')}}">{{hidden_csrf()}}<label>Region<select name="region"><option value="eu">Europa</option><option value="us">Amerika</option></select></label><button>Charaktere aktualisieren</button></form>{% else %}<p>Blizzard-API noch nicht eingerichtet.</p>{% endif %}{% for p in bnet_characters %}{% set own_links=claims|selectattr("name","equalto",p.name)|list %}<p>{{character_ref(dict(name=p.name),gid=own_links[0].guild_id if own_links else none)}} · {{p.region|upper}} · Verifiziert {{p.verified|stamp}}</p>{% endfor %}{% if bnet_characters %}<form method="post" action="{{url_for('portal.battlenet_unlink')}}">{{hidden_csrf()}}<button class="danger">Verifizierte Charakterdaten entfernen</button></form>{% endif %}</section>
-{% if bnet_choices %}<section class="panel"><h2>Main &amp; Twinks</h2><p class="muted">Wähle pro Gilde deinen Main. Andere verifizierte Charaktere desselben Accounts werden als Twinks gruppiert.</p>{% for c in bnet_choices %}<form class="inline" method="post" action="{{url_for('portal.battlenet_main')}}">{{hidden_csrf()}}<input type="hidden" name="guild" value="{{c.guild_id}}"><input type="hidden" name="character" value="{{c.character_key}}"><span>{{c.name}} · {{c.guild_name}}</span>{% if c.main_key==c.character_key %}<strong>Main</strong>{% else %}<button class="secondary">Als Main festlegen</button>{% endif %}</form>{% endfor %}</section>{% endif %}
-<section class="panel"><p class="eyebrow">MEIN GUILDWATCH</p><h1>Meine Charaktere</h1>{% for p in claims %}<div class="manage-row"><div>{{character_ref(dict(name=p.name),gid=p.guild_id)}}<p class="muted">{{p.guild_name}} · {{p.realm|realm_label}}</p></div><form method="post" action="{{url_for('portal.release_claim',gid=p.guild_id)}}">{{hidden_csrf()}}<input type="hidden" name="name" value="{{p.name}}"><button class="danger">Verknüpfung lösen</button></form></div>{% else %}<p class="muted">Öffne das Profil deines Charakters in der Mitgliederliste und beantrage die Zuordnung.</p>{% endfor %}{% for r in pending %}<p class="muted">{{r.guild_name}} · {{character_ref(dict(name=r.main_key),gid=r.guild_id)}} · Freigabe ausstehend</p>{% endfor %}</section>
+<section class="panel my-character-panel">
+  <p class="eyebrow">MEIN GUILDWATCH</p><h1>Meine Charaktere</h1>
+  <p class="muted">Wähle deinen Main pro Gilde. Nur bestätigte Gildenmitglieder können als Main ausgewählt werden.</p>
+  {% if my_characters %}
+  {% for gid,people in my_characters|selectattr('eligible')|groupby('guild_id') %}
+  <form method="post" id="main-form-{{gid}}" action="{{url_for('portal.battlenet_main')}}" class="character-main-form">{{hidden_csrf()}}<input type="hidden" name="guild" value="{{gid}}"><button class="secondary" data-main-save>Main speichern · {{people[0].guild_name}}</button></form>
+  {% endfor %}
+  <div class="my-character-table-wrap">
+    <table class="my-character-table">
+      <thead><tr><th scope="col">Main</th><th scope="col">Charakter</th><th scope="col">Gilde / Status</th><th scope="col">Region</th><th scope="col"><span class="muted">Aktionen</span></th></tr></thead>
+      <tbody>{% for p in my_characters %}
+        <tr class="{{'is-main' if p.is_main else ''}} {{'not-member' if not p.member else ''}}">
+          <td class="main-select-cell">
+            <label class="main-radio-label">
+              <input type="radio" class="main-radio" name="{{'character' if p.eligible else 'unavailable-main'}}" value="{{p.character_key}}" {% if p.eligible %}form="main-form-{{p.guild_id}}" data-main-radio{% else %}disabled{% endif %} {% if p.is_main %}checked{% endif %} aria-label="{{p.name}} als Main auswählen{% if not p.eligible %} (nicht verfügbar){% endif %}">
+            </label>
+          </td>
+          <td>{{character_ref(p,gid=p.guild_id)}}{% if p.is_main %}<span class="character-main-tag">MAIN</span>{% endif %}{% if p.classToken %}<small class="my-character-class">{{p.classToken|class_label}}</small>{% endif %}</td>
+          <td>{% if p.member %}<span class="character-guild-name">{{p.guild_name}}</span><small class="character-membership {{'member-confirmed' if p.eligible else ''}}">{{'Gildenmitglied' if p.eligible else ('Manuell verknüpft' if p.legacy else 'Verifizierung / Zuordnung erforderlich')}}</small>{% elif p.known %}<span class="character-membership">Nicht in der Gilde</span>{% else %}<span class="character-membership">Gildenmitgliedschaft nicht bestätigt</span>{% endif %}</td>
+          <td>{{p.region|upper or '–'}}</td>
+          <td>{% if p.can_release %}<form method="post" action="{{url_for('portal.release_claim',gid=p.guild_id)}}">{{hidden_csrf()}}<input type="hidden" name="name" value="{{p.name}}"><button class="danger character-release">Verknüpfung lösen</button></form>{% else %}<span class="muted">–</span>{% endif %}</td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  {% else %}<p class="muted">Noch keine Charaktere vorhanden. Aktualisiere deine Charaktere über Battle.net.</p>{% endif %}
+  {% for r in pending %}<p class="muted">{{r.guild_name}} · {{character_ref(dict(name=r.main_key),gid=r.guild_id)}} · Freigabe ausstehend</p>{% endfor %}
+</section>
+<section class="panel my-character-region">
+  <h2>Region &amp; Battle.net</h2>
+  {% if bnet_enabled %}
+    <p class="muted">Aktualisiere deine Forever-Charaktere für die ausgewählte Region. Die Gildenmitgliedschaft wird mit dem Blizzard-Roster abgeglichen.</p>
+    <form class="inline" method="post" action="{{url_for('portal.battlenet_start')}}">{{hidden_csrf()}}<label>Region<select name="region"><option value="eu" {{'selected' if bnet_region=='eu' else ''}}>Europa</option><option value="us" {{'selected' if bnet_region=='us' else ''}}>Amerika</option></select></label><button>Charaktere aktualisieren</button></form>
+  {% else %}<p>Blizzard-API noch nicht eingerichtet.</p>{% endif %}
+  {% if has_verified %}<form class="character-clear-form" method="post" action="{{url_for('portal.battlenet_unlink')}}">{{hidden_csrf()}}<button class="danger">Verifizierte Charakterdaten entfernen</button></form>{% endif %}
+</section>
 <section class="panel"><h2>Meine nächsten Termine</h2><div class="actions"><a class="btn {{'' if calendar_mode=='all' else 'secondary'}}" href="{{url_for('portal.my_characters',mode='all')}}">Alle Einladungen</a><a class="btn {{'' if calendar_mode=='accepted' else 'secondary'}}" href="{{url_for('portal.my_characters',mode='accepted')}}">Nur Zusagen</a></div>{% for e in my_events %}<div class="manage-row"><div><strong>{{e.title}}</strong><div class="muted">{{e.guild}} · {{e.display_start}}</div>{% for p in e.people %}<small>{{character_ref(p,gid=e.guild_id)}} · {{p.status|invite_label}}</small>{% if not loop.last %} · {% endif %}{% endfor %}</div></div>{% else %}<p class="muted">Keine passenden anstehenden Termine.</p>{% endfor %}</section>
 <section class="panel"><h2>Mein Kalender abonnieren</h2><p>Ein Kalender für alle verknüpften Charaktere und Gilden. Der private ICS-Link lässt sich in Google Kalender abonnieren.</p><form method="post" class="inline" action="{{url_for('portal.account_calendar_create')}}">{{hidden_csrf()}}<label>Termine<select name="mode"><option value="all">Alle Einladungen und Anmeldungen</option><option value="accepted">Nur verfügbar, bestätigt oder angemeldet</option></select></label><button>Privaten Kalenderlink erstellen</button></form>{% for f in account_feeds %}<div class="manage-row"><span>{{'Alle Einladungen' if f.mode=='all' else 'Nur Zusagen'}} · {{f.created|stamp}}</span><form method="post" action="{{url_for('portal.account_calendar_revoke')}}">{{hidden_csrf()}}<input type="hidden" name="id" value="{{f.digest}}"><button class="danger">Widerrufen</button></form></div>{% endfor %}</section>
 {% elif view=='account-calendar-key' %}
