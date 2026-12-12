@@ -110,6 +110,17 @@ def raid_embed(e,c,role_map,class_map=None,icons=None):
     else:embed.set_footer(text="Teilnehmerliste nicht verfügbar · Nur Ansicht")
     return embed
 def lookup(c,query):
+    with connect() as db:
+        native = db.execute("SELECT 1 FROM portal_config WHERE name='site_guild' AND value=?",
+                            (c["guild_id"],)).fetchone()
+        if native:
+            from battlenet import cached_roster
+            roster = cached_roster(db,c["guild_id"])
+    if native:
+        from armory_v2 import cached_guild_professions, search_guild_recipes
+        profiles = cached_guild_professions(connect,c["realm"],roster)
+        return rank_recipes(search_guild_recipes(profiles,q=query),query)
+
     crafters=[json.loads(r["payload"]) for r in rows("SELECT payload FROM ginvite_crafters WHERE guild_id=?",(c["guild_id"],))]
     if not crafters:return []
     refresh_catalog(connect)

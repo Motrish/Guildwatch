@@ -629,9 +629,14 @@ def install(app, connect, valid):
         # Character details are only available when the viewer may see the roster.
         roster=ginvite_roster(obj)
         metadata={p["name"].casefold():p for p in roster["characters"]} if roster else {}
-        from armory_v2 import guild_recipes
+        from armory_v2 import cached_guild_professions, search_guild_recipes
         av=one("SELECT public_sections FROM armory_visibility WHERE guild_id=?",(gid,))
-        bnet_recipes=guild_recipes(connect,obj["realm"],roster["characters"] if roster else [],q,prof,char) if owner(obj) or (av and "professions" in json.loads(av["public_sections"])) else []
+        show_armory = owner(obj) or (av and "professions" in json.loads(av["public_sections"]))
+        armory_profiles = (
+            cached_guild_professions(connect,obj["realm"],roster["characters"])
+            if show_armory and roster else []
+        )
+        bnet_recipes = search_guild_recipes(armory_profiles,q,prof,char)
         def enrich(person):
             known=metadata.get(person["name"].casefold(),{})
             for field in ("classToken","level","role","specialization","main"):
@@ -644,14 +649,32 @@ def install(app, connect, valid):
                 entry=overview.setdefault(pid,dict(id=pid,name=PROFESSIONS.get(pid,("",p["name"]))[1],people=[],recipes=set()))
                 entry["people"].append(enrich(dict(name=crafter["name"],skill=p["skill"],maxSkill=p["maxSkill"],count=len(p["recipes"]))))
                 entry["recipes"].update((r["spellId"],r["itemId"]) for r in p["recipes"])
+        armory_professions = {}
+        for profile in armory_profiles:
+            for profession in profile["professions"]:
+                pid = profession["id"]
+                if not pid:
+                    continue
+                armory_professions[pid] = profession["name"]
+                if not g.site_id:
+                    continue
+                entry = overview.setdefault(pid,dict(id=pid,name=profession["name"],people=[],recipes=set()))
+                skill, maximum = profession["skill"], profession["maximum"]
+                existing = next((person for person in entry["people"] if person["name"]==profile["name"]),None)
+                if existing is None:
+                    entry["people"].append(enrich(dict(name=profile["name"],skill=skill,maxSkill=maximum)))
+                elif (maximum or 0, skill or 0) > (existing["maxSkill"] or 0, existing["skill"] or 0):
+                    existing.update(skill=skill,maxSkill=maximum)
+                entry["recipes"].update(profession["recipes"])
         for entry in overview.values():
-            entry["people"].sort(key=lambda p:(-p["skill"],p["name"].casefold()))
+            entry["people"].sort(key=lambda p:(-(p["skill"] or 0),p["name"].casefold()))
             entry["count"]=len(entry["recipes"])
         profession_overview=sorted(overview.values(),key=lambda p:p["name"].casefold())
         selected=request.args.get("selected","")[:70]
         selected_recipe=next((r for r in found if r["key"]==selected),None)
         # Character filter must not remove available profession choices.
         if char: _,profs=search_recipes(crafters,[],"","","")
+        profs = sorted((armory_professions | dict(profs)).items(),key=lambda entry:entry[1].casefold())
         page=max(1,request.args.get("page",1,type=int))
         pages=max(1,(len(found)+49)//50)
         page=min(page,pages)
@@ -659,7 +682,7 @@ def install(app, connect, valid):
             for person in recipe["crafters"]:enrich(person)
         total=len(found)
         resolved=sum(r["resolved"] for r in found)
-        return render_template("portal.html",view="recipes",bnet_recipes=bnet_recipes,guild=obj,recipes=found[(page-1)*50:page*50],professions=profs,q=q,profession=prof,character=char,page=page,pages=pages,total=total,resolved=resolved,crafter_count=len(crafters),show_recipes=True,manage=owner(obj),catalog_ready=bool(catalog),profession_overview=profession_overview,selected_recipe=selected_recipe,show_roster=bool(owner(obj) or roster_visible(obj)))
+        return render_template("portal.html",view="recipes",bnet_recipes=bnet_recipes,armory_coverage=(len(armory_profiles),len(metadata)) if show_armory and g.site_id else None,guild=obj,recipes=found[(page-1)*50:page*50],professions=profs,q=q,profession=prof,character=char,page=page,pages=pages,total=total,resolved=resolved,crafter_count=len(crafters),show_recipes=True,manage=owner(obj),catalog_ready=bool(catalog),profession_overview=profession_overview,selected_recipe=selected_recipe,show_roster=bool(owner(obj) or roster_visible(obj)))
     @bp.post("/guild/<gid>/recipe-visibility")
     def recipe_settings(gid):
         manage(gid)

@@ -1,3 +1,4 @@
+import json
 import os, tempfile, time, unittest, re
 from pathlib import Path
 tmp = tempfile.TemporaryDirectory()
@@ -361,6 +362,29 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.get("/guild/g2/roster").status_code,404)
         with connect() as db: db.execute("UPDATE guild_keys SET revoked=1")
         self.assertEqual(send("upload-key",data).status_code,401)
+    def test_native_recipe_page_and_discord_use_blizzard_cache(self):
+        from discord_bot import lookup
+        self.addCleanup(self.clear_setup_config)
+        self.login()
+        now = int(time.time())
+        realm = "Forever:EU:PvE:Alliance"
+        roster = [dict(id=101,name="Test Mage",slug="test-mage",classToken="MAGE",level=60),
+                  dict(id=102,name="Other Mage",slug="other-mage",classToken="MAGE",level=60)]
+        cache = dict(professions=[dict(id=171,name="Alchemie",skill=300,maximum=300,recipes=["Arkanitbarren"])])
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm=? WHERE id='g1'",(realm,))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,?,?)",(now,now,json.dumps(roster)))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',?,?)",(now,json.dumps(cache)))
+        path = "/guild/g1/recipes"
+        result = self.c.get(path,query_string=dict(profession="171")).text
+        self.assertIn("Berufsdaten von 1 / 2",result)
+        self.assertIn("Arkanitbarren",result)
+        self.assertIn("300/300",result)
+        self.assertNotIn("Arkanitbarren",self.c.get(path,query_string=dict(profession="164")).text.split("Berufe der Gilde")[0])
+        self.assertEqual(app.test_client().get(path).status_code,404)
+        self.assertEqual(lookup(dict(guild_id="g1",realm=realm),"Arkanitbarren")[0]["crafters"][0]["name"],"Test Mage")
+
     def test_recipe_import_search_visibility_and_staleness(self):
         stamp=int(time.time())
         c=dict(name="Crafter",updatedAt=stamp,professions=[dict(professionId=186,name="Mining",skill=300,maxSkill=300,recipes=[dict(spellId=2657,itemId=2840),dict(spellId=2657,itemId=2840)])])

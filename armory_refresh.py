@@ -1,0 +1,79 @@
+"""Refresh the configured single-guild Armory cache even without page visits."""
+import sqlite3
+import time
+
+from armory_v2 import identity, section_data
+from battlenet import refresh_roster, roster_snapshot
+from blizzard_config import configured
+
+INTERVAL = 60
+BATCH_SIZE = 6
+PROFESSIONS_TTL = 24 * 3600
+
+
+def refresh_once(connect):
+    if not configured():
+        return
+
+    now = int(time.time())
+    with connect() as db:
+        db.row_factory = sqlite3.Row
+        guild = db.execute("""
+            SELECT g.* FROM portal_config c JOIN guilds g ON g.id=c.value
+            JOIN bnet_rosters b ON b.guild_id=g.id
+            WHERE c.name='site_guild' AND g.approved=1 AND b.enabled=1
+        """).fetchone()
+        if not guild:
+            return
+
+        # Gunicorn workers share the same database. Only one can reserve a tick.
+        reserved = db.execute("""
+            INSERT INTO portal_config VALUES ('armory_refresh_tick', ?)
+            ON CONFLICT(name) DO UPDATE SET value=excluded.value
+            WHERE CAST(portal_config.value AS INTEGER)<=?
+        """, (now, now - INTERVAL)).rowcount
+        if not reserved:
+            return
+
+    status = refresh_roster(connect, guild)
+    if status in ("disabled", "changed", "unsupported", "unconfigured"):
+        return
+
+    gid, realm = guild["id"], guild["realm"]
+    with connect() as db:
+        snapshot = roster_snapshot(db, gid)
+        if not snapshot:
+            return
+        cache = {(region, slug): (fetched or 0, attempted or 0) for region, slug, fetched, attempted in db.execute("""
+            SELECT a.region,a.slug,p.fetched,a.attempted
+            FROM armory_section_attempt a LEFT JOIN armory_sections p
+            USING(region,slug,section) WHERE a.section='professions'
+            UNION ALL
+            SELECT p.region,p.slug,p.fetched,0 FROM armory_sections p WHERE p.section='professions'
+            AND NOT EXISTS (SELECT 1 FROM armory_section_attempt a
+                            WHERE a.region=p.region AND a.slug=p.slug AND a.section=p.section)
+        """)}
+    candidates = []
+    for character in snapshot["characters"]:
+        key = identity(realm, character["name"])
+        if not key:
+            continue
+        fetched, attempted = cache.get(key, (0, 0))
+        if now - fetched >= PROFESSIONS_TTL and now - attempted >= 900:
+            candidates.append((attempted, fetched, character["name"]))
+    candidates.sort()
+    for _, _, name in candidates[:BATCH_SIZE]:
+        with connect() as db:
+            if not db.execute("SELECT 1 FROM bnet_rosters WHERE guild_id=? AND enabled=1 AND fetched=?",
+                              (gid, snapshot["exportedAt"])).fetchone():
+                break
+        section_data(connect, realm, name, "professions", background=True)
+
+
+def run(should_continue, logger, connect):
+    while should_continue():
+        try:
+            refresh_once(connect)
+        except (sqlite3.Error, ValueError, KeyError) as exc:
+            logger.warning("Background Armory refresh failed (%s)", type(exc).__name__)
+        time.sleep(20)
