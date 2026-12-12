@@ -100,8 +100,16 @@ def clean(section,data,slug,region):
             if not name:continue
             tiers=arr(d.get("tiers"),30) or [d]
             for t in tiers:
-                t=obj(t);recipes=names(t.get("known_recipes") or t.get("recipes"))
-                result.append(dict(id=p.get("id") if type(p.get("id")) is int else 0,name=name,tier=label(t.get("tier")),skill=number(t.get("skill_points",t.get("skill"))),maximum=number(t.get("max_skill_points",t.get("max_skill"))),recipes=recipes))
+                t=obj(t);raw_recipes=t.get("known_recipes") or t.get("recipes")
+                recipes=names(raw_recipes)
+                from recipe_assets import positive_id
+                recipe_ids={}
+                for raw in arr(raw_recipes):
+                    d=obj(raw); nested=obj(d.get("recipe"))
+                    rid=positive_id(raw if type(raw) is int else nested.get("id") or d.get("id"))
+                    labels=names([raw])
+                    if rid and labels:recipe_ids[labels[0]]=rid
+                result.append(dict(id=p.get("id") if type(p.get("id")) is int else 0,name=name,tier=label(t.get("tier")),skill=number(t.get("skill_points",t.get("skill"))),maximum=number(t.get("max_skill_points",t.get("max_skill"))),recipes=recipes,recipe_ids=recipe_ids))
         return {"professions":result}
     if section=="quests":
         from armory_ui import quest_records
@@ -362,7 +370,8 @@ def cached_guild_professions(connect, realm, characters):
         ]
 
 
-def search_guild_recipes(profiles,q="",profession="",character="",limit=500):
+def search_guild_recipes(profiles,q="",profession="",character="",limit=500,resolver=None):
+    from recipe_assets import learned_recipes
     result = {}
     q, character = q.casefold(), character.casefold()
     for player in profiles:
@@ -372,13 +381,14 @@ def search_guild_recipes(profiles,q="",profession="",character="",limit=500):
         for prof in player["professions"]:
             if profession and str(prof.get("id")) != profession:
                 continue
-            for recipe in prof.get("recipes",[]):
-                if q and q not in (recipe+" "+name).casefold():
+            for recipe,rid in learned_recipes(prof):
+                info=resolver.resolve(prof,recipe,rid) if resolver else dict(name=recipe,profession=prof["name"])
+                if q and not all(word in (" ".join((info["name"],info.get("aliases",""),name))).casefold() for word in q.split()):
                     continue
-                key = (prof["name"],recipe)
+                key=(prof.get("id") or prof["name"],info.get("recipeId") or info.get("spellId") or info["name"].casefold())
                 if len(result) >= limit and key not in result:
                     continue
-                entry = result.setdefault(key,dict(name=recipe,profession=prof["name"],crafters={}))
+                entry=result.setdefault(key,dict(info,crafters={}))
                 if len(entry["crafters"]) < 100:
                     entry["crafters"][name] = dict(name=name,classToken=player["classToken"])
     return sorted(

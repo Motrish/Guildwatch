@@ -74,11 +74,12 @@ def reputation_groups(rows):
             }.items() if name in terms),group)
         groups.setdefault(group,[]).append(r)
     return [(g,sorted(groups[g],key=lambda r:r["name"].casefold())) for g in (*REPUTATION_GROUPS,"Weitere Fraktionen") if g in groups]
-def merge_professions(professions,q=""):
+def merge_professions(professions,q="",resolver=None):
+    from recipe_assets import learned_recipes, profession_name
     result = {}
     q = q.casefold()
     for profession in professions:
-        name = profession["name"]
+        name = profession_name(profession.get("id"),profession["name"],resolver.language) if resolver else profession["name"]
         key = profession.get("id") or name.casefold()
         entry = result.setdefault(key,dict(id=profession["id"],name=name,skill=None,maximum=None,
                                            sources=["Blizzard"],recipes=[]))
@@ -86,10 +87,11 @@ def merge_professions(professions,q=""):
         if (maximum or 0, skill or 0) > (entry["maximum"] or 0, entry["skill"] or 0):
             entry.update(skill=skill,maximum=maximum)
         seen = {recipe["name"] for recipe in entry["recipes"]}
-        for recipe in profession.get("recipes",[]):
-            if recipe not in seen and (not q or q in (recipe+" "+name).casefold()):
-                entry["recipes"].append(dict(name=recipe,source="Blizzard"))
-                seen.add(recipe)
+        for recipe,rid in learned_recipes(profession):
+            info=resolver.resolve(profession,recipe,rid) if resolver else dict(name=recipe)
+            if info["name"] not in seen and (not q or all(word in (info["name"]+" "+info.get("aliases","")+" "+name).casefold() for word in q.split())):
+                entry["recipes"].append(dict(info,source="Blizzard"))
+                seen.add(info["name"])
     for entry in result.values():
         entry["count"] = len(entry["recipes"])
     return sorted(result.values(),key=lambda entry:entry["name"].casefold())

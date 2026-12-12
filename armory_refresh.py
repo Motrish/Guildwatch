@@ -40,6 +40,9 @@ def refresh_once(connect):
     if status in ("disabled", "changed", "unsupported", "unconfigured"):
         return
 
+    from recipe_assets import refresh_recipe_products
+    refresh_recipe_products(connect)
+
     gid, realm = guild["id"], guild["realm"]
     with connect() as db:
         snapshot = roster_snapshot(db, gid)
