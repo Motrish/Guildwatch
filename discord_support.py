@@ -52,7 +52,7 @@ def rank_recipes(recipes,query,limit=5):
     results=[]
     for r in recipes:
         names=[normalized(str(r.get(k,""))) for k in ("name","english","itemName","itemEnglish")]
-        ids={str(r["spellId"]),str(r["itemId"])}
+        ids={str(r.get("spellId")),str(r.get("itemId"))}
         if q.isdecimal():
             score=1 if q in ids else 0
         else:

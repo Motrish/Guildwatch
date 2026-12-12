@@ -48,6 +48,35 @@ class GuildImportTest(unittest.TestCase):
         self.assertEqual(result["characters"][0]["classToken"],"MAGE")
         self.assertEqual(self.refresh(),("fresh",0))
         self.assertEqual(self.refresh(force=True),("cooldown",0))
+    def test_background_refresh_loads_professions_without_page_visits(self):
+        from armory_refresh import refresh_once
+        from armory_v2 import SCHEMA as ARMORY_SCHEMA, cached_guild_professions, search_guild_recipes
+        professions = dict(
+            character=dict(name="Test",surname="Mage"),
+            primaries=[dict(profession=dict(id=171,name="Alchemie"),skill_points=300,
+                            max_skill_points=300,known_recipes=[dict(name="Arkanitbarren")])],
+            secondaries=[],
+        )
+        with self.connect() as db:
+            db.executescript(ARMORY_SCHEMA)
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g')")
+        with patch("armory_refresh.configured",return_value=True), patch("battlenet.configured",return_value=True), patch("battlenet.credentials",return_value="test"), patch("battlenet.read_json",side_effect=[self.meta,self.roster]) as roster_reader, patch("armory_v2.configured",return_value=True), patch("armory_v2.credentials",return_value="test"), patch("armory_v2.read_json",return_value=professions) as profession_reader:
+            refresh_once(self.connect)
+            refresh_once(self.connect)
+            self.assertEqual(roster_reader.call_count,2)
+            self.assertEqual(profession_reader.call_count,1)
+            self.assertIn("/test-mage/professions?",profession_reader.call_args.args[0].full_url)
+            with self.connect() as db:
+                profiles = cached_guild_professions(self.connect,self.guild["realm"],roster_snapshot(db,"g")["characters"])
+                db.execute("UPDATE portal_config SET value='0' WHERE name='armory_refresh_tick'")
+                db.execute("UPDATE bnet_rosters SET enabled=0 WHERE guild_id='g'")
+            refresh_once(self.connect)
+            self.assertEqual(profession_reader.call_count,1)
+        matches = search_guild_recipes(profiles,"Arkanitbarren","171")
+        self.assertEqual(matches,[dict(name="Arkanitbarren",profession="Alchemie",
+                                       crafters=[dict(name="Test Mage",classToken="MAGE")])])
+        self.assertEqual(search_guild_recipes(profiles,"Arkanitbarren","164"),[])
+
     def test_failed_refresh_preserves_last_good_data(self):
         self.refresh(self.meta,self.roster)
         with self.connect() as db:

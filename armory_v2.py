@@ -88,6 +88,8 @@ def clean(section,data,slug,region):
             groups.append(dict(active=d.get("is_active") is True,name=label(d.get("name")) or "Skillung "+str(len(groups)+1),trees=trees))
         return {"groups":groups}
     if section=="professions":
+        if not any(isinstance(data.get(key),list) for key in ("primaries","secondaries")):
+            raise ValueError("Unexpected profession response")
         result=[]
         for v in arr(data.get("primaries"),20)+arr(data.get("secondaries"),20):
             d=obj(v);p=obj(d.get("profession"));name=label(p)
@@ -126,7 +128,7 @@ def clean(section,data,slug,region):
             if name:maps.append(dict(name=name,value=stat_value(stats),stats=[dict(name=caption,value=stats[k]) for k,caption in (("played","Gespielt"),("won","Gewonnen"),("lost","Verloren"),("draw","Unentschieden")) if number(stats.get(k)) is not None]))
         return dict(rows=rows,rank=rank_id if type(rank_id) is int and 1<=rank_id<=14 else 0,rank_name=label(rank.get("title")) or label(rank),maps=maps)
     raise ValueError("Unknown section")
-def section_data(connect,realm,name,section,testing=False):
+def section_data(connect,realm,name,section,testing=False,*,background=False):
     key=identity(realm,name)
     if not key or section not in SECTIONS:return None
     region,slug=key;now=int(time.time());args=(region,slug,section)
@@ -142,7 +144,8 @@ def section_data(connect,realm,name,section,testing=False):
         budget="armory-budget:"+str(now//60)
         count=db.execute("SELECT value FROM portal_config WHERE name=?",(budget,)).fetchone()
         attempt=db.execute("SELECT attempted FROM armory_section_attempt WHERE region=? AND slug=? AND section=?",args).fetchone()
-        allowed=(not count or int(count[0])<12) and (not attempt or now-attempt[0]>=900)
+        limit = 8 if background else 12
+        allowed=(not count or int(count[0])<limit) and (not attempt or now-attempt[0]>=900)
         if allowed:
             db.execute("DELETE FROM portal_config WHERE name LIKE 'armory-budget:%' AND name<>?",(budget,))
             db.execute("INSERT INTO portal_config VALUES (?, '1') ON CONFLICT(name) DO UPDATE SET value=CAST(value AS INTEGER)+1",(budget,))
@@ -160,7 +163,9 @@ def section_data(connect,realm,name,section,testing=False):
                 with connect() as db:
                     db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?) ON CONFLICT(region,slug,section) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(*args,now,payload))
                     db.execute("DELETE FROM armory_sections WHERE fetched<?",(now-7*86400,))
-                    db.execute("DELETE FROM armory_sections WHERE rowid IN (SELECT rowid FROM armory_sections ORDER BY fetched DESC LIMIT -1 OFFSET 5000)")
+                    db.execute("""DELETE FROM armory_sections WHERE rowid IN (
+                        SELECT rowid FROM armory_sections WHERE (section='professions')=?
+                        ORDER BY fetched DESC LIMIT -1 OFFSET 5000)""", (section=="professions",))
                 return dict(stamp=now,data=data)
         except (OSError,ValueError,TypeError,KeyError,OverflowError) as exc:log.warning("Armory section %s failed (%s, HTTP %s)",section,type(exc).__name__,exc.code if isinstance(exc,HTTPError) else "-")
     return dict(stamp=row[0],data=json.loads(row[1])) if row and now-row[0]<7*86400 else None
@@ -268,23 +273,45 @@ def stat_history(connect,realm,name):
     if not key:return []
     with connect() as db:records=db.execute("SELECT day,payload FROM armory_stat_history WHERE region=? AND slug=? ORDER BY day DESC LIMIT 90",key).fetchall()
     return [dict(stamp=day*86400,rows=json.loads(payload)) for day,payload in records]
-def guild_recipes(connect,realm,characters,q="",profession="",character=""):
-    result={}
+def cached_guild_professions(connect, realm, characters):
+    """Return one entry per roster character with valid cached profession data."""
+    keys = {key: p for p in characters if (key := identity(realm,p["name"]))}
+    if not keys:
+        return []
     with connect() as db:
-        for p in characters[:5000]:
-            key=identity(realm,p["name"])
-            if not key or (character and character.casefold() not in p["name"].casefold()):continue
-            row=db.execute("SELECT payload,fetched FROM armory_sections WHERE region=? AND slug=? AND section='professions' AND fetched>?",(*key,int(time.time())-7*86400)).fetchone()
-            if not row:continue
-            for prof in json.loads(row[0]).get("professions",[]):
-                if profession and str(prof.get("id"))!=profession:continue
-                for recipe in prof.get("recipes",[]):
-                    if q and q.casefold() not in (recipe+" "+p["name"]).casefold():continue
-                    k=(prof["name"],recipe)
-                    if len(result)>=500 and k not in result:continue
-                    entry=result.setdefault(k,dict(name=recipe,profession=prof["name"],crafters=[]))
-                    if p["name"] not in entry["crafters"] and len(entry["crafters"])<100:entry["crafters"].append(p["name"])
-    return sorted(result.values(),key=lambda r:(r["profession"],r["name"].casefold()))
+        profiles = db.execute("""SELECT region,slug,payload FROM armory_sections
+            WHERE section='professions' AND region=? AND fetched>?""",
+            (next(iter(keys))[0],int(time.time())-7*86400))
+        return [
+            dict(name=keys[(region,slug)]["name"],classToken=keys[(region,slug)].get("classToken",""),
+                 professions=json.loads(payload).get("professions",[]))
+            for region,slug,payload in profiles if (region,slug) in keys
+        ]
+
+
+def search_guild_recipes(profiles,q="",profession="",character="",limit=500):
+    result = {}
+    q, character = q.casefold(), character.casefold()
+    for player in profiles:
+        name = player["name"]
+        if character and character not in name.casefold():
+            continue
+        for prof in player["professions"]:
+            if profession and str(prof.get("id")) != profession:
+                continue
+            for recipe in prof.get("recipes",[]):
+                if q and q not in (recipe+" "+name).casefold():
+                    continue
+                key = (prof["name"],recipe)
+                if len(result) >= limit and key not in result:
+                    continue
+                entry = result.setdefault(key,dict(name=recipe,profession=prof["name"],crafters={}))
+                if len(entry["crafters"]) < 100:
+                    entry["crafters"][name] = dict(name=name,classToken=player["classToken"])
+    return sorted(
+        (dict(entry,crafters=list(entry["crafters"].values())) for entry in result.values()),
+        key=lambda r:(r["profession"],r["name"].casefold()),
+    )
 
 LEFT=("HEAD","NECK","SHOULDER","BACK","CHEST","SHIRT","TABARD","WRIST")
 RIGHT=("HANDS","WAIST","LEGS","FEET","FINGER_1","FINGER_2","TRINKET_1","TRINKET_2")
