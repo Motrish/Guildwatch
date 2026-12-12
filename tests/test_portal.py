@@ -26,7 +26,7 @@ class PortalTest(unittest.TestCase):
     def setUp(self):
         app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,BNET_ORIGIN=ORIGIN,GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
         with connect() as db:
-            for table in ("user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
+            for table in ("user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
                 db.execute("DELETE FROM "+table)
             db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader',?,1)",(generate_password_hash("test-password-123"),))
             db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever','Guild A',1,1,'public',1,1,1)")
@@ -485,6 +485,68 @@ class SecurityRegressionTests(PortalTest):
     def security_post(self,path,**data):
         with self.c.session_transaction() as s:csrf=s["csrf"]
         return self.c.post(path,data=dict(csrf=csrf,**data))
+    def test_discord_account_link_and_event_identity(self):
+        from discord_support import issue_link_code,discord_event_user,unlink_discord,account_link
+        server="123456789012345678";discord_id="223456789012345678"
+        with connect() as db:
+            db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',?,1)",(server,))
+        self.assertEqual(issue_link_code(connect,"323456789012345678",discord_id,"example")[0],"unavailable")
+        result,code=issue_link_code(connect,server,discord_id,"example")
+        self.assertEqual(result,"created")
+        self.assertEqual(issue_link_code(connect,server,discord_id,"example")[0],"cooldown")
+        self.assertEqual(self.c.post("/account/discord/link",data=dict(code=code)).status_code,400)
+        self.login()
+        self.assertIn("/guildwatch-verknuepfen",self.c.get("/account").text)
+        self.assertEqual(self.security_post("/account/discord/link",code=code).status_code,302)
+        self.assertIn(discord_id,self.c.get("/account").text)
+        with connect() as db:
+            self.assertEqual(account_link(db,1)["discord_id"],discord_id)
+            self.assertEqual(discord_event_user(db,server,discord_id,"g1"),1)
+            self.assertIsNone(discord_event_user(db,server,discord_id,"g2"))
+            self.assertEqual(db.execute("SELECT count(*) FROM discord_link_codes").fetchone()[0],0)
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','signups')")
+            self.assertIsNone(discord_event_user(db,server,discord_id,"g1"))
+            db.execute("DELETE FROM disabled_modules")
+        self.security_post("/account/discord/link",code=code)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM discord_account_links").fetchone()[0],1)
+        self.assertEqual(unlink_discord(connect,server,discord_id),"unlinked")
+        with connect() as db:self.assertIsNone(discord_event_user(db,server,discord_id,"g1"))
+        result,code=issue_link_code(connect,server,discord_id,"renamed")
+        self.assertEqual(result,"created")
+        self.security_post("/account/discord/link",code=code)
+        self.assertEqual(self.security_post("/account/discord/unlink").status_code,302)
+        with connect() as db:self.assertIsNone(account_link(db,1))
+
+    def test_discord_link_expiry_conflict_and_recovery(self):
+        from discord_support import issue_link_code,redeem_link,account_link,discord_event_user
+        server="123456789012345678";first="223456789012345678";second="323456789012345678"
+        self.login()
+        with connect() as db:
+            db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',?,1)",(server,))
+            db.execute("INSERT INTO users VALUES (2,'second','',0)")
+            db.execute("INSERT INTO bnet_identity VALUES ('second-subject',2)")
+        _,expired=issue_link_code(connect,server,first,"first")
+        with connect() as db:
+            db.execute("UPDATE discord_link_codes SET expires=0")
+            self.assertEqual(redeem_link(db,1,expired),"invalid")
+        _,code=issue_link_code(connect,server,first,"first")
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.assertEqual(redeem_link(db,2,code),"unavailable")
+            self.assertEqual(redeem_link(db,1,code),"linked")
+        _,code2=issue_link_code(connect,server,second,"second")
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.assertEqual(redeem_link(db,1,code2),"conflict")
+            self.assertEqual(account_link(db,1)["discord_id"],first)
+            db.execute("UPDATE discord_config SET enabled=0 WHERE guild_id='g1'")
+            self.assertIsNone(discord_event_user(db,server,first,"g1"))
+            db.execute("UPDATE discord_config SET enabled=1 WHERE guild_id='g1'")
+            db.execute("DELETE FROM bnet_identity WHERE user_id=1")
+            db.execute("INSERT INTO bnet_identity VALUES ('recovered-subject',1)")
+            self.assertIsNone(account_link(db,1))
+            self.assertIsNone(discord_event_user(db,server,first,"g1"))
+
     def test_retired_auth_routes_and_credentials(self):
         self.login()
         self.assertNotIn("Passkey",self.c.get("/account").text)
@@ -536,6 +598,10 @@ class SecurityRegressionTests(PortalTest):
         self.assertIn("classicon_mage",page)
         self.assertIn("classicon_rogue",page)
         self.assertIn("Nicht in der Gilde",page)
+        self.assertIn('<th scope="col">Gildenrang</th>',page)
+        self.assertNotIn('<th scope="col">Gilde / Status</th>',page)
+        self.assertIn('<span class="character-guild-name">Rang 1</span>',page)
+        self.assertIn('<span class="character-guild-name">Rang 3</span>',page)
         self.assertIn("Other Rogue als Main auswählen (nicht verfügbar)",page)
         self.assertNotIn("Verifiziert ",page)
         self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="other rogue").status_code,403)
@@ -548,6 +614,11 @@ class SecurityRegressionTests(PortalTest):
         self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test mage").status_code,302)
         with connect() as db:
             self.assertEqual(db.execute("SELECT character_key FROM bnet_main").fetchone()[0],"test mage")
+            db.execute("UPDATE bnet_rosters SET payload=? WHERE guild_id='g1'",(json.dumps([dict(person,rank=0),dict(alt,rank=None)]),))
+        page=self.c.get("/my-characters").text
+        self.assertIn('<span class="character-guild-name">Rang 0</span>',page)
+        self.assertIn('<span class="character-guild-name">Rang unbekannt</span>',page)
+        with connect() as db:
             reconcile_roster(db,"g1",[])
         self.assertEqual(self.c.get("/guild/g1").status_code,404)
 
