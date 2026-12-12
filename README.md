@@ -23,6 +23,18 @@ Open `/setup` on your own host. Select the guild, region, ruleset and faction an
 
 Administrators can open the Control Center at `/admin` from the dashboard. Choose a palette, public welcome message and registration policy. Upload a PNG, JPEG or WebP logo (up to 1 MiB and 2048 pixels per side) for the header and favicon. Reset restores the default branding. Closing registration preserves existing accounts.
 
+## Module controls
+
+On single-guild installations, administrators can enable or disable event responses, the dashboard calendar, Discord, community news, groups, loot and wishlists under `/admin#modules`. All start enabled. Module availability is separate from guild visibility and channel configuration. Disabling a feature preserves its data and previous permissions. Disabling event responses freezes current answers. Disabling the dashboard calendar hides the widget without changing feeds or events.
+
+Run the server and Discord bot from the same version. Disabled Discord integrations stop processing new requests and updates. Previously posted messages remain on Discord. Disabling loot also suppresses loot notifications independently of other Discord features.
+
+## Guild roles
+
+On single-guild installations, the guild owner and platform administrators can open **Rollen** from the guild menu. They can assign one role per member with an active viewer key. The default **Mitglied** role retains ordinary member access. **Offizier** can manage character claims. **Raidleitung** can create, edit, hide and delete web events and see their participant details in the calendar. Guild settings, keys and role assignments require guild ownership or platform administration. Platform settings require a platform administrator.
+
+Revoking a viewer key removes delegated roles for users still using that key. Assignments are recorded in the existing security audit log.
+
 ## Existing installations
 
 Back up the SQLite volume before upgrading. Existing guilds retain their previous access and sync behavior pending migration. Instructions below concerning upload clients and multiple guilds apply only to legacy installations.

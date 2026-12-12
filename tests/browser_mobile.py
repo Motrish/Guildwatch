@@ -133,6 +133,11 @@ try:
         with page.expect_navigation():
             page.get_by_role("button",name="Änderungen speichern").click()
         assert page.locator("html").get_attribute("data-theme")=="violet"
+        page.locator('#modules input[type="checkbox"][value="groups"]').uncheck()
+        with page.expect_navigation():
+            page.get_by_role("button",name="Module speichern").click()
+        assert not page.locator('#modules input[type="checkbox"][value="groups"]').is_checked()
+        assert page.locator("html").get_attribute("data-theme")=="violet"
         for width in (375,1280):
             page.set_viewport_size({"width":width,"height":812})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
