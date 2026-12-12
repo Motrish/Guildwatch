@@ -18,6 +18,8 @@ SAFE=re.compile(r"^[a-z0-9_]{1,100}$")
 QUALITY={0:"#9d9d9d",1:"#ffffff",2:"#1eff00",3:"#0070dd",4:"#a335ee",5:"#ff8000",6:"#e6cc80",7:"#00ccff"}
 
 def initialize(db):
+    from recipe_assets import SCHEMA as RECIPE_SCHEMA
+    db.executescript(RECIPE_SCHEMA)
     db.execute("CREATE TABLE IF NOT EXISTS item_tooltips (id INTEGER PRIMARY KEY, fetched INTEGER NOT NULL, payload TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS item_tooltips_en (id INTEGER PRIMARY KEY, fetched INTEGER NOT NULL, payload TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS item_catalog (id INTEGER PRIMARY KEY,name TEXT NOT NULL,english TEXT NOT NULL,icon TEXT NOT NULL,quality INTEGER NOT NULL)")
@@ -64,7 +66,15 @@ def clean_tooltip(data,item_id):
         lines.append(dict(t=clean(line.get("t"),1000),r=clean(line.get("r"),300),c=color if color in ("y","g","gr","r","b") else "",k=kind if kind in ("sp","hr","money","desc","set") else ""))
     notes=data.get("notes",[])
     if not isinstance(notes,list):notes=[]
-    return dict(id=item_id,name=clean(data["name"],300),quality=data.get("q") if type(data.get("q")) is int and data["q"] in QUALITY else 1,lines=lines,notes=[clean(x,300) for x in notes[:8] if isinstance(x,str)])
+    return dict(id=item_id,name=clean(data["name"],300),icon=data["icon"].lower() if isinstance(data.get("icon"),str) and SAFE.fullmatch(data["icon"].lower()) else "",quality=data.get("q") if type(data.get("q")) is int and data["q"] in QUALITY else 1,lines=lines,notes=[clean(x,300) for x in notes[:8] if isinstance(x,str)])
+
+def fetch_item_tooltip(item_id,language):
+    if type(item_id) is not int or not 0<item_id<=2147483647 or language not in ("de","en"):raise ValueError("Invalid item request")
+    url=f"https://umbralmarket.com/api/forever/v1/item/{item_id}/tooltip?loc={language}"
+    with urlopen(Request(url,headers={"User-Agent":"Guildwatch tooltip","Accept":"application/json"}),timeout=5) as response:
+        raw=response.read(256*1024+1)
+    if len(raw)>256*1024:raise ValueError("Tooltip too large")
+    return clean_tooltip(json.loads(raw),item_id)
 
 def install_assets(app,connect):
     versions={}
@@ -86,6 +96,8 @@ def install_assets(app,connect):
         table="item_tooltips_en" if language=="en" else "item_tooltips"
         with connect() as db:
             item=db.execute("SELECT COALESCE(NULLIF(english,''),name),quality FROM item_catalog WHERE id=?" if language=="en" else "SELECT name,quality FROM item_catalog WHERE id=?",(item_id,)).fetchone()
+            if not item:
+                item=db.execute("SELECT COALESCE(NULLIF(english,''),name),1 FROM recipe_game_catalog WHERE item_id=? LIMIT 1" if language=="en" else "SELECT name,1 FROM recipe_game_catalog WHERE item_id=? LIMIT 1",(item_id,)).fetchone()
             cached=db.execute("SELECT fetched,payload FROM "+table+" WHERE id=?",(item_id,)).fetchone()
         if not item:abort(404)
         now=int(time.time())
@@ -96,12 +108,8 @@ def install_assets(app,connect):
         if app.testing or not fetch_lock.acquire(blocking=False):
             return jsonify(previous or fallback)
         try:
-            url=f"https://umbralmarket.com/api/forever/v1/item/{item_id}/tooltip?loc={language}"
             try:
-                with urlopen(Request(url,headers={"User-Agent":"Guildsync/0.4 tooltip","Accept":"application/json"}),timeout=5) as response:
-                    raw=response.read(256*1024+1)
-                if len(raw)>256*1024:raise ValueError("Tooltip too large")
-                value=clean_tooltip(json.loads(raw),item_id)
+                value=fetch_item_tooltip(item_id,language)
                 if not value["lines"]:value["unavailable"]=True
             except (OSError,ValueError,TypeError,KeyError):
                 value=previous or fallback

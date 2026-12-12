@@ -91,6 +91,8 @@ def refresh_once(connect):
             section_data(connect,realm,name,"professions",background=True)
         else:
             equipment(connect,realm,name,character_class,background=True)
+    from recipe_assets import refresh_recipe_products
+    refresh_recipe_products(connect)
 
 
 def run(should_continue, logger, connect):

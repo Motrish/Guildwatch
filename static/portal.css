@@ -96,4 +96,6 @@
 .account-languages{display:grid;gap:15px;max-width:480px}
 @media(max-width:700px){.topbar nav{flex-direction:row;align-items:center;flex-wrap:wrap;gap:8px}.topbar .brand{flex:1;min-width:0}.topbar .brand span{overflow-wrap:anywhere}.profile-menu{margin-left:0}.profile-popup{right:0}.profile-avatar{width:40px;height:40px}}
 
+.recipe-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}.recipe-title .wow-ref{min-width:0;white-space:normal}.recipe-spell{background:none;border:0;padding:0;color:var(--gold);font:inherit;text-align:left;justify-content:flex-start}.recipe-unresolved{color:var(--muted)}
+
 .account-provider{display:flex;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--border,#444);flex-wrap:wrap}.account-provider>div{flex:1;min-width:140px}.account-provider small{display:block}.provider-connected{color:#65b981;font-weight:600}.discord-avatar{height:44px;width:44px;border-radius:12px;object-fit:cover}.discord-mark{display:grid;place-items:center;background:#5865f2;color:#fff;font-weight:700;font-size:22px}.discord-button{background:#5865f2!important;color:#fff!important;border-color:#5865f2!important}
