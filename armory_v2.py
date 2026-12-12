@@ -380,12 +380,22 @@ def layout_talent_tree(tree,nodes):
     used=set()
     placed=[]
     talents=tree.get("talents",[])
+    from collections import Counter
+    spell_counts=Counter()
+    name_counts=Counter()
+    for node in nodes:
+        variants=node.get("variants") or [node]
+        spell_counts.update({v["spell_id"] for v in variants if v.get("spell_id")})
+        name_counts.update({str(v["name"]).casefold() for v in variants if v.get("name")})
+    direct_ids={v["id"] for node in nodes for v in (node.get("variants") or [node])}
+    direct_nodes={node.get("node_id") for node in nodes if node.get("node_id")}
+    unmatched=[t for t in talents if t.get("id") not in direct_ids and t.get("node_id") not in direct_nodes]
     def unique_match(n,variants):
-        spells={v.get("spell_id") for v in variants if v.get("spell_id")}
-        matches=[t for t in talents if t.get("spell_id") and t["spell_id"] in spells]
+        spells={v.get("spell_id") for v in variants if v.get("spell_id") and spell_counts[v["spell_id"]]==1}
+        matches=[t for t in unmatched if t.get("spell_id") in spells and t.get("id") not in used]
         if len(matches)==1:return matches[0]
-        names={str(v.get("name","")).casefold() for v in variants if v.get("name")}
-        matches=[t for t in talents if str(t.get("name","")).casefold() in names]
+        names={str(v["name"]).casefold() for v in variants if v.get("name") and name_counts[str(v["name"]).casefold()]==1}
+        matches=[t for t in unmatched if str(t.get("name","")).casefold() in names and t.get("id") not in used]
         return matches[0] if len(matches)==1 else None
     for n in nodes:
         variants=n.get("variants") or [n]
@@ -466,10 +476,24 @@ def attach_layouts(connect,realm,name,detail,testing,class_token="",preferences=
     metadata=static_data(connect,region,"class-specs-v1-"+str(cls),f"/data/wow/playable-class/{cls}",playable_specs,testing) if cls else []
     # Some class documents omit specialization links. Use the global spec
     # index only for names unique across classes, not ambiguous Holy/Protection.
-    if cls and not metadata:
+    if cls and len(metadata or [])<3:
         from characters import TREE_NAMES,named_tree
         all_specs=static_data(connect,region,"all-specs-v1","/data/wow/playable-specialization/index",playable_specs,testing) or []
-        metadata=[s for s in all_specs if named_tree(class_token,s["name"]) and sum(bool(named_tree(c,s["name"])) for c in TREE_NAMES)==1]
+        metadata=list(metadata or [])
+        known={named_tree(class_token,s["name"]) for s in metadata}
+        known.update(named_tree(class_token,t.get("name")) for g in groups for t in g.get("trees",[]) if t.get("spec_id"))
+        def spec_class(raw):
+            cid=positive_talent_id(obj(raw.get("playable_class") or raw.get("class")).get("id"))
+            return dict(class_id=cid) if cid else None
+        for spec in all_specs:
+            tree=named_tree(class_token,spec["name"])
+            if not tree or tree in known:continue
+            if sum(bool(named_tree(c,spec["name"])) for c in TREE_NAMES)>1:
+                sid=spec["id"]
+                info=static_data(connect,region,"spec-class-v1-"+str(sid),f"/data/wow/playable-specialization/{sid}",spec_class,testing)
+                if not info or info.get("class_id")!=cls:continue
+            metadata.append(spec)
+            known.add(tree)
     complete_class_trees(groups,class_token,metadata,data_language())
     loaded={}
     for slot,group in enumerate(groups,1):
