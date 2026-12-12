@@ -843,7 +843,7 @@ def install(app, connect):
         quest_completed=section_data(connect,obj["realm"],person["name"],"quests/completed",app.testing) if tab=="quests" else None
         active_quests=grouped_quests(connect,d.get("active_records",[]),app.testing) if tab=="quests" else []
         completed_quests=grouped_quests(connect,quest_completed["data"].get("records",[]),app.testing) if quest_completed else []
-        if tab=="specializations":attach_layouts(connect,obj["realm"],person["name"],detail,app.testing)
+        if tab=="specializations":attach_layouts(connect,obj["realm"],person["name"],detail,app.testing,person.get("classToken",""))
         if tab=="statistics" and (privileged or own):record_stats(connect,obj["realm"],person["name"],detail)
         gear_history=history(connect,obj["realm"],person["name"],gear) if tab in ("gear","history") and (privileged or own) else []
         stats_history=stat_history(connect,obj["realm"],person["name"]) if tab=="history" else []

@@ -145,3 +145,8 @@ button.talent-listed{display:grid;grid-template-columns:32px minmax(0,1fr) auto;
 .talent-missing{padding-bottom:8px}
 @media(max-width:900px){.talent-trees{gap:7px}.talent-tree-head{grid-template-columns:28px minmax(0,1fr);padding:12px 6px 8px;min-height:57px}.talent-tree-head img{width:28px;height:28px}.talent-tree-head h4{font-size:13px}.talent-tree-body{padding:12px 8px 18px}.talent-node .talent-rank{font-size:10px;padding:0 4px;line-height:17px}}
 @media(max-width:720px){.talent-trees{grid-template-columns:minmax(0,1fr);gap:22px}.talent-tree-panel{min-height:0}.talent-tree-head{grid-template-columns:36px minmax(0,1fr) 36px;padding:12px;min-height:60px}.talent-tree-head img{width:36px;height:36px}.talent-tree-head h4{font-size:18px}.talent-tree-body{padding:15px 13px 20px}.talent-nodes.exact-tree{max-width:290px}.talent-node .talent-rank{font-size:11px;line-height:19px}.talent-build-head h3{font-size:20px}}
+
+/* Grid cells must not depend on the intrinsic size of their image. */
+button.talent-positioned{display:block;position:relative;width:68%;height:auto;min-width:20px;min-height:20px;aspect-ratio:1/1;max-width:55px;max-height:55px;align-self:center;justify-self:center}
+button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:cover}
+.talent-nodes.exact-tree{grid-auto-flow:unset;min-height:0}

@@ -49,6 +49,28 @@ def canonical_spec(key,role=None):
         candidate=key+"_"+str(role or "").lower()
         return candidate if candidate in SELECTABLE_SPECS else ""
     return key if key in SELECTABLE_SPECS else ""
+TREE_NAMES={
+"WARRIOR":[("warrior_arms","Waffen","Arms"),("warrior_fury","Furor","Fury"),("warrior_protection","Schutz","Protection")],
+"PALADIN":[("paladin_holy","Heilig","Holy"),("paladin_protection","Schutz","Protection"),("paladin_retribution","Vergeltung","Retribution")],
+"HUNTER":[("hunter_beast","Tierherrschaft","Beast Mastery"),("hunter_marks","Treffsicherheit","Marksmanship"),("hunter_survival","Überleben","Survival")],
+"ROGUE":[("rogue_assassination","Meucheln","Assassination"),("rogue_combat","Kampf","Combat"),("rogue_subtlety","Täuschung","Subtlety")],
+"PRIEST":[("priest_discipline","Disziplin","Discipline"),("priest_holy","Heilig","Holy"),("priest_shadow","Schatten","Shadow")],
+"SHAMAN":[("shaman_elemental","Elementarkampf","Elemental Combat"),("shaman_enhancement","Verstärkung","Enhancement"),("shaman_restoration","Wiederherstellung","Restoration")],
+"MAGE":[("mage_arcane","Arkan","Arcane"),("mage_fire","Feuer","Fire"),("mage_frost","Frost","Frost")],
+"WARLOCK":[("warlock_affliction","Gebrechen","Affliction"),("warlock_demonology","Dämonologie","Demonology"),("warlock_destruction","Zerstörung","Destruction")],
+"DRUID":[("druid_balance","Gleichgewicht","Balance"),("druid_feral","Wilder Kampf","Feral Combat"),("druid_restoration","Wiederherstellung","Restoration")]}
+CLASS_IDS=dict(WARRIOR=1,PALADIN=2,HUNTER=3,ROGUE=4,PRIEST=5,SHAMAN=7,MAGE=8,WARLOCK=9,DRUID=11)
+def spec_tree(key):
+    for entries in TREE_NAMES.values():
+        for tree,_,_ in entries:
+            if key==tree or key in (tree+"_t",tree+"_m",tree+"_r",tree+"_h"):return tree
+    return ""
+def named_tree(token,name):
+    name=str(name).strip().casefold()
+    aliases={"elementar":"shaman_elemental","elemental":"shaman_elemental","wildheit":"druid_feral","feral":"druid_feral","gleichgewicht (eule)":"druid_balance","resto":"shaman_restoration"}
+    for key,de,en in TREE_NAMES.get(token,[]):
+        if name in (de.casefold(),en.casefold()) or aliases.get(name)==key:return key
+    return ""
 def spec_options(token,role=None):
     return [(key,s) for key,s in SELECTABLE_SPECS.items() if s["class_token"]==token and (role is None or role==s["roles"])]
 
