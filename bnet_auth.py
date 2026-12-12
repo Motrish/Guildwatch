@@ -107,7 +107,7 @@ def auto_access(db,gid,uid):
     now=int(time.time())
     return db.execute("""SELECT a.rank FROM bnet_access a JOIN bnet_rosters r ON r.guild_id=a.guild_id
         WHERE a.guild_id=? AND a.user_id=? AND a.expires>? AND r.enabled=1 AND r.fetched>?""",
-        (gid,uid,now,now-21600)).fetchone()
+        (gid,uid,now,now-43200)).fetchone()
 
 def sync_characters(db,uid,region,people,site_id=None):
     for p in people:
@@ -123,7 +123,7 @@ def sync_characters(db,uid,region,people,site_id=None):
         if gid==site_id:
             # Guild membership is independent of admin privileges.
             ranks=[p["rank"] for p in matches if type(p.get("rank")) is int]
-            db.execute("INSERT INTO bnet_access VALUES (?,?,?,?)",(gid,uid,now+21600,min(ranks) if ranks else None))
+            db.execute("INSERT INTO bnet_access VALUES (?,?,?,?)",(gid,uid,now+43200,min(ranks) if ranks else None))
         elif owner!=uid and not db.execute("SELECT 1 FROM members m JOIN guild_keys k ON k.id=m.key_id AND k.guild_id=m.guild_id WHERE m.guild_id=? AND m.user_id=? AND k.kind='viewer' AND k.revoked=0",(gid,uid)).fetchone():
             continue
         for member in matches:
