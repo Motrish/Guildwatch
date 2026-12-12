@@ -26,7 +26,7 @@ class PortalTest(unittest.TestCase):
     def setUp(self):
         app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,BNET_ORIGIN=ORIGIN,GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
         with connect() as db:
-            for table in ("recipe_game_catalog","recipe_product_attempt","user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_oauth_flows","discord_oauth_profiles","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
+            for table in ("bnet_character_specs","recipe_game_catalog","recipe_product_attempt","user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_oauth_flows","discord_oauth_profiles","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
                 db.execute("DELETE FROM "+table)
             db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader',?,1)",(generate_password_hash("test-password-123"),))
             db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever','Guild A',1,1,'public',1,1,1)")
@@ -869,6 +869,36 @@ class CharacterProfileTests(PortalTest):
         self.assertEqual(tree_index(dict(spec_talent_trees=[dict(key=dict(href="https://example.invalid/data/wow/talent-tree/123/playable-specialization/7?namespace=x"))])),{"7":123})
         nodes=tree_nodes(dict(spec_talent_nodes=[dict(display_row=2,display_col=3,ranks=[dict(tooltip=dict(talent=dict(id=42,name="Talent")))])]))
         self.assertEqual(nodes[0]["column"],3)
+    def test_all_class_trees_including_empty_and_global_coordinates(self):
+        from armory_v2 import complete_class_trees, tree_nodes, layout_talent_tree
+        groups=[dict(trees=[dict(spec_id=2,name="Verstärkung",points=39,talents=[])]),dict(trees=[dict(spec_id=3,name="Wiederherstellung",points=41,talents=[])])]
+        complete_class_trees(groups,"SHAMAN",[dict(id=1,name="Elementar")],"de")
+        self.assertEqual([[t["spec_id"] for t in g["trees"]] for g in groups],[[1,2,3],[1,2,3]])
+        self.assertEqual([[t["points"] for t in g["trees"]] for g in groups],[[0,39,0],[0,0,41]])
+        nodes=tree_nodes(dict(spec_talent_nodes=[dict(id=i,display_row=i,display_col=8+i,ranks=[dict(tooltip=dict(talent=dict(id=i,name="Talent "+str(i))))]) for i in range(1,5)]))
+        self.assertEqual([n["column"] for n in nodes],[1,2,3,4])
+        tree=dict(talents=[dict(id=999,name="Talent 1",rank=1)])
+        layout_talent_tree(tree,nodes)
+        self.assertEqual(tree["nodes"][0]["rank"],1)
+        self.assertEqual(tree["unplaced"],[])
+    def test_character_spec_preferences(self):
+        from bnet_auth import character_spec_preferences, sync_characters
+        self.login()
+        now=int(time.time())
+        with connect() as db:
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',999,'test-mage','Test Mage',?)",(now,))
+            db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',999,'MAGE')")
+        with self.c.session_transaction() as s:csrf=s["csrf"]
+        path="/my-characters/specializations"
+        args=dict(csrf=csrf,region="eu",character_id=999,main_spec="mage_fire",off_spec="mage_frost",main_slot=2)
+        self.assertEqual(self.c.post(path,data=dict(args,main_spec="shaman_restoration")).status_code,400)
+        self.assertEqual(self.c.post(path,data=dict(args,character_id=1000)).status_code,403)
+        self.assertEqual(self.c.post(path,data=args).status_code,303)
+        with connect() as db:
+            self.assertEqual(character_spec_preferences(db,1,"eu",999,"MAGE"),dict(main_spec="mage_fire",off_spec="mage_frost",main_slot=2))
+            self.assertTrue(sync_characters(db,1,"eu",[dict(id=999,slug="test-mage",name="Test Mage",classToken="MAGE")]))
+            self.assertEqual(character_spec_preferences(db,1,"eu",999,"MAGE")["main_spec"],"mage_fire")
+        self.assertIn('value="mage_fire" selected',self.c.get("/my-characters").text)
     def test_dual_spec_tree_prerequisites_and_rank_variants(self):
         from armory_v2 import clean, tree_nodes, layout_talent_tree
         from armory_ui import talent_art

@@ -47,7 +47,7 @@ with connect() as db:
         def tip(tid,rank):
             return dict(rank=rank,tooltip=dict(talent=dict(id=tid,name="Testtalent "+name),spell_tooltip=dict(spell=dict(id=2840),description="Talentbeschreibung")))
         nodes=tree_nodes(dict(spec_talent_nodes=[dict(id=sid*10,display_row=1,display_col=2,ranks=[tip(sid*10+1,1),tip(sid*10+1,2)],unlocks=[sid*10+9]),dict(id=sid*10+9,display_row=3,display_col=2,ranks=[tip(sid*10+2,1)],locked_by=[sid*10])]))
-        db.execute("INSERT INTO armory_static VALUES (?,?,?,?)",("eu","tree-v3-"+str(sid),stamp,json.dumps(nodes)))
+        db.execute("INSERT INTO armory_static VALUES (?,?,?,?)",("eu","tree-v4-"+str(sid),stamp,json.dumps(nodes)))
     db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"quests",stamp,json.dumps(dict(active_count=1,active_records=[dict(id=42,name="Eine sehr lange aktive Quest im Testgebiet",zone="Testgebiet",level=60,status="")]))))
     db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"quests/completed",stamp,json.dumps(dict(total=1,records=[dict(id=43,name="Erledigte Quest",zone="Testgebiet",level=60,status="")]))))
     db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"reputations",stamp,json.dumps(dict(reputations=[dict(id=21,name="Beutebucht",standing="Wohlwollend",value=50,maximum=100,percent=50)]))))

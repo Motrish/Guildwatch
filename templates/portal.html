@@ -116,7 +116,7 @@
   <div class="talent-legend"><span><i class="talent-key maxed"></i>{{'Voll ausgeskillt'|ui}}</span><span><i class="talent-key learned"></i>{{'Teilweise gelernt'|ui}}</span><span><i class="talent-key unlearned"></i>{{'Nicht gelernt'|ui}}</span></div>
   {% for spec in d.groups %}
   <section class="talent-spec" aria-labelledby="talent-build-{{loop.index}}">
-    <header class="talent-build-head"><div><p class="eyebrow">{{'Skillung'|ui}} {{loop.index}}</p><h3 id="talent-build-{{loop.index}}">{{'Main-Spec' if loop.index==1 else 'Off-Spec' if loop.index==2 else ('Skillung'|ui) ~ ' ' ~ loop.index}}</h3></div><div class="talent-build-meta">{% if spec.active %}<span class="talent-active">{{'Aktiv'|ui}}</span>{% endif %}<span class="talent-total">{{spec.points|default(0)}} <small>{{'Talentpunkte'|ui}}</small></span></div></header>
+    <header class="talent-build-head"><div><p class="eyebrow">{{'Skillung'|ui}} {{spec.slot|default(loop.index)}}</p><h3 id="talent-build-{{loop.index}}">{{'Main-Spec' if loop.index==1 else 'Off-Spec' if loop.index==2 else ('Skillung'|ui) ~ ' ' ~ loop.index}}</h3>{% if spec.preferred_spec and spec.preferred_spec in selectable_specs %}<small>{{selectable_specs[spec.preferred_spec].label}} · {{raid_roles[selectable_specs[spec.preferred_spec].roles]}}</small>{% endif %}</div><div class="talent-build-meta">{% if spec.active %}<span class="talent-active">{{'Aktiv'|ui}}</span>{% endif %}<span class="talent-total">{{spec.points|default(0)}} <small>{{'Talentpunkte'|ui}}</small></span></div></header>
     <div class="talent-trees">
       {% for tree in spec.trees %}
       {% set art=tree|talent_art(person.get('classToken') or person.get('class','')) %}
@@ -170,7 +170,7 @@
   {% endfor %}
   <div class="my-character-table-wrap">
     <table class="my-character-table">
-      <thead><tr><th scope="col">Main</th><th scope="col">{{ "Charakter"|ui }}</th><th scope="col">{{ "Gildenrang"|ui }}</th><th scope="col">Region</th></tr></thead>
+      <thead><tr><th scope="col">Main</th><th scope="col">{{ "Charakter"|ui }}</th><th scope="col">{{ "Gildenrang"|ui }}</th><th scope="col">Region</th><th scope="col">Main-Spec / Off-Spec</th></tr></thead>
       <tbody>{% for p in my_characters %}
         <tr class="{{'is-main' if p.is_main else ''}} {{'not-member' if not p.member else ''}}">
           <td class="main-select-cell">
@@ -181,6 +181,14 @@
           <td>{{character_ref(p,gid=p.guild_id)}}{% if p.is_main %}<span class="character-main-tag">MAIN</span>{% endif %}{% if p.classToken %}<small class="my-character-class">{{p.classToken|class_label}}</small>{% endif %}</td>
           <td>{% if p.member %}<span class="character-guild-name">{{('Rang'|ui) ~ ' ' ~ p.rank if p.rank is not none else ('Rang unbekannt'|ui)}}</span>{% if not p.eligible %}<small class="character-membership">{{'Verifizierung erforderlich'|ui}}</small>{% endif %}{% elif p.known %}<span class="character-membership">{{'Nicht in der Gilde'|ui}}</span>{% else %}<span class="character-membership">{{'Gildenmitgliedschaft nicht bestätigt'|ui}}</span>{% endif %}</td>
           <td>{{p.region|upper or '–'}}</td>
+          <td class="character-spec-cell">
+          {% if p.classToken %}<form method="post" class="character-spec-form" action="{{url_for('portal.character_specializations')}}">
+          {{hidden_csrf()}}<input type="hidden" name="region" value="{{p.region}}"><input type="hidden" name="character_id" value="{{p.character_id}}">
+          {% for field,label,selected in [('main_spec','Main-Spec',p.main_spec),('off_spec','Off-Spec',p.off_spec)] %}
+          <label>{{label}}<select name="{{field}}" aria-label="{{p.name}} · {{label}}"><option value="">{{'Nicht festgelegt'|ui}}</option>{% for key,s in selectable_specs.items() if s.class_token==p.classToken %}<option value="{{key}}" {% if key==selected %}selected{% endif %}>{{s.label|ui}} · {{raid_roles[s.roles]|ui}}</option>{% endfor %}</select></label>
+          {% endfor %}
+          <label>{{'Main-Spec Talentgruppe'|ui}}<select name="main_slot"><option value="0" {% if p.main_slot==0 %}selected{% endif %}>{{'Automatisch'|ui}}</option><option value="1" {% if p.main_slot==1 %}selected{% endif %}>{{'Skillung'|ui}} 1</option><option value="2" {% if p.main_slot==2 %}selected{% endif %}>{{'Skillung'|ui}} 2</option></select></label>
+          <button type="submit" class="secondary">{{'Speichern'|ui}}</button></form>{% else %}<span class="muted">–</span>{% endif %}</td>
         </tr>
       {% endfor %}</tbody>
     </table>
@@ -295,8 +303,8 @@
 <form method="post" class="stack" data-raid-signup action="{{url_for('portal.respond',gid=guild.id)}}">
 {{hidden_csrf()}}<input type="hidden" name="event" value="{{e.id}}"><input type="hidden" name="revision" value="{{e.revision}}">
 {% if choices %}
-<label>{{ "Charakter"|ui }}<select name="character">{% for c in choices %}<option value="{{c.character_key}}" data-class="{{c.class_token}}" {% if reply and reply.character_key==c.character_key %}selected{% endif %}>{{c.name}}{% if c.main %} · Main{% endif %}</option>{% endfor %}</select></label>
-<label>Specc<select name="spec"><option value="">Bitte auswählen</option>{% for key,s in selectable_specs.items() %}<option value="{{key}}" data-class="{{s.class_token}}" data-role="{{raid_roles[s.roles]}}" {% if reply and reply.spec==key %}selected{% endif %}>{{s.label}} · {{raid_roles[s.roles]}}</option>{% endfor %}</select></label>
+<label>{{ "Charakter"|ui }}<select name="character">{% for c in choices %}<option value="{{c.character_key}}" data-class="{{c.class_token}}" data-main-spec="{{c.main_spec}}" data-off-spec="{{c.off_spec}}" {% if reply and reply.character_key==c.character_key %}selected{% endif %}>{{c.name}}{% if c.main %} · Main{% endif %}</option>{% endfor %}</select></label>
+<label>Specc<select name="spec"><option value="">Bitte auswählen</option>{% for key,s in selectable_specs.items() %}<option value="{{key}}" data-class="{{s.class_token}}" data-role="{{raid_roles[s.roles]}}" {% if (reply and reply.spec==key) or (not reply and choices[0].main_spec==key) %}selected{% endif %}>{{s.label}} · {{raid_roles[s.roles]}}</option>{% endfor %}</select></label>
 <p class="muted" data-derived-role aria-live="polite">Die Rolle ergibt sich automatisch aus dem Specc.</p>
 <div class="reply-actions">{% for code,label in [(6,'Zusagen'),(8,'Unsicher'),(2,'Absagen'),(5,'Ersatzbank'),(9,'Verspätet')] %}<button name="status" value="{{code}}" class="{{'secondary' if code!=6 else ''}}">{{ (label)|ui }}</button>{% endfor %}</div>
 {% else %}<a href="{{url_for('portal.my_characters')}}">Zuerst einen Charakter bestätigen lassen</a>{% endif %}

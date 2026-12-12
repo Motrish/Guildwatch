@@ -350,5 +350,7 @@
   "Aktiv": "Active",
   "Talentpunkte": "Talent points",
   "Weitere gelernte Talente": "Other learned talents",
-  "Blizzard hat keine zweite Skillung geliefert.": "Blizzard did not return a second talent build."
+  "Blizzard hat keine zweite Skillung geliefert.": "Blizzard did not return a second talent build.",
+  "Main-Spec Talentgruppe": "Main-Spec talent group",
+  "Automatisch": "Automatic"
 }

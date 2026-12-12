@@ -150,3 +150,5 @@ button.talent-listed{display:grid;grid-template-columns:32px minmax(0,1fr) auto;
 button.talent-positioned{display:block;position:relative;width:68%;height:auto;min-width:20px;min-height:20px;aspect-ratio:1/1;max-width:55px;max-height:55px;align-self:center;justify-self:center}
 button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:cover}
 .talent-nodes.exact-tree{grid-auto-flow:unset;min-height:0}
+
+.character-spec-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;align-items:end;min-width:0}.character-spec-form label{display:grid;gap:3px;font-size:11px;color:var(--muted);min-width:0}.character-spec-form select{min-width:0;width:100%;font-size:12px;padding:5px}.character-spec-form button{min-height:32px;font-size:12px;padding:4px 8px}.character-spec-cell{min-width:270px}@media(max-width:720px){.character-spec-cell{min-width:230px}.character-spec-form{grid-template-columns:1fr}}
