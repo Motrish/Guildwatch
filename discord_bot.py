@@ -16,7 +16,7 @@ import raid_signup
 from discord_support import recipe_question, rank_recipes, stable_key, unlink_discord, link_guild
 from discord_oauth import bot_settings
 from wow_assets import refresh_items
-from characters import role_labels
+from characters import role_labels, SPECS, SPEC_ICONS, RAID_ROLES, spec_options
 from discord_visuals import class_token, character_name, class_map_for, provision_icons, loot_embed
 
 logging.basicConfig(level=logging.INFO)
@@ -83,49 +83,56 @@ def signup_open(e,c):
         dt.datetime.now(ZoneInfo(c["timezone"])).replace(tzinfo=None) <
         dt.datetime.fromisoformat(e["startTime"])-dt.timedelta(minutes=e.get("signupDeadline",0)))
 
-def raid_embed(e,c,role_map,class_map=None,icons=None):
-    class_map=class_map or {}
-    icons=icons or {}
-    title=plain(e["title"],240)
-    embed=discord.Embed(title=title or "Gildenveranstaltung",url=BASE+"/guild/"+c["guild_id"]+"#"+e["id"],color=0xc6a568)
-    embed.description="<t:"+str(time_stamp(e["startTime"],c))+":F>"
-    if e.get("description"):embed.description+="\n"+plain(e["description"],350)
+def raid_embed(e,c,role_map,class_map=None,icons=None,spec_icons=None):
+    class_map=class_map or {}; icons=icons or {}; spec_icons=spec_icons or {}
+    start=time_stamp(e["startTime"],c)
+    url=BASE+"/guild/"+c["guild_id"]+"#"+e["id"]
+    embed=discord.Embed(title=plain(e["title"],240) or "Gildenveranstaltung",url=url,color=0xc6a568)
+    ps=e.get("participants",[]) if e.get("participantsComplete") else []
+    signed=[p for p in ps if p.get("status") in raid_signup.ATTENDING]
+    total=f"{len(signed)}/{e['capacity']}" if e.get("capacity") else str(len(signed))
+    desc=discord.utils.escape_mentions(discord.utils.escape_markdown(str(e.get("description",""))[:800]))
+    lead=plain(e.get("raidLead") or "Nicht festgelegt",100)
+    header=f"⚑ **Raidlead:** {lead}　👥 **{total}**\n📅 <t:{start}:D>　🕒 <t:{start}:t>　⏳ <t:{start}:R>"
+    if e.get("signupDeadline"):
+        deadline=int((dt.datetime.fromisoformat(e["startTime"])-dt.timedelta(minutes=e["signupDeadline"])).replace(tzinfo=ZoneInfo(c["timezone"])).timestamp())
+        header+=f"\nAnmeldeschluss: <t:{deadline}:R>"
+    embed.description=(desc+"\n\n" if desc else "")+header
+    labels={"T":"🛡️ Tank","M":"⚔️ Melee","R":"🏹 Ranged","H":"💚 Heiler","D":"DPS · offen","5":"🪑 Ersatzbank","9":"🕒 Verspätet","8":"❔ Unsicher","2":"❌ Abwesend","other":"Weitere"}
+    groups={key:[] for key in labels}
+    for player in ps:
+        status=player.get("status")
+        role=player.get("role","")
+        key=str(status) if status in (5,9,8,2) else role if status in raid_signup.ATTENDING and role in raid_signup.VALID_ROLES else "D" if status in raid_signup.ATTENDING else "other"
+        groups[key].append(player)
+    limits=e.get("roleLimits",{})
+    def lines(people,budget):
+        if not c.get("participant_names"):return "–"
+        buf=[];size=0
+        for player in sorted(people,key=lambda x:x["name"].casefold()):
+            token=class_token(player.get("classToken"),player.get("class"),player.get("className"),class_map.get(player["name"].casefold()))
+            spec=SPECS.get(player.get("spec",""))
+            icon=spec_icons.get(player.get("spec","")) or icons.get(token,"")
+            name=character_name(player["name"],token,{token:icon} if icon else {},40)
+            if spec and player.get("spec") not in spec_icons:name+=" · "+plain(spec["label"],28)
+            if not icon and not spec and token:name+=" · "+plain(token,20)
+            if size+len(name)+1>budget:break
+            buf.append(name);size+=len(name)+1
+        if len(buf)<len(people):buf.append(f"… +{len(people)-len(buf)} weitere")
+        return "\n".join(buf) or "–"
     if e.get("participantsComplete"):
-        ps=e.get("participants",[])
-        signed=[p for p in ps if p.get("status") in raid_signup.ATTENDING]
-        total=f"{len(signed)} / {e['capacity']}" if e.get("capacity") else str(len(signed))
-        roles=[sum(p.get("role")==r for p in signed) for r in raid_signup.ROLES]
-        limits=e.get("roleLimits",{})
-        counts=[str(n)+(f"/{limits[r]}" if limits.get(r) else "") for r,n in zip(raid_signup.ROLES,roles)]
-        embed.add_field(name="Zusagen · "+total,value=f"🛡️ Tanks {counts[0]} · 💚 Heiler {counts[1]} · ⚔️ DPS {counts[2]} · {len(ps)} Antworten",inline=False)
-        if c["participant_names"]:
-            groups={}
-            for p in ps:
-                label=({"T":"🛡️ Tanks","H":"💚 Heiler","D":"⚔️ DPS"}.get(p.get("role"),"Zusagen") if p.get("status") in raid_signup.ATTENDING else STATUS.get(p.get("status"),"Unbekannt"))
-                role=" / ".join(role_labels(p.get("role") or role_map.get(p["name"].casefold(),"")))
-                token=class_token(p.get("classToken"),p.get("class"),p.get("className"),class_map.get(p["name"].casefold()))
-                name=character_name(p["name"],token,icons)
-                cls="" if token in icons else plain(p.get("className","") or token,35)
-                suffix=" · ".join(x for x in (cls,role,"Verspätet" if p.get("status")==9 else "") if x)
-                groups.setdefault(label,[]).append((p["name"].casefold(),name+(" · "+suffix if suffix else "")))
-            for label,names in sorted(groups.items(),key=lambda item: (["🛡️ Tanks","💚 Heiler","⚔️ DPS","Zusagen","Ersatzbank","Unsicher","Abgelehnt"].index(item[0]) if item[0] in ["🛡️ Tanks","💚 Heiler","⚔️ DPS","Zusagen","Ersatzbank","Unsicher","Abgelehnt"] else 99,item[0])):
-                # Stay comfortably inside Discord's field and aggregate limits.
-                buf=[]; size=0
-                for _,name in sorted(names):
-                    if size+len(name)+2>340:break
-                    buf.append(name);size+=len(name)+2
-                if len(buf)<len(names):buf.append(f"… +{len(names)-len(buf)} weitere")
-                embed.add_field(name=f"{label} ({len(names)})",value="\n".join(buf) or "–",inline=True)
-        if e.get("participantsStale"):embed.set_footer(text="Teilnehmerdaten aus vorherigem Export · Nur Ansicht")
-        else:embed.set_footer(text="Guildwatch · Anmeldung offen" if signup_open(e,c) else "Guildwatch · Anmeldung geschlossen / Nur Ansicht")
-    else:embed.set_footer(text="Teilnehmerliste nicht verfügbar · Nur Ansicht")
-    if signup_open(e,c):
-        if e.get("signupDeadline"):
-            deadline=time_stamp(e["startTime"],c)-e["signupDeadline"]*60
-            embed.add_field(name="Anmeldeschluss",value=f"<t:{deadline}:R>",inline=False)
-        embed.add_field(name="Teilnahme",value="✅ Zusagen · 🛡️ Tank · 💚 Heiler · ⚔️ DPS\n❔ Unsicher · ❌ Absagen · 🪑 Ersatzbank · 🕒 Verspätet · ↩️ Zurückziehen\nReactions sind Aktionen. Ohne vorige Rolle gilt DPS; Charakter / Rolle erlaubt eine genaue Auswahl.",inline=False)
-        if icons:
-            embed.add_field(name="WoW-Klassen",value=" ".join(icons[k] for k in sorted(icons))+"\nKlassen-Reaction: eigenen Charakter dieser Klasse anmelden, falls verfügbar.",inline=False)
+        for key in ("T","M","R","H","D","5","9","8","2","other"):
+            people=groups[key]
+            if key not in raid_signup.ROLES and not people:continue
+            count=str(len(people))
+            if key in raid_signup.VALID_ROLES and limits.get(key):count+=f"/{limits[key]}"
+            field=f"{labels[key]} ({count})"
+            value=lines(people,max(0,min(850,5100-len(embed))))
+            embed.add_field(name=field,value=value,inline=key in raid_signup.VALID_ROLES)
+    else:
+        embed.add_field(name="Teilnehmer",value="Teilnehmerliste nicht verfügbar.",inline=False)
+    embed.add_field(name="Web View",value=f"[Termin in Guildwatch]({url})",inline=False)
+    embed.set_footer(text="Guildwatch · Anmeldung offen" if signup_open(e,c) else "Guildwatch · Anmeldung geschlossen / Nur Ansicht")
     return embed
 def lookup(c,query):
     from battlenet import cached_roster
@@ -160,10 +167,12 @@ def signup_message(status):
     return "Antwort zurückgezogen." if status=="remove" else "Gespeichert: "+STATUS[int(status)]
 
 class SignupSelection(discord.ui.View):
-    def __init__(self,actor,context,revision,people,old,classes,icons):
+    def __init__(self,actor,context,revision,people,old,classes,icons,spec_icons=None,initial_role=None,initial_status=None):
         super().__init__(timeout=180)
         self.actor=actor;self.context=context;self.revision=revision
-        self.key=None;self.role=old["role"] if old else "D";self.status=str(old["status"]) if old and str(old["status"]) in raid_signup.STATUSES else "6"
+        self.key=None;self.role=initial_role or (old["role"] if old else "D");self.status=initial_status or (str(old["status"]) if old and str(old["status"]) in raid_signup.STATUSES else "6")
+        self.spec=old.get("spec","") if old and old["role"]==self.role else ""
+        self.spec_icons=spec_icons or {}
         preferred=old["character_key"] if old else next((p["character_key"] for p in people if p["main"]),None)
         self.people=people[:25]
         if preferred in [p["character_key"] for p in self.people]:self.key=preferred
@@ -176,25 +185,41 @@ class SignupSelection(discord.ui.View):
         character=discord.ui.Select(placeholder="Charakter auswählen",options=options,row=0)
         async def set_character(interaction):
             self.key=self.people[int(character.values[0])]["character_key"]
-            await interaction.response.defer()
+            self.spec=""
+            self.refresh_specs()
+            for option in character.options:option.default=option.value==character.values[0]
+            await interaction.response.edit_message(view=self)
         character.callback=set_character;self.add_item(character)
-        role=discord.ui.Select(placeholder="Rolle auswählen",row=1,options=[discord.SelectOption(label=l,value=k,emoji=e,default=self.role==k) for k,l,e in (("T","Tank","🛡️"),("H","Heiler","💚"),("D","DPS","⚔️"))])
+        role=discord.ui.Select(placeholder="Rolle auswählen",row=1,options=[discord.SelectOption(label=l,value=k,emoji=e,default=self.role==k) for k,l,e in (("T","Tank","🛡️"),("M","Melee","⚔️"),("R","Ranged","🏹"),("H","Heiler","💚"),("D","DPS · nicht zugeordnet","🎯"))])
         async def set_role(interaction):
-            self.role=role.values[0];await interaction.response.defer()
+            self.role=role.values[0];self.spec="";self.refresh_specs()
+            for option in role.options:option.default=option.value==self.role
+            await interaction.response.edit_message(view=self)
         role.callback=set_role;self.add_item(role)
         status=discord.ui.Select(placeholder="Teilnahmestatus",row=2,options=[discord.SelectOption(label=STATUS[int(s)],value=s,default=self.status==s) for s in ("6","8","2","5","9")])
         async def set_status(interaction):
             self.status=status.values[0];await interaction.response.defer()
         status.callback=set_status;self.add_item(status)
+        self.spec_select=discord.ui.Select(placeholder="Specc wählen",row=3,options=[discord.SelectOption(label="Nicht festgelegt",value="-")])
+        async def set_spec(interaction):
+            self.spec="" if self.spec_select.values[0]=="-" else self.spec_select.values[0]
+            for option in self.spec_select.options:option.default=option.value==(self.spec or "-")
+            await interaction.response.defer()
+        self.spec_select.callback=set_spec;self.add_item(self.spec_select);self.refresh_specs()
+    def refresh_specs(self):
+        person=next((p for p in self.people if p["character_key"]==self.key),{})
+        options=spec_options(person.get("class_token",""),self.role)
+        if self.spec not in {k for k,s in options}:self.spec=""
+        self.spec_select.options=[discord.SelectOption(label="Nicht festgelegt",value="-",default=not self.spec)]+[discord.SelectOption(label=s["label"],value=k,default=self.spec==k,emoji=discord.PartialEmoji.from_str(self.spec_icons[k]) if k in self.spec_icons else None) for k,s in options]
     async def interaction_check(self,interaction):
         return interaction.user.id==self.actor
-    @discord.ui.button(label="Antwort speichern",style=discord.ButtonStyle.success,row=3)
+    @discord.ui.button(label="Antwort speichern",style=discord.ButtonStyle.success,row=4)
     async def submit(self,interaction,button):
         if not self.key:
             await interaction.response.send_message("Bitte zuerst einen Charakter wählen.",ephemeral=True);return
         await interaction.response.defer(ephemeral=True)
         try:
-            result=await asyncio.to_thread(raid_signup.discord_respond,connect,*self.context,self.status,self.role,self.key,self.revision,app.config["GUILD_STORAGE_LIMIT"])
+            result=await asyncio.to_thread(raid_signup.discord_respond,connect,*self.context,self.status,self.role,self.key,self.revision,app.config["GUILD_STORAGE_LIMIT"],spec=self.spec)
             await interaction.edit_original_response(content=signup_message(result),view=None)
             self.stop()
         except HTTPException as exc:
@@ -203,7 +228,30 @@ class SignupSelection(discord.ui.View):
 class SignupBoard(discord.ui.View):
     def __init__(self,bot):
         super().__init__(timeout=None);self.bot=bot
-    @discord.ui.button(label="Charakter / Rolle",emoji="🎮",style=discord.ButtonStyle.primary,custom_id="gw:raid:choose")
+        for idx,(label,emoji,status,role) in enumerate((
+            ("Tank","🛡️","6","T"),("Melee","⚔️","6","M"),("Ranged","🏹","6","R"),("Heiler","💚","6","H"),
+            ("Bench","🪑","5",None),("Late","🕒","9",None),("Tentative","❔","8",None),("Absence","❌","2",None))):
+            button=discord.ui.Button(label=label,emoji=emoji,style=discord.ButtonStyle.primary if idx<4 else discord.ButtonStyle.secondary,custom_id="gw:raid:quick:"+label.lower(),row=0 if idx<4 else 1)
+            async def click(interaction, status=status, role=role):
+                await self.quick(interaction,status,role)
+            button.callback=click;self.add_item(button)
+    async def quick(self,interaction,status,role):
+        if not interaction.guild_id or not interaction.message:return
+        await interaction.response.defer(ephemeral=True,thinking=True)
+        context=tuple(map(str,(interaction.guild_id,interaction.channel_id,interaction.message.id,interaction.user.id)))
+        try:
+            gid,revision,people,old=await asyncio.to_thread(raid_signup.discord_choices,connect,*context)
+            if not people:
+                await interaction.followup.send("Keine verifizierten Gildencharaktere. "+BASE+"/my-characters",ephemeral=True);return
+            if role is None and old:
+                result=await asyncio.to_thread(raid_signup.discord_respond,connect,*context,status,revision=revision,limit=app.config["GUILD_STORAGE_LIMIT"])
+                await interaction.followup.send(signup_message(result),ephemeral=True);return
+            classes=await asyncio.to_thread(class_map_for,one,{"guild_id":gid})
+            view=SignupSelection(interaction.user.id,context,revision,people,old,classes,self.bot.class_icons,self.bot.spec_icons,initial_role=role,initial_status=status)
+            await interaction.followup.send("Charakter und Specc auswählen, dann speichern.",view=view,ephemeral=True)
+        except HTTPException as exc:
+            await interaction.followup.send(exc.description,ephemeral=True)
+    @discord.ui.button(label="Specc",emoji="⚙️",style=discord.ButtonStyle.secondary,custom_id="gw:raid:choose",row=1)
     async def choose(self,interaction,button):
         if not interaction.guild_id or not interaction.message:return
         await interaction.response.defer(ephemeral=True,thinking=True)
@@ -213,11 +261,11 @@ class SignupBoard(discord.ui.View):
             if not people:
                 await interaction.followup.send("Keine verifizierten Gildencharaktere. "+BASE+"/my-characters",ephemeral=True);return
             classes=await asyncio.to_thread(class_map_for,one,{"guild_id":gid})
-            view=SignupSelection(interaction.user.id,context,revision,people,old,classes,self.bot.class_icons)
+            view=SignupSelection(interaction.user.id,context,revision,people,old,classes,self.bot.class_icons,self.bot.spec_icons)
             await interaction.followup.send("Wähle Charakter, Rolle und Status."+(" Weitere Charaktere findest du auf der Website." if len(people)>25 else ""),view=view,ephemeral=True)
         except HTTPException as exc:
             await interaction.followup.send(exc.description,ephemeral=True)
-    @discord.ui.button(label="Antwort zurückziehen",emoji="↩️",style=discord.ButtonStyle.secondary,custom_id="gw:raid:remove")
+    @discord.ui.button(label="Zurückziehen",emoji="↩️",style=discord.ButtonStyle.secondary,custom_id="gw:raid:remove",row=2)
     async def remove(self,interaction,button):
         if not interaction.guild_id or not interaction.message:return
         await interaction.response.defer(ephemeral=True,thinking=True)
@@ -233,6 +281,7 @@ class GuildsyncBot(discord.Client):
         self.tree=app_commands.CommandTree(self)
         self.cooldowns={}
         self.class_icons={}
+        self.spec_icons={}
         self.board_verified={}
         self.lookup_lock=asyncio.Lock()
         self.lookup_pending=0
@@ -280,6 +329,7 @@ class GuildsyncBot(discord.Client):
     @tasks.loop(minutes=5)
     async def class_icon_loop(self):
         await provision_icons(self,self.class_icons)
+        await provision_icons(self,self.spec_icons,SPEC_ICONS,prefix="spec_")
     @class_icon_loop.before_loop
     async def before_class_icons(self):
         await self.wait_until_ready()
@@ -385,7 +435,7 @@ class GuildsyncBot(discord.Client):
             latest=current_config(gid)
             if not active(latest) or any(latest[k]!=c[k] for k in ("server_id","raid_channel","participant_names")):return
             if one("SELECT 1 FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,e["id"])):continue
-            embed=raid_embed(e,c,role_map,class_map,self.class_icons)
+            embed=raid_embed(e,c,role_map,class_map,self.class_icons,getattr(self,"spec_icons",{}))
             interactive=signup_open(e,c)
             fingerprint=(str(e["revision"])+":" if interactive else "")+stable_key(embed.to_dict())
             p=one("SELECT * FROM discord_raid_posts WHERE guild_id=? AND event_id=?",(gid,e["id"]))
