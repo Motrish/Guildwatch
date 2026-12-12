@@ -13,8 +13,6 @@ STATUSES=("6","8","2","5","9","remove")
 ROLES=("T","M","R","H")
 VALID_ROLES=ROLES+("D",)
 ATTENDING=(1,3,6,9)
-REACTIONS={"✅":("6",None),"🛡":("6","T"),"💚":("6","H"),"⚔":("6","M"),"🏹":("6","R"),"❔":("8",None),"❌":("2",None),"🪑":("5",None),"🕒":("9",None),"↩":("remove",None)}
-REACTION_DISPLAY=("✅","🛡️","💚","⚔️","🏹","❔","❌","🪑","🕒","↩️")
 
 def load_event(db,gid,eid,uid,revision,manager=False):
     db.row_factory=sqlite3.Row

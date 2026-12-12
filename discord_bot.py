@@ -18,7 +18,7 @@ from discord_oauth import bot_settings
 from wow_assets import refresh_items
 from characters import role_labels, SPECS, SPEC_ICONS, RAID_ROLES, spec_options, canonical_spec
 from discord_visuals import (class_token, character_name, class_map_for, provision_icons, loot_embed,
-                             provision_role_icons, role_icon, component_emoji, emoji_role)
+                             provision_role_icons, role_icon, component_emoji)
 
 logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("guildsync.discord")
@@ -30,7 +30,6 @@ MENTIONS=discord.AllowedMentions.none()
 intents=discord.Intents.none()
 intents.guilds=True
 intents.guild_messages=True
-intents.guild_reactions=True
 intents.message_content=READ_CONTENT
 
 def rows(sql,args=()):
@@ -279,6 +278,22 @@ class SignupBoard(discord.ui.View):
         except HTTPException as exc:
             await interaction.followup.send(exc.description,ephemeral=True)
 
+async def clear_raid_reactions(message,bot_user):
+    """Clean up former signup reactions, without changing any stored responses."""
+    if message.author.id!=bot_user.id or not message.reactions:
+        return
+    try:
+        await message.clear_reactions()
+    except discord.Forbidden:
+        # Without Manage Messages we can still remove our own seeded reactions.
+        for reaction in message.reactions:
+            if reaction.me:
+                try:await message.remove_reaction(reaction.emoji,bot_user)
+                except discord.HTTPException:pass
+        log.warning("Cannot clear all raid reactions in channel %s; grant Manage Messages",message.channel.id)
+    except discord.HTTPException:
+        log.warning("Could not clear raid reactions; will retry during board reconciliation")
+
 class GuildsyncBot(discord.Client):
     def __init__(self):
         super().__init__(intents=intents,allowed_mentions=MENTIONS)
@@ -374,42 +389,6 @@ class GuildsyncBot(discord.Client):
         if q and self.permit_lookup(message.author.id):
             result=await self.search(c,q)
             await message.reply(result,mention_author=False,allowed_mentions=MENTIONS)
-    async def on_raw_reaction_add(self,payload):
-        if not payload.guild_id or payload.user_id==self.user.id or (payload.member and payload.member.bot):return
-        token=None
-        if payload.emoji.id:
-            role=emoji_role(payload.emoji.id,self.role_icons)
-            if role:
-                action=("6",role)
-            else:
-                token=next((key for key,emoji in self.class_icons.items() if discord.PartialEmoji.from_str(emoji).id==payload.emoji.id),None)
-                if not token:return
-                action=("6",None)
-        else:
-            action=raid_signup.REACTIONS.get((payload.emoji.name or "").replace("\ufe0f",""))
-            if not action:return
-        context=tuple(map(str,(payload.guild_id,payload.channel_id,payload.message_id,payload.user_id)))
-        if not await asyncio.to_thread(one,"SELECT 1 FROM discord_raid_posts WHERE server_id=? AND channel_id=? AND message_id=?",context[:3]):return
-        try:
-            result=await asyncio.to_thread(raid_signup.discord_respond,connect,*context,*action,limit=app.config["GUILD_STORAGE_LIMIT"],class_token=token)
-            message=signup_message(result)
-        except HTTPException as exc:
-            message=exc.description+" "+BASE+"/account#discord-account" if exc.code==403 else exc.description
-        except Exception:
-            log.exception("Discord signup failed")
-            message="Anmeldung fehlgeschlagen."
-        try:
-            channel=self.get_channel(payload.channel_id) or await self.fetch_channel(payload.channel_id)
-            post=await channel.fetch_message(payload.message_id)
-            if post.author.id==self.user.id:await post.remove_reaction(payload.emoji,discord.Object(id=payload.user_id))
-        except discord.HTTPException:pass
-        # Notify privately for errors and automatic bench; ordinary changes appear in the board.
-        if not message.startswith("Gespeichert:") or message=="Gespeichert: Ersatzbank":
-            try:
-                user=payload.member or await self.fetch_user(payload.user_id)
-                await user.send(message,allowed_mentions=MENTIONS)
-            except discord.HTTPException:pass
-
     async def channel(self,c,field):
         value=c.get(field,"")
         if not value:return None
@@ -457,34 +436,14 @@ class GuildsyncBot(discord.Client):
                 try:
                     existing=await channel.fetch_message(int(p["message_id"]))
                     if existing.author.id==self.user.id:
-                        if unchanged:
-                            if interactive:await self.ensure_signup_reactions(existing)
-                            continue
+                        # Only clear reactions on our own tracked raid messages.
+                        await clear_raid_reactions(existing,self.user)
+                        if unchanged:continue
                         msg=await existing.edit(embed=embed,allowed_mentions=MENTIONS,view=SignupBoard(self) if interactive else None)
-                        if not interactive and p["fingerprint"].partition(":")[1]:
-                            try:await existing.clear_reactions()
-                            except discord.HTTPException:pass
                 except discord.NotFound:pass
             if msg is None:msg=await channel.send(embed=embed,allowed_mentions=MENTIONS,view=SignupBoard(self) if interactive else None)
             write("INSERT INTO discord_raid_posts VALUES (?,?,?,?,?,?) ON CONFLICT(guild_id,event_id) DO UPDATE SET server_id=excluded.server_id,channel_id=excluded.channel_id,message_id=excluded.message_id,fingerprint=excluded.fingerprint",(gid,e["id"],c["server_id"],str(channel.id),str(msg.id),fingerprint))
-            if interactive:await self.ensure_signup_reactions(msg)
         if verify:self.board_verified[gid]=time.monotonic()
-    async def ensure_signup_reactions(self,msg):
-        existing={str(r.emoji).replace("\ufe0f","") for r in msg.reactions if r.me}
-        for emoji in raid_signup.REACTION_DISPLAY:
-            if emoji.replace("\ufe0f","") not in existing:
-                try:await msg.add_reaction(emoji)
-                except discord.HTTPException:
-                    log.warning("Cannot add raid reactions; check Discord permissions")
-                    return
-        existing_ids={getattr(r.emoji,"id",None) for r in msg.reactions if r.me}
-        for icon in (*self.role_icons.values(),*self.class_icons.values()):
-            emoji=discord.PartialEmoji.from_str(icon)
-            if emoji.id and emoji.id not in existing_ids:
-                try:await msg.add_reaction(emoji)
-                except discord.HTTPException:
-                    log.info("Custom emoji reaction unavailable; use signup buttons or Unicode reactions")
-                    continue
     async def sync_news(self,c,upcoming):
         if not active(c):return
         channel=await self.channel(c,"news_channel")
