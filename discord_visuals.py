@@ -46,16 +46,17 @@ def fetch_icon(name):
         raise ValueError("Invalid icon image")
     return raw
 
-async def provision_icons(client, icons):
-    if len(icons)==len(CLASS_ICONS):
+async def provision_icons(client, icons, assets=None, prefix="wow_"):
+    assets=CLASS_ICONS if assets is None else assets
+    if all(key in icons for key in assets):
         return
     try:
         existing = {emoji.name:emoji for emoji in await client.fetch_application_emojis()}
     except discord.HTTPException:
         log.warning("Could not load application emojis",exc_info=True)
         return
-    for token, asset in sorted(CLASS_ICONS.items()):
-        name = "wow_"+token.lower()
+    for token, asset in sorted(assets.items()):
+        name = prefix+token.lower()
         try:
             emoji = existing.get(name)
             if emoji is None:
