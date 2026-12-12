@@ -48,6 +48,16 @@ class GuildImportTest(unittest.TestCase):
         self.assertEqual(result["characters"][0]["classToken"],"MAGE")
         self.assertEqual(self.refresh(),("fresh",0))
         self.assertEqual(self.refresh(force=True),("cooldown",0))
+    def test_force_bypasses_fresh_cache_after_cooldown(self):
+        self.assertEqual(self.refresh(self.meta,self.roster),("imported",2))
+        with self.connect() as db:
+            db.execute("UPDATE bnet_rosters SET attempted=? WHERE guild_id='g'",(int(time.time())-61,))
+        updated=dict(self.roster,members=self.roster["members"]+[dict(character=dict(id=102,name="New Alt",level=60,playable_class=dict(id=4)),rank=3)])
+        self.assertEqual(self.refresh(),("fresh",0))
+        self.assertEqual(self.refresh(self.meta,updated,force=True),("imported",2))
+        with self.connect() as db:
+            self.assertEqual([p["id"] for p in roster_snapshot(db,"g")["characters"]],[101,102])
+
     def test_background_refresh_loads_professions_without_page_visits(self):
         from armory_refresh import refresh_once
         from armory import SCHEMA as GEAR_SCHEMA

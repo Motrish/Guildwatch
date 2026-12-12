@@ -777,6 +777,50 @@ class SecurityRegressionTests(PortalTest):
             reconcile_roster(db,"g1",[])
         self.assertEqual(self.c.get("/guild/g1").status_code,404)
 
+    def test_manual_character_refresh_updates_fresh_guild_roster(self):
+        import json
+        from battlenet import refresh_roster
+        main=dict(id=42,slug="test-mage",name="Test Mage",level=60,classToken="MAGE",rank=1)
+        alt=dict(id=43,slug="test-alt",name="Test Alt",level=60,classToken="MAGE",rank=3)
+        now=int(time.time())
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",
+                       ("g1","guild-a",1,now-120,now-120,json.dumps([main])))
+        self.oauth(self.c,subject="member",people=[main,alt])
+        self.assertIn("Nicht in der Gilde",self.c.get("/my-characters").text)
+        meta=dict(id=12,name="Guild A",ruleset=dict(name="Normal"),faction=dict(type="ALLIANCE"))
+        roster=dict(guild=dict(id=12),members=[
+            dict(character=dict(id=42,name="Test Mage",level=60,playable_class=dict(id=8)),rank=1),
+            dict(character=dict(id=43,name="Test Alt",level=60,playable_class=dict(id=8)),rank=3)])
+        def refresh(connect_fn,guild,testing=False,force=False):
+            return refresh_roster(connect_fn,guild,force=force)
+        def manual_refresh(subject="member"):
+            with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=ORIGIN),patch("bnet_auth.exchange",return_value="fixture-access"),patch("bnet_auth.identity",return_value=(subject,"Fixture#1234")),patch("bnet_auth.account_characters",return_value=[main,alt]):
+                page=self.c.get("/my-characters",base_url=ORIGIN)
+                csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+                start=self.c.post("/account/battlenet/start",data=dict(csrf=csrf,region="eu"),base_url=ORIGIN)
+                self.assertEqual(start.status_code,200)
+                target=unescape(re.search(r'id="bnet-continue" href="([^"]+)"',start.text).group(1))
+                state=parse_qs(urlsplit(target).query)["state"][0]
+                return self.c.get("/account/battlenet/callback?"+urlencode(dict(state=state,code="fixture-code")),base_url=ORIGIN)
+        with patch("bnet_portal.refresh_roster",side_effect=refresh) as refresh_call,patch("battlenet.configured",return_value=True),patch("battlenet.credentials",return_value="app-token"),patch("battlenet.read_json",side_effect=[meta,roster]) as reader:
+            self.assertEqual(manual_refresh("wrong-subject").status_code,403)
+            refresh_call.assert_not_called()
+            self.assertEqual(manual_refresh().status_code,302)
+            self.assertTrue(refresh_call.call_args.kwargs["force"])
+            self.assertEqual(reader.call_count,2)
+            with connect() as db:
+                self.assertIsNotNone(db.execute("SELECT 1 FROM bnet_claims WHERE guild_id='g1' AND character_id=43").fetchone())
+            page=self.c.get("/my-characters",base_url=ORIGIN).text
+            self.assertIn("Gildenmitgliederliste aktualisiert.",page)
+            self.assertNotIn("Nicht in der Gilde",page)
+            self.assertNotIn("Test Alt als Main auswählen (nicht verfügbar)",page)
+            self.assertEqual(manual_refresh().status_code,302)
+            self.assertEqual(reader.call_count,2)
+            self.assertIn("60 Sekunden",self.c.get("/my-characters",base_url=ORIGIN).text)
+
     def test_account_classes_are_parsed(self):
         from battlenet import clean_account
         people=clean_account({"wow_accounts":[{"characters":[
