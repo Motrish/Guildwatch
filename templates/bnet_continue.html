@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Weiter zu Battle.net · Guildwatch</title>
+  <link rel="stylesheet" href="{{url_for('static',filename='portal.css')}}">
+  <script src="{{url_for('static',filename='bnet-continue.js')}}" defer></script>
+</head>
+<body>
+<main class="wrap">
+  <section class="form-card narrow">
+    <p class="eyebrow">GUILDWATCH ACCOUNT</p>
+    <h1>Weiter zu Battle.net</h1>
+    <p>Du wirst zur sicheren Blizzard-Anmeldung weitergeleitet.</p>
+    <a class="btn" id="bnet-continue" href="{{authorization_url}}" rel="noreferrer">Weiter zu Battle.net</a>
+    <p class="muted">Falls die Weiterleitung nicht startet, nutze den Link.</p>
+  </section>
+</main>
+</body>
+</html>

@@ -327,7 +327,7 @@ def install(app, connect, valid):
         response.headers["X-Frame-Options"]="DENY"
         response.headers["Referrer-Policy"]="no-referrer"
         response.headers["Cache-Control"]="private, no-store"
-        response.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://render.worldofwarcraft.com https://wow.zamimg.com; frame-ancestors 'none'; form-action 'self' https://oauth.battle.net; base-uri 'none'"
+        response.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://render.worldofwarcraft.com https://wow.zamimg.com; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
         return response
 
     @app.errorhandler(400)

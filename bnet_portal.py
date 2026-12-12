@@ -53,7 +53,9 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
             db.execute("DELETE FROM bnet_auth_flow WHERE expires<=? OR binding=?",(int(time.time()),auth.digest(session.get("oauth_binding",""))))
             db.execute("INSERT INTO bnet_auth_flow VALUES (?,?,?,?)",(auth.digest(binding),auth.digest(state),json.dumps(payload),int(time.time())+600))
         session["oauth_binding"]=binding
-        return redirect(auth.authorization_url(cfg["origin"],state,cfg))
+        # Complete the local form submission before navigating to the identity
+        # provider. Chromium also applies form-action to HTTP redirect chains.
+        return render_template("bnet_continue.html",authorization_url=auth.authorization_url(cfg["origin"],state,cfg))
 
     def region():
         site=one("SELECT realm FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
