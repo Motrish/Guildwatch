@@ -17,7 +17,8 @@ from discord_support import recipe_question, rank_recipes, stable_key, unlink_di
 from discord_oauth import bot_settings
 from wow_assets import refresh_items
 from characters import role_labels, SPECS, SPEC_ICONS, RAID_ROLES, spec_options
-from discord_visuals import class_token, character_name, class_map_for, provision_icons, loot_embed
+from discord_visuals import (class_token, character_name, class_map_for, provision_icons, loot_embed,
+                             provision_role_icons, role_icon, component_emoji, emoji_role)
 
 logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("guildsync.discord")
@@ -83,7 +84,7 @@ def signup_open(e,c):
         dt.datetime.now(ZoneInfo(c["timezone"])).replace(tzinfo=None) <
         dt.datetime.fromisoformat(e["startTime"])-dt.timedelta(minutes=e.get("signupDeadline",0)))
 
-def raid_embed(e,c,role_map,class_map=None,icons=None,spec_icons=None):
+def raid_embed(e,c,role_map,class_map=None,icons=None,spec_icons=None,role_icons=None):
     class_map=class_map or {}; icons=icons or {}; spec_icons=spec_icons or {}
     start=time_stamp(e["startTime"],c)
     url=BASE+"/guild/"+c["guild_id"]+"#"+e["id"]
@@ -98,7 +99,7 @@ def raid_embed(e,c,role_map,class_map=None,icons=None,spec_icons=None):
         deadline=int((dt.datetime.fromisoformat(e["startTime"])-dt.timedelta(minutes=e["signupDeadline"])).replace(tzinfo=ZoneInfo(c["timezone"])).timestamp())
         header+=f"\nAnmeldeschluss: <t:{deadline}:R>"
     embed.description=(desc+"\n\n" if desc else "")+header
-    labels={"T":"🛡️ Tank","M":"⚔️ Melee","R":"🏹 Ranged","H":"💚 Heiler","D":"DPS · offen","5":"🪑 Ersatzbank","9":"🕒 Verspätet","8":"❔ Unsicher","2":"❌ Abwesend","other":"Weitere"}
+    labels={**{key:role_icon(key,role_icons)+" "+label for key,label in RAID_ROLES.items()},"D":"DPS · offen","5":"🪑 Ersatzbank","9":"🕒 Verspätet","8":"❔ Unsicher","2":"❌ Abwesend","other":"Weitere"}
     groups={key:[] for key in labels}
     for player in ps:
         status=player.get("status")
@@ -167,12 +168,13 @@ def signup_message(status):
     return "Antwort zurückgezogen." if status=="remove" else "Gespeichert: "+STATUS[int(status)]
 
 class SignupSelection(discord.ui.View):
-    def __init__(self,actor,context,revision,people,old,classes,icons,spec_icons=None,initial_role=None,initial_status=None):
+    def __init__(self,actor,context,revision,people,old,classes,icons,spec_icons=None,initial_role=None,initial_status=None,role_icons=None):
         super().__init__(timeout=180)
         self.actor=actor;self.context=context;self.revision=revision
         self.key=None;self.role=initial_role or (old["role"] if old else "D");self.status=initial_status or (str(old["status"]) if old and str(old["status"]) in raid_signup.STATUSES else "6")
         self.spec=old.get("spec","") if old and old["role"]==self.role else ""
         self.spec_icons=spec_icons or {}
+        self.class_icons=icons
         preferred=old["character_key"] if old else next((p["character_key"] for p in people if p["main"]),None)
         self.people=people[:25]
         if preferred in [p["character_key"] for p in self.people]:self.key=preferred
@@ -190,7 +192,7 @@ class SignupSelection(discord.ui.View):
             for option in character.options:option.default=option.value==character.values[0]
             await interaction.response.edit_message(view=self)
         character.callback=set_character;self.add_item(character)
-        role=discord.ui.Select(placeholder="Rolle auswählen",row=1,options=[discord.SelectOption(label=l,value=k,emoji=e,default=self.role==k) for k,l,e in (("T","Tank","🛡️"),("M","Melee","⚔️"),("R","Ranged","🏹"),("H","Heiler","💚"),("D","DPS · nicht zugeordnet","🎯"))])
+        role=discord.ui.Select(placeholder="Rolle auswählen",row=1,options=[discord.SelectOption(label=l,value=k,emoji=component_emoji(role_icon(k,role_icons)),default=self.role==k) for k,l in (*RAID_ROLES.items(),("D","DPS · nicht zugeordnet"))])
         async def set_role(interaction):
             self.role=role.values[0];self.spec="";self.refresh_specs()
             for option in role.options:option.default=option.value==self.role
@@ -210,7 +212,7 @@ class SignupSelection(discord.ui.View):
         person=next((p for p in self.people if p["character_key"]==self.key),{})
         options=spec_options(person.get("class_token",""),self.role)
         if self.spec not in {k for k,s in options}:self.spec=""
-        self.spec_select.options=[discord.SelectOption(label="Nicht festgelegt",value="-",default=not self.spec)]+[discord.SelectOption(label=s["label"],value=k,default=self.spec==k,emoji=discord.PartialEmoji.from_str(self.spec_icons[k]) if k in self.spec_icons else None) for k,s in options]
+        self.spec_select.options=[discord.SelectOption(label="Nicht festgelegt",value="-",default=not self.spec)]+[discord.SelectOption(label=s["label"],value=k,default=self.spec==k,emoji=component_emoji(self.spec_icons[k] or self.class_icons.get(s["class_token"],"")) if self.spec_icons.get(k) else component_emoji(self.class_icons[s["class_token"]]) if s["class_token"] in self.class_icons else None) for k,s in options]
     async def interaction_check(self,interaction):
         return interaction.user.id==self.actor
     @discord.ui.button(label="Antwort speichern",style=discord.ButtonStyle.success,row=4)
@@ -231,7 +233,7 @@ class SignupBoard(discord.ui.View):
         for idx,(label,emoji,status,role) in enumerate((
             ("Tank","🛡️","6","T"),("Melee","⚔️","6","M"),("Ranged","🏹","6","R"),("Heiler","💚","6","H"),
             ("Bench","🪑","5",None),("Late","🕒","9",None),("Tentative","❔","8",None),("Absence","❌","2",None))):
-            button=discord.ui.Button(label=label,emoji=emoji,style=discord.ButtonStyle.primary if idx<4 else discord.ButtonStyle.secondary,custom_id="gw:raid:quick:"+label.lower(),row=0 if idx<4 else 1)
+            button=discord.ui.Button(label=label,emoji=component_emoji(role_icon(role,getattr(bot,"role_icons",{}))) if role else emoji,style=discord.ButtonStyle.primary if idx<4 else discord.ButtonStyle.secondary,custom_id="gw:raid:quick:"+label.lower(),row=0 if idx<4 else 1)
             async def click(interaction, status=status, role=role):
                 await self.quick(interaction,status,role)
             button.callback=click;self.add_item(button)
@@ -247,7 +249,7 @@ class SignupBoard(discord.ui.View):
                 result=await asyncio.to_thread(raid_signup.discord_respond,connect,*context,status,revision=revision,limit=app.config["GUILD_STORAGE_LIMIT"])
                 await interaction.followup.send(signup_message(result),ephemeral=True);return
             classes=await asyncio.to_thread(class_map_for,one,{"guild_id":gid})
-            view=SignupSelection(interaction.user.id,context,revision,people,old,classes,self.bot.class_icons,self.bot.spec_icons,initial_role=role,initial_status=status)
+            view=SignupSelection(interaction.user.id,context,revision,people,old,classes,self.bot.class_icons,self.bot.spec_icons,initial_role=role,initial_status=status,role_icons=self.bot.role_icons)
             await interaction.followup.send("Charakter und Specc auswählen, dann speichern.",view=view,ephemeral=True)
         except HTTPException as exc:
             await interaction.followup.send(exc.description,ephemeral=True)
@@ -261,7 +263,7 @@ class SignupBoard(discord.ui.View):
             if not people:
                 await interaction.followup.send("Keine verifizierten Gildencharaktere. "+BASE+"/my-characters",ephemeral=True);return
             classes=await asyncio.to_thread(class_map_for,one,{"guild_id":gid})
-            view=SignupSelection(interaction.user.id,context,revision,people,old,classes,self.bot.class_icons,self.bot.spec_icons)
+            view=SignupSelection(interaction.user.id,context,revision,people,old,classes,self.bot.class_icons,self.bot.spec_icons,role_icons=self.bot.role_icons)
             await interaction.followup.send("Wähle Charakter, Rolle, Specc und Status."+(" Weitere Charaktere findest du auf der Website." if len(people)>25 else ""),view=view,ephemeral=True)
         except HTTPException as exc:
             await interaction.followup.send(exc.description,ephemeral=True)
@@ -282,6 +284,7 @@ class GuildsyncBot(discord.Client):
         self.cooldowns={}
         self.class_icons={}
         self.spec_icons={}
+        self.role_icons={}
         self.board_verified={}
         self.lookup_lock=asyncio.Lock()
         self.lookup_pending=0
@@ -328,6 +331,7 @@ class GuildsyncBot(discord.Client):
         self.class_icon_loop.start()
     @tasks.loop(minutes=5)
     async def class_icon_loop(self):
+        await provision_role_icons(self,self.role_icons)
         await provision_icons(self,self.class_icons)
         await provision_icons(self,self.spec_icons,SPEC_ICONS,prefix="spec_")
     @class_icon_loop.before_loop
@@ -372,9 +376,13 @@ class GuildsyncBot(discord.Client):
         if not payload.guild_id or payload.user_id==self.user.id or (payload.member and payload.member.bot):return
         token=None
         if payload.emoji.id:
-            token=next((key for key,emoji in self.class_icons.items() if discord.PartialEmoji.from_str(emoji).id==payload.emoji.id),None)
-            if not token:return
-            action=("6",None)
+            role=emoji_role(payload.emoji.id,self.role_icons)
+            if role:
+                action=("6",role)
+            else:
+                token=next((key for key,emoji in self.class_icons.items() if discord.PartialEmoji.from_str(emoji).id==payload.emoji.id),None)
+                if not token:return
+                action=("6",None)
         else:
             action=raid_signup.REACTIONS.get((payload.emoji.name or "").replace("\ufe0f",""))
             if not action:return
@@ -435,7 +443,7 @@ class GuildsyncBot(discord.Client):
             latest=current_config(gid)
             if not active(latest) or any(latest[k]!=c[k] for k in ("server_id","raid_channel","participant_names")):return
             if one("SELECT 1 FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,e["id"])):continue
-            embed=raid_embed(e,c,role_map,class_map,self.class_icons,getattr(self,"spec_icons",{}))
+            embed=raid_embed(e,c,role_map,class_map,self.class_icons,getattr(self,"spec_icons",{}),getattr(self,"role_icons",{}))
             interactive=signup_open(e,c)
             fingerprint=(str(e["revision"])+":" if interactive else "")+stable_key(embed.to_dict())
             p=one("SELECT * FROM discord_raid_posts WHERE guild_id=? AND event_id=?",(gid,e["id"]))
@@ -468,13 +476,13 @@ class GuildsyncBot(discord.Client):
                     log.warning("Cannot add raid reactions; check Discord permissions")
                     return
         existing_ids={getattr(r.emoji,"id",None) for r in msg.reactions if r.me}
-        for icon in self.class_icons.values():
+        for icon in (*self.role_icons.values(),*self.class_icons.values()):
             emoji=discord.PartialEmoji.from_str(icon)
             if emoji.id and emoji.id not in existing_ids:
                 try:await msg.add_reaction(emoji)
                 except discord.HTTPException:
-                    log.info("Class emoji reaction unavailable; use character selector")
-                    break
+                    log.info("Custom emoji reaction unavailable; use signup buttons or Unicode reactions")
+                    continue
     async def sync_news(self,c,upcoming):
         if not active(c):return
         channel=await self.channel(c,"news_channel")

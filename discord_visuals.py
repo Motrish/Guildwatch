@@ -15,6 +15,55 @@ ALIASES = {"KRIEGER":"WARRIOR","JÄGER":"HUNTER","SCHURKE":"ROGUE","PRIESTER":"P
            "SCHAMANE":"SHAMAN","MAGIER":"MAGE","HEXENMEISTER":"WARLOCK","DRUIDE":"DRUID"}
 COLORS = {"y":"#ffd100","g":"#1eff00","gr":"#9d9d9d","r":"#ff4040","b":"#71d5ff"}
 
+# User-selected role emoji sources; IDs are public asset identifiers, not credentials.
+ROLE_EMOJI_IDS={"H":898011741735235645,"T":878310168289505301,"R":592446395596931072,"M":734439523328720913}
+ROLE_FALLBACK={"T":"🛡️","H":"💚","R":"🏹","M":"⚔️","D":"🎯"}
+
+def role_icon(role,icons=None):
+    return (icons or {}).get(role,ROLE_FALLBACK.get(role,"🎯"))
+
+def component_emoji(value):
+    return discord.PartialEmoji.from_str(value) if value.startswith("<") else value
+
+def emoji_role(emoji_id,icons):
+    return next((role for role,value in icons.items() if discord.PartialEmoji.from_str(value).id==emoji_id),None)
+
+def fetch_role_icon(role):
+    # Only the four explicitly configured public CDN assets are accepted.
+    emoji_id=ROLE_EMOJI_IDS[role]
+    url=f"https://cdn.discordapp.com/emojis/{emoji_id}.png?size=128"
+    with urlopen(Request(url,headers={"User-Agent":"Guildwatch/0.4"}),timeout=4) as response:
+        raw=response.read(256*1024+1)
+    if len(raw)>256*1024:raise ValueError("Emoji image too large")
+    with Image.open(io.BytesIO(raw)) as source:
+        if source.format!="PNG" or not 1<=source.width<=512 or not 1<=source.height<=512:
+            raise ValueError("Invalid role emoji image")
+        image=source.convert("RGBA")
+        image.thumbnail((128,128))
+        out=io.BytesIO()
+        image.save(out,format="PNG")
+        return out.getvalue()
+
+async def provision_role_icons(client,icons):
+    if all(role in icons for role in ROLE_EMOJI_IDS):return
+    try:
+        emojis=await client.fetch_application_emojis()
+    except discord.HTTPException:
+        log.warning("Could not load role emojis",exc_info=True)
+        return
+    by_id={emoji.id:emoji for emoji in emojis}
+    by_name={emoji.name:emoji for emoji in emojis}
+    for role,source_id in ROLE_EMOJI_IDS.items():
+        name="gw_role_"+role.lower()+"_"+str(source_id)
+        try:
+            emoji=by_id.get(source_id) or by_name.get(name)
+            if emoji is None:
+                raw=await asyncio.to_thread(fetch_role_icon,role)
+                emoji=await client.create_application_emoji(name=name,image=raw)
+            icons[role]=str(emoji)
+        except (OSError,ValueError,discord.HTTPException):
+            log.warning("Role emoji %s (%s) unavailable; using Unicode",role,source_id)
+
 def class_token(*values):
     for value in values:
         key = str(value or "").strip().upper()

@@ -38,6 +38,21 @@ class FeatureTests(unittest.TestCase):
         c["participant_names"]=0
         self.assertNotIn("Druid",str(raid_embed(e,c,{},spec_icons={"druid_balance":icon}).to_dict()))
 
+    def test_custom_raid_role_emojis(self):
+        from discord_visuals import ROLE_EMOJI_IDS, role_icon, component_emoji, emoji_role
+        from discord_bot import raid_embed
+        self.assertEqual(ROLE_EMOJI_IDS,{"H":898011741735235645,"T":878310168289505301,"R":592446395596931072,"M":734439523328720913})
+        icons={key:f"<:role_{key.lower()}:{value}>" for key,value in ROLE_EMOJI_IDS.items()}
+        for key,value in ROLE_EMOJI_IDS.items():
+            self.assertEqual(component_emoji(role_icon(key,icons)).id,value)
+            self.assertEqual(emoji_role(value,icons),key)
+        self.assertEqual(role_icon("H",{}),"💚")
+        e=dict(id="web-test",source="web",revision=1,title="Raid",startTime="2099-12-11T20:00:00",participantsComplete=True,participants=[])
+        c=dict(guild_id="g1",timezone="Europe/Berlin",participant_names=1)
+        result=raid_embed(e,c,{},role_icons=icons)
+        for emoji in icons.values():
+            self.assertTrue(any(emoji in field.name for field in result.fields))
+
     def test_raid_embed_limits(self):
         # The bot's rendering path is exercised without connecting to Discord.
         from discord_bot import raid_embed
@@ -92,3 +107,25 @@ class DiscordBoardTests(unittest.IsolatedAsyncioTestCase):
             await GuildsyncBot.sync_board(bot,c,[event])
             channel.send.assert_awaited_once()
             self.assertEqual(write.call_args.args[1][4],"2")
+
+    async def test_role_emoji_provision_reuses_application_assets(self):
+        from discord_visuals import ROLE_EMOJI_IDS, provision_role_icons
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        class Emoji:
+            def __init__(self,id,name):
+                self.id=id; self.name=name
+            def __str__(self):
+                return f"<:{self.name}:{self.id}>"
+        existing=Emoji(ROLE_EMOJI_IDS["H"],"healer")
+        saved=Emoji(123456789012345678,"gw_role_t_"+str(ROLE_EMOJI_IDS["T"]))
+        bot=SimpleNamespace(fetch_application_emojis=AsyncMock(return_value=[existing,saved]),create_application_emoji=AsyncMock(side_effect=lambda name,image: Emoji(223456789012345678,name)))
+        icons={}
+        with patch("discord_visuals.fetch_role_icon",return_value=b"fixture") as fetch:
+            await provision_role_icons(bot,icons)
+            self.assertEqual(fetch.call_count,2)
+            self.assertEqual(bot.create_application_emoji.await_count,2)
+            self.assertEqual(icons["H"],str(existing))
+            self.assertEqual(icons["T"],str(saved))
+            await provision_role_icons(bot,icons)
+            self.assertEqual(bot.create_application_emoji.await_count,2)
