@@ -1,25 +1,11 @@
-import base64, hashlib, hmac, secrets, struct, time
+import time
 from flask import abort
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS web_sessions (digest TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL,verified INTEGER NOT NULL,credential TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS web_sessions_user ON web_sessions(user_id);
-CREATE TABLE IF NOT EXISTS admin_mfa (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,secret TEXT NOT NULL,last_step INTEGER NOT NULL DEFAULT -1);
 CREATE TABLE IF NOT EXISTS security_audit (id INTEGER PRIMARY KEY,stamp INTEGER NOT NULL,actor INTEGER,action TEXT NOT NULL,guild_id TEXT);
 CREATE TABLE IF NOT EXISTS upload_budget (bucket TEXT PRIMARY KEY,day INTEGER NOT NULL,bytes INTEGER NOT NULL);
 """
-def new_secret():
-    return base64.b32encode(secrets.token_bytes(20)).decode("ascii")
-def totp(secret,step):
-    raw=hmac.new(base64.b32decode(secret),struct.pack(">Q",step),hashlib.sha1).digest()
-    off=raw[-1]&15
-    return f"{(struct.unpack('>I',raw[off:off+4])[0]&0x7fffffff)%1000000:06d}"
-def consume(db,uid,secret,code):
-    if not isinstance(code,str) or len(code)!=6 or not code.isascii() or not code.isdigit():return False
-    step=int(time.time())//30
-    for candidate in (step-1,step,step+1):
-        if hmac.compare_digest(totp(secret,candidate),code):
-            return bool(db.execute("UPDATE admin_mfa SET last_step=? WHERE user_id=? AND secret=? AND last_step<?",(candidate,uid,secret,candidate)).rowcount)
-    return False
 def audit(db,actor,action,gid=None):
     db.execute("INSERT INTO security_audit(stamp,actor,action,guild_id) VALUES (?,?,?,?)",(int(time.time()),actor,action,gid))
     db.execute("DELETE FROM security_audit WHERE stamp<? OR id<(SELECT max(id)-100000 FROM security_audit)",(int(time.time())-90*86400,))

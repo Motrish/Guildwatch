@@ -2,6 +2,7 @@
 import os, re, json, time, base64
 from urllib.parse import urlencode, quote, urlsplit
 from urllib.request import Request
+from blizzard_config import settings, configured
 from armory import credentials, read_json, character_slug, log
 from armory_v2 import obj, arr, label
 
@@ -12,17 +13,16 @@ CREATE TABLE IF NOT EXISTS bnet_claims(guild_id TEXT NOT NULL,character_key TEXT
 CREATE TABLE IF NOT EXISTS bnet_rosters(guild_id TEXT PRIMARY KEY REFERENCES guilds(id),slug TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,fetched INTEGER NOT NULL DEFAULT 0,attempted INTEGER NOT NULL DEFAULT 0,payload TEXT NOT NULL DEFAULT '[]');
 """
 CLASSES={1:"WARRIOR",2:"PALADIN",3:"HUNTER",4:"ROGUE",5:"PRIEST",7:"SHAMAN",8:"MAGE",9:"WARLOCK",11:"DRUID"}
-def configured():
-    return bool(os.getenv("BLIZZARD_CLIENT_ID") and os.getenv("BLIZZARD_CLIENT_SECRET"))
 def redirect_uri(origin):
     try:p=urlsplit(origin)
     except ValueError:raise ValueError("Invalid origin")
     if p.scheme!="https" or not p.hostname or p.username or p.password or p.path or p.query or p.fragment:raise ValueError("Invalid origin")
     return origin+"/account/battlenet/callback"
 def authorization_url(origin,state):
-    return "https://oauth.battle.net/authorize?"+urlencode(dict(client_id=os.environ["BLIZZARD_CLIENT_ID"],response_type="code",scope="wow.profile",redirect_uri=redirect_uri(origin),state=state))
-def exchange(code,origin):
-    basic=base64.b64encode((os.environ["BLIZZARD_CLIENT_ID"]+":"+os.environ["BLIZZARD_CLIENT_SECRET"]).encode()).decode("ascii")
+    return "https://oauth.battle.net/authorize?"+urlencode(dict(client_id=settings()["client"],response_type="code",scope="wow.profile",redirect_uri=redirect_uri(origin),state=state))
+def exchange(code,origin,config=None):
+    config=config or settings()
+    basic=base64.b64encode((config["client"]+":"+config["secret"]).encode()).decode("ascii")
     data=urlencode(dict(grant_type="authorization_code",code=code,redirect_uri=redirect_uri(origin))).encode()
     response=read_json(Request("https://oauth.battle.net/token",data=data,headers={"Authorization":"Basic "+basic,"Content-Type":"application/x-www-form-urlencoded","Accept":"application/json"}))
     token=response.get("access_token")
@@ -105,6 +105,8 @@ def refresh_roster(connect,guild,testing=False):
             if not current or current[0]!=guild["realm"] or current[1]!=guild["name"] or not current[2]:return
             updated=db.execute("UPDATE bnet_rosters SET fetched=?,payload=? WHERE guild_id=? AND slug=? AND enabled=1",(now,json.dumps(people,ensure_ascii=False),gid,slug)).rowcount
             if updated:
+                from bnet_auth import reconcile_roster
+                reconcile_roster(db,gid,people)
                 current_ids={(p["id"],p["name"].casefold()) for p in people}
                 for key,uid,cid in db.execute("SELECT character_key,user_id,character_id FROM bnet_claims WHERE guild_id=?",(gid,)).fetchall():
                     if (cid,key) not in current_ids:
