@@ -513,7 +513,10 @@ def install(app, connect):
                     abort(400)
                 layout = dashboard_layout.load(db, uid)
                 if "order" in request.form:
-                    layout["order"] = request.form.getlist("order")
+                    if request.form.get("visibility") == "available":
+                        layout["order"] = dashboard_layout.reorder_available(layout["order"], request.form.getlist("order"), dashboard_widgets()[0])
+                    else:
+                        layout["order"] = request.form.getlist("order")
                 if request.form.get("visibility") == "1":
                     layout["hidden"] = request.form.getlist("hidden")
                 elif request.form.get("visibility") == "available":

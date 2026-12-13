@@ -188,6 +188,21 @@ try:
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         page.goto(origin+"/dashboard")
+        for width in (375,1280):
+            page.set_viewport_size({"width":width,"height":812})
+            page.locator(".dashboard-editor summary").click()
+            page.locator('[data-widget-id="calendar"] [data-widget-move="up"]').focus()
+            page.keyboard.press("Enter")
+            page.locator('[data-widget-id="calendar"] input[name=visible]').uncheck()
+            page.locator('.dashboard-editor button[value=save]').click()
+            assert page.locator('[data-dashboard-widget="calendar"]').count()==0
+            page.locator(".dashboard-editor summary").click()
+            page.locator('[data-widget-id="calendar"] input[name=visible]').check()
+            page.locator('.dashboard-editor button[value=save]').click()
+            assert page.locator("[data-dashboard-widget]").first.get_attribute("data-dashboard-widget")=="calendar"
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.locator(".dashboard-editor summary").click()
+            page.locator('.dashboard-editor button[value=reset]').click()
         page.get_by_role("link",name="Control Center").click()
         page.locator('[name="theme"]').select_option("violet")
         with page.expect_navigation():

@@ -37,6 +37,22 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','blizzard_settings','discord_oauth')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_dashboard_widget_order(self):
+        with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        html=self.c.get("/dashboard").text
+        csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
+        data=dict(csrf=csrf,visibility="available",visible=["calendar","shortcuts"],order=["calendar","shortcuts"])
+        self.assertEqual(self.c.post("/dashboard/layout",data=data).status_code,303)
+        html=self.c.get("/dashboard").text
+        self.assertLess(html.index('data-dashboard-widget="calendar"'),html.index('data-dashboard-widget="shortcuts"'))
+        self.c.post("/dashboard/layout",data={**data,"visible":["shortcuts"]})
+        self.assertNotIn('data-dashboard-widget="calendar"',self.c.get("/dashboard").text)
+        self.c.post("/dashboard/layout",data=data)
+        self.c.post("/dashboard/layout",data={**data,"order":["unknown","calendar"]})
+        html=self.c.get("/dashboard").text
+        self.assertLess(html.index('data-dashboard-widget="calendar"'),html.index('data-dashboard-widget="shortcuts"'))
+
     def test_dashboard_widget_visibility(self):
         with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()

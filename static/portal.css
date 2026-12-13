@@ -237,3 +237,5 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 @media(max-width:480px){.my-character-table .character-spec-form{grid-template-columns:minmax(0,1fr)}.my-character-table .character-spec-form .character-spec-save{justify-self:end}}
 
 .dashboard-editor fieldset{border:0;padding:0;min-width:0}.dashboard-widget-option{display:flex;align-items:center;gap:12px;padding:8px 0}.dashboard-widget-option input{width:auto}.dashboard-editor summary{cursor:pointer}
+
+.dashboard-widget-option[data-widget-id]{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--line);gap:8px}.dashboard-widget-option label{display:flex;align-items:center;gap:8px;flex:1;min-width:120px}.widget-grip{cursor:grab;color:var(--muted);font-size:1.2rem}.widget-moves{display:flex;gap:4px}.widget-moves button{min-width:44px;min-height:44px;padding:4px}.widget-moves [aria-disabled=true]{opacity:.4}

@@ -359,5 +359,8 @@
   "Alle Charaktere": "All characters",
   "Dashboard anpassen": "Customize dashboard",
   "Sichtbare Widgets": "Visible widgets",
-  "Standardlayout wiederherstellen": "Restore default layout"
+  "Standardlayout wiederherstellen": "Restore default layout",
+  "Widgets ziehen oder mit den Pfeiltasten-Schaltflächen verschieben.": "Drag widgets or move them with the arrow buttons.",
+  "Nach oben": "Move up",
+  "Nach unten": "Move down"
 }

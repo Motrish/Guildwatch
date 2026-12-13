@@ -25,6 +25,16 @@ def normalize(payload):
     return {"order": order + [v for v in WIDGETS if v not in order],
             "hidden": ids(payload.get("hidden"))}
 
+def reorder_available(order, submitted, available):
+    # Reorder only editable slots; unavailable widgets retain their positions.
+    available = set(available)
+    selected = [key for key in normalize({"order": submitted})["order"] if key in available]
+    # Require a full permutation of editable IDs to avoid stale/partial submissions.
+    if len(submitted) != len(available) or set(submitted) != available:
+        return order
+    values = iter(selected)
+    return [next(values) if key in available else key for key in order]
+
 def load(db, user_id):
     row = db.execute("SELECT version,payload FROM dashboard_layout WHERE user_id=?", (user_id,)).fetchone()
     if row and row[0] == VERSION:
