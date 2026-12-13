@@ -25,6 +25,7 @@ from discord_support import SCHEMA as DISCORD_SCHEMA, snowflake, account_link, u
 import discord_oauth
 import warcraft_logs
 import privacy
+import raid_series
 import discord_nickname_sync
 import discord_rank_sync
 import discord_dm_reminders
@@ -108,6 +109,7 @@ def install(app, connect):
         db.commit()
         db.executescript(DISCORD_SCHEMA)
         db.executescript(discord_oauth.SCHEMA)
+        db.executescript(raid_series.SCHEMA)
         db.executescript(discord_nickname_sync.SCHEMA)
         db.executescript(discord_rank_sync.SCHEMA)
         db.executescript(discord_dm_reminders.SCHEMA)
@@ -1582,6 +1584,7 @@ def install(app, connect):
         return redirect(url_for("portal.account"))
     app.jinja_env.filters['role_labels']=role_labels
     install_assets(app,connect)
+    raid_series.install(bp,app,connect,manage,write_owner)
     app.register_blueprint(bp)
     def create_setup_token():
         token=secrets.token_urlsafe(32)
