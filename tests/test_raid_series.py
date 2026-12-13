@@ -1,10 +1,11 @@
 import datetime as dt
 import json
+import sqlite3
 import unittest
 from zoneinfo import ZoneInfo
 import test_portal as fixture
 from app import connect
-from raid_series import dates,materialize,tick
+from raid_series import dates,materialize,tick,migrate
 
 class RaidSeriesTests(unittest.TestCase):
     def setUp(self):
@@ -17,19 +18,59 @@ class RaidSeriesTests(unittest.TestCase):
         with self.c.session_transaction() as s:self.csrf=s["csrf"]
     def test_dst(self):
         zone=ZoneInfo("Europe/Berlin")
-        slots=dates(dt.datetime(2027,3,21,20,30),1,dt.date(2027,4,4),dt.datetime(2027,3,20),zone)
+        slots=dates(dt.datetime(2027,3,21,20,30),1,dt.date(2027,4,4),dt.datetime(2027,3,20),zone,21)
         self.assertEqual([x.hour for x,valid in slots],[20,20,20])
         self.assertTrue(all(valid for x,valid in slots))
         self.assertNotEqual(slots[0][0].replace(tzinfo=zone).utcoffset(),slots[1][0].replace(tzinfo=zone).utcoffset())
-        invalid=dates(dt.datetime(2027,3,21,2,30),1,dt.date(2027,3,28),dt.datetime(2027,3,20),zone)
+        invalid=dates(dt.datetime(2027,3,21,2,30),1,dt.date(2027,3,28),dt.datetime(2027,3,20),zone,21)
         self.assertEqual([valid for _,valid in invalid],[True,False])
+    def test_lead_days_boundary(self):
+        zone=ZoneInfo("Europe/Berlin")
+        anchor=dt.datetime(2027,1,10,20,30)
+        now=dt.datetime(2027,1,3,20,29)
+        self.assertEqual(dates(anchor,1,None,now,zone),[])
+        now+=dt.timedelta(minutes=1)
+        self.assertEqual(dates(anchor,1,None,now,zone),[(anchor,True)])
+        self.assertEqual(len(dates(anchor,1,None,now,zone,14)),2)
+
+    def test_legacy_migration(self):
+        with sqlite3.connect(":memory:") as db:
+            db.execute("CREATE TABLE raid_series (guild_id TEXT,id TEXT,seed_id TEXT,anchor TEXT,weeks INTEGER,until_date TEXT,template TEXT,enabled INTEGER,revision INTEGER,PRIMARY KEY(guild_id,id),UNIQUE(guild_id,seed_id))")
+            db.execute("INSERT INTO raid_series VALUES ('g','s','e','2027-01-10T20:30',1,'','{}',1,1)")
+            migrate(db)
+            migrate(db)
+            self.assertEqual(db.execute("SELECT id,lead_days FROM raid_series").fetchone(),("s",7))
+
+    def test_default_and_custom_lead_days(self):
+        today=dt.datetime.now(ZoneInfo("Europe/Berlin")).replace(tzinfo=None,second=0,microsecond=0)
+        anchor=(today+dt.timedelta(days=2)).isoformat(timespec="minutes")
+        self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=self.csrf,action="save",title="Lead time raid",event_type="raid",start=anchor)).status_code,302)
+        with connect() as db:seed=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"][0]["id"]
+        path="/guild/g1/series"
+        form=dict(csrf=self.csrf,seed=seed,anchor=anchor,weeks="1",action="save",confirm="1")
+        for invalid in ("0","366","1.5","bad"):
+            self.assertEqual(self.c.post(path,data=dict(form,lead_days=invalid)).status_code,400)
+        self.assertEqual(self.c.post(path,data=form).status_code,303)
+        with connect() as db:
+            sid,rev,lead=db.execute("SELECT id,revision,lead_days FROM raid_series").fetchone()
+            self.assertEqual(lead,7)
+            self.assertEqual(len(json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"]),1)
+        self.assertEqual(self.c.post(path,data=dict(form,series=sid,revision=rev,lead_days="14")).status_code,303)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT lead_days FROM raid_series").fetchone()[0],14)
+            self.assertEqual(len(json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"]),2)
+        self.assertEqual(self.c.post(path,data=dict(form,series=sid,revision=rev+1,lead_days="1")).status_code,303)
+        with connect() as db:
+            self.assertEqual(len(json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"]),2)
+        self.assertEqual(tick(connect),0)
+
     def test_preview_save_exception_stop_and_permissions(self):
         today=dt.datetime.now(ZoneInfo("Europe/Berlin")).replace(tzinfo=None,second=0,microsecond=0)
         anchor=(today+dt.timedelta(days=2)).replace(hour=20,minute=30).isoformat(timespec="minutes")
         self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=self.csrf,action="save",title="Series raid",event_type="raid",start=anchor)).status_code,302)
         with connect() as db:seed=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"][0]["id"]
         path="/guild/g1/series"
-        form=dict(csrf=self.csrf,seed=seed,anchor=anchor,weeks="1",until_date=(today.date()+dt.timedelta(days=16)).isoformat())
+        form=dict(csrf=self.csrf,seed=seed,anchor=anchor,weeks="1",lead_days="21",until_date=(today.date()+dt.timedelta(days=16)).isoformat())
         self.assertEqual(self.c.post(path,data=dict(form,action="preview")).status_code,200)
         with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM raid_series").fetchone()[0],0)
         self.assertEqual(self.c.post(path,data=dict(form,action="save")).status_code,400)
