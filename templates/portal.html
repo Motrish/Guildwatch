@@ -110,6 +110,7 @@
 <label><input type="checkbox" name="membership" {% if discord_admin.membership %}checked{% endif %}> {{"Discord-Mitgliedschaft bei Verknüpfung überprüfen"|ui}}</label>
 <div class="actions"><button>{{"Verbindung testen & speichern"|ui}}</button>{% if discord_invite %}<a class="btn discord-button" href="{{discord_invite}}" rel="noreferrer" target="_blank">{{"Bot hinzufügen"|ui}}</a>{% endif %}</div></form>
 <a href="{{url_for('portal.settings',gid=site.id)}}#discord">{{"Discord-Server und Kanäle konfigurieren"|ui}}</a><p class="muted">{{"Der Bot-Dienst muss mit dem Compose-Profil discord gestartet werden. Nach Tokenänderungen neu starten."|ui}}</p></section>
+{% include "discord_nickname_settings.html" %}
 {% include "discord_rank_settings.html" %}
 <section class="panel" id="landing"><h2>{{'Öffentliche Startseite'|ui}}</h2>
 <p class="muted">{{'Erweiterte Inhalte werden erst nach ausdrücklicher Freigabe veröffentlicht. Termine und Gildenübersicht benötigen zusätzlich eine öffentliche Gilde.'|ui}}</p>
@@ -292,6 +293,7 @@
 {% elif discord_ready %}<form method="post" action="{{url_for('portal.discord_link_account')}}">{{hidden_csrf()}}<button class="discord-button">{{"Mit Discord verbinden"|ui}}</button></form><p class="muted">{{"Du wirst zur offiziellen Discord-Autorisierung weitergeleitet."|ui}}</p>
 {% else %}<p class="muted">{{"Die Discord-Integration ist noch nicht aktiviert oder dein Gildenzugang fehlt."|ui}}</p>{% endif %}</section>
 {% if feeds %}<section class="panel"><h2>{{ "Meine Kalenderabonnements"|ui }}</h2>{% for f in feeds %}<div class="manage-row"><div>{{character_ref(dict(name=f.character),gid=f.guild_id)}}<div class="muted">{{f.name}}</div></div><form method="post" action="{{url_for('portal.personal_revoke')}}">{{hidden_csrf()}}<input type="hidden" name="id" value="{{f.digest}}"><button class="danger">{{ "Widerrufen"|ui }}</button></form></div>{% endfor %}</section>{% endif %}
+{% include "discord_nickname_settings.html" %}
 <section class="panel stack" id="privacy"><h2>{{"Datenschutz und Kontodaten"|ui}}</h2>
 <p>{{"Exportiere deine gespeicherten Kontodaten als JSON-Datei. Zugangsdaten und geheime Schlüssel sind nicht enthalten."|ui}}</p>
 <form method="post" action="{{url_for('portal.privacy_export')}}">{{hidden_csrf()}}<button>{{"Meine Daten exportieren"|ui}}</button></form>

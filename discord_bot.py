@@ -17,6 +17,7 @@ from localization import ui as translate_ui
 from discord_support import recipe_question, rank_recipes, stable_key, unlink_discord, link_guild
 from discord_oauth import bot_settings
 import discord_rank_sync
+import discord_nickname_sync
 from wow_assets import refresh_items
 from characters import role_labels, SPECS, SPEC_ICONS, RAID_ROLES, spec_options, canonical_spec
 from discord_visuals import (class_token, character_name, class_map_for, provision_icons, loot_embed,
@@ -356,6 +357,7 @@ class GuildsyncBot(discord.Client):
         self.sync_loop.start()
         self.class_icon_loop.start()
         self.rank_sync_loop.start()
+        self.nickname_sync_loop.start()
     @tasks.loop(minutes=5)
     async def class_icon_loop(self):
         await provision_role_icons(self,self.role_icons)
@@ -363,6 +365,13 @@ class GuildsyncBot(discord.Client):
         await provision_icons(self,self.spec_icons,SPEC_ICONS,prefix="spec_")
     @class_icon_loop.before_loop
     async def before_class_icons(self):
+        await self.wait_until_ready()
+    @tasks.loop(minutes=2)
+    async def nickname_sync_loop(self):
+        try:await discord_nickname_sync.run(self,connect)
+        except Exception:log.exception("Discord nickname synchronization failed")
+    @nickname_sync_loop.before_loop
+    async def before_nickname_sync(self):
         await self.wait_until_ready()
     @tasks.loop(minutes=1)
     async def rank_sync_loop(self):
