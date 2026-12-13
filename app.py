@@ -3,6 +3,8 @@ from pathlib import Path
 from flask import Flask, request, jsonify, render_template_string, abort
 
 app = Flask(__name__)
+from release_version import VERSION
+app.jinja_env.globals['guildwatch_version'] = VERSION
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 if os.environ.get("GUILDWATCH_TRUSTED_HOSTS"):
     app.config["TRUSTED_HOSTS"]=os.environ["GUILDWATCH_TRUSTED_HOSTS"].split(",")
@@ -25,7 +27,7 @@ def health():
         with connect() as db:
             for table in ("snapshots","guilds","guild_keys","discord_config","portal_config"):
                 db.execute("SELECT 1 FROM "+table+" LIMIT 1").fetchone()
-        return jsonify(status="ok")
+        return jsonify(status="ok", version=VERSION)
     except sqlite3.Error:
         app.logger.exception("Database health check failed")
         return jsonify(status="unavailable"),503
