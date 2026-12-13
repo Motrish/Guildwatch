@@ -28,7 +28,9 @@
       results.setAttribute("aria-busy","true");
       status.textContent=form.dataset.loading;
       try{
-        const response=await fetch(target,{signal:controller.signal,credentials:"same-origin",headers:{"Accept":"text/html"}});
+        const endpoint=new URL(target);
+        if(form.hasAttribute("data-guild-recipe-search"))endpoint.searchParams.set("recipe_results","1");
+        const response=await fetch(endpoint,{signal:controller.signal,credentials:"same-origin",headers:{"Accept":"text/html"}});
         if(!response.ok||response.redirected)throw Error("search");
         const documentResult=new DOMParser().parseFromString(await response.text(),"text/html");
         const next=documentResult.querySelector("[data-recipe-results]");
@@ -54,7 +56,8 @@
       results.setAttribute("aria-busy","true");
       timer=setTimeout(()=>refresh(target,version),delay);
     }
-    form.addEventListener("input",event=>{if(event.target.matches("input[type=search]"))schedule();});
+    form.addEventListener("input",event=>{if(!event.isComposing&&event.target.matches("input[type=search]"))schedule();});
+    form.addEventListener("compositionend",event=>{if(event.target.matches("input[type=search]"))schedule();});
     form.addEventListener("change",event=>{if(event.target.matches("select"))schedule(0);});
     form.addEventListener("submit",event=>{event.preventDefault();schedule(0);});
     form.querySelector("[data-recipe-reset]").addEventListener("click",event=>{

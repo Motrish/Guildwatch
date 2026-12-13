@@ -845,7 +845,8 @@ def install(app, connect):
         q=request.args.get("q","").strip()[:150]
         prof=request.args.get("profession","")[:10]
         char=request.args.get("character","").strip()[:200]
-        roster=armory_roster(obj)
+        fragment=request.args.get("recipe_results")=="1"
+        roster=armory_roster(obj,refresh=not fragment)
         metadata={p["name"].casefold():p for p in roster["characters"]} if roster else {}
         from armory_v2 import cached_guild_professions, search_guild_recipes
         av=one("SELECT public_sections FROM armory_visibility WHERE guild_id=?",(gid,))
@@ -856,7 +857,7 @@ def install(app, connect):
         )
         from recipe_assets import refresh_catalog, load_resolver, profession_name
         from wow_assets import refresh_items
-        if armory_profiles and not app.testing:
+        if armory_profiles and not fragment and not app.testing:
             refresh_catalog(connect)
             refresh_items(connect)
         resolver=load_resolver(connect)
@@ -866,6 +867,10 @@ def install(app, connect):
             for field in ("classToken","level","role","specialization","main"):
                 if field in known:person[field]=known[field]
             return person
+        # Crafter links can reuse the roster already read for these results.
+        if not hasattr(g,"profile_names"):
+            g.profile_names={}
+        g.profile_names[gid]={key:player["name"] for key,player in metadata.items()}
         overview={}
         armory_professions = {}
         for profile in armory_profiles:
@@ -875,21 +880,30 @@ def install(app, connect):
                     continue
                 localized=profession_name(pid,profession["name"])
                 armory_professions[pid] = localized
-                entry = overview.setdefault(pid,dict(id=pid,name=localized,people=[],recipes=set()))
+                entry = overview.setdefault(pid,dict(id=pid,name=localized,people={},recipes=set()))
+                if fragment:
+                    # Results only show the crafter count; skills and sidebar are unchanged.
+                    entry["people"][profile["name"]]=None
+                    continue
                 skill, maximum = profession["skill"], profession["maximum"]
-                existing = next((person for person in entry["people"] if person["name"]==profile["name"]),None)
+                existing = entry["people"].get(profile["name"])
                 if existing is None:
-                    entry["people"].append(enrich(dict(name=profile["name"],skill=skill,maxSkill=maximum)))
+                    entry["people"][profile["name"]]=enrich(dict(name=profile["name"],skill=skill,maxSkill=maximum))
                 elif (maximum or 0, skill or 0) > (existing["maxSkill"] or 0, existing["skill"] or 0):
                     existing.update(skill=skill,maxSkill=maximum)
                 entry["recipes"].update(profession["recipes"])
-        for entry in overview.values():
-            entry["people"].sort(key=lambda p:(-(p["skill"] or 0),p["name"].casefold()))
-            entry["count"]=len(entry["recipes"])
+        if not fragment:
+            for entry in overview.values():
+                entry["people"]=sorted(entry["people"].values(),key=lambda p:(-(p["skill"] or 0),p["name"].casefold()))
+                entry["count"]=len(entry["recipes"])
         profession_overview=sorted(overview.values(),key=lambda p:p["name"].casefold())
         profs = sorted(armory_professions.items(),key=lambda entry:entry[1].casefold())
         from armory_ui import group_guild_recipes
         recipe_groups=group_guild_recipes(bnet_recipes,profession_overview,prof,bool(q or char))
+        if fragment:
+            return Response(render_template("guild_recipe_results.html",guild=obj,recipe_groups=recipe_groups,
+                                            bnet_recipes=bnet_recipes,q=q,profession=prof,character=char),
+                            mimetype="text/html",headers={"Cache-Control":"private, no-store"})
         return render_template("portal.html",view="recipes",bnet_recipes=bnet_recipes,recipe_groups=recipe_groups,
                                armory_coverage=(len(armory_profiles),len(metadata)) if show_armory else None,
                                guild=obj,professions=profs,q=q,profession=prof,character=char,
@@ -916,11 +930,12 @@ def install(app, connect):
             if p and main:p["main"]=main["name"] if p is not main else ""
         return characters
 
-    def armory_roster(obj):
+    def armory_roster(obj,refresh=True):
         if not can_view(obj) or not (owner(obj) or roster_visible(obj)):
             return None
         from battlenet import refresh_roster, roster_snapshot
-        refresh_roster(connect,obj,app.testing)
+        if refresh:
+            refresh_roster(connect,obj,app.testing)
         with connect() as db:
             imported = roster_snapshot(db,obj["id"])
             if not imported:

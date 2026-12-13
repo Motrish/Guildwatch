@@ -1,0 +1,23 @@
+{% macro character_ref(p,profession='',skill='',status='',gid=none) %}{% set href=profile_href_id(gid,p.name) if gid else profile_href(guild,p.name) if guild is defined else '' %}{% set cls=p.get('classToken') or p.get('class','') %}{% set label=cls|class_label %}<{% if href %}a href="{{href}}"{% else %}span{% endif %} class="wow-ref name-with-icon character-link" data-wow-character="{{p.name}}" data-wow-class="{{cls if label else ''}}" data-wow-class-label="{{label}}" data-wow-level="{{p.get('level') or ''}}" data-wow-role="{{p.get('role','')|role_labels|join(' / ')}}" data-wow-spec="{{p.get('specialization','')}}" data-wow-main="{{p.get('main','')}}" data-wow-profession="{{profession}}" data-wow-skill="{{skill}}" data-wow-status="{{status}}">{% if label %}<img class="wow-icon tiny" width="20" height="20" src="{{url_for('wow_icon',name=cls|class_icon)}}" alt="{{label}}" loading="lazy">{% else %}<span class="class-icon-empty" aria-label="{{ "Klasse unbekannt"|ui }}">?</span>{% endif %}<strong style="color:{{cls|class_color}}">{{p.name}}</strong></{% if href %}a{% else %}span{% endif %}>{% endmacro %}
+{% macro item_ref(id,name,icon,quality,profession='',armory_lines=none,media_url='') %}<a class="wow-ref" data-wow-item="{{id}}" data-wow-name="{{name}}" data-wow-quality="{{quality}}" data-wow-profession="{{profession}}" {% if armory_lines %}data-armory-lines="{{armory_lines|tojson|forceescape}}"{% endif %} href="https://www.wowhead.com/forever/{{'de/' if wow_language=='de' else ''}}item={{id}}" target="_blank" rel="noopener noreferrer"><img class="wow-icon" width="28" height="28" src="{{media_url or url_for('wow_icon',name=icon)}}" alt="" loading="lazy" data-icon-fallback="{{url_for('wow_icon',name=icon) if media_url and icon and icon!='inv_misc_questionmark' else ''}}"><strong style="color:{{quality|quality_color}}">{{name}}</strong></a>{% endmacro %}
+{% macro recipe_ref(r,profession_id=none) %}{% if r.itemId %}<span class="recipe-product" data-recipe-product>{{item_ref(r.itemId,r.name,r.icon or (profession_id|profession_icon),r.quality if r.quality is not none else 1,r.profession,media_url=armory_asset_url(guild.realm,'item',r.itemId) if not r.icon else '')}}</span>{% elif r.spellId %}<button type="button" class="wow-ref recipe-spell" data-wow-spell="{{r.spellId}}" data-wow-name="{{r.name|wow}}" data-wow-profession="{{r.profession}}"><img class="wow-icon" src="{{armory_asset_url(guild.realm,'spell',r.spellId) or url_for('wow_icon',name=profession_id|profession_icon)}}" data-icon-fallback="{{url_for('wow_icon',name=profession_id|profession_icon)}}" width="28" height="28" alt="" loading="lazy"><strong>{{r.name|wow}}</strong></button>{% else %}<span class="wow-ref recipe-unresolved"><img class="wow-icon" src="{{url_for('wow_icon',name=profession_id|profession_icon)}}" width="28" height="28" alt="" loading="lazy">{{r.name|wow}}</span>{% endif %}{% endmacro %}
+{% macro profession_groups(groups,guild_view=false,query_active=false,limited=false) %}
+<div data-recipe-results class="profession-results">
+{% for p in groups %}
+<details class="prof-entry recipe-profession" open>
+  <summary class="prof-link profession-heading">
+    <img class="wow-icon" src="{{url_for('wow_icon',name=p.id|profession_icon)}}" width="28" height="28" alt="" loading="lazy">
+    <span class="profession-name"><strong>{{p.name}}</strong><small>{{p.count}} {{'Rezepte'|ui}}</small></span>
+    {% if guild_view %}<span class="profession-meta">{{p.people|length}} {{'Handwerker'|ui}}</span>{% else %}<span class="profession-meta">{{p.skill if p.skill is not none else '–'}}/{{p.maximum if p.maximum is not none else '–'}}</span>{% endif %}
+    <span class="profession-chevron" aria-hidden="true">⌄</span>
+  </summary>
+  <div class="recipe-rows">{% for r in p.recipes %}
+    <div class="module-row profession-recipe">{{recipe_ref(r,p.id)}}
+    {% if guild_view %}<details class="recipe-crafters"><summary>{{r.crafters|length}} {{'Handwerker'|ui}}</summary><div class="recipe-crafter-list">{% for crafter in r.crafters %}{{character_ref(crafter)}}{% endfor %}</div></details>{% endif %}
+    </div>
+  {% else %}<p class="muted">{{'Keine Rezeptdetails verfügbar.'|ui}}</p>{% endfor %}</div>
+</details>
+{% else %}<p class="muted" data-recipe-empty>{{('Keine passenden Rezepte vorhanden.' if query_active else 'Keine passenden freigegebenen Berufsdaten.')|ui}}</p>{% endfor %}
+{% if limited %}<p class="muted">{{'Bitte Suche weiter eingrenzen.'|ui}}</p>{% endif %}
+</div>
+{% endmacro %}
