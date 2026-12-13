@@ -218,3 +218,10 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 .shared-professions .recipe-crafter-list .character-link{white-space:normal;overflow-wrap:anywhere}
 .shared-professions .recipe-attribution{font-size:11px;margin:12px 0 0}
 @media(max-width:600px){.shared-professions .profession-heading{padding:10px 8px;gap:7px}.shared-professions .profession-recipe{flex-wrap:wrap}.shared-professions .recipe-crafters{margin-left:auto}.shared-professions .live-recipe-search{grid-template-columns:1fr}.shared-professions .profession-meta{font-size:11px}}
+
+/* Compact personal character rows: metadata stays with the character. */
+.my-character-table .my-character-identity{width:34%;overflow-wrap:anywhere}
+.my-character-details{margin-left:26px;display:grid;gap:2px;color:var(--muted);font-size:12px;line-height:1.45}
+.my-character-details .my-character-class{margin-left:0}
+.my-character-table .character-spec-form .character-spec-save{width:42px;height:42px;min-height:42px;padding:0;justify-self:end}
+@media(max-width:720px){.my-character-table .my-character-identity{width:auto}.my-character-table .character-spec-cell{min-width:170px}.my-character-table .my-character-details{margin-left:0}.my-character-table .character-spec-form .character-spec-save{justify-self:end}}

@@ -755,8 +755,10 @@ class SecurityRegressionTests(PortalTest):
         self.assertIn("classicon_mage",page)
         self.assertIn("classicon_rogue",page)
         self.assertIn("Nicht in der Gilde",page)
-        self.assertIn('<th scope="col">Gildenrang</th>',page)
+        self.assertNotIn('<th scope="col">Gildenrang</th>',page)
         self.assertNotIn('<th scope="col">Gilde / Status</th>',page)
+        self.assertNotIn('<th scope="col">Region</th>',page)
+        self.assertRegex(page,r'(?s)<td class="my-character-identity">(?:(?!</td>).)*<span class="character-guild-name">Rang 1</span>')
         self.assertIn('<span class="character-guild-name">Rang 1</span>',page)
         self.assertIn('<span class="character-guild-name">Rang 3</span>',page)
         self.assertIn("Other Rogue als Main auswählen (nicht verfügbar)",page)
@@ -970,7 +972,11 @@ class CharacterProfileTests(PortalTest):
             self.assertEqual(character_spec_preferences(db,1,"eu",999,"MAGE"),dict(main_spec="mage_fire",off_spec="mage_frost",main_slot=2))
             self.assertTrue(sync_characters(db,1,"eu",[dict(id=999,slug="test-mage",name="Test Mage",classToken="MAGE")]))
             self.assertEqual(character_spec_preferences(db,1,"eu",999,"MAGE")["main_spec"],"mage_fire")
-        self.assertIn('value="mage_fire" selected',self.c.get("/my-characters").text)
+        page=self.c.get("/my-characters").text
+        self.assertIn('value="mage_fire" selected',page)
+        self.assertIn('name="region" value="eu"',page)
+        self.assertRegex(page,r'<button type="submit" class="secondary character-spec-save"[^>]+aria-label="Speichern · Test Mage"><svg')
+        self.assertNotIn('<th scope="col">Region</th>',page)
     def test_dual_spec_tree_prerequisites_and_rank_variants(self):
         from armory_v2 import clean, tree_nodes, layout_talent_tree
         from armory_ui import talent_art

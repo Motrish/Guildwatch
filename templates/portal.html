@@ -218,7 +218,7 @@
   {% endfor %}
   <div class="my-character-table-wrap">
     <table class="my-character-table">
-      <thead><tr><th scope="col">Main</th><th scope="col">{{ "Charakter"|ui }}</th><th scope="col">{{ "Gildenrang"|ui }}</th><th scope="col">Region</th><th scope="col">Main-Spec / Off-Spec</th></tr></thead>
+      <thead><tr><th scope="col">Main</th><th scope="col">{{ "Charakter"|ui }}</th><th scope="col">Main-Spec / Off-Spec</th></tr></thead>
       <tbody>{% for p in my_characters %}
         <tr class="{{'is-main' if p.is_main else ''}} {{'not-member' if not p.member else ''}}">
           <td class="main-select-cell">
@@ -226,9 +226,11 @@
               <input type="radio" class="main-radio" name="{{'character' if p.eligible else 'unavailable-main'}}" value="{{p.character_key}}" {% if p.eligible %}form="main-form-{{p.guild_id}}" data-main-radio{% else %}disabled{% endif %} {% if p.is_main %}checked{% endif %} aria-label="{{p.name}} als Main auswählen{% if not p.eligible %} (nicht verfügbar){% endif %}">
             </label>
           </td>
-          <td>{{character_ref(p,gid=p.guild_id)}}{% if p.is_main %}<span class="character-main-tag">MAIN</span>{% endif %}{% if p.classToken %}<small class="my-character-class">{{p.classToken|class_label}}</small>{% endif %}</td>
-          <td>{% if p.member %}<span class="character-guild-name">{{('Rang'|ui) ~ ' ' ~ p.rank if p.rank is not none else ('Rang unbekannt'|ui)}}</span>{% if not p.eligible %}<small class="character-membership">{{'Verifizierung erforderlich'|ui}}</small>{% endif %}{% elif p.known %}<span class="character-membership">{{'Nicht in der Gilde'|ui}}</span>{% else %}<span class="character-membership">{{'Gildenmitgliedschaft nicht bestätigt'|ui}}</span>{% endif %}</td>
-          <td>{{p.region|upper or '–'}}</td>
+          <td class="my-character-identity">{{character_ref(p,gid=p.guild_id)}}{% if p.is_main %}<span class="character-main-tag">MAIN</span>{% endif %}
+            <div class="my-character-details">{% if p.classToken %}<small class="my-character-class">{{p.classToken|class_label}}</small>{% endif %}
+              {% if p.member %}<span class="character-guild-name">{{('Rang'|ui) ~ ' ' ~ p.rank if p.rank is not none else ('Rang unbekannt'|ui)}}</span>{% if not p.eligible %}<small class="character-membership">{{'Verifizierung erforderlich'|ui}}</small>{% endif %}{% elif p.known %}<span class="character-membership">{{'Nicht in der Gilde'|ui}}</span>{% else %}<span class="character-membership">{{'Gildenmitgliedschaft nicht bestätigt'|ui}}</span>{% endif %}
+            </div>
+          </td>
           <td class="character-spec-cell">
           {% if p.classToken %}<form method="post" class="character-spec-form" action="{{url_for('portal.character_specializations')}}">
           {{hidden_csrf()}}<input type="hidden" name="region" value="{{p.region}}"><input type="hidden" name="character_id" value="{{p.character_id}}">
@@ -236,7 +238,7 @@
           <label>{{label}}<select name="{{field}}" aria-label="{{p.name}} · {{label}}"><option value="">{{'Nicht festgelegt'|ui}}</option>{% for key,s in selectable_specs.items() if s.class_token==p.classToken %}<option value="{{key}}" {% if key==selected %}selected{% endif %}>{{s.label|ui}} · {{raid_roles[s.roles]|ui}}</option>{% endfor %}</select></label>
           {% endfor %}
           <label>{{'Main-Spec Talentgruppe'|ui}}<select name="main_slot"><option value="0" {% if p.main_slot==0 %}selected{% endif %}>{{'Automatisch'|ui}}</option><option value="1" {% if p.main_slot==1 %}selected{% endif %}>{{'Skillung'|ui}} 1</option><option value="2" {% if p.main_slot==2 %}selected{% endif %}>{{'Skillung'|ui}} 2</option></select></label>
-          <button type="submit" class="secondary">{{'Speichern'|ui}}</button></form>{% else %}<span class="muted">–</span>{% endif %}</td>
+          <button type="submit" class="secondary character-spec-save" title="{{'Speichern'|ui}}" aria-label="{{'Speichern'|ui}} · {{p.name}}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12l4 4v12a2 2 0 0 1-2 2Z"/><path d="M7 3v6h10V3M7 21v-8h10v8"/></svg></button></form>{% else %}<span class="muted">–</span>{% endif %}</td>
         </tr>
       {% endfor %}</tbody>
     </table>
