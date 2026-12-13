@@ -284,6 +284,22 @@ try:
         with page.expect_navigation():
             page.get_by_role("button",name="Änderungen speichern").click()
         assert page.locator("html").get_attribute("data-theme")=="violet"
+        # Preview, persist and reset a high-contrast accent in the light palette.
+        page.locator('[name="theme"]').select_option("light")
+        page.locator('[name="accent"]').evaluate("""e=>{e.value='#111111';e.dispatchEvent(new Event('input',{bubbles:true}));}""")
+        assert page.locator("html").get_attribute("data-theme")=="light"
+        assert page.evaluate("document.documentElement.style.getPropertyValue('--gold')").strip()=="#111111"
+        with page.expect_navigation():
+            page.get_by_role("button",name="Änderungen speichern").click()
+        assert page.locator('[name="use_accent"]').is_checked()
+        assert page.locator('[name="accent"]').input_value()=="#111111"
+        page.locator('[data-theme-reset]').click()
+        assert not page.locator('[name="use_accent"]').is_checked()
+        page.locator('[name="theme"]').select_option("violet")
+        with page.expect_navigation():
+            page.get_by_role("button",name="Änderungen speichern").click()
+        assert page.locator("html").get_attribute("data-theme")=="violet"
+        assert not page.locator('[name="use_accent"]').is_checked()
         page.locator('#modules input[type="checkbox"][value="loot"]').uncheck()
         with page.expect_navigation():
             page.get_by_role("button",name="Module speichern").click()

@@ -1,5 +1,6 @@
 """Shared, allowlisted portal palettes and WCAG contrast validation."""
 import re
+from functools import lru_cache
 
 THEMES = {
     "classic": "Nachtblau & Gold",
@@ -19,7 +20,7 @@ PALETTES = {
         "text": "#e2e9f1",
         "muted": "#a5b7c9",
         "green": "#9ad5a1",
-        "red": "#e78d87",
+        "red": "#ffc0b8",
         "warning": "#f2bb59",
         "surface-raised": "#1b314a",
         "surface-hover": "#223b57",
@@ -38,7 +39,7 @@ PALETTES = {
         "accent-end": "#d5a64b",
         "accent-ink": "#101c2c",
         "accent-border": "#a77b32",
-        "tank-color": "#8fbbeb",
+        "tank-color": "#a9ccf3",
         "damage-color": "#eab09b"
     },
     "forest": {
@@ -50,7 +51,7 @@ PALETTES = {
         "text": "#e2e9f1",
         "muted": "#aecbc1",
         "green": "#9ad5a1",
-        "red": "#e78d87",
+        "red": "#ffc0b8",
         "warning": "#f2bb59",
         "surface-raised": "#17443b",
         "surface-hover": "#21554b",
@@ -69,7 +70,7 @@ PALETTES = {
         "accent-end": "#8ce6bf",
         "accent-ink": "#102a23",
         "accent-border": "#8ce6bf",
-        "tank-color": "#8fbbeb",
+        "tank-color": "#a9ccf3",
         "damage-color": "#eab09b"
     },
     "violet": {
@@ -81,7 +82,7 @@ PALETTES = {
         "text": "#e2e9f1",
         "muted": "#c0b5d6",
         "green": "#9ad5a1",
-        "red": "#e78d87",
+        "red": "#ffc0b8",
         "warning": "#f2bb59",
         "surface-raised": "#35294b",
         "surface-hover": "#42345d",
@@ -100,7 +101,7 @@ PALETTES = {
         "accent-end": "#d8b8ff",
         "accent-ink": "#1a1328",
         "accent-border": "#d8b8ff",
-        "tank-color": "#8fbbeb",
+        "tank-color": "#a9ccf3",
         "damage-color": "#eab09b"
     },
     "slate": {
@@ -112,7 +113,7 @@ PALETTES = {
         "text": "#e2e9f1",
         "muted": "#b2c5d0",
         "green": "#9ad5a1",
-        "red": "#e78d87",
+        "red": "#ffc0b8",
         "warning": "#f2bb59",
         "surface-raised": "#2a3943",
         "surface-hover": "#344752",
@@ -131,7 +132,7 @@ PALETTES = {
         "accent-end": "#a5ddf5",
         "accent-ink": "#152631",
         "accent-border": "#a5ddf5",
-        "tank-color": "#8fbbeb",
+        "tank-color": "#a9ccf3",
         "damage-color": "#eab09b"
     },
     "ember": {
@@ -143,7 +144,7 @@ PALETTES = {
         "text": "#e2e9f1",
         "muted": "#dfc7b2",
         "green": "#9ad5a1",
-        "red": "#e78d87",
+        "red": "#ffc0b8",
         "warning": "#f2bb59",
         "surface-raised": "#453125",
         "surface-hover": "#553c2e",
@@ -162,7 +163,7 @@ PALETTES = {
         "accent-end": "#ffd0a1",
         "accent-ink": "#2e1b0e",
         "accent-border": "#ffd0a1",
-        "tank-color": "#8fbbeb",
+        "tank-color": "#a9ccf3",
         "damage-color": "#eab09b"
     },
     "light": {
@@ -228,3 +229,17 @@ def palette(theme,accent=""):
 
 def css_variables(theme,accent=""):
     return ";".join("--"+key+":"+value for key,value in palette(theme,accent).items())
+
+@lru_cache(maxsize=256)
+def accessible_class_color(theme, color):
+    """Preserve the class hue when readable; adjust luminance, not accent identity."""
+    theme=theme if theme in PALETTES else "classic"
+    p=PALETTES[theme]
+    if not isinstance(color,str) or not re.fullmatch(r"#[0-9a-fA-F]{6}",color):return p["muted"]
+    if all(contrast(color,p[s])>=4.5 for s in SURFACES):return color
+    original=[int(color[i:i+2],16) for i in (1,3,5)]
+    target=0 if p["scheme"]=="light" else 255
+    for step in range(1,21):
+        candidate="#"+"".join(f"{round(v+(target-v)*step/20):02x}" for v in original)
+        if all(contrast(candidate,p[s])>=4.5 for s in SURFACES):return candidate
+    return p["text"]

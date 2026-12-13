@@ -51,7 +51,10 @@ def roster_groups(event):
 
 @app.template_filter("class_color")
 def class_color(value):
-    return CLASS_COLORS.get(value.upper(), "#a7b2c4") if isinstance(value,str) else "#a7b2c4"
+    from flask import g, has_request_context
+    from theme_config import accessible_class_color
+    theme=getattr(g,"preferences",{}).get("theme","classic") if has_request_context() else "classic"
+    return accessible_class_color(theme,CLASS_COLORS.get(value.upper(),"#a7b2c4") if isinstance(value,str) else "#a7b2c4")
 
 @app.template_filter("signed_count")
 def signed_count(event):
