@@ -16,6 +16,7 @@ import raid_signup
 from localization import ui as translate_ui
 from discord_support import recipe_question, rank_recipes, stable_key, unlink_discord, link_guild
 from discord_oauth import bot_settings
+import raid_plan
 import discord_nickname_sync
 import discord_rank_sync
 import discord_dm_reminders
@@ -75,7 +76,12 @@ def events(c):
     hidden={r["event_id"] for r in rows("SELECT event_id FROM hidden_events WHERE guild_id=?",(gid,))}
     now=dt.datetime.now(ZoneInfo(c["timezone"])).replace(tzinfo=None)
     data=json.loads(row["payload"]) if row else {"events":[]}
-    return sorted([e for e in data["events"] if e["id"] not in hidden and dt.datetime.fromisoformat(e["startTime"]).date()>=now.date()],key=lambda e:e["startTime"])
+    visible=sorted([e for e in data["events"] if e["id"] not in hidden and dt.datetime.fromisoformat(e["startTime"]).date()>=now.date()],key=lambda e:e["startTime"])
+    if c.get("participant_names") and not c.get("signup_disabled"):
+        with connect() as db:
+            db.execute("BEGIN")
+            raid_plan.attach(db,gid,visible)
+    return visible
 def loot(c):
     row=one("SELECT payload FROM guild_view_data WHERE guild_id=? AND module='loot'",(c["guild_id"],))
     return json.loads(row["payload"]) if row else []
@@ -140,6 +146,17 @@ def raid_embed(e,c,role_map,class_map=None,icons=None,spec_icons=None,role_icons
             embed.add_field(name=field,value=value,inline=key in raid_signup.VALID_ROLES)
     else:
         embed.add_field(name=t("Teilnehmer"),value=t("Teilnehmerliste nicht verfügbar."),inline=False)
+    if c.get("participant_names") and not c.get("signup_disabled") and "publishedPlan" in e:
+        planned=[]
+        budget=max(0,min(1000,5650-len(embed)))
+        for p in e["publishedPlan"]:
+            slot=str(p["position"]) if p["position"] else t("Ersatzbank")
+            spec=SPECS.get(p.get("spec"),{}).get("label","")
+            line=f"{slot} · {plain(p['name'],40)} · {t(RAID_ROLES.get(p['role'],'DPS'))}"+(" · "+plain(spec,30) if spec else "")
+            if len("\n".join(planned+[line]))>budget-40:break
+            planned.append(line)
+        if len(planned)<len(e["publishedPlan"]):planned.append(t("Weitere Plätze in Guildwatch"))
+        if budget>=80:embed.add_field(name=t("Veröffentlichte Aufstellung"),value="\n".join(planned) or "–",inline=False)
     embed.add_field(name="Web View",value=f"[{t('Termin in Guildwatch')}]({url})",inline=False)
     embed.set_footer(text=t("Guildwatch · Anmeldung offen") if signup_open(e,c) else t("Guildwatch · Anmeldung geschlossen / Nur Ansicht"))
     return embed

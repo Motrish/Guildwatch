@@ -25,6 +25,7 @@ from discord_support import SCHEMA as DISCORD_SCHEMA, snowflake, account_link, u
 import discord_oauth
 import warcraft_logs
 import privacy
+import raid_plan
 import discord_nickname_sync
 import discord_rank_sync
 import discord_dm_reminders
@@ -108,6 +109,7 @@ def install(app, connect):
         db.commit()
         db.executescript(DISCORD_SCHEMA)
         db.executescript(discord_oauth.SCHEMA)
+        db.executescript(raid_plan.SCHEMA)
         db.executescript(discord_nickname_sync.SCHEMA)
         db.executescript(discord_rank_sync.SCHEMA)
         db.executescript(discord_dm_reminders.SCHEMA)
@@ -442,6 +444,10 @@ def install(app, connect):
         now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None)
         events=[]
         roster_roles_visible = privileged or (obj["names"] and raid_roles_visible(obj))
+        if request.endpoint=="portal.guild_page" and (privileged or manage_web_events or (obj["names"] and obj["statuses"] and roster_roles_visible)):
+            with connect() as db:
+                db.execute("BEGIN")
+                raid_plan.attach(db,obj["id"],data["events"])
         for e in data["events"]:
             native = e.get("source")=="web" and e["id"].startswith("web-")
             detail_access = privileged or (manage_web_events and native)
@@ -472,6 +478,8 @@ def install(app, connect):
                         for player, raw in zip(item["participants"], ps):
                             player["role"] = raw.get("role","")
                             if (detail_access or obj["classes"]) and raw.get("spec") in SPECS:player["spec"]=canonical_spec(raw["spec"],raw.get("role"))
+            if "publishedPlan" in e and (detail_access or (obj["names"] and obj["statuses"] and show_roles)):
+                item["publishedPlan"]=[{k:v for k,v in p.items() if k!="spec" or detail_access or obj["classes"]} for p in e["publishedPlan"]]
             events.append(item)
         return dict(guild=obj["name"],realm=obj["realm"],guildId=obj["id"],exportedAt=data["exportedAt"],events=sorted(events,key=lambda e:e["startTime"]))
 
@@ -1325,6 +1333,7 @@ def install(app, connect):
             if action == "delete":
                 if request.form.get("confirm") != "1":
                     abort(400, "Löschen bitte bestätigen.")
+                db.execute("DELETE FROM raid_plans WHERE guild_id=? AND event_id=?",(gid,eid))
                 data["events"].remove(event)
                 db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=?", (gid,eid))
                 db.execute("DELETE FROM hidden_events WHERE guild_id=? AND event_id=?", (gid, eid))
@@ -1582,6 +1591,7 @@ def install(app, connect):
         return redirect(url_for("portal.account"))
     app.jinja_env.filters['role_labels']=role_labels
     install_assets(app,connect)
+    raid_plan.install(bp,connect,manage,write_owner,read_data,find_event)
     app.register_blueprint(bp)
     def create_setup_token():
         token=secrets.token_urlsafe(32)
