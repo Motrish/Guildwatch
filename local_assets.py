@@ -139,7 +139,17 @@ def serve_image(app,url,legacy=None):
     result=cached()
     return result if result is not None else unavailable(app,url)
 
-def install_local_assets(app):
+def purge_discord_avatar(discord_id, avatar):
+    # Best-effort exact cache keys only. Authorization below prevents a
+    # deleted profile's old signed avatar URL from fetching the image again.
+    for suffix in ("", "?size=64", "?size=128"):
+        url=f"https://cdn.discordapp.com/avatars/{discord_id}/{avatar}.png"+suffix
+        try:
+            (cache_dir()/(hashlib.sha256(url.encode()).hexdigest()+".png")).unlink(missing_ok=True)
+        except OSError:
+            current_app.logger.warning("Discord avatar cache cleanup failed")
+
+def install_local_assets(app,connect):
     app.add_template_filter(local_asset_url,"local_asset")
     app.jinja_env.globals.update(role_asset_url=role_asset_url,discord_avatar_url=discord_avatar_url)
     @app.get("/assets/local/<token>/<sig>")
@@ -148,4 +158,14 @@ def install_local_assets(app):
             return Response(status=404)
         try:url=base64.urlsafe_b64decode(token+"="*(-len(token)%4)).decode("ascii")
         except (ValueError,UnicodeError):return Response(status=404)
+        if url.startswith("https://cdn.discordapp.com/avatars/"):
+            match=re.fullmatch(r"/avatars/([0-9]{17,20})/((?:a_)?[0-9a-f]{32})\\.png",urlsplit(url).path)
+            if not match or not allowed_source(url):
+                return Response(status=404)
+            with connect() as db:
+                if not db.execute("SELECT 1 FROM discord_oauth_profiles WHERE discord_id=? AND avatar=?",match.groups()).fetchone():
+                    return Response(status=404)
+            result=serve_image(app,url)
+            result.headers["Cache-Control"]="private, no-store"
+            return result
         return serve_image(app,url)

@@ -10,6 +10,7 @@ from blizzard_config import settings, validate, save
 from armory import credentials
 from battlenet import guild_slug, suggested_guild_slug, refresh_roster, revoke_verified
 from security import audit
+import privacy
 
 def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, site_preferences, save_preferences, session_record, write_user):
     def config(db=None):
@@ -142,6 +143,15 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         if r not in ("eu","us"):abort(400)
         return start(dict(mode="refresh",region=r,session=auth.digest(session["sid"])))
 
+    @bp.post("/account/privacy/delete")
+    def privacy_delete():
+        if not g.user:abort(403)
+        if request.form.get("confirm") != "DELETE":abort(400)
+        with connect() as db:
+            user=write_user(db)
+            if privacy.protected_account(db,user):abort(409)
+        return start(dict(mode="delete",session=auth.digest(session["sid"])))
+
     @bp.get("/account/battlenet/callback")
     def battlenet_callback():
         cfg=config()
@@ -157,8 +167,8 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         session.pop("oauth_binding",None)
         payload=json.loads(flow[1]);mode=payload["mode"]
         if payload["config"]!=auth.fingerprint(cfg):abort(403)
-        if mode!="refresh" and g.user:abort(403)
-        target={"setup":"portal.setup","recover":"portal.recover","refresh":"portal.my_characters"}.get(mode,"portal.login")
+        if mode not in ("refresh","delete") and g.user:abort(403)
+        target={"setup":"portal.setup","recover":"portal.recover","refresh":"portal.my_characters","delete":"portal.account"}.get(mode,"portal.login")
         if not code or request.args.get("error"):
             flash("Battle.net-Anmeldung abgebrochen.")
             return redirect(url_for(target))
@@ -168,6 +178,20 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         except (OSError,ValueError,TypeError,KeyError):
             flash("Battle.net-Anmeldung fehlgeschlagen.")
             return redirect(url_for(target))
+        if mode=="delete":
+            # The user must return from a fresh OAuth authorization for the
+            # same subject and the same still-valid local session.
+            with connect() as db:
+                user=write_user(db)
+                if user["subject"]!=subject or auth.digest(session["sid"])!=payload["session"] or auth.fingerprint(config(db))!=payload["config"]:
+                    abort(403)
+                avatar=privacy.delete_account(db,user)
+            session.clear()
+            if avatar:
+                from local_assets import purge_discord_avatar
+                purge_discord_avatar(*avatar)
+            flash("Guildwatch-Konto gelöscht.")
+            return redirect(url_for("portal.home"),code=303)
         # Validate the account/session before a manual refresh can trigger shared
         # Blizzard requests. Repeat the check in the final write transaction.
         if mode=="refresh":

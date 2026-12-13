@@ -428,6 +428,110 @@ class PortalTest(unittest.TestCase):
             db.execute("UPDATE users SET admin=0 WHERE id=1")
         self.assertEqual(save([]),403)
 
+    def test_privacy_export_and_confirmed_deletion(self):
+        from local_assets import local_asset_url
+        member=app.test_client()
+        did="123456789012345678"
+        avatar="a"*32
+        personal_token="personal-fixture-secret"
+        calendar_token="calendar-fixture-secret"
+        event=dict(id="web-privacy",source="web",revision=1,title="Privacy raid",
+                   startTime="2099-12-11T20:00:00",creatorName="Memberchar",creatorUserId=2,
+                   raidLead="Memberchar",participantsComplete=True,
+                   participants=[dict(name="Memberchar",status=6,role="T"),
+                                 dict(name="Otherchar",status=6,role="H")])
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO users VALUES (2,'privacy-member','excluded-credential',0)")
+            db.execute("INSERT INTO users VALUES (3,'other-private-user','other-secret',0)")
+            db.execute("INSERT INTO character_claims VALUES ('g1','memberchar',2,'Memberchar')")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-privacy',2,'memberchar','Memberchar','T',6,'')")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-privacy',3,'otherchar','Otherchar','H',6,'')")
+            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,?)",(json.dumps(dict(events=[event],exportedAt=1)),))
+            db.execute("INSERT INTO personal_feeds VALUES (?,'g1',2,'Memberchar',1)",(sha256(personal_token.encode()).hexdigest(),))
+            db.execute("INSERT INTO account_calendars VALUES (?,2,'all',1)",(sha256(calendar_token.encode()).hexdigest(),))
+            db.execute("INSERT INTO user_languages VALUES (2,'en','de')")
+            db.execute("INSERT INTO bnet_recovery VALUES (2,'fixture-recovery-secret',?)",(int(time.time())+600,))
+            db.execute("INSERT INTO security_audit(stamp,actor,action,guild_id) VALUES (?,2,'fixture.action','g1')",(int(time.time()),))
+        sid=fixture_session("privacy-member")
+        other_sid=fixture_session("privacy-member")
+        with connect() as db:
+            db.execute("INSERT INTO discord_account_links VALUES ('fixture-privacy-member',?,'member-discord',1)",(did,))
+            db.execute("INSERT INTO discord_oauth_profiles VALUES (?,?,?,1)",(did,avatar,did))
+            db.execute("INSERT INTO discord_oauth_flows VALUES ('flow','sid','fixture-privacy-member','verifier','fingerprint',?)",(int(time.time())+600,))
+            db.execute("INSERT INTO bnet_auth_flow VALUES ('refresh-flow','state',?,?)",
+                       (json.dumps(dict(mode="refresh",session=sha256(other_sid.encode()).hexdigest())),int(time.time())+600))
+        with member.session_transaction(base_url=ORIGIN) as sess:sess["sid"]=sid
+        page=member.get("/account",base_url=ORIGIN)
+        self.assertIn("Export my data",page.text)
+        self.assertIn("Delete my Guildwatch account",page.text)
+        with member.session_transaction(base_url=ORIGIN) as sess:csrf=sess["csrf"]
+        def post(path,**data):
+            return member.post(path,data=dict(csrf=csrf,**data),base_url=ORIGIN)
+        self.assertEqual(app.test_client().post("/account/privacy/export").status_code,400)
+        self.assertEqual(member.post("/account/privacy/export",data=dict(csrf="wrong"),base_url=ORIGIN).status_code,400)
+        export=post("/account/privacy/export",user_id="3")
+        self.assertEqual(export.status_code,200)
+        self.assertIn("no-store",export.headers["Cache-Control"])
+        self.assertIn("attachment",export.headers["Content-Disposition"])
+        self.assertEqual(export.json["account"]["id"],2)
+        self.assertEqual(export.json["raid_signups"][0]["name"],"Memberchar")
+        self.assertEqual(export.json["discord"][0]["discord_id"],did)
+        self.assertEqual(export.json["created_events"][0]["id"],"web-privacy")
+        for secret in ("other-private-user","Otherchar","excluded-credential","other-secret","fixture-recovery-secret",
+                       personal_token,calendar_token,sha256(personal_token.encode()).hexdigest(),sid,other_sid):
+            self.assertNotIn(secret,export.text)
+        self.assertEqual(post("/account/privacy/delete",confirm="wrong").status_code,400)
+        with app.test_request_context():
+            avatar_path=local_asset_url("https://cdn.discordapp.com/avatars/"+did+"/"+avatar+".png?size=64")
+        # No actual provider requests in CI; exercise the real OAuth callback
+        # and distinguish correct subject from an unrelated Battle.net account.
+        def authorize(subject):
+            with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=ORIGIN),patch("bnet_auth.exchange",return_value="fixture-access"),patch("bnet_auth.identity",return_value=(subject,"Fixture")):
+                start=post("/account/privacy/delete",confirm="DELETE")
+                self.assertEqual(start.status_code,200)
+                with connect() as db:
+                    self.assertIsNotNone(db.execute("SELECT id FROM users WHERE id=2").fetchone())
+                target=unescape(re.search(r'id="bnet-continue" href="([^"]+)"',start.text).group(1))
+                state=parse_qs(urlsplit(target).query)["state"][0]
+                callback="/account/battlenet/callback?"+urlencode(dict(state=state,code="fixture-code"))
+                response=member.get(callback,base_url=ORIGIN)
+                self.assertEqual(member.get(callback,base_url=ORIGIN).status_code,403)
+                return response
+        self.assertEqual(authorize("other-subject").status_code,403)
+        self.assertEqual(authorize("fixture-privacy-member").status_code,303)
+        with connect() as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM users WHERE id=2").fetchone())
+            self.assertIsNotNone(db.execute("SELECT 1 FROM users WHERE id=3").fetchone())
+            for table in ("event_signups","character_claims","personal_feeds","account_calendars","user_languages","web_sessions","bnet_recovery"):
+                self.assertIsNone(db.execute("SELECT 1 FROM "+table+" WHERE user_id=2").fetchone(),table)
+            for table in ("discord_account_links","discord_oauth_profiles","discord_oauth_flows","bnet_auth_flow"):
+                self.assertEqual(db.execute("SELECT count(*) FROM "+table).fetchone()[0],0,table)
+            self.assertIsNone(db.execute("SELECT 1 FROM security_audit WHERE actor=2").fetchone())
+            self.assertIsNotNone(db.execute("SELECT 1 FROM security_audit WHERE action='account.delete' AND actor IS NULL").fetchone())
+            data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
+            self.assertEqual(data["events"][0]["participants"],[dict(name="Otherchar",status=6,role="H")])
+            self.assertNotIn("creatorUserId",data["events"][0])
+            self.assertNotIn("creatorName",data["events"][0])
+            self.assertEqual(data["events"][0]["raidLead"],"")
+            self.assertEqual(data["events"][0]["revision"],2)
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(),[])
+        copied=app.test_client()
+        with copied.session_transaction(base_url=ORIGIN) as sess:sess["sid"]=other_sid
+        self.assertEqual(copied.get("/dashboard",base_url=ORIGIN).status_code,403)
+        self.assertEqual(copied.get("/personal-calendar/"+personal_token+".ics").status_code,404)
+        self.assertEqual(copied.get("/my-calendar/"+calendar_token+".ics").status_code,404)
+        self.assertEqual(copied.get(avatar_path).status_code,404)
+
+    def test_privacy_protects_admin_and_guild_owner(self):
+        self.login()
+        self.c.get("/account")
+        with self.c.session_transaction() as sess:csrf=sess["csrf"]
+        for admin in (1,0):
+            with connect() as db:db.execute("UPDATE users SET admin=? WHERE id=1",(admin,))
+            self.assertEqual(self.c.post("/account/privacy/delete",data=dict(csrf=csrf,confirm="DELETE")).status_code,409)
+        with connect() as db:self.assertIsNotNone(db.execute("SELECT 1 FROM users WHERE id=1").fetchone())
+
     def test_warcraft_logs_control_center(self):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
