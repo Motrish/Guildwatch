@@ -67,12 +67,15 @@ try:
             mobile=width<=700
             context=browser.new_context(viewport={"width":width,"height":850},device_scale_factor=1,is_mobile=mobile,has_touch=mobile)
             page=context.new_page()
+            external_assets=[]
+            page.on("request",lambda req: external_assets.append(req.url) if not req.url.startswith(base+"/") and not req.is_navigation_request() else None)
             def visit(path):
                 response=page.goto(base+path)
                 assert response and response.ok,(width,path,response.status if response else None)
                 page.wait_for_load_state("networkidle")
                 dimensions=page.evaluate("({w:document.documentElement.clientWidth,s:document.documentElement.scrollWidth})")
                 assert dimensions["s"]<=dimensions["w"]+1,(width,path,dimensions)
+                assert not external_assets,(width,path,external_assets)
             for path in ("/","/guild/g1/overview","/guild/g1","/guild/g1/roster","/guild/g1/recipes","/guild/g1/month?month=2099-12","/guild/g1/modules/loot"):
                 visit(path)
             visit("/guild/g1/month?month=2099-12")

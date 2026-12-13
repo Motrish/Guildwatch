@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from flask import abort, send_file, jsonify
 from localization import data_language, wow
+from local_assets import local_asset_url, serve_image
 
 ITEMS_URL="https://umbralmarket.com/api/forever/v1/items?region=eu&set=B&faction=alliance&loc=de"
 ICON_ROOT="https://wow.zamimg.com/images/wow/icons/large/"
@@ -87,8 +88,12 @@ def install_assets(app,connect):
 
     # One upstream request at a time per worker, known catalog IDs only.
     fetch_lock=threading.Lock()
-    icon_lock=threading.Lock()
-    failed_icons={}
+    def tooltip_response(data):
+        result=dict(data)
+        icon=result.get("icon","")
+        if isinstance(icon,str) and SAFE.fullmatch(icon):
+            result["iconUrl"]=local_asset_url(ICON_ROOT+icon+".jpg")
+        return jsonify(result)
     @app.get("/assets/wow/item/<int:item_id>/tooltip")
     def wow_item_tooltip(item_id):
         if not 0<item_id<=2147483647:abort(404)
@@ -103,10 +108,10 @@ def install_assets(app,connect):
         now=int(time.time())
         previous=json.loads(cached[1]) if cached else None
         if cached and now-cached[0]<(86400 if previous.get("lines") else 300):
-            return jsonify(previous)
+            return tooltip_response(previous)
         fallback=dict(id=item_id,name=item[0],quality=item[1],lines=[],notes=[],unavailable=True)
         if app.testing or not fetch_lock.acquire(blocking=False):
-            return jsonify(previous or fallback)
+            return tooltip_response(previous or fallback)
         try:
             try:
                 value=fetch_item_tooltip(item_id,language)
@@ -115,7 +120,7 @@ def install_assets(app,connect):
                 value=previous or fallback
             with connect() as db:
                 db.execute("INSERT INTO "+table+" VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(value,ensure_ascii=False)))
-            return jsonify(value)
+            return tooltip_response(value)
         finally:fetch_lock.release()
 
     cache=Path(os.environ.get("GUILDSYNC_DB","/data/calendar.db")).parent/"wow-icons"
@@ -127,29 +132,7 @@ def install_assets(app,connect):
             known=name in set(CLASS_ICONS.values())|set(SPEC_ICONS.values())|set(PROF_ICONS.values())|{FALLBACK} or db.execute("SELECT 1 FROM item_catalog WHERE icon=? LIMIT 1",(name,)).fetchone()
         if not known:abort(404)
         file=cache/(name+".jpg")
-        if file.is_file():return send_file(file,mimetype="image/jpeg",max_age=86400)
-        if not app.testing and time.monotonic()>=failed_icons.get(name,0) and icon_lock.acquire(blocking=False):
-            # Keep at most one synchronous upstream icon fetch per worker.
-            try:
-                with urlopen(Request(ICON_ROOT+name+".jpg",headers={"User-Agent":"Guildsync/0.4"}),timeout=4) as response: raw=response.read(256*1024+1)
-                if 4<=len(raw)<=256*1024 and raw.startswith(b"\xff\xd8") and raw.endswith(b"\xff\xd9"):
-                    cache.mkdir(parents=True,exist_ok=True)
-                    import tempfile
-                    with tempfile.NamedTemporaryFile(dir=cache,delete=False) as t:
-                        t.write(raw); temp=t.name
-                    os.replace(temp,file)
-                    return send_file(file,mimetype="image/jpeg",max_age=86400)
-            except OSError:pass
-            finally:
-                now=time.monotonic()
-                if len(failed_icons)>=2048:failed_icons.clear()
-                if not file.is_file():failed_icons[name]=now+300
-                icon_lock.release()
-        # Do not let a transient busy worker permanently hide a valid known icon.
-        if not app.testing and name!=FALLBACK and name not in failed_icons:
-            from flask import redirect
-            return redirect(ICON_ROOT+name+".jpg")
-        return app.send_static_file("icon-fallback.svg")
+        return serve_image(app,ICON_ROOT+name+".jpg",legacy=file)
     @app.template_filter("class_icon")
     def class_icon(value):
         return CLASS_ICONS.get(str(value).upper(),FALLBACK)

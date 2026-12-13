@@ -37,6 +37,50 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','blizzard_settings','discord_oauth')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_local_asset_cache_and_reject_unsigned_sources(self):
+        import io
+        from PIL import Image
+        from local_assets import local_asset_url,allowed_source,cache_dir
+        source="https://cdn.discordapp.com/emojis/898011741735235645.png?size=64"
+        for bad in ("http://cdn.discordapp.com/emojis/898011741735235645.png","https://cdn.discordapp.com.evil.invalid/emojis/898011741735235645.png","https://cdn.discordapp.com/emojis/../../x.png","https://127.0.0.1/x.png","https://wow.zamimg.com/images/wow/icons/large/x.jpg?redirect=evil"):
+            self.assertFalse(allowed_source(bad))
+        with app.test_request_context():
+            path=local_asset_url(source)
+            self.assertTrue(path.startswith("/assets/local/"))
+        self.assertEqual(self.c.get(path[:-1]+("0" if path[-1]!="0" else "1")).status_code,404)
+        self.assertEqual(self.c.get("/assets/local/abc/"+64*"0").status_code,404)
+        buffer=io.BytesIO();Image.new("RGBA",(2,2),(1,2,3,255)).save(buffer,format="PNG")
+        raw=buffer.getvalue()
+        with patch("local_assets.fetch_image",return_value=raw) as fetch,patch.dict(app.config,TESTING=False):
+            first=self.c.get(path)
+            self.assertEqual(first.status_code,200)
+            self.assertEqual(first.mimetype,"image/png")
+            self.assertEqual(first.data,raw)
+            first.close()
+            second=self.c.get(path)
+            self.assertEqual(second.data,raw)
+            second.close()
+            fetch.assert_called_once_with(source)
+        self.assertTrue(any(cache_dir().glob("*.png")))
+        self.assertNotIn("cdn.discordapp.com",self.c.get("/").headers["Content-Security-Policy"])
+        self.assertIn("img-src 'self' data:;",self.c.get("/").headers["Content-Security-Policy"])
+        result=self.c.get("/assets/wow/classicon_shaman.jpg")
+        self.assertEqual(result.status_code,200)
+        self.assertNotIn("Location",result.headers)
+        result.close()
+
+    def test_local_armory_art_and_render_urls(self):
+        from armory_ui import talent_art
+        from local_assets import local_asset_url
+        with app.test_request_context():
+            art=app.jinja_env.filters["talent_art"]({"name":"Elementar"},"SHAMAN")
+            self.assertTrue(art["background"].startswith("/assets/local/"))
+            self.assertTrue(art["icon"].startswith("/assets/local/"))
+            render=local_asset_url("https://render.worldofwarcraft.com/forever-eu/character/20/123-main-raw.png")
+        result=self.c.get(render)
+        self.assertEqual(result.status_code,404)
+        self.assertNotIn("Location",result.headers)
+
     def test_independent_language_preferences(self):
         self.login()
         with self.c.session_transaction() as s:csrf=s["csrf"]

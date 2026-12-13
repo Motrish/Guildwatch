@@ -2,7 +2,8 @@
 import json, time, re, hmac, hashlib
 from urllib.parse import urlsplit
 from urllib.request import Request
-from flask import abort, redirect, jsonify, url_for
+from flask import abort, jsonify, url_for
+from local_assets import local_asset_url, serve_image
 from armory import _opener, log
 from armory_v2 import obj, arr, label, number, static_data, identity, STAT_LABELS
 
@@ -223,8 +224,10 @@ def talent_art(tree,class_token):
     return dict(background=talent_background(tree.get("spec_id")),icon="")
 
 def install_ui_assets(app,connect):
-    app.add_template_filter(talent_background,"talent_background")
-    app.add_template_filter(talent_art,"talent_art")
+    app.add_template_filter(lambda spec:local_asset_url(talent_background(spec)),"talent_background")
+    def local_talent_art(tree,cls):
+        return {key:local_asset_url(value) for key,value in talent_art(tree,cls).items()}
+    app.add_template_filter(local_talent_art,"talent_art")
     def signature(region,kind,id):
         secret=app.secret_key.encode() if isinstance(app.secret_key,str) else app.secret_key
         return hmac.new(secret,f"armory-asset-v1:{region}:{kind}:{id}".encode(),hashlib.sha256).hexdigest()
@@ -243,8 +246,8 @@ def install_ui_assets(app,connect):
         path=f"/data/wow/quest/{id}" if kind=="quest" else f"/data/wow/media/{kind}/{id}"
         data=static_data(connect,region,key,path,parser,app.testing,budget_prefix="armory-ui-budget",maximum=60)
         if kind=="quest":return jsonify(data or dict(name="",lines=[],zone=""))
-        if data and icon_url(data.get("url")):return redirect(data["url"])
+        if data and icon_url(data.get("url")):return serve_image(app,data["url"])
         if kind=="item":
             with connect() as db:row=db.execute("SELECT icon FROM item_catalog WHERE id=?",(id,)).fetchone()
-            if row and re.fullmatch(r"[a-z0-9_]{1,100}",row[0]) and row[0]!="inv_misc_questionmark":return redirect("https://wow.zamimg.com/images/wow/icons/large/"+row[0]+".jpg")
+            if row and re.fullmatch(r"[a-z0-9_]{1,100}",row[0]) and row[0]!="inv_misc_questionmark":return serve_image(app,"https://wow.zamimg.com/images/wow/icons/large/"+row[0]+".jpg")
         return app.send_static_file("icon-fallback.svg")
