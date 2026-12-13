@@ -3,11 +3,13 @@ import json
 
 VERSION = 1
 # Stable IDs; new widgets are visible by default unless explicitly hidden.
-REGISTRY = {"shortcuts": "Gildenbereiche", "calendar": "Meine Termine"}
+REGISTRY = {"shortcuts": "Gildenbereiche", "calendar": "Meine Termine", "characters": "Meine bestätigten Charaktere",
+            "gear": "Meine Ausrüstungsänderungen", "professions": "Meine Berufe",
+            "raid_activity": "Meine Raid-Anmeldungen", "guild_activity": "Gildenaktivität"}
 WIDGETS = tuple(REGISTRY)
 
-def available(*, navigation, calendar):
-    return [key for key, enabled in (("shortcuts", navigation), ("calendar", calendar)) if enabled]
+def available(**enabled):
+    return [key for key in WIDGETS if enabled.get(key, False)]
 SCHEMA = """CREATE TABLE IF NOT EXISTS dashboard_layout (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     version INTEGER NOT NULL,
