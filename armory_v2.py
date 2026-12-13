@@ -1,5 +1,6 @@
 """Bounded, opt-in Forever profile sections. No arbitrary upstream links are followed."""
 import json, time, os, re, math, sqlite3
+from functools import lru_cache
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request
 from urllib.error import HTTPError
@@ -554,17 +555,26 @@ def cached_guild_professions(connect, realm, characters):
 def search_guild_recipes(profiles,q="",profession="",character="",limit=500,resolver=None):
     from recipe_assets import learned_recipes
     result = {}
-    q, character = q.casefold(), character.casefold()
+    words, character = q.casefold().split(), character.casefold()
+    # Many guild members know the same recipe; resolve it once per search,
+    # including the terms that still need to match the crafter's name.
+    @lru_cache(maxsize=4096)
+    def search_entry(profession_id,profession_name,recipe,rid):
+        info=resolver.resolve(dict(id=profession_id,name=profession_name),recipe,rid) if resolver else dict(name=recipe,profession=profession_name)
+        haystack=" ".join((info["name"],info.get("aliases",""),info.get("profession",""))).casefold()
+        return info,tuple(word for word in words if word not in haystack)
+
     for player in profiles:
         name = player["name"]
-        if character and character not in name.casefold():
+        folded_name = name.casefold()
+        if character and character not in folded_name:
             continue
         for prof in player["professions"]:
             if profession and str(prof.get("id")) != profession:
                 continue
             for recipe,rid in learned_recipes(prof):
-                info=resolver.resolve(prof,recipe,rid) if resolver else dict(name=recipe,profession=prof["name"])
-                if q and not all(word in (" ".join((info["name"],info.get("aliases",""),info.get("profession",""),name))).casefold() for word in q.split()):
+                info,remaining=search_entry(prof.get("id"),prof["name"],recipe,rid)
+                if remaining and not all(word in folded_name for word in remaining):
                     continue
                 key=(prof.get("id") or prof["name"],info.get("recipeId") or info.get("spellId") or info["name"].casefold())
                 if len(result) >= limit and key not in result:

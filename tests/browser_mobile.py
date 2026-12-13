@@ -165,6 +165,28 @@ try:
             page.wait_for_function("() => document.querySelector('[data-recipe-results]').textContent.includes('Bronze verhütten') && !document.querySelector('[data-recipe-results]').textContent.includes('Kupfer verhütten')")
             page.locator("[data-recipe-reset]").click()
             page.wait_for_function("() => document.querySelector('[data-recipe-results]').textContent.includes('Kupfer verhütten')")
+            if width in (390,1280):
+                # Search the complete cached inventory, not just the first 500 rendered recipes.
+                many=["Handwerksmaterial %03d"%n for n in range(510)]+["Verborgene Legierung"]
+                payload=dict(professions=[dict(id=186,name="Bergbau",skill=200,maximum=300,recipes=many)])
+                with connect() as db:
+                    db.execute("INSERT INTO armory_sections VALUES ('eu',?,'professions',?,?)",
+                               ("verylongtwinkcharactername-example",stamp,json.dumps(payload)))
+                try:
+                    visit("/guild/g1/recipes")
+                    assert not page.get_by_text("Verborgene Legierung",exact=True).count()
+                    field=page.locator('[data-recipe-search] input[name=q]')
+                    with page.expect_response(lambda response: "recipe_results=1" in response.url) as reply:
+                        field.press_sequentially("Verborgene Legierung")
+                    assert reply.value.ok
+                    assert "<!doctype html>" not in reply.value.text()
+                    page.get_by_text("Verborgene Legierung",exact=True).wait_for(state="visible")
+                    assert field.evaluate("(element)=>document.activeElement===element")
+                    assert "recipe_results" not in page.url
+                finally:
+                    with connect() as db:
+                        db.execute("DELETE FROM armory_sections WHERE region='eu' AND slug=? AND section='professions'",
+                                   ("verylongtwinkcharactername-example",))
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=professions")
             assert page.locator(".profession-heading").count()==1
             assert "Blizzard" not in page.locator("[data-recipe-results]").inner_text()

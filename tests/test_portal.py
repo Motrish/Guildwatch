@@ -651,7 +651,20 @@ class PortalTest(unittest.TestCase):
         self.assertIn("data-recipe-search",result)
         self.assertIn("300/300",result)
         self.assertNotIn("Arkanitbarren",self.c.get(path,query_string=dict(profession="164")).text.split("Berufe der Gilde")[0])
-        self.assertEqual(app.test_client().get(path).status_code,404)
+        query=dict(q="arkanit test",profession="171",character="Test")
+        full=self.c.get(path,query_string=query)
+        with patch("battlenet.refresh_roster",side_effect=AssertionError("Live filter refreshed the roster")):
+            fragment=self.c.get(path,query_string=dict(query,recipe_results="1"))
+        self.assertEqual(fragment.status_code,200)
+        self.assertEqual(fragment.headers["Cache-Control"],"private, no-store")
+        self.assertIn('data-recipe-results',fragment.text)
+        self.assertIn("Arkanitbarren",fragment.text)
+        self.assertIn("Test Mage",fragment.text)
+        self.assertNotIn("<!doctype html>",fragment.text)
+        self.assertIn(fragment.text.strip(),full.text)
+        anon=app.test_client()
+        self.assertEqual(anon.get(path).status_code,404)
+        self.assertEqual(anon.get(path,query_string=dict(recipe_results="1")).status_code,404)
         self.assertEqual(lookup(dict(guild_id="g1",realm=realm),"Arkanitbarren")[0]["crafters"][0]["name"],"Test Mage")
 
     def test_recipe_product_metadata_and_language(self):
