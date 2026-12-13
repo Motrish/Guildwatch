@@ -1,0 +1,54 @@
+"""Versioned, per-account dashboard preferences. No authorization decisions here."""
+import json
+
+VERSION = 1
+# Stable IDs; new widgets are visible by default unless explicitly hidden.
+REGISTRY = {"shortcuts": "Gildenbereiche", "calendar": "Meine Termine"}
+WIDGETS = tuple(REGISTRY)
+
+def available(*, navigation, calendar):
+    return [key for key, enabled in (("shortcuts", navigation), ("calendar", calendar)) if enabled]
+SCHEMA = """CREATE TABLE IF NOT EXISTS dashboard_layout (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    payload TEXT NOT NULL
+);"""
+
+def normalize(payload):
+    if not isinstance(payload, dict):
+        payload = {}
+    def ids(values):
+        if not isinstance(values, list):
+            return []
+        return list(dict.fromkeys(v for v in values if isinstance(v, str) and v in WIDGETS))
+    order = ids(payload.get("order"))
+    return {"order": order + [v for v in WIDGETS if v not in order],
+            "hidden": ids(payload.get("hidden"))}
+
+def load(db, user_id):
+    row = db.execute("SELECT version,payload FROM dashboard_layout WHERE user_id=?", (user_id,)).fetchone()
+    if row and row[0] == VERSION:
+        try:
+            return normalize(json.loads(row[1]))
+        except (ValueError, TypeError):
+            pass
+    return normalize({})
+
+def save(db, user_id, payload):
+    layout = normalize(payload)
+    db.execute("INSERT OR REPLACE INTO dashboard_layout VALUES (?,?,?)",
+               (user_id, VERSION, json.dumps(layout, separators=(",", ":"))))
+    return layout
+
+def reset(db, user_id):
+    db.execute("DELETE FROM dashboard_layout WHERE user_id=?", (user_id,))
+    # The pre-layout calendar filter is independent, but reset must reveal the calendar.
+    db.execute("DELETE FROM dashboard_calendar WHERE user_id=?", (user_id,))
+
+def migrate(db):
+    db.executescript(SCHEMA)
+    # Preserve the old calendar filter, including off; the new visibility control
+    # initially mirrors off. Never overwrite an existing personal layout.
+    for row in db.execute("SELECT user_id FROM dashboard_calendar WHERE mode='off'").fetchall():
+        db.execute("INSERT OR IGNORE INTO dashboard_layout VALUES (?,?,?)",
+                   (row[0], VERSION, json.dumps(normalize({"hidden": ["calendar"]}))))

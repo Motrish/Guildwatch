@@ -235,3 +235,5 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 .my-character-table .character-spec-form .character-spec-save{width:34px;height:34px;min-height:34px}
 @media(max-width:900px){.my-character-table .my-character-identity{width:auto}.my-character-table .character-spec-form{grid-template-columns:repeat(2,minmax(0,1fr))}.my-character-table .character-spec-form .character-spec-save{justify-self:end}}
 @media(max-width:480px){.my-character-table .character-spec-form{grid-template-columns:minmax(0,1fr)}.my-character-table .character-spec-form .character-spec-save{justify-self:end}}
+
+.dashboard-editor fieldset{border:0;padding:0;min-width:0}.dashboard-widget-option{display:flex;align-items:center;gap:12px;padding:8px 0}.dashboard-widget-option input{width:auto}.dashboard-editor summary{cursor:pointer}
