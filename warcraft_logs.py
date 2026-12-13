@@ -168,6 +168,8 @@ def install(bp, connect, rate, write_user):
             elif client or secret:
                 validate_credentials(client, secret)
         except WarcraftLogsError as exc:
+            from diagnostics import report
+            report(connect,"wcl_probe","error",g.site_id)
             # The prior settings are preserved, including when a rotation fails.
             flash("Warcraft Logs: " + ("Test fehlgeschlagen: " if g.ui_language == "de" else "Test failed: ") + {
                 "credentials": "Client ID / Secret",
@@ -186,5 +188,7 @@ def install(bp, connect, rate, write_user):
             db.execute("INSERT INTO portal_config VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
                        (CONFIG_KEY, json.dumps(candidate)))
             audit(db, user["id"], "warcraft_logs.settings", g.site_id)
+            from diagnostics import record
+            record(db,g.site_id,"wcl_probe","ok" if enabled else "disabled")
         flash("Warcraft Logs: " + ("Gespeichert." if g.ui_language == "de" else "Saved."))
         return redirect(url_for("portal.control_center", _anchor="warcraft-logs"))

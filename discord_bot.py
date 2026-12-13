@@ -607,6 +607,8 @@ class GuildsyncBot(discord.Client):
             write("INSERT OR IGNORE INTO discord_seen VALUES (?,?,?,?)",(gid,"reminder",channel_id,key))
     @tasks.loop(seconds=30)
     async def sync_loop(self):
+        from diagnostics import report
+        report(connect,"discord_gateway","ok" if self.is_ready() else "disconnected")
         for c in configs():
             try:
                 upcoming=events(c) if active(c) else []
@@ -615,16 +617,22 @@ class GuildsyncBot(discord.Client):
                 continue
             try:
                 await self.sync_board(c,upcoming)
-            except Exception:
-                log.exception("Discord raid view failed for guild %s",c["guild_id"])
+                report(connect,"discord_board","ok" if active(c) else "skipped",c["guild_id"])
+            except Exception as exc:
+                report(connect,"discord_board","error",c["guild_id"])
+                log.warning("Discord raid view failed (%s)",type(exc).__name__)
             try:
                 await self.sync_news(c,upcoming)
-            except Exception:
-                log.exception("Discord news failed for guild %s",c["guild_id"])
+                report(connect,"discord_news","ok" if active(c) else "skipped",c["guild_id"])
+            except Exception as exc:
+                report(connect,"discord_news","error",c["guild_id"])
+                log.warning("Discord news failed (%s)",type(exc).__name__)
             try:
                 await self.sync_reminders(c)
-            except Exception:
-                log.exception("Discord reminders failed for guild %s",c["guild_id"])
+                report(connect,"discord_reminders","ok" if active(c) else "skipped",c["guild_id"])
+            except Exception as exc:
+                report(connect,"discord_reminders","error",c["guild_id"])
+                log.warning("Discord reminders failed (%s)",type(exc).__name__)
     @sync_loop.before_loop
     async def before_sync(self):
         await self.wait_until_ready()

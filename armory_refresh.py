@@ -116,9 +116,12 @@ def refresh_once(connect):
 
 
 def run(should_continue, logger, connect):
+    from diagnostics import report
     while should_continue():
         try:
             refresh_once(connect)
+            report(connect,"armory_worker","ok")
         except (sqlite3.Error, ValueError, KeyError) as exc:
+            report(connect,"armory_worker","error")
             logger.warning("Background Armory refresh failed (%s)", type(exc).__name__)
         time.sleep(20)
