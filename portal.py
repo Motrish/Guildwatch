@@ -516,6 +516,12 @@ def install(app, connect):
                     layout["order"] = request.form.getlist("order")
                 if request.form.get("visibility") == "1":
                     layout["hidden"] = request.form.getlist("hidden")
+                elif request.form.get("visibility") == "available":
+                    available = set(dashboard_widgets()[0])
+                    visible = set(request.form.getlist("visible")) & available
+                    layout["hidden"] = [key for key in layout["hidden"] if key not in available] + sorted(available - visible)
+                    if "calendar" in visible:
+                        db.execute("UPDATE dashboard_calendar SET mode='all' WHERE user_id=? AND mode='off'", (uid,))
                 dashboard_layout.save(db, uid, layout)
         return redirect(url_for("portal.dashboard"), code=303)
 
@@ -551,6 +557,13 @@ def install(app, connect):
             if len(calendar["events"]) == 5: break
         return calendar
 
+    def dashboard_widgets():
+        obj = guild(g.site_id) if g.site_id else None
+        navigation = guild_nav(obj) if obj else []
+        available = dashboard_layout.available(navigation=bool(navigation),
+            calendar=bool(obj and can_view(obj) and "dashboard" not in g.disabled))
+        return available, navigation
+
     @bp.get("/dashboard")
     def dashboard():
         require_login()
@@ -565,8 +578,14 @@ def install(app, connect):
                    (g.site_id,g.user["id"])) if site_guild else None
         with connect() as db:
             layout = dashboard_layout.load(db, g.user["id"])
-        return render_template("portal.html",view="dashboard",layout=layout,upcoming=upcoming_events(),guilds=gs,member_guilds=member_guilds,
-                               dashboard_nav=guild_nav(site_guild) if site_guild else [],main_character=main,can_join=can_join)
+        available, navigation = dashboard_widgets()
+        widgets = [key for key in layout["order"] if key in available]
+        visible = [key for key in widgets if key not in layout["hidden"]]
+        return render_template("portal.html",view="dashboard",layout=layout,widget_ids=widgets,
+                               widget_labels=dashboard_layout.REGISTRY,visible_widgets=visible,
+                               upcoming=upcoming_events() if "calendar" in visible else None,
+                               guilds=gs,member_guilds=member_guilds,
+                               dashboard_nav=navigation,main_character=main,can_join=can_join)
     @bp.post("/guilds")
     def create_guild():
         require_login()

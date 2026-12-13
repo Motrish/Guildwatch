@@ -275,14 +275,22 @@
 <p>{{main_character.name if main_character else user.username}}</p></div>
 <div class="actions"><a class="btn secondary" href="{{url_for('portal.my_characters')}}">{{ "Meine Charaktere"|ui }}</a>{% if site and user.admin %}<a class="btn secondary" href="{{url_for('portal.control_center')}}">Control Center</a>{% endif %}</div>
 </section>
-{% if site and dashboard_nav %}
-<nav class="dashboard-shortcuts" aria-label="{{ "Gildenbereiche"|ui }}">
+{% if widget_ids %}
+<details class="panel dashboard-editor"><summary>{{ "Dashboard anpassen"|ui }}</summary>
+<form method="post" class="stack" action="{{url_for('portal.update_dashboard_layout')}}">{{hidden_csrf()}}
+<input type="hidden" name="visibility" value="available">
+<fieldset><legend>{{ "Sichtbare Widgets"|ui }}</legend>
+{% for key in widget_ids %}<label class="dashboard-widget-option"><input type="checkbox" name="visible" value="{{key}}" {% if key not in layout.hidden %}checked{% endif %}> {{widget_labels[key]|ui}}</label>{% endfor %}
+</fieldset><div class="actions"><button name="action" value="save">{{ "Speichern"|ui }}</button><button name="action" value="reset" class="secondary">{{ "Standardlayout wiederherstellen"|ui }}</button></div></form></details>
+{% endif %}
+{% for widget in visible_widgets %}
+{% if widget=='shortcuts' and site and dashboard_nav %}
+<nav data-dashboard-widget="shortcuts" class="dashboard-shortcuts" aria-label="{{ "Gildenbereiche"|ui }}">
 {% for key,label,href in dashboard_nav if key in ['guild','loot','roster','recipes','roles','settings'] %}
 <a href="{{href}}"><span>{{ (label)|ui }}</span><span aria-hidden="true">→</span></a>
 {% endfor %}</nav>
-{% endif %}
-{% if upcoming %}
-<section class="panel dashboard-calendar">
+{% elif widget=='calendar' and upcoming %}
+<section data-dashboard-widget="calendar" class="panel dashboard-calendar">
 <div class="section-title"><h2>{{ "Meine Termine"|ui }}</h2><a href="{{url_for('portal.guild_page',gid=site.id)}}">{{ "Zum Kalender →"|ui }}</a></div>
 <details><summary>{{ "Anzeige anpassen"|ui }}</summary>
 <form method="post" class="reply-actions" action="{{url_for('portal.dashboard_calendar')}}">{{hidden_csrf()}}
@@ -297,6 +305,7 @@
 {% else %}<p class="muted">{{ "Keine kommenden Termine für diese Auswahl."|ui }}</p>{% endfor %}
 {% endif %}</section>
 {% endif %}
+{% endfor %}
 {% if not site %}<div class="dashboard-grid"><section class="panel"><h2>{{'Gildenverwaltung' if site else 'Alle Gilden' if user.admin else 'Deine Gilden'}}</h2>
 {% for g in guilds %}<div class="manage-row"><div><strong>{{g.name}}</strong><div class="muted">{{g.realm|realm_label}} · {{'Freigegeben' if g.approved else 'Freigabe ausstehend'}}</div></div><a class="btn secondary" href="{{url_for('portal.settings',gid=g.id)}}">{{ "Verwalten"|ui }}</a></div>{% else %}<p class="muted">{{ "Noch keine Gilde angelegt."|ui }}</p>{% endfor %}</section>
 <div class="stack">{% if not site %}<section class="panel"><h2>{{ "Gilde anlegen"|ui }}</h2><form class="stack" method="post" action="{{url_for('portal.create_guild')}}">{{hidden_csrf()}}<label>{{ "Gildenname (exakt wie im Spiel)"|ui }}<input name="name" required maxlength="200"></label><div class="identity-fields"><label>Region<select name="region" required><option value="">{{ "Auswählen"|ui }}</option>{% for region in ['EU','US','KR','TW','CN'] %}<option>{{region}}</option>{% endfor %}</select></label><label>{{ "Regelwerk"|ui }}<select name="ruleset" required><option value="">{{ "Auswählen"|ui }}</option>{% for rule in ['PvE','PvP','RP-PvE','RP-PvP','Hardcore'] %}<option>{{rule}}</option>{% endfor %}</select></label><label>{{ "Fraktion"|ui }}<select name="faction" required><option value="">{{ "Auswählen"|ui }}</option><option value="Alliance">{{ "Allianz"|ui }}</option><option value="Horde">Horde</option></select></label></div><button>{{ "Gilde anlegen"|ui }}</button></form><p class="muted">Neue Gilden werden durch den Plattformadministrator freigegeben.</p></section>{% endif %}
