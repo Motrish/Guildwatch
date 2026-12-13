@@ -25,6 +25,7 @@ from discord_support import SCHEMA as DISCORD_SCHEMA, snowflake, account_link, u
 import discord_oauth
 import warcraft_logs
 import privacy
+import discord_nickname_sync
 import discord_rank_sync
 import discord_dm_reminders
 
@@ -107,6 +108,7 @@ def install(app, connect):
         db.commit()
         db.executescript(DISCORD_SCHEMA)
         db.executescript(discord_oauth.SCHEMA)
+        db.executescript(discord_nickname_sync.SCHEMA)
         db.executescript(discord_rank_sync.SCHEMA)
         db.executescript(discord_dm_reminders.SCHEMA)
         db.execute("DELETE FROM discord_link_codes")
@@ -329,9 +331,10 @@ def install(app, connect):
         with connect() as db:
             dc=discord_oauth.config(db)
             wcl=warcraft_logs.public_config(warcraft_logs.config(db))
+            nickname_config=discord_nickname_sync.config(db,g.site_id)
             rank_sync=discord_rank_sync.settings(db,g.site_id)
             dm_config=discord_dm_reminders.config(db,g.site_id)
-        return render_template("portal.html",view="control",rank_sync=rank_sync,dm_config=dm_config,landing=landing_settings(),wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
+        return render_template("portal.html",view="control",nickname_config=nickname_config,rank_sync=rank_sync,dm_config=dm_config,landing=landing_settings(),wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
 
     features = {
         "signups": ("Terminantworten", "Zusagen, Absagen und Charakterwechsel im Webkalender"),
@@ -511,9 +514,11 @@ def install(app, connect):
             discord_ready=discord_oauth.ready(discord_oauth.config(db)) and bool(discord_oauth.eligible_servers(db,g.user["id"]))
             discord_profile=discord_oauth.profile(db,discord_link)
             privacy_protected=privacy.protected_account(db,g.user)
+            nickname_config=discord_nickname_sync.config(db,g.site_id)
+            nickname_preferences=discord_nickname_sync.preferences(db,g.site_id,g.user['id'])
             dm_config=discord_dm_reminders.config(db,g.site_id)
             dm_preferences=discord_dm_reminders.preferences(db,g.site_id,g.user['id'])
-        return render_template("portal.html",view="account",dm_config=dm_config,dm_preferences=dm_preferences,privacy_protected=privacy_protected,discord_link=discord_link,discord_ready=discord_ready,discord_profile=discord_profile,feeds=rows("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=?",(g.user["id"],)))
+        return render_template("portal.html",view="account",nickname_config=nickname_config,nickname_preferences=nickname_preferences,dm_config=dm_config,dm_preferences=dm_preferences,privacy_protected=privacy_protected,discord_link=discord_link,discord_ready=discord_ready,discord_profile=discord_profile,feeds=rows("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=?",(g.user["id"],)))
 
     @bp.post("/account/privacy/export")
     def privacy_export():
@@ -529,6 +534,7 @@ def install(app, connect):
 
     discord_oauth.install(bp,app,connect,rate,write_user,require_login)
     warcraft_logs.install(bp,connect,rate,write_user)
+    discord_nickname_sync.install(bp,connect,write_user)
     discord_rank_sync.install(bp,connect,write_user)
     discord_dm_reminders.install(bp,connect,write_user)
 
