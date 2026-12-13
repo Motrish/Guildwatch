@@ -13,6 +13,7 @@ from discord.ext import tasks
 from app import connect, STATUS, app
 from werkzeug.exceptions import HTTPException
 import raid_signup
+from localization import ui as translate_ui
 from discord_support import recipe_question, rank_recipes, stable_key, unlink_discord, link_guild
 from discord_oauth import bot_settings
 from wow_assets import refresh_items
@@ -48,7 +49,10 @@ def bot_configs(gid=None):
                FROM discord_config d JOIN guilds g ON g.id=d.guild_id
                WHERE NOT EXISTS(SELECT 1 FROM disabled_modules m WHERE m.guild_id=g.id AND m.module='discord')"""
     records = rows(query) if gid is None else rows(query+" AND g.id=?", (gid,))
+    prefs=one("SELECT value FROM portal_config WHERE name='site_preferences'")
+    language=json.loads(prefs["value"]).get("discord_language","de") if prefs else "de"
     for record in records:
+        record["language"]=language if language in ("de","en") else "de"
         if record.pop("loot_disabled"):
             record["loot_news"] = 0
     return records
@@ -85,20 +89,21 @@ def signup_open(e,c):
 
 def raid_embed(e,c,role_map,class_map=None,icons=None,spec_icons=None,role_icons=None):
     class_map=class_map or {}; icons=icons or {}; spec_icons=spec_icons or {}
+    t=lambda value:translate_ui(value,c.get("language","de"))
     start=time_stamp(e["startTime"],c)
     url=BASE+"/guild/"+c["guild_id"]+"#"+e["id"]
-    embed=discord.Embed(title=plain(e["title"],240) or "Gildenveranstaltung",url=url,color=0xc6a568)
+    embed=discord.Embed(title=plain(e["title"],240) or t("Gildenveranstaltung"),url=url,color=0xc6a568)
     ps=e.get("participants",[]) if e.get("participantsComplete") else []
     signed=[p for p in ps if p.get("status") in raid_signup.ATTENDING]
     total=f"{len(signed)}/{e['capacity']}" if e.get("capacity") else str(len(signed))
     desc=discord.utils.escape_mentions(discord.utils.escape_markdown(str(e.get("description",""))[:800]))
-    lead=plain(e.get("raidLead") or "Nicht festgelegt",100)
+    lead=plain(e.get("raidLead") or t("Nicht festgelegt"),100)
     header=f"⚑ **Raidlead:** {lead}　👥 **{total}**\n📅 <t:{start}:D>　🕒 <t:{start}:t>　⏳ <t:{start}:R>"
     if e.get("signupDeadline"):
         deadline=int((dt.datetime.fromisoformat(e["startTime"])-dt.timedelta(minutes=e["signupDeadline"])).replace(tzinfo=ZoneInfo(c["timezone"])).timestamp())
-        header+=f"\nAnmeldeschluss: <t:{deadline}:R>"
+        header+="\n"+t("Anmeldeschluss:")+f" <t:{deadline}:R>"
     embed.description=(desc+"\n\n" if desc else "")+header
-    labels={**{key:role_icon(key,role_icons)+" "+label for key,label in RAID_ROLES.items()},"D":"DPS · offen","5":"🪑 Ersatzbank","9":"🕒 Verspätet","8":"❔ Unsicher","2":"❌ Abwesend","other":"Weitere"}
+    labels={**{key:role_icon(key,role_icons)+" "+t(label) for key,label in RAID_ROLES.items()},"D":t("DPS · offen"),"5":t("🪑 Ersatzbank"),"9":t("🕒 Verspätet"),"8":t("❔ Unsicher"),"2":t("❌ Abwesend"),"other":t("Weitere")}
     groups={key:[] for key in labels}
     for player in ps:
         status=player.get("status")
@@ -131,9 +136,9 @@ def raid_embed(e,c,role_map,class_map=None,icons=None,spec_icons=None,role_icons
             value=lines(people,max(0,min(850,5100-len(embed))))
             embed.add_field(name=field,value=value,inline=key in raid_signup.VALID_ROLES)
     else:
-        embed.add_field(name="Teilnehmer",value="Teilnehmerliste nicht verfügbar.",inline=False)
-    embed.add_field(name="Web View",value=f"[Termin in Guildwatch]({url})",inline=False)
-    embed.set_footer(text="Guildwatch · Anmeldung offen" if signup_open(e,c) else "Guildwatch · Anmeldung geschlossen / Nur Ansicht")
+        embed.add_field(name=t("Teilnehmer"),value=t("Teilnehmerliste nicht verfügbar."),inline=False)
+    embed.add_field(name="Web View",value=f"[{t('Termin in Guildwatch')}]({url})",inline=False)
+    embed.set_footer(text=t("Guildwatch · Anmeldung offen") if signup_open(e,c) else t("Guildwatch · Anmeldung geschlossen / Nur Ansicht"))
     return embed
 def lookup(c,query):
     from battlenet import cached_roster
@@ -164,8 +169,11 @@ def answer(matches,class_map=None,icons=None):
         lines.append(header+", ".join(names)+(f" (+{omitted})" if omitted else ""))
     return "\n\n".join(lines)+footer
 
-def signup_message(status):
-    return "Antwort zurückgezogen." if status=="remove" else "Gespeichert: "+STATUS[int(status)]
+def interaction_language(interaction):
+    return "de" if str(getattr(interaction,"locale","de")).lower().startswith("de") else "en"
+
+def signup_message(status, language="de"):
+    return translate_ui("Antwort zurückgezogen.",language) if status=="remove" else translate_ui("Gespeichert:",language)+" "+translate_ui(STATUS[int(status)],language)
 
 class SignupSelection(discord.ui.View):
     def __init__(self,actor,context,revision,people,old,classes,icons,spec_icons=None,initial_role=None,initial_status=None,role_icons=None):
@@ -217,16 +225,16 @@ class SignupSelection(discord.ui.View):
     @discord.ui.button(label="Antwort speichern",style=discord.ButtonStyle.success,row=4)
     async def submit(self,interaction,button):
         if not self.key:
-            await interaction.response.send_message("Bitte zuerst einen Charakter wählen.",ephemeral=True);return
+            await interaction.response.send_message(translate_ui("Bitte zuerst einen Charakter wählen.",interaction_language(interaction)),ephemeral=True);return
         if int(self.status) in raid_signup.ATTENDING and not self.spec:
-            await interaction.response.send_message("Bitte zuerst einen Specc wählen. Die Rolle wird automatisch gesetzt.",ephemeral=True);return
+            await interaction.response.send_message(translate_ui("Bitte zuerst einen Specc wählen. Die Rolle wird automatisch gesetzt.",interaction_language(interaction)),ephemeral=True);return
         await interaction.response.defer(ephemeral=True)
         try:
             result=await asyncio.to_thread(raid_signup.discord_respond,connect,*self.context,self.status,None,self.key,self.revision,app.config["GUILD_STORAGE_LIMIT"],spec=self.spec or None)
-            await interaction.edit_original_response(content=signup_message(result),view=None)
+            await interaction.edit_original_response(content=signup_message(result,interaction_language(interaction)),view=None)
             self.stop()
         except HTTPException as exc:
-            await interaction.followup.send(exc.description,ephemeral=True)
+            await interaction.followup.send(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True)
 
 class SignupBoard(discord.ui.View):
     def __init__(self,bot):
@@ -245,15 +253,15 @@ class SignupBoard(discord.ui.View):
         try:
             gid,revision,people,old=await asyncio.to_thread(raid_signup.discord_choices,connect,*context)
             if not people:
-                await interaction.followup.send("Keine verifizierten Gildencharaktere. "+BASE+"/my-characters",ephemeral=True);return
+                await interaction.followup.send(translate_ui("Keine verifizierten Gildencharaktere.",interaction_language(interaction))+" "+BASE+"/my-characters",ephemeral=True);return
             if role is None and old and (int(status) not in raid_signup.ATTENDING or old.get("spec")):
                 result=await asyncio.to_thread(raid_signup.discord_respond,connect,*context,status,revision=revision,limit=app.config["GUILD_STORAGE_LIMIT"])
-                await interaction.followup.send(signup_message(result),ephemeral=True);return
+                await interaction.followup.send(signup_message(result,interaction_language(interaction)),ephemeral=True);return
             classes=await asyncio.to_thread(class_map_for,one,{"guild_id":gid})
             view=SignupSelection(interaction.user.id,context,revision,people,old,classes,self.bot.class_icons,self.bot.spec_icons,initial_role=role,initial_status=status,role_icons=self.bot.role_icons)
-            await interaction.followup.send("Charakter und Specc auswählen, dann speichern.",view=view,ephemeral=True)
+            await interaction.followup.send(translate_ui("Charakter und Specc auswählen, dann speichern.",interaction_language(interaction)),view=view,ephemeral=True)
         except HTTPException as exc:
-            await interaction.followup.send(exc.description,ephemeral=True)
+            await interaction.followup.send(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True)
     @discord.ui.button(label="Specc",emoji="⚙️",style=discord.ButtonStyle.secondary,custom_id="gw:raid:choose",row=1)
     async def choose(self,interaction,button):
         if not interaction.guild_id or not interaction.message:return
@@ -262,21 +270,21 @@ class SignupBoard(discord.ui.View):
         try:
             gid,revision,people,old=await asyncio.to_thread(raid_signup.discord_choices,connect,*context)
             if not people:
-                await interaction.followup.send("Keine verifizierten Gildencharaktere. "+BASE+"/my-characters",ephemeral=True);return
+                await interaction.followup.send(translate_ui("Keine verifizierten Gildencharaktere.",interaction_language(interaction))+" "+BASE+"/my-characters",ephemeral=True);return
             classes=await asyncio.to_thread(class_map_for,one,{"guild_id":gid})
             view=SignupSelection(interaction.user.id,context,revision,people,old,classes,self.bot.class_icons,self.bot.spec_icons,role_icons=self.bot.role_icons)
-            await interaction.followup.send("Wähle Charakter, Specc und Status. Die Rolle wird automatisch gesetzt."+(" Weitere Charaktere findest du auf der Website." if len(people)>25 else ""),view=view,ephemeral=True)
+            await interaction.followup.send(translate_ui("Wähle Charakter, Specc und Status. Die Rolle wird automatisch gesetzt.",interaction_language(interaction))+(" "+translate_ui("Weitere Charaktere findest du auf der Website.",interaction_language(interaction)) if len(people)>25 else ""),view=view,ephemeral=True)
         except HTTPException as exc:
-            await interaction.followup.send(exc.description,ephemeral=True)
+            await interaction.followup.send(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True)
     @discord.ui.button(label="Zurückziehen",emoji="↩️",style=discord.ButtonStyle.secondary,custom_id="gw:raid:remove",row=2)
     async def remove(self,interaction,button):
         if not interaction.guild_id or not interaction.message:return
         await interaction.response.defer(ephemeral=True,thinking=True)
         try:
             result=await asyncio.to_thread(raid_signup.discord_respond,connect,*map(str,(interaction.guild_id,interaction.channel_id,interaction.message.id,interaction.user.id)),"remove")
-            await interaction.followup.send(signup_message(result),ephemeral=True)
+            await interaction.followup.send(signup_message(result,interaction_language(interaction)),ephemeral=True)
         except HTTPException as exc:
-            await interaction.followup.send(exc.description,ephemeral=True)
+            await interaction.followup.send(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True)
 
 async def clear_raid_reactions(message,bot_user):
     """Clean up former signup reactions, without changing any stored responses."""
@@ -312,11 +320,11 @@ class GuildsyncBot(discord.Client):
         async def recipe(interaction:discord.Interaction,suche:str):
             c=self.recipe_config(interaction.guild_id,interaction.channel_id)
             if not c:
-                await interaction.response.send_message("Rezeptabfrage ist in diesem Kanal nicht aktiviert.",ephemeral=True);return
+                await interaction.response.send_message(translate_ui("Rezeptabfrage ist in diesem Kanal nicht aktiviert.",interaction_language(interaction)),ephemeral=True);return
             if len(suche)>160:
-                await interaction.response.send_message("Bitte kürzere Suchanfrage verwenden.",ephemeral=True);return
+                await interaction.response.send_message(translate_ui("Bitte kürzere Suchanfrage verwenden.",interaction_language(interaction)),ephemeral=True);return
             if not self.permit_lookup(interaction.user.id):
-                await interaction.response.send_message("Bitte kurz warten, bevor du erneut suchst.",ephemeral=True);return
+                await interaction.response.send_message(translate_ui("Bitte kurz warten, bevor du erneut suchst.",interaction_language(interaction)),ephemeral=True);return
             await interaction.response.defer()
             result=await self.search(c,suche)
             await interaction.followup.send(result,allowed_mentions=MENTIONS)
@@ -324,7 +332,7 @@ class GuildsyncBot(discord.Client):
         @app_commands.guild_only()
         async def link(interaction:discord.Interaction):
             if not interaction.guild_id or interaction.user.bot:
-                await interaction.response.send_message("Nur auf einem verbundenen Gildenserver verfügbar.",ephemeral=True);return
+                await interaction.response.send_message(translate_ui("Nur auf einem verbundenen Gildenserver verfügbar.",interaction_language(interaction)),ephemeral=True);return
             await interaction.response.defer(ephemeral=True,thinking=True)
             with connect() as db:
                 available=link_guild(db,str(interaction.guild_id))
@@ -335,7 +343,7 @@ class GuildsyncBot(discord.Client):
         @app_commands.guild_only()
         async def unlink(interaction:discord.Interaction):
             if not interaction.guild_id or interaction.user.bot:
-                await interaction.response.send_message("Nur auf einem verbundenen Gildenserver verfügbar.",ephemeral=True);return
+                await interaction.response.send_message(translate_ui("Nur auf einem verbundenen Gildenserver verfügbar.",interaction_language(interaction)),ephemeral=True);return
             await interaction.response.defer(ephemeral=True,thinking=True)
             status=await asyncio.to_thread(unlink_discord,connect,str(interaction.guild_id),str(interaction.user.id))
             message="Discord-Verknüpfung und offene Codes entfernt." if status=="unlinked" else "Guildwatch ist auf diesem Discord-Server nicht aktiv."
