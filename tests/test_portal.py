@@ -34,7 +34,7 @@ class PortalTest(unittest.TestCase):
             import hashlib
             for key,kind in (("upload-key","upload"),("read-key","calendar")):
                 db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1',?,?,?,0)",(hashlib.sha256(key.encode()).hexdigest(),kind,kind))
-            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth')")
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
     def test_theme_palettes_and_accent_validation(self):
@@ -427,6 +427,34 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT payload FROM guild_view_data WHERE module='loot'").fetchone()[0],"[]")
             db.execute("UPDATE users SET admin=0 WHERE id=1")
         self.assertEqual(save([]),403)
+
+    def test_warcraft_logs_control_center(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.c.get("/")
+        with self.c.session_transaction() as session: csrf=session["csrf"]
+        path="/admin/warcraft-logs"
+        data=dict(csrf=csrf,wcl_client="fixture-id",wcl_secret="fixture-value",wcl_report="A"*16,wcl_enabled="1")
+        self.assertEqual(self.c.post(path,data=data).status_code,403)
+        self.login()
+        with self.c.session_transaction() as session: data["csrf"]=session["csrf"]
+        self.assertEqual(self.c.post(path,data={**data,"csrf":"bad"}).status_code,400)
+        with patch("warcraft_logs.Client.verify_forever",return_value=True) as verify:
+            self.assertEqual(self.c.post(path,data=data).status_code,302)
+            verify.assert_called_once_with("A"*16)
+        page=self.c.get("/admin").text
+        self.assertIn("warcraft-logs",page)
+        self.assertNotIn("fixture-value",page)
+        with patch("warcraft_logs.Client.verify_forever",side_effect=__import__("warcraft_logs").WarcraftLogsError("graphql")):
+            self.assertEqual(self.c.post(path,data={**data,"wcl_secret":"rotated"}).status_code,302)
+        with connect() as db:
+            self.assertEqual(__import__("warcraft_logs").config(db)["secret"],"fixture-value")
+        with patch("warcraft_logs.post_json") as network:
+            self.assertEqual(self.c.post(path,data={**data,"wcl_enabled":"","wcl_secret":""}).status_code,302)
+            network.assert_not_called()
+        with connect() as db:
+            self.assertFalse(__import__("warcraft_logs").config(db)["enabled"])
+            db.execute("DELETE FROM portal_config WHERE name='warcraft_logs'")
 
     def test_control_center(self):
         import io

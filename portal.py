@@ -23,6 +23,7 @@ from wow_assets import initialize as initialize_assets, install_assets, FALLBACK
 from characters import group_characters, role_labels, raid_role_groups
 from discord_support import SCHEMA as DISCORD_SCHEMA, snowflake, account_link, unlink_account, link_guild
 import discord_oauth
+import warcraft_logs
 
 REGIONS=("EU","US","KR","TW","CN")
 RULESETS=("PvE","PvP","RP-PvE","RP-PvP","Hardcore")
@@ -320,8 +321,10 @@ def install(app, connect):
                     db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_logo',?)",(logo,))
             return redirect(url_for("portal.control_center", saved=1))
         cfg=blizzard_config()
-        with connect() as db: dc=discord_oauth.config(db)
-        return render_template("portal.html",view="control",landing=landing_settings(),discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
+        with connect() as db:
+            dc=discord_oauth.config(db)
+            wcl=warcraft_logs.public_config(warcraft_logs.config(db))
+        return render_template("portal.html",view="control",landing=landing_settings(),wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
 
     features = {
         "signups": ("Terminantworten", "Zusagen, Absagen und Charakterwechsel im Webkalender"),
@@ -503,6 +506,7 @@ def install(app, connect):
         return render_template("portal.html",view="account",discord_link=discord_link,discord_ready=discord_ready,discord_profile=discord_profile,feeds=rows("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=?",(g.user["id"],)))
 
     discord_oauth.install(bp,app,connect,rate,write_user,require_login)
+    warcraft_logs.install(bp,connect,rate,write_user)
 
     @bp.post("/account/discord/unlink")
     def discord_unlink_account():

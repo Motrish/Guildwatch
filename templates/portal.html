@@ -110,6 +110,18 @@
 {% if site.custom_logo %}<label><input type="checkbox" name="reset_logo" value="1"> {{ "Guildwatch-Logo wiederherstellen"|ui }}</label>{% endif %}
 </section></div><button>{{ "Änderungen speichern"|ui }}</button><a href="{{url_for('portal.dashboard')}}">{{ "Zurück zum Dashboard"|ui }}</a></form>
 <section class="panel"><h2>{{ "Battle.net & Blizzard-API"|ui }}</h2><p class="muted">{{ ('Zugangsdaten vorhanden' if bnet_ready else 'Noch nicht eingerichtet')|ui }} · Einziger Anmeldeanbieter</p><form class="stack" method="post" action="{{url_for('portal.blizzard_settings')}}">{{hidden_csrf()}}{{blizzard_fields()}}<button>{{ "Verbindung testen & speichern"|ui }}</button></form></section>
+<section class="panel stack" id="warcraft-logs">
+<h2>Warcraft Logs (Forever)</h2>
+<p class="muted">{% if wcl_admin.enabled %}{{'Aktiviert' if ui_language=='de' else 'Enabled'}}{% else %}{{'Deaktiviert' if ui_language=='de' else 'Disabled'}}{% endif %}{% if wcl_admin.verified_at %} · {{'Verifiziert' if ui_language=='de' else 'Verified'}}: {{wcl_admin.verified_at|stamp}}{% endif %}</p>
+<p class="muted">{{'Nur öffentliche Reports. Zum Aktivieren oder Rotieren der Zugangsdaten einen öffentlichen Forever-Onyxia-Report testen.' if ui_language=='de' else 'Public reports only. Test a public Forever Onyxia report to enable the module or rotate credentials.'}}</p>
+<form class="stack" method="post" action="{{url_for('portal.warcraft_logs_settings')}}">{{hidden_csrf()}}
+<label>Client ID<input name="wcl_client" value="{{wcl_admin.client}}" maxlength="256" autocomplete="off"></label>
+<label>Client Secret<input type="password" name="wcl_secret" autocomplete="new-password" maxlength="512" placeholder="{{('Leer lassen zum Beibehalten' if ui_language=='de' else 'Leave empty to retain') if wcl_admin.has_secret else 'Client Secret'}}"></label>
+<label>{{'Forever-Onyxia-Reportcode' if ui_language=='de' else 'Forever Onyxia report code'}}<input name="wcl_report" maxlength="16" autocomplete="off" pattern="[A-Za-z0-9]{16}"></label>
+<label><input type="checkbox" name="wcl_enabled" value="1" {% if wcl_admin.enabled %}checked{% endif %}> {{'Warcraft Logs aktivieren' if ui_language=='de' else 'Enable Warcraft Logs'}}</label>
+<button>{{'Speichern / Verbindung testen' if ui_language=='de' else 'Save / test connection'}}</button>
+</form>
+</section>
 <section class="panel stack" id="discord-integration"><div class="section-title"><h2>{{"Discord-Integration"|ui}}</h2><span class="muted">{{'Aktiviert' if discord_admin.enabled else 'Deaktiviert'}}</span></div>
 <form class="stack" method="post" action="{{url_for('portal.discord_oauth_settings')}}">{{hidden_csrf()}}
 <label>Application / Client ID<input name="client_id" required value="{{discord_admin.client}}" maxlength="20" inputmode="numeric"></label>
