@@ -13,6 +13,7 @@ import os
 from urllib.parse import urlsplit
 from security import SCHEMA as SECURITY_SCHEMA, audit, quota
 import raid_signup
+import dashboard_layout
 from bnet_auth import SCHEMA as BNET_AUTH_SCHEMA, migrate as migrate_auth, auto_access, character_overview
 from bnet_portal import install_routes
 from blizzard_config import settings as blizzard_config
@@ -45,11 +46,12 @@ def realm_label(value):
     return " · ".join((p["region"],p["ruleset"],"Allianz" if p["faction"]=="Alliance" else "Horde"))
 
 def install(app, connect):
-    from localization import SCHEMA as LANGUAGE_SCHEMA, ui, wow, item_catalog_row
+    from localization import SCHEMA as LANGUAGE_SCHEMA, ui, wow, item_catalog_row, format_number
     from jinja2 import pass_context
     # Request-specific filters must not be constant-folded by Jinja.
     app.jinja_env.filters["ui"]=pass_context(lambda context,value:ui(value))
     app.jinja_env.filters["wow"]=pass_context(lambda context,value:wow(value))
+    app.jinja_env.filters["localized_number"]=pass_context(lambda context,value:format_number(value))
     app.jinja_env.filters['realm_label']=realm_label
     app.jinja_env.filters['raid_role_groups']=raid_role_groups
     from characters import SPECS, RAID_ROLES, SELECTABLE_SPECS, canonical_spec, web_raid_groups, ROLE_EMOJI_IDS
@@ -85,6 +87,7 @@ def install(app, connect):
         CREATE TABLE IF NOT EXISTS personal_feeds (digest TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, character TEXT NOT NULL, created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS attempts (bucket TEXT PRIMARY KEY, start INTEGER NOT NULL, count INTEGER NOT NULL);
         """)
+        dashboard_layout.migrate(db)
         from armory import SCHEMA as ARMORY_SCHEMA
         db.executescript(ARMORY_SCHEMA)
         from armory_v2 import SCHEMA as ARMORY_V2_SCHEMA
@@ -229,7 +232,7 @@ def install(app, connect):
             else:
                 db.execute("INSERT INTO attempts VALUES (?,?,1) ON CONFLICT(bucket) DO UPDATE SET start=excluded.start,count=1",(bucket,now))
             db.execute("DELETE FROM attempts WHERE start<?",(now-86400,))
-    themes = {"classic": "Nachtblau & Gold", "forest": "Smaragd", "violet": "Amethyst"}
+    from theme_config import THEMES as themes, PALETTES, SURFACES, css_variables, validate_accent
 
     def site_preferences():
         theme = request.form.get("theme", "classic")
@@ -243,7 +246,12 @@ def install(app, connect):
             values=sorted(set(int(v) for v in raw.split(","))) if raw else []
             if any(v>100 for v in values):abort(400,"Ungültige Gildenränge.")
             return values
-        return dict(theme=theme,welcome=welcome,registration=registration,calendar_ranks=ranks("calendar_ranks"),officer_ranks=ranks("officer_ranks"))
+        accent=request.form.get("accent","").strip().lower() if request.form.get("use_accent")=="1" else ""
+        if accent and not validate_accent(theme,accent):abort(400,"Akzentfarbe ungültig oder Kontrast zu gering.")
+        if request.form.get("use_accent")=="1" and not accent:abort(400,"Akzentfarbe ungültig oder Kontrast zu gering.")
+        discord_language=request.form.get("discord_language","de")
+        if discord_language not in ("de","en"):abort(400)
+        return dict(theme=theme,welcome=welcome,registration=registration,calendar_ranks=ranks("calendar_ranks"),officer_ranks=ranks("officer_ranks"),discord_language=discord_language,accent=accent)
 
     def save_preferences(db, preferences):
         db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_preferences',?)",
@@ -271,6 +279,25 @@ def install(app, connect):
         except (OSError, ValueError, Image.DecompressionBombError):
             abort(400, "Ungültige Bilddatei.")
 
+    def landing_settings():
+        row=one("SELECT value FROM portal_config WHERE name='landing_preferences'")
+        return json.loads(row[0]) if row else {}
+
+    @bp.post("/admin/landing")
+    def update_landing():
+        if not g.site_id or not g.user or not g.user["admin"]:abort(403)
+        values={}
+        for field,limit in (("welcome_en",280),("about_de",2000),("about_en",2000),("recruit_de",600),("recruit_en",600)):
+            value=request.form.get(field,"").strip()
+            if len(value)>limit:abort(400)
+            values[field]=value
+        for field in ("enabled","show_about","show_recruit","show_events","show_overview"):
+            values[field]=request.form.get("landing_enabled" if field=="enabled" else field)=="1"
+        with connect() as db:
+            write_owner(db,g.site_id,"site.landing",admin_only=True)
+            db.execute("INSERT OR REPLACE INTO portal_config VALUES ('landing_preferences',?)",(json.dumps(values,ensure_ascii=False),))
+        return redirect(url_for("portal.control_center",saved=1,_anchor="landing"),code=303)
+
     @bp.get("/site/logo.png")
     def site_logo():
         logo = one("SELECT value FROM portal_config WHERE name='site_logo'")
@@ -297,7 +324,7 @@ def install(app, connect):
         with connect() as db:
             dc=discord_oauth.config(db)
             wcl=warcraft_logs.public_config(warcraft_logs.config(db))
-        return render_template("portal.html",view="control",wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
+        return render_template("portal.html",view="control",landing=landing_settings(),wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
 
     features = {
         "signups": ("Terminantworten", "Zusagen, Absagen und Charakterwechsel im Webkalender"),
@@ -332,6 +359,8 @@ def install(app, connect):
             g.user=session_record(db) if session.get("sid") else None
             langs=db.execute("SELECT ui_language,wow_language FROM user_languages WHERE user_id=?",(g.user["id"],)).fetchone() if g.user else None
             g.ui_language,g.wow_language=tuple(langs) if langs else ("de","de")
+            if not g.user and request.endpoint=="portal.home" and request.args.get("lang") in ("de","en"):
+                g.ui_language=request.args["lang"]
             config = dict(db.execute("SELECT name,value FROM portal_config WHERE name IN ('site_guild','site_preferences')"))
             g.site_id = config.get("site_guild")
             g.disabled = disabled_modules(db, g.site_id) if g.site_id else set()
@@ -364,7 +393,7 @@ def install(app, connect):
     def common():
         if "csrf" not in session: session["csrf"]=secrets.token_urlsafe(24)
         site=one("SELECT id,name,visibility,EXISTS(SELECT 1 FROM portal_config WHERE name='site_logo') AS custom_logo FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
-        return dict(ui_language=g.ui_language,wow_language=g.wow_language,profile_avatar=profile_avatar(),site=site,features=features,disabled=g.disabled & features.keys(),preferences=g.preferences,themes=themes,guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
+        return dict(ui_language=g.ui_language,wow_language=g.wow_language,profile_avatar=profile_avatar(),site=site,features=features,disabled=g.disabled & features.keys(),preferences=g.preferences,themes=themes,theme_palette=PALETTES,theme_surfaces=SURFACES,theme_style=css_variables(g.preferences.get("theme","classic"),g.preferences.get("accent","")),guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
     @app.after_request
     def headers(response):
         if request.is_secure:response.headers["Strict-Transport-Security"]="max-age=31536000"
@@ -391,7 +420,7 @@ def install(app, connect):
         labels={400:"Ungültige Eingabe",401:"Anmeldung erforderlich",403:"Kein Zugriff",404:"Seite nicht gefunden",405:"Aktion nicht verfügbar",409:"Konflikt",413:"Daten zu groß",429:"Zu viele Anfragen",500:"Interner Fehler",503:"Dienst nicht verfügbar"}
         detail="Die Anfrage konnte nicht verarbeitet werden."
         if code in (400,409,413,429):detail=error.description
-        return render_template("portal.html",view="error",error_code=code,error_title=labels[code],error_detail=detail),code
+        return render_template("portal.html",view="error",error_code=code,error_title=ui(labels[code]),error_detail=ui(detail)),code
 
     def raid_roles_visible(obj):
         row=one("SELECT visible FROM raid_role_visibility WHERE guild_id=?",(obj["id"],))
@@ -441,7 +470,23 @@ def install(app, connect):
         if g.site_id:
             if g.user:
                 return redirect(url_for("portal.dashboard"))
-            return render_template("portal.html",view="landing")
+            obj=guild(g.site_id)
+            config=landing_settings()
+            enabled=bool(config.get("enabled") and obj["approved"])
+            public=enabled and obj["visibility"]=="public"
+            public_events=[]
+            if public and config.get("show_events"):
+                now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
+                public_events=[dict(title=e["title"],start=e["startTime"]) for e in snapshot(obj,False)["events"]
+                               if not e["hidden"] and e["startTime"]>now][:6]
+            language=g.ui_language
+            # Deliberately pass no membership records or participant data to the public template.
+            presentation=dict(enabled=enabled,show_overview=bool(public and config.get("show_overview")),
+                about=(config.get("about_"+language) or config.get("about_de","")) if enabled and config.get("show_about") else "",
+                recruit=(config.get("recruit_"+language) or config.get("recruit_de","")) if enabled and config.get("show_recruit") else "",
+                welcome=(config.get("welcome_en") if enabled and language=="en" else "") or g.preferences.get("welcome",""),
+                events=public_events,show_events=bool(public and config.get("show_events")),zone=obj["timezone"])
+            return render_template("portal.html",view="landing",landing=presentation)
         q=request.args.get("q","").strip()[:100]
         gs=rows("SELECT * FROM guilds WHERE approved=1 AND visibility='public' ORDER BY name")
         if q: gs=[obj for obj in gs if q.casefold() in obj["name"].casefold()]
@@ -500,6 +545,36 @@ def install(app, connect):
             if g.user:audit(db,g.user["id"],"logout")
         session.clear()
         return redirect(url_for("portal.home"))
+    @bp.post("/dashboard/layout")
+    def update_dashboard_layout():
+        require_login()
+        action = request.form.get("action", "save")
+        if action not in ("save", "reset"): abort(400)
+        with connect() as db:
+            user = write_user(db)
+            uid = user["id"]
+            if action == "reset":
+                dashboard_layout.reset(db, uid)
+            else:
+                if len(request.form.getlist("order")) > 100 or len(request.form.getlist("hidden")) > 100:
+                    abort(400)
+                layout = dashboard_layout.load(db, uid)
+                if "order" in request.form:
+                    if request.form.get("visibility") == "available":
+                        layout["order"] = dashboard_layout.reorder_available(layout["order"], request.form.getlist("order"), dashboard_widgets()[0])
+                    else:
+                        layout["order"] = request.form.getlist("order")
+                if request.form.get("visibility") == "1":
+                    layout["hidden"] = request.form.getlist("hidden")
+                elif request.form.get("visibility") == "available":
+                    available = set(dashboard_widgets()[0])
+                    visible = set(request.form.getlist("visible")) & available
+                    layout["hidden"] = [key for key in layout["hidden"] if key not in available] + sorted(available - visible)
+                    if "calendar" in visible:
+                        db.execute("UPDATE dashboard_calendar SET mode='all' WHERE user_id=? AND mode='off'", (uid,))
+                dashboard_layout.save(db, uid, layout)
+        return redirect(url_for("portal.dashboard"), code=303)
+
     @bp.post("/dashboard/calendar")
     def dashboard_calendar():
         require_login()
@@ -532,6 +607,58 @@ def install(app, connect):
             if len(calendar["events"]) == 5: break
         return calendar
 
+    def dashboard_widgets():
+        obj = guild(g.site_id) if g.site_id else None
+        navigation = guild_nav(obj) if obj else []
+        view = bool(obj and can_view(obj))
+        roster = view and (owner(obj) or roster_visible(obj))
+        calendar = view and "dashboard" not in g.disabled
+        available = dashboard_layout.available(shortcuts=bool(navigation),
+            calendar=calendar, characters=bool(obj and obj["approved"]),
+            gear=bool(roster and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
+            professions=bool(roster), raid_activity=bool(calendar and "signups" not in g.disabled),
+            guild_activity=view)
+        return available, navigation
+
+    def dashboard_statistics(obj, people, visible):
+        """Read only local caches; missing observations are represented by None."""
+        from armory_v2 import guild_equipment_changes, identity
+        from localization import locale_key, wow_locale
+        result = {}
+        if "gear" in visible:
+            changes = guild_equipment_changes(connect,obj["realm"],people)
+            changes.sort(key=lambda item:-item["timestamp"])
+            result["gear"] = changes[:6]
+        if "professions" in visible:
+            keys = {key:p for p in people if (key:=identity(obj["realm"],p["name"]))}
+            result["professions"] = [dict(name=p["name"],classToken=p["classToken"],data=None,fetched=None) for p in people]
+            if keys:
+                cached = {}
+                for region in {key[0] for key in keys}:
+                    section = locale_key("professions",region,wow_locale(region))
+                    records=rows("""SELECT slug,payload,fetched FROM armory_sections
+                        WHERE region=? AND section=? AND fetched>?""",(region,section,int(time.time())-7*86400))
+                    for record in records:
+                        key=(region,record["slug"])
+                        if key in keys:
+                            data=json.loads(record["payload"])
+                            if isinstance(data.get("professions"),list):
+                                cached[keys[key]["name"]] = (data["professions"],record["fetched"])
+                for person in result["professions"]:
+                    if person["name"] in cached:
+                        person["data"],person["fetched"]=cached[person["name"]]
+        if "raid_activity" in visible or "guild_activity" in visible:
+            data=snapshot(obj,owner(obj))
+            events=[e for e in data["events"] if e["native"] and not e["hidden"]]
+            if "raid_activity" in visible:
+                ids={e["id"] for e in events}
+                replies=[r["status"] for r in rows("SELECT event_id,status FROM event_signups WHERE guild_id=? AND user_id=?",(obj["id"],g.user["id"])) if r["event_id"] in ids]
+                result["raid_activity"]=dict(known=bool(data["exportedAt"]),total=len(replies),attending=sum(status in raid_signup.ATTENDING for status in replies),fetched=data["exportedAt"])
+            if "guild_activity" in visible:
+                now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
+                result["guild_activity"]=dict(known=bool(data["exportedAt"]),upcoming=sum(e["startTime"]>now for e in events),fetched=data["exportedAt"])
+        return result
+
     @bp.get("/dashboard")
     def dashboard():
         require_login()
@@ -542,10 +669,27 @@ def install(app, connect):
         site_guild = guild(g.site_id) if g.site_id else None
         with connect() as db:
             can_join = not site_guild or not (owner(site_guild) or member_of(db,g.site_id,g.user["id"]))
-        main = one("SELECT c.name FROM bnet_main m JOIN character_claims c USING(guild_id, user_id, character_key) WHERE m.guild_id=? AND m.user_id=?",
-                   (g.site_id,g.user["id"])) if site_guild else None
-        return render_template("portal.html",view="dashboard",upcoming=upcoming_events(),guilds=gs,member_guilds=member_guilds,
-                               dashboard_nav=guild_nav(site_guild) if site_guild else [],main_character=main,can_join=can_join)
+        with connect() as db:
+            layout = dashboard_layout.load(db, g.user["id"])
+        available, navigation = dashboard_widgets()
+        widgets = [key for key in layout["order"] if key in available]
+        visible = [key for key in widgets if key not in layout["hidden"]]
+        people = []
+        if set(visible) & {"characters","gear","professions"}:
+            with connect() as db:
+                people = [p for p in character_overview(db,g.user["id"],g.site_id)
+                          if p["eligible"] and p["guild_id"] == g.site_id]
+            # Do not fetch a roster from Blizzard simply to render dashboard links.
+            link_allowed = can_view(site_guild) and (owner(site_guild) or roster_visible(site_guild))
+            for person in people:
+                person["href"] = url_for("portal.character_page",gid=g.site_id,name=person["name"]) if link_allowed else ""
+        main = next((p for p in people if p["is_main"]), None)
+        return render_template("portal.html",view="dashboard",layout=layout,widget_ids=widgets,
+                               widget_labels=dashboard_layout.REGISTRY,visible_widgets=visible,
+                               upcoming=upcoming_events() if "calendar" in visible else None,
+                               guilds=gs,member_guilds=member_guilds,
+                               dashboard_nav=navigation,main_character=main if "characters" in visible else None,dashboard_characters=people,
+                               dashboard_stats=dashboard_statistics(site_guild,people,visible) if site_guild else {},can_join=can_join)
     @bp.post("/guilds")
     def create_guild():
         require_login()
@@ -1226,7 +1370,7 @@ def install(app, connect):
         previous=(month-dt.timedelta(days=1)).strftime("%Y-%m")
         following=(month+dt.timedelta(days=32)).replace(day=1).strftime("%Y-%m")
         labels=["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"]
-        return render_template("portal.html",view="month",guild=obj,month=month,month_label=labels[month.month-1]+" "+str(month.year),weeks=weeks,today=today,previous=previous,following=following,manage=owner(obj),calendar_manager=calendar_manager)
+        return render_template("portal.html",view="month",guild=obj,month=month,month_label=ui(labels[month.month-1])+" "+str(month.year),weeks=weeks,today=today,previous=previous,following=following,manage=owner(obj),calendar_manager=calendar_manager)
     @bp.get("/guild/<gid>")
     def guild_page(gid):
         obj=guild(gid)

@@ -162,7 +162,7 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
     if not key or section not in SECTIONS:return None
     region,slug=key;now=int(time.time())
     locale=wow_locale(region)
-    cache_section=locale_key(section,region,locale) if section=="specializations" else section
+    cache_section=locale_key(section,region,locale) if section!="character-media" else section
     args=(region,slug,cache_section)
     with connect() as db:
         row=db.execute("SELECT fetched,payload FROM armory_sections WHERE region=? AND slug=? AND section=?",args).fetchone()
@@ -170,7 +170,12 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
         cached=json.loads(row[1])
         current=(section!="character-media" or ((cached.get("render") or cached.get("avatar")) and "fallbacks" in cached)) and (section!="quests" or "active_records" in cached) and (section!="quests/completed" or "records" in cached) and (section!="pvp-summary" or "rank" in cached) and (section!="specializations" or cached.get("layout_version")==3)
         if current or testing:return dict(stamp=row[0],data=cached)
-    if testing or not configured():return None
+    if testing or not configured():
+        if section=="professions" and cache_section!=section:
+            with connect() as db:
+                fallback=db.execute("SELECT fetched,payload FROM armory_sections WHERE region=? AND slug=? AND section=?",(region,slug,section)).fetchone()
+            if fallback and now-fallback[0]<7*86400:return dict(stamp=fallback[0],data=json.loads(fallback[1]),fallback_locale=True)
+        return None
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         budget="armory-budget:"+str(now//60)
@@ -188,7 +193,7 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
         try:
             token=credentials()
             if token:
-                url=f"https://{region}.api.blizzard.com/profile/wow/character/{quote(slug,safe='')}/{section}?"+urlencode({"namespace":"profile-forever-"+region,"locale":locale if section=="specializations" else ("de_DE" if region=="eu" else "en_US")})
+                url=f"https://{region}.api.blizzard.com/profile/wow/character/{quote(slug,safe='')}/{section}?"+urlencode({"namespace":"profile-forever-"+region,"locale":locale if section!="character-media" else ("de_DE" if region=="eu" else "en_US")})
                 data=clean(section,read_json(Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"})),slug,region)
                 payload=json.dumps(data,ensure_ascii=False,allow_nan=False)
                 if len(payload.encode())>256*1024:raise ValueError("Section too large")
@@ -196,11 +201,16 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
                     db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?) ON CONFLICT(region,slug,section) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(*args,now,payload))
                     db.execute("DELETE FROM armory_sections WHERE fetched<?",(now-7*86400,))
                     db.execute("""DELETE FROM armory_sections WHERE rowid IN (
-                        SELECT rowid FROM armory_sections WHERE (section='professions')=?
+                        SELECT rowid FROM armory_sections WHERE (section='professions' OR section LIKE 'professions:%')=?
                         ORDER BY fetched DESC LIMIT -1 OFFSET 5000)""", (section=="professions",))
                 return dict(stamp=now,data=data)
         except (OSError,ValueError,TypeError,KeyError,OverflowError) as exc:log.warning("Armory section %s failed (%s, HTTP %s)",section,type(exc).__name__,exc.code if isinstance(exc,HTTPError) else "-")
-    return dict(stamp=row[0],data=json.loads(row[1])) if row and now-row[0]<7*86400 else None
+    if row and now-row[0]<7*86400:return dict(stamp=row[0],data=json.loads(row[1]))
+    if section=="professions" and cache_section!=section:
+        with connect() as db:
+            fallback=db.execute("SELECT fetched,payload FROM armory_sections WHERE region=? AND slug=? AND section=?",(region,slug,section)).fetchone()
+        if fallback and now-fallback[0]<7*86400:return dict(stamp=fallback[0],data=json.loads(fallback[1]),fallback_locale=True)
+    return None
 def record_equipment(db,region,slug,stamp,items):
     """Keep distinct successful equipment states so same-day changes stay visible."""
     payload = json.dumps([
@@ -273,7 +283,8 @@ def guild_equipment_changes(connect,realm,roster):
 def history(connect,realm,name,gear):
     key=identity(realm,name)
     if not key:return []
-    now=int(time.time());stamp=gear.get("stamp",0)
+    from localization import region_locale
+    now=int(time.time());stamp=gear.get("stamp",0) if wow_locale(key[0])==region_locale(key[0]) else 0
     with connect() as db:
         if gear.get("items") and now-86400<stamp<=now:
             payload=json.dumps([dict(slot=i.get("slot"),id=i["id"],name=i["name"],level=i.get("level",0)) for i in gear["items"]],ensure_ascii=False)

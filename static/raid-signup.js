@@ -20,7 +20,7 @@ for (const form of document.querySelectorAll("[data-raid-signup]")) {
             if(icon)preview.src=icon;
             else preview.removeAttribute("src");
         }
-        if (hint) hint.textContent=role?"Rolle: "+role:"Die Rolle ergibt sich automatisch aus dem Specc.";
+        if (hint) hint.textContent=role?((document.documentElement.lang==="en"?"Role: ":"Rolle: ")+role):(document.documentElement.lang==="en"?"The role is automatically derived from the spec.":"Die Rolle ergibt sich automatisch aus dem Specc.");
     }
     character.addEventListener("change",()=>{spec.value="";update(true);});
     spec.addEventListener("change",()=>update(false));
