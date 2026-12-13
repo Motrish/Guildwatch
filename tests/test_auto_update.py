@@ -12,7 +12,7 @@ echo "git $*" >> "$MOCK_LOG"
 case "$1" in
  branch) echo main;;
  status) if [[ "${DIRTY:-0}" == 1 ]]; then echo " M app.py"; fi;;
- remote) echo "${ORIGIN:-https://github.com/Motrish/Guildwatch_Server.git}";;
+ remote) echo "${ORIGIN:-https://github.com/Motrish/Guildwatch.git}";;
  rev-parse) if [[ "$2" == HEAD ]]; then cat "$MOCK_HEAD"; else echo "$CANDIDATE"; fi;;
  fetch|merge-base) ;;
  -c) echo "$CANDIDATE" > "$MOCK_HEAD";;
@@ -82,6 +82,10 @@ class HostUpdaterTests(unittest.TestCase):
         r=self.run_update(ORIGIN="https://github.com/Motrish/Guildsync_Server.git")
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertEqual(self.head.read_text().strip(),NEW)
+    def test_unknown_origin_refused(self):
+        r=self.run_update(ORIGIN="https://github.com/example/untrusted.git")
+        self.assertNotEqual(r.returncode,0)
+        self.assertNotIn("docker ",self.log.read_text())
     def test_skip_untested(self):
         r=self.run_update(CI_OK="0")
         self.assertEqual(r.returncode,0,r.stderr)
