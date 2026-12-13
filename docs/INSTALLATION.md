@@ -1,0 +1,36 @@
+# Installation on a new host
+
+This guide is for a disposable test instance or a new single-guild deployment. Existing installations must follow the backup and migration guidance in OPERATIONS.md. Do not remove existing volumes.
+
+## Host preparation
+
+Install Git, Docker Engine and Compose v2 on a supported Linux host. Configure DNS, TLS and a trusted HTTPS reverse proxy. Restrict SSH and Docker administration to operators. Never expose the Docker socket to Guildwatch.
+
+    git clone https://github.com/Motrish/Guildwatch.git
+    cd Guildwatch
+
+Use a private .env file (chmod 600). Example for a proxy running on the same host:
+
+    GUILDWATCH_BIND_ADDRESS=127.0.0.1
+    GUILDWATCH_PUBLIC_ORIGIN=https://YOUR-GUILDWATCH-HOST
+    GUILDWATCH_TRUSTED_HOSTS=YOUR-GUILDWATCH-HOST,127.0.0.1,localhost
+    GUILDSYNC_TRUST_PROXY=1
+
+Replace the hostname everywhere. The legacy proxy variable remains supported; do not rename the Compose project or named volume. For a remote reverse proxy, bind a restricted private interface instead and firewall the port. The proxy must overwrite forwarded proto and client address, preserve the public Host and forward to port 8080. Enable proxy trust only with direct backend access restricted.
+
+    docker compose config --quiet
+    docker compose up -d --build guildsync
+    curl -fsS https://YOUR-GUILDWATCH-HOST/health
+    docker compose exec guildsync python app.py setup-token
+
+Keep the printed setup code private. Create a Blizzard application and register the exact redirect URI described in CONFIGURATION.md.
+
+## Browser setup
+
+Open /setup over the public HTTPS address. Enter exact guild name, region, ruleset, faction, guild slug and Blizzard client credentials. EU/US support automatic membership. Select the desired registration policy; guild-only registration requires a supported region and slug. Complete Battle.net authentication to create the first administrator. If OAuth is cancelled, return to /setup and retry; the token is consumed only upon successful setup. Regenerate the code from the host if lost. Do not create a user by editing SQLite.
+
+Verify dashboard, private guild visibility, /admin, and /health after restarting the service. Start the optional bot only after its configuration is complete.
+
+## Acceptance
+
+Record host/Compose versions, exact Git commit, HTTPS and health results, restart, setup-token replay refusal and private-data access tests in #33. Redact tokens and user identities. This guide has not been validated on an independent live host.

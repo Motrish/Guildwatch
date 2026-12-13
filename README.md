@@ -3,6 +3,13 @@
 Development plan and release acceptance criteria: [ROADMAP.md](ROADMAP.md).
 Merge policy and required checks: [docs/MERGE_POLICY.md](docs/MERGE_POLICY.md).
 
+## Operator guides
+
+- [Installation and HTTPS](docs/INSTALLATION.md)
+- [Configuration and integrations](docs/CONFIGURATION.md)
+- [Operations, backup and recovery](docs/OPERATIONS.md)
+- [Privacy](docs/PRIVACY.md) · [Recurring raids](docs/RAID_SERIES.md)
+
 ## Battle.net setup and migration
 Create a Blizzard OAuth application at https://develop.battle.net/ and register the exact redirect URI `https://YOUR-HOST/account/battlenet/callback`. For a new installation run Compose and `docker compose exec guildsync python app.py setup-token`. Open /setup via your public HTTPS address, enter the setup code, guild information, Blizzard client ID/secret, and Armory guild slug. The setup validates client credentials, then redirects to Battle.net; the first administrator is created only after the successful callback. Credentials can subsequently be rotated (same client ID) in Control Center. An alternative is setting BLIZZARD_CLIENT_ID, BLIZZARD_CLIENT_SECRET and GUILDWATCH_PUBLIC_ORIGIN in the environment; the previous GUILDWATCH_PASSKEY_ORIGIN is a compatibility alias. GUI settings override the environment. The credentials are stored in the protected SQLite volume, not in the browser or source repository. Protect backups and restrict database/host access.
 
@@ -71,7 +78,7 @@ In the server's .env (do not commit or expose it):
 ```dotenv
 DISCORD_BOT_TOKEN=your-discord-bot-token
 DISCORD_MESSAGE_CONTENT=1
-GUILDSYNC_PUBLIC_URL=https://guildsync.motrish.de
+GUILDSYNC_PUBLIC_URL=https://YOUR-GUILDWATCH-HOST
 ```
 
 ```bash
@@ -92,13 +99,13 @@ Use /rezept suche:Arkanitbarren, or in the configured channel ask "Wer kann Arka
 Install the updater once in a **root-owned production checkout** of the public GitHub repository, on branch main. Requires systemd, git, Docker Compose, Python 3 and flock (util-linux). The web service and, if desired, the Discord service must already be deployed. Do not mount the Docker socket inside the web application.
 
 ```bash
-cd Guildwatch_Server
+cd Guildwatch
 git pull --ff-only
 docker compose --profile discord up -d --build
 sudo bash scripts/install-auto-update.sh
 ```
 
-Omit `--profile discord` if you do not use the bot. The timer checks GitHub every two minutes and only deploys the current fast-forward main commit after its push-triggered Server CI run succeeds. It preserves .env, Docker volumes and the running/disabled state of the optional Discord service. Before deploying it stores a consistent SQLite online backup (permissions 0600) in /var/lib/guildsync-auto-update/backups/. Recent backups are kept for at least 14 days; retain independent off-host backups as well. The updater builds images before recreating the services, then verifies /health and running container state. On failure it restores the prior checkout and image tags and blocks that failed commit until a new commit arrives. It does not roll back database writes or automatically reverse schema changes. The bot's live Discord authentication is not verified by the health check. Do not perform concurrent manual Git operations/deployments while the timer is active.
+Omit `--profile discord` if you do not use the bot. The timer checks GitHub every two minutes and requires successful push CI AND independent RSA approval of the exact fast-forward main commit. The repository rename compatibility issue #77 must be resolved and #47 tested before enabling this updater. It preserves .env, Docker volumes and the running/disabled state of the optional Discord service. Before deploying it stores a consistent SQLite online backup (permissions 0600) in /var/lib/guildsync-auto-update/backups/. Recent backups are kept for at least 14 days; retain independent off-host backups as well. The updater builds images before recreating the services, then verifies /health and running container state. On failure it restores the prior checkout and image tags and blocks that failed commit until a new commit arrives. It does not roll back database writes or automatically reverse schema changes. The bot's live Discord authentication is not verified by the health check. Do not perform concurrent manual Git operations/deployments while the timer is active.
 
 ```bash
 systemctl list-timers guildsync-auto-update.timer
@@ -115,7 +122,7 @@ sudo systemctl start guildsync-auto-update.service
 The updater uses outbound GitHub access, no webhook, no GitHub credentials and no privileged updater inside Docker. Only trusted maintainers should have write access to main: a successful CI build is not a security review. A host interruption during deployment or a failed rollback can require manual recovery. The mock-host tests exercise CI gating, backups and rollback decisions, not a real Docker production deployment.
 
 ## Rebranding and domain migration
-Guildwatch is the public name. Existing `guildsync` Compose service names, environment variables, SQLite data, calendar UIDs and host updater state are intentionally retained. Do not rename the production checkout directory or Compose project without a separate volume migration. Update the existing checkout remote using `git remote set-url origin https://github.com/Motrish/Guildwatch_Server.git`. The updated updater also accepts legacy origin URLs. Keep the existing HTTPS address until the new domain and TLS are configured; set `GUILDSYNC_PUBLIC_URL` to the new public URL only after it is live. Keep the old URL available for existing clients and subscriptions. Discord application display name and avatar are managed in the Discord Developer Portal.
+Guildwatch is the public name. Existing `guildsync` Compose service names, environment variables, SQLite data, calendar UIDs and host updater state are intentionally retained. Do not rename the production checkout directory or Compose project without a separate volume migration. Update the existing checkout remote using `git remote set-url origin https://github.com/Motrish/Guildwatch.git`. The existing updater still expects legacy repository URLs; do not enable it for the renamed repository until #77 and #47 are resolved. Preserve the existing checkout and Compose project. Keep the existing HTTPS address until the new domain and TLS are configured; set `GUILDSYNC_PUBLIC_URL` to the new public URL only after it is live. Keep the old URL available for existing clients and subscriptions. Discord application display name and avatar are managed in the Discord Developer Portal.
 
 Discord loot embeds now link to the German Forever Wowhead item page and show the recipient, item quality, cached tooltip stats and a rendered PNG tooltip when Attach Files is permitted. The bot automatically provisions nine reusable application emojis from the same class icon source as the portal. Missing icons or class metadata fall back to text; no server emoji management permission is required. Existing loot posts are not replayed.
 
@@ -129,7 +136,7 @@ Browser authentication is Battle.net only; see migration above. Security logs re
 
 Guild calendar data has a 16 MiB storage limit per guild. Writes that exceed it roll back. Discord allows up to 16 queued searches globally and 12 searches per minute per guild.
 
-The containers now use read-only root filesystems, drop Linux capabilities, prohibit privilege escalation, limit CPU/memory/PIDs and use an isolated temporary filesystem. For compatibility the existing published port is preserved. Set `GUILDWATCH_BIND_ADDRESS=127.0.0.1` for a host-local reverse proxy, or use a restricted private interface/network for a remote reverse proxy; block external access to port 8080. Set `GUILDWATCH_TRUSTED_HOSTS=guildsync.motrish.de,guild.watch,127.0.0.1,localhost` to match actual hostnames including internal health probes. Enable proxy trust only behind a trusted proxy that overwrites forwarding headers. Keep database and backups private. Calendar URL tokens should be redacted in upstream proxy access logs.
+The containers now use read-only root filesystems, drop Linux capabilities, prohibit privilege escalation, limit CPU/memory/PIDs and use an isolated temporary filesystem. For compatibility the existing published port is preserved. Set `GUILDWATCH_BIND_ADDRESS=127.0.0.1` for a host-local reverse proxy, or use a restricted private interface/network for a remote reverse proxy; block external access to port 8080. Set `GUILDWATCH_TRUSTED_HOSTS=YOUR-GUILDWATCH-HOST,127.0.0.1,localhost` to match actual hostnames including internal health probes. Enable proxy trust only behind a trusted proxy that overwrites forwarding headers. Keep database and backups private. Calendar URL tokens should be redacted in upstream proxy access logs.
 
 ### Signed automatic updates (mandatory after security upgrade)
 
@@ -165,7 +172,7 @@ Armory troubleshooting: `docker compose logs -f guildsync` shows OAuth/equipment
 
 ## Armory 2.0
 
-Character profiles now have separate lazily loaded sections with six-hour caches (stale data may be shown for up to seven days). In guild settings, the guild leader can enable individual sections (including gear) for visitors with roster access. Profession visibility also applies; own approved characters can see their own Blizzard sections when they have roster access. Gear history is available only to guild management or claimed characters; it captures gear on profile visits, one snapshot per UTC day for up to 90 days, with global limits. Background updates cover professions; the other character sections refresh on profile visits. Missing values are not fabricated. Talent groups use numeric specialization IDs and Blizzard's static talent-tree index and node positions; when static layouts are unavailable learned talents remain visible. Blizzard recipe lists are also searchable from cached character profession data on the guild recipe page when both profession-section and recipe visibility permit it, without treating recipe IDs as spell IDs. Character-value snapshots are recorded on authorized statistics visits.
+Character profiles now have separate lazily loaded sections with six-hour caches (stale data may be shown for up to seven days). In guild settings, the guild leader can enable individual sections (including gear) for visitors with roster access. Profession visibility also applies; own approved characters can see their own Blizzard sections when they have roster access. Gear history is access-controlled and supports timestamped comparisons; legacy daily samples and gaps are identified. See the character history controls and configured retention; historical observations do not prove item acquisition. Background updates cover professions; the other character sections refresh on profile visits. Missing values are not fabricated. Talent groups use numeric specialization IDs and Blizzard's static talent-tree index and node positions; when static layouts are unavailable learned talents remain visible. Blizzard recipe lists are also searchable from cached character profession data on the guild recipe page when both profession-section and recipe visibility permit it, without treating recipe IDs as spell IDs. Character-value snapshots are recorded on authorized statistics visits.
 
 Battle.net login and character verification use the same callback; see setup above.
 
@@ -191,11 +198,11 @@ Battle.net remains the sole web login. Users link their Discord account using OA
 
 ### Discord OAuth2
 
-In the Discord Developer Portal create an application and bot, and register the exact redirect URI `https://YOUR-GUILDWATCH-HOST/auth/discord/callback`. Save Application ID, client secret and bot token in Control Center → Discord. Add the bot using the generated link; select the server and channels in guild settings and enable the integration. Start (or restart after token changes) the optional bot service with `docker compose --profile discord up -d --build --force-recreate discord-bot`. Existing account links are retained; users can unlink and reconnect through OAuth2. Battle.net remains the only login provider. OAuth access tokens are not persisted; membership is verified when linking if enabled. Discord raid replies are supported; role/nickname synchronization is not implemented.
+In the Discord Developer Portal create an application and bot, and register the exact redirect URI `https://YOUR-GUILDWATCH-HOST/auth/discord/callback`. Save Application ID, client secret and bot token in Control Center → Discord. Add the bot using the generated link; select the server and channels in guild settings and enable the integration. Start (or restart after token changes) the optional bot service with `docker compose --profile discord up -d --build --force-recreate discord-bot`. Existing account links are retained; users can unlink and reconnect through OAuth2. Battle.net remains the only login provider. OAuth access tokens are not persisted; membership is verified when linking if enabled. Discord raid replies are supported; optional role and nickname synchronization is implemented, with opt-in and permission safeguards; live acceptance remains outstanding.
 
 ### Interactive raid signup
 
-Create and edit events exclusively in the Guildwatch web calendar. The bot mirrors up to 25 upcoming events into the configured raid channel. Website and Discord use the same transactional response service. Signups use buttons only. The Specc button opens a private character/spec selector with WoW emojis. Role buttons filter the available specs. The bot no longer needs Add Reactions. Manage Messages is retained to remove old reactions and keep tracked raid posts clean; without it, the bot removes its own seeded reactions where possible. Capacity overflow is benched; the event-specific signup deadline applies to both clients. Use the withdraw button to cancel participation. Only linked accounts with current guild access may respond. Rebuild both services. The web editor supports finite series (up to 26 separately editable events), optional total and per-role caps, signup deadlines, and an event-specific reminder in the raid channel. Raid leaders can adjust roles and statuses of existing replies. Individual DM reminders, automatic recurring schedules and full composition/drag-and-drop editing are not yet provided.
+Create and edit events exclusively in the Guildwatch web calendar. The bot mirrors up to 25 upcoming events into the configured raid channel. Website and Discord use the same transactional response service. Signups use buttons only. The Specc button opens a private character/spec selector with WoW emojis. Role buttons filter the available specs. The bot no longer needs Add Reactions. Manage Messages is retained to remove old reactions and keep tracked raid posts clean; without it, the bot removes its own seeded reactions where possible. Capacity overflow is benched; the event-specific signup deadline applies to both clients. Use the withdraw button to cancel participation. Only linked accounts with current guild access may respond. Rebuild both services. The web editor supports finite series (up to 26 separately editable events), optional total and per-role caps, signup deadlines, and an event-specific reminder in the raid channel. Raid leaders can adjust roles and statuses of existing replies. Personal opt-in DM reminders, rolling recurring schedules (default generation lead time seven days), and separate visual lineup planning are implemented; live acceptance remains outstanding.
 
 Class and spec emojis remain visible in participant lists and the private signup selector. Existing signup data is unaffected by removing reactions. Manually added reactions do not change attendance.
 
