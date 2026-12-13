@@ -1,5 +1,6 @@
 """One bot process; shares the portal's persistent SQLite database."""
 import asyncio
+from env_compat import setting
 import datetime as dt
 import json
 import logging
@@ -29,7 +30,7 @@ logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("guildsync.discord")
 TOKEN=bot_settings(connect)["token"].strip()
 from blizzard_config import settings as blizzard_settings
-BASE=(blizzard_settings()["origin"] or os.environ.get("GUILDSYNC_PUBLIC_URL","https://guildsync.motrish.de")).rstrip("/")
+BASE=(blizzard_settings()["origin"] or setting("GUILDWATCH_PUBLIC_URL","https://guildsync.motrish.de")).rstrip("/")
 READ_CONTENT=os.environ.get("DISCORD_MESSAGE_CONTENT","0")=="1"
 MENTIONS=discord.AllowedMentions.none()
 intents=discord.Intents.none()

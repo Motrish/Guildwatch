@@ -3,7 +3,10 @@
 set -Eeuo pipefail
 umask 077
 cd -- "$(dirname -- "$(realpath "$0")")/.."
-state="${GUILDSYNC_UPDATE_STATE_DIR:-/var/lib/guildsync-auto-update}"
+if [[ -n "${GUILDWATCH_UPDATE_STATE_DIR:-}" && -n "${GUILDSYNC_UPDATE_STATE_DIR:-}" && "$GUILDWATCH_UPDATE_STATE_DIR" != "$GUILDSYNC_UPDATE_STATE_DIR" ]]; then
+  echo "Conflicting updater state variables; using GUILDWATCH_UPDATE_STATE_DIR" >&2
+fi
+state="${GUILDWATCH_UPDATE_STATE_DIR:-${GUILDSYNC_UPDATE_STATE_DIR:-/var/lib/guildsync-auto-update}}"
 mkdir -p "$state/backups"
 exec 9>"$state/lock"
 flock -n 9 || exit 0
@@ -81,7 +84,7 @@ done
 backup=$(mktemp "$state/backups/.calendar-XXXXXXXX")
 if ! "${compose[@]}" exec -T guildsync python -c '
 import sqlite3,tempfile,os,sys,shutil
-path=os.environ.get("GUILDSYNC_DB","/data/calendar.db")
+path=os.environ.get("GUILDWATCH_DB") or os.environ.get("GUILDSYNC_DB") or "/data/calendar.db"
 with tempfile.TemporaryDirectory() as d:
     name=os.path.join(d,"calendar.db")
     src=sqlite3.connect(path)
