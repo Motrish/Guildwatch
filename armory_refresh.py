@@ -1,5 +1,6 @@
 """Refresh the configured single-guild Armory cache even without page visits."""
 import sqlite3
+import os
 import time
 
 from armory import equipment
@@ -97,14 +98,30 @@ def refresh_once(connect):
             section_data(connect,realm,name,"professions",background=True)
         else:
             equipment(connect,realm,name,character_class,background=True)
+    # Optional background stats: one candidate per tick, same shared budget and cooldown.
+    if os.environ.get("GUILDWATCH_HISTORY_BACKGROUND")=="1":
+        with connect() as db:
+            enabled=db.execute("SELECT 1 FROM bnet_rosters WHERE guild_id=? AND enabled=1 AND fetched=?",(gid,snapshot["exportedAt"])).fetchone()
+            states={(r,s):(f or 0,a or 0) for r,s,f,a in db.execute("""SELECT p.region,p.slug,p.fetched,a.attempted FROM armory_sections p LEFT JOIN armory_section_attempt a USING(region,slug,section) WHERE p.section=\'statistics\' UNION ALL SELECT a.region,a.slug,0,a.attempted FROM armory_section_attempt a WHERE a.section=\'statistics\' AND NOT EXISTS(SELECT 1 FROM armory_sections p WHERE p.region=a.region AND p.slug=a.slug AND p.section=a.section)""")}
+        eligible=[]
+        if enabled:
+            for char in snapshot["characters"]:
+                key=identity(realm,char["name"])
+                if key:
+                    f,a=states.get(key,(0,0))
+                    if now-f>=21600 and now-a>=900:eligible.append((a,f,char["name"]))
+        if eligible:section_data(connect,realm,sorted(eligible)[0][2],"statistics",background=True)
     from recipe_assets import refresh_recipe_products
     refresh_recipe_products(connect)
 
 
 def run(should_continue, logger, connect):
+    from diagnostics import report
     while should_continue():
         try:
             refresh_once(connect)
+            report(connect,"armory_worker","ok")
         except (sqlite3.Error, ValueError, KeyError) as exc:
+            report(connect,"armory_worker","error")
             logger.warning("Background Armory refresh failed (%s)", type(exc).__name__)
         time.sleep(20)

@@ -1,0 +1,21 @@
+<section class="panel stack"><p class="eyebrow">Control Center</p><h1>{{"Systemdiagnose"|ui}}</h1>
+<p class="muted">{{"Messwerte aus lokalen Abrufen; ein erreichbarer Dienst ist kein Nachweis für eine erfolgreiche externe API."|ui}} · {{diag.now|stamp}}</p>
+<a href="{{url_for('portal.control_center')}}">{{"Zurück zur Administration"|ui}}</a></section>
+{% macro timestamp(value) %}{{value|stamp if value else '–'}}{% endmacro %}
+{% macro yesno(value) %}{{("Ja" if value else "Nein")|ui}}{% endmacro %}
+<div class="dashboard-grid">
+<section class="panel stack"><h2>Web / SQLite</h2><p>{{"Datenbank lesbar"|ui}}: {{yesno(diag.db_ok)}}</p><p>{{"Worker zuletzt aktiv"|ui}}: {{yesno(diag.worker_recent)}}</p><p>{{"Nächster frühestmöglicher Lauf"|ui}}: {{timestamp(diag.next_tick)}}</p></section>
+<section class="panel stack"><h2>Blizzard Armory</h2><p>{{"Zugangsdaten vorhanden"|ui}}: {{yesno(diag.blizzard_ready)}}</p><p>{{"Gildenimport aktiviert"|ui}}: {{yesno(diag.roster_enabled)}}</p><p>{{"Letzter erfolgreicher Import:"|ui}} {{timestamp(diag.roster_success)}}</p><p>{{"Letzter Versuch:"|ui}} {{timestamp(diag.roster_attempt)}}</p>
+<p>{{"API-Budget dieser Minute"|ui}}: {{diag.budget_used}} / 12 ({{"Hintergrundprofile"|ui}}: 8) · {{timestamp(diag.budget_reset)}}</p>
+<form method="post">{{hidden_csrf()}}<button name="action" value="roster" {% if not diag.blizzard_ready or not diag.roster_enabled or diag.manual_after>diag.now %}disabled{% endif %}>{{"Gildenimport jetzt anfordern"|ui}}</button></form>
+<p class="muted">{{"Mindestens 60 Sekunden Pause; bestehende API-Limits gelten."|ui}}</p></section>
+<section class="panel stack"><h2>Discord</h2><p>{{"Bot-Token vorhanden"|ui}}: {{yesno(diag.discord_configured)}}</p><p>OAuth: {{yesno(diag.discord_oauth)}}</p><p>{{"Aktiviert"|ui}}: {{yesno(diag.discord_enabled)}}</p><p>{{"Aktueller Gateway-Herzschlag"|ui}}: {{yesno(diag.discord_recent)}}</p></section>
+<section class="panel stack"><h2>Warcraft Logs</h2><p>{{"Zugangsdaten vorhanden"|ui}}: {{yesno(diag.wcl_configured)}}</p><p>{{"Aktiviert"|ui}}: {{yesno(diag.wcl_enabled)}}</p><p>{{"Letzte erfolgreiche Verifikation"|ui}}: {{timestamp(diag.wcl_verified)}}</p><p>{{"Kein periodischer Reportimport eingerichtet."|ui}}</p></section></div>
+<section class="panel stack"><h2>{{"Cache-Abdeckung"|ui}}</h2><p class="muted">{{"Nur regionale Standarddaten der zuletzt importierten Gildenliste. Versuche ohne neuere erfolgreiche Daten können noch laufen."|ui}}</p>
+{% set labels={'equipment':'Ausrüstung','professions':'Berufe','statistics':'Werte','specializations':'Spezialisierungen','character-media':'Charakterbild'} %}
+{% for c in diag.counts %}<div class="module-row"><div><strong>{{labels[c.name]|ui}}</strong> · {{c.cached}}/{{c.total}} {{'Im Cache'|ui}} · {{c.fresh}} {{'Aktuell'|ui}} · {{c.unresolved}} {{'Ohne neueren Erfolg'|ui}}<div class="muted">{{"Letzter Versuch:"|ui}} {{timestamp(c.last_attempt)}} · {{"Letzter Erfolg"|ui}} {{timestamp(c.last_success)}}</div></div></div>{% endfor %}</section>
+<section class="panel stack"><h2>{{"Letzte Prozessmessungen"|ui}}</h2>
+{% set components={'armory_worker':'Armory-Worker','discord_gateway':'Discord Gateway','discord_board':'Discord Raidboard','discord_news':'Discord News','discord_reminders':'Discord Erinnerungen','roster_manual':'Manueller Gildenimport','wcl_probe':'Warcraft Logs Test'} %}
+{% set statuses={'ok':'Erfolgreich','error':'Fehler','skipped':'Übersprungen','pending':'Ausstehend','imported':'Importiert','fresh':'Aktuell','cooldown':'Wartezeit','budget':'API-Limit','disabled':'Deaktiviert','unconfigured':'Noch nicht eingerichtet','invalid':'Ungültig','unavailable':'Nicht verfügbar','changed':'Geändert','unsupported':'Nicht unterstützt','testing':'Testmodus','disconnected':'Getrennt'} %}
+{% for key,label in components.items() %}{% set row=diag.states.get(key) %}<div class="module-row"><div><strong>{{label|ui}}</strong> · {{statuses.get(row.status,'Unbekannt')|ui if row else 'Keine Messung'|ui}}<div class="muted">{{"Letzter Versuch:"|ui}} {{timestamp(row.attempted if row else 0)}} · {{"Letzter Erfolg"|ui}} {{timestamp(row.succeeded if row else 0)}}</div></div></div>{% endfor %}
+<p class="muted">{{"Discord-Prozessmessungen zeigen abgeschlossene Verarbeitung, nicht garantierte Nachrichtenzustellung."|ui}}</p></section>
