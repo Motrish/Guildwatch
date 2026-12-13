@@ -272,14 +272,28 @@ try:
             assert page.locator('[data-plan-drop="2"] [data-plan-card="1"]').count()==1
         with connect() as db:
             assert [tuple(x) for x in db.execute("SELECT role,status FROM event_signups WHERE event_id='web-board-fixture' ORDER BY user_id")]==[("T",6),("H",6)]
-        # The lineup page has no dashboard shortcut: open the actual profile menu.
+        # Reach the consolidated settings from the profile, then use the settings tabs.
         menu=page.locator("#profile-menu")
         assert menu.count()==1
         if not menu.evaluate("(element)=>element.open"):
             menu.locator("summary").click()
         with page.expect_navigation():
-            menu.get_by_role("link",name="Control Center",exact=True).click()
-        assert page.url==origin+"/admin"
+            menu.get_by_role("link",name="Einstellungen",exact=True).click()
+        assert page.url==origin+"/settings/account"
+        for width in (375,1280):
+            page.set_viewport_size({"width":width,"height":812})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1"),width
+            if width==375:
+                tabs=page.locator("details.mobile-guild-nav").filter(has=page.locator('a[href="/settings/admin"]'))
+                if not tabs.evaluate("(element)=>element.open"):
+                    tabs.locator("summary").click()
+            else:
+                tabs=page.locator("nav.desktop-guild-tabs").filter(has=page.locator('a[href="/settings/admin"]'))
+            for path in ("/settings/account","/settings/my-characters","/settings/guild","/settings/roles","/settings/admin"):
+                assert tabs.locator('a[href="'+path+'"]').is_visible(),(width,path)
+        with page.expect_navigation():
+            tabs.get_by_role("link",name="Control Center",exact=True).click()
+        assert page.url==origin+"/settings/admin"
         page.locator('[name="theme"]').select_option("violet")
         with page.expect_navigation():
             page.get_by_role("button",name="Änderungen speichern").click()
