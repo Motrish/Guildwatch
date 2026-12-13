@@ -37,6 +37,27 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','blizzard_settings','discord_oauth')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_dashboard_widget_visibility(self):
+        with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        html=self.c.get("/dashboard").text
+        self.assertIn('data-dashboard-widget="calendar"',html)
+        self.assertIn('data-dashboard-widget="shortcuts"',html)
+        csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
+        self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,visibility="available",visible=["shortcuts","unknown"])).status_code,303)
+        html=self.c.get("/dashboard").text
+        self.assertNotIn('data-dashboard-widget="calendar"',html)
+        self.assertIn('data-dashboard-widget="shortcuts"',html)
+        with connect() as db:db.execute("INSERT INTO disabled_modules VALUES ('g1','dashboard')")
+        self.c.post("/dashboard/layout",data=dict(csrf=csrf,visibility="available",visible=["calendar","shortcuts"]))
+        html=self.c.get("/dashboard").text
+        self.assertNotIn('data-dashboard-widget="calendar"',html)
+        self.assertNotIn('name="visible" value="calendar"',html)
+        self.assertEqual(self.c.post("/dashboard/calendar",data=dict(csrf=csrf,mode="all")).status_code,404)
+        with connect() as db:db.execute("DELETE FROM disabled_modules WHERE guild_id='g1'")
+        self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="reset"))
+        self.assertIn('data-dashboard-widget="calendar"',self.c.get("/dashboard").text)
+
     def test_dashboard_layout_storage_and_reset(self):
         import dashboard_layout as layout
         with connect() as db:

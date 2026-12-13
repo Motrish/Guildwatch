@@ -3,7 +3,11 @@ import json
 
 VERSION = 1
 # Stable IDs; new widgets are visible by default unless explicitly hidden.
-WIDGETS = ("shortcuts", "calendar")
+REGISTRY = {"shortcuts": "Gildenbereiche", "calendar": "Meine Termine"}
+WIDGETS = tuple(REGISTRY)
+
+def available(*, navigation, calendar):
+    return [key for key, enabled in (("shortcuts", navigation), ("calendar", calendar)) if enabled]
 SCHEMA = """CREATE TABLE IF NOT EXISTS dashboard_layout (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     version INTEGER NOT NULL,
