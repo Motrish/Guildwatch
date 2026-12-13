@@ -9,7 +9,7 @@ cd "$repo"
 [[ "$(stat -c %u "$repo")" == 0 && "$(stat -c %u "$repo/.git")" == 0 ]] || { echo "Use a root-owned production checkout."; exit 1; }
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "Commit or resolve tracked local changes first."; exit 1; }
 docker compose version >/dev/null
-[[ -n "$(docker compose ps --status running -q guildsync)" ]] || { echo "Deploy and start Guildsync manually first."; exit 1; }
+[[ -n "$(docker compose ps --status running -q guildwatch)" ]] || { echo "Deploy and start Guildwatch manually first."; exit 1; }
 install -d -m 0700 /var/lib/guildsync-auto-update/backups
 cat > /etc/systemd/system/guildsync-auto-update.service <<EOF
 [Unit]
