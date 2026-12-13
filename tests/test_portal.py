@@ -37,12 +37,34 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','blizzard_settings','discord_oauth')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_dashboard_statistics_missing_and_permissions(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        html=self.c.get("/dashboard").text
+        self.assertIn('data-dashboard-widget="gear"',html)
+        self.assertIn('data-dashboard-widget="raid_activity"',html)
+        self.assertIn("Keine Cache-Daten",html)
+        with connect() as db:
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','loot')")
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','signups')")
+            db.execute("INSERT INTO users(id,username,password) VALUES (2,'visitor','')")
+            db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
+        html=self.c.get("/dashboard").text
+        self.assertNotIn('data-dashboard-widget="gear"',html)
+        self.assertNotIn('data-dashboard-widget="raid_activity"',html)
+        other=app.test_client()
+        with other.session_transaction() as s:s["sid"]=fixture_session("visitor")
+        html=other.get("/dashboard").text
+        self.assertNotIn('data-dashboard-widget="professions"',html)
+        self.assertNotIn('data-dashboard-widget="guild_activity"',html)
+
     def test_dashboard_widget_order(self):
         with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
         html=self.c.get("/dashboard").text
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
-        data=dict(csrf=csrf,visibility="available",visible=["calendar","shortcuts","characters"],order=["calendar","shortcuts","characters"])
+        data=dict(csrf=csrf,visibility="available",visible=["calendar","shortcuts","characters"],order=["calendar","shortcuts","characters","gear","professions","raid_activity","guild_activity"])
         self.assertEqual(self.c.post("/dashboard/layout",data=data).status_code,303)
         html=self.c.get("/dashboard").text
         self.assertLess(html.index('data-dashboard-widget="calendar"'),html.index('data-dashboard-widget="shortcuts"'))
@@ -89,7 +111,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="wrong")).status_code,400)
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,order=["calendar","unknown","calendar"],hidden=["shortcuts","unknown"],visibility="1",user_id=2)).status_code,303)
         with connect() as db:
-            self.assertEqual(layout.load(db,1),{"order":["calendar","shortcuts","characters"],"hidden":["shortcuts"]})
+            self.assertEqual(layout.load(db,1),{"order":["calendar","shortcuts","characters","gear","professions","raid_activity","guild_activity"],"hidden":["shortcuts"]})
             self.assertEqual(layout.load(db,2),layout.normalize({}))
             layout.migrate(db)
             self.assertEqual(layout.load(db,1)["hidden"],["shortcuts"])

@@ -215,3 +215,5 @@ Use Customize dashboard to select individual widgets. Unavailable widgets are om
 Reorder dashboard widgets by dragging or using the up/down buttons (keyboard and touch compatible), then save. Hidden widgets keep their order; unavailable widgets retain their slots.
 
 The verified-character widget shows only the current account's eligible guild characters from the fresh official roster and Battle.net verification; main first, with class icons and accessible profile links when roster visibility permits. The event widget uses the calendar's own visibility rules, personal responses and guild timezone, with direct links to the event response form.
+
+Optional dashboard widgets show personal epic gear changes, professions, responses to currently visible raids, and visible upcoming guild events. These are local-cache observations, not Warcraft Logs attendance or guaranteed item drops. Missing cache data is distinguished from recorded zero counts, and module/roster visibility checks apply. No per-character remote API calls are made for these widgets.

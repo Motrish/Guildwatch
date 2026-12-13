@@ -563,10 +563,54 @@ def install(app, connect):
     def dashboard_widgets():
         obj = guild(g.site_id) if g.site_id else None
         navigation = guild_nav(obj) if obj else []
+        view = bool(obj and can_view(obj))
+        roster = view and (owner(obj) or roster_visible(obj))
+        calendar = view and "dashboard" not in g.disabled
         available = dashboard_layout.available(navigation=bool(navigation),
-            calendar=bool(obj and can_view(obj) and "dashboard" not in g.disabled),
-            characters=bool(obj and obj["approved"]))
+            calendar=calendar, characters=bool(obj and obj["approved"]),
+            gear=bool(roster and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
+            professions=bool(roster), raid_activity=bool(calendar and "signups" not in g.disabled),
+            guild_activity=view)
         return available, navigation
+
+    def dashboard_statistics(obj, people, visible):
+        """Read only local caches; missing observations are represented by None."""
+        from armory_v2 import guild_equipment_changes, identity
+        from localization import locale_key, wow_locale
+        result = {}
+        if "gear" in visible:
+            changes = guild_equipment_changes(connect,obj["realm"],people)
+            changes.sort(key=lambda item:-item["timestamp"])
+            result["gear"] = changes[:6]
+        if "professions" in visible:
+            keys = {key:p for p in people if (key:=identity(obj["realm"],p["name"]))}
+            result["professions"] = [dict(name=p["name"],classToken=p["classToken"],data=None,fetched=None) for p in people]
+            if keys:
+                cached = {}
+                for region in {key[0] for key in keys}:
+                    section = locale_key("professions",region,wow_locale(region))
+                    records=rows("""SELECT slug,payload,fetched FROM armory_sections
+                        WHERE region=? AND section=? AND fetched>?""",(region,section,int(time.time())-7*86400))
+                    for record in records:
+                        key=(region,record["slug"])
+                        if key in keys:
+                            data=json.loads(record["payload"])
+                            if isinstance(data.get("professions"),list):
+                                cached[keys[key]["name"]] = (data["professions"],record["fetched"])
+                for person in result["professions"]:
+                    if person["name"] in cached:
+                        person["data"],person["fetched"]=cached[person["name"]]
+        if "raid_activity" in visible or "guild_activity" in visible:
+            data=snapshot(obj,owner(obj))
+            events=[e for e in data["events"] if e["native"] and not e["hidden"]]
+            if "raid_activity" in visible:
+                ids={e["id"] for e in events}
+                replies=[r["status"] for r in rows("SELECT event_id,status FROM event_signups WHERE guild_id=? AND user_id=?",(obj["id"],g.user["id"])) if r["event_id"] in ids]
+                result["raid_activity"]=dict(known=bool(data["exportedAt"]),total=len(replies),attending=sum(status in raid_signup.ATTENDING for status in replies),fetched=data["exportedAt"])
+            if "guild_activity" in visible:
+                now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
+                result["guild_activity"]=dict(known=bool(data["exportedAt"]),upcoming=sum(e["startTime"]>now for e in events),fetched=data["exportedAt"])
+        return result
 
     @bp.get("/dashboard")
     def dashboard():
@@ -584,7 +628,7 @@ def install(app, connect):
         widgets = [key for key in layout["order"] if key in available]
         visible = [key for key in widgets if key not in layout["hidden"]]
         people = []
-        if "characters" in visible:
+        if set(visible) & {"characters","gear","professions"}:
             with connect() as db:
                 people = [p for p in character_overview(db,g.user["id"],g.site_id)
                           if p["eligible"] and p["guild_id"] == g.site_id]
@@ -597,7 +641,8 @@ def install(app, connect):
                                widget_labels=dashboard_layout.REGISTRY,visible_widgets=visible,
                                upcoming=upcoming_events() if "calendar" in visible else None,
                                guilds=gs,member_guilds=member_guilds,
-                               dashboard_nav=navigation,main_character=main,dashboard_characters=people,can_join=can_join)
+                               dashboard_nav=navigation,main_character=main if "characters" in visible else None,dashboard_characters=people,
+                               dashboard_stats=dashboard_statistics(site_guild,people,visible) if site_guild else {},can_join=can_join)
     @bp.post("/guilds")
     def create_guild():
         require_login()

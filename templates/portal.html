@@ -305,6 +305,21 @@
 <div>{% if p.href %}<a href="{{p.href}}" style="color:{{p.classToken|class_color}}">{{p.name}}</a>{% else %}<span style="color:{{p.classToken|class_color}}">{{p.name}}</span>{% endif %}<small class="muted">{{ "Main" if p.is_main else "Twink" }}{% if p.main_spec in raid_specs %} · {{raid_specs[p.main_spec].label}}{% endif %}</small></div>
 </article>{% else %}<p class="muted">{{ "Keine bestätigten Gildencharaktere verfügbar."|ui }}</p>{% endfor %}
 </div></section>
+{% elif widget=='gear' %}
+<section class="panel" data-dashboard-widget="gear"><h2>{{widget_labels[widget]|ui}}</h2>
+{% for item in dashboard_stats.gear %}<div class="dashboard-stat-row"><span style="color:{{item.classToken|class_color}}">{{item.character}}</span>{{item_ref(item.itemId,item.itemName,item.icon,item.quality)}}<small class="muted">{{item.timestamp|stamp}}</small></div>
+{% else %}<p class="muted">{{ "Keine belegten epischen Ausrüstungsänderungen im Cache."|ui }}</p>{% endfor %}</section>
+{% elif widget=='professions' %}
+<section class="panel" data-dashboard-widget="professions"><h2>{{widget_labels[widget]|ui}}</h2>
+{% for p in dashboard_stats.professions %}<div class="dashboard-stat-row"><span style="color:{{p.classToken|class_color}}">{{p.name}}</span>
+{% if p.data is none %}<span class="muted">{{ "Keine Cache-Daten"|ui }}</span>{% else %}{% for profession in p.data %}<span>{{profession.name|wow}} {% if profession.skill is defined %}{{profession.skill}}{% endif %}</span>{% else %}<span>{{ "Keine Berufe"|ui }}</span>{% endfor %}<small class="muted">{{p.fetched|stamp}}</small>{% endif %}</div>
+{% else %}<p class="muted">{{ "Keine bestätigten Gildencharaktere verfügbar."|ui }}</p>{% endfor %}</section>
+{% elif widget=='raid_activity' %}
+<section class="panel" data-dashboard-widget="raid_activity"><h2>{{widget_labels[widget]|ui}}</h2>
+{% set stats=dashboard_stats.raid_activity %}{% if stats.known %}<div class="stats"><div><span>{{ "Antworten auf sichtbare Termine"|ui }}</span><strong>{{stats.total}}</strong></div><div><span>{{ "Zusagen"|ui }}</span><strong>{{stats.attending}}</strong></div></div><small class="muted">{{stats.fetched|stamp}}</small>{% else %}<p class="muted">{{ "Keine Cache-Daten"|ui }}</p>{% endif %}</section>
+{% elif widget=='guild_activity' %}
+<section class="panel" data-dashboard-widget="guild_activity"><h2>{{widget_labels[widget]|ui}}</h2>
+{% set stats=dashboard_stats.guild_activity %}{% if stats.known %}<div class="stats"><div><span>{{ "Sichtbare kommende Termine"|ui }}</span><strong>{{stats.upcoming}}</strong></div></div><small class="muted">{{stats.fetched|stamp}}</small>{% else %}<p class="muted">{{ "Keine Cache-Daten"|ui }}</p>{% endif %}</section>
 {% elif widget=='calendar' and upcoming %}
 <section data-dashboard-widget="calendar" class="panel dashboard-calendar">
 <div class="section-title"><h2>{{ "Meine Termine"|ui }}</h2><a href="{{url_for('portal.guild_page',gid=site.id)}}">{{ "Zum Kalender →"|ui }}</a></div>

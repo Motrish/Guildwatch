@@ -365,5 +365,14 @@
   "Nach unten": "Move down",
   "Meine bestätigten Charaktere": "My verified characters",
   "Keine bestätigten Gildencharaktere verfügbar.": "No verified guild characters available.",
-  "Zum Termin": "View event"
+  "Zum Termin": "View event",
+  "Meine Ausrüstungsänderungen": "My gear changes",
+  "Meine Berufe": "My professions",
+  "Meine Raid-Anmeldungen": "My raid responses",
+  "Gildenaktivität": "Guild activity",
+  "Keine belegten epischen Ausrüstungsänderungen im Cache.": "No confirmed epic gear changes in cache.",
+  "Keine Cache-Daten": "No cached data",
+  "Keine Berufe": "No professions",
+  "Antworten auf sichtbare Termine": "Responses to visible events",
+  "Sichtbare kommende Termine": "Visible upcoming events"
 }
