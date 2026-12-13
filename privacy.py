@@ -18,6 +18,7 @@ EXPORT = {
     "guild_access": ("bnet_access", "guild_id,expires,rank"),
     "main_characters": ("bnet_main", "guild_id,character_key"),
     "specializations": ("bnet_character_specs", "region,character_id,main_spec,off_spec,main_slot"),
+    "wishlists": ("character_wishlist", "guild_id,region,character_id,spec,item_id,slot,priority,note,source,status,updated"),
     "raid_signups": ("event_signups", "guild_id,event_id,character_key,name,role,status,spec"),
     "raid_plan_positions": ("raid_plan_positions", "guild_id,event_id,stage,position,spec,role"),
     "dashboard_layout": ("dashboard_layout", "version,payload"),
