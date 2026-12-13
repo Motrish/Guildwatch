@@ -665,5 +665,14 @@
   "Zur Bestätigung DELETE eingeben": "Enter DELETE to confirm",
   "Die Löschung wird nach erneuter Battle.net-Autorisierung ausgeführt und kann nicht rückgängig gemacht werden.": "Deletion is executed after another Battle.net authorization and cannot be undone.",
   "Mein Guildwatch-Konto löschen": "Delete my Guildwatch account",
-  "Guildwatch-Konto gelöscht.": "Guildwatch account deleted."
+  "Guildwatch-Konto gelöscht.": "Guildwatch account deleted.",
+  "Discord-Gildenränge synchronisieren": "Synchronize Discord guild ranks",
+  "Nur ausdrücklich verwaltete Discord-Rollen ohne Serverberechtigungen verwenden. Rang 0 ist der höchste Blizzard-Rang. Trockenlauf zuerst prüfen.": "Use only explicitly managed Discord roles with no server permissions. Rank 0 is the highest Blizzard rank. Review the dry run first.",
+  "Rang: Discord-Rollen-ID (eine Zuordnung pro Zeile)": "Rank: Discord role ID (one mapping per line)",
+  "Rollenabgleich aktivieren": "Enable role synchronization",
+  "Änderungen tatsächlich ausführen (sonst Trockenlauf)": "Apply changes (otherwise dry run)",
+  "Letzter Abgleich": "Last synchronization",
+  "Übersprungen": "Skipped",
+  "Fehler": "Errors",
+  "Zuerst den Gilden-Discord verbinden.": "Connect the guild Discord first."
 }
