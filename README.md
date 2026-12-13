@@ -1,5 +1,7 @@
 # Guildwatch · Battle.net-only authentication
 
+Development plan and release acceptance criteria: [ROADMAP.md](ROADMAP.md).
+
 ## Battle.net setup and migration
 Create a Blizzard OAuth application at https://develop.battle.net/ and register the exact redirect URI `https://YOUR-HOST/account/battlenet/callback`. For a new installation run Compose and `docker compose exec guildsync python app.py setup-token`. Open /setup via your public HTTPS address, enter the setup code, guild information, Blizzard client ID/secret, and Armory guild slug. The setup validates client credentials, then redirects to Battle.net; the first administrator is created only after the successful callback. Credentials can subsequently be rotated (same client ID) in Control Center. An alternative is setting BLIZZARD_CLIENT_ID, BLIZZARD_CLIENT_SECRET and GUILDWATCH_PUBLIC_ORIGIN in the environment; the previous GUILDWATCH_PASSKEY_ORIGIN is a compatibility alias. GUI settings override the environment. The credentials are stored in the protected SQLite volume, not in the browser or source repository. Protect backups and restrict database/host access.
 
