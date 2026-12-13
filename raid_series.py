@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS raid_series (
  id TEXT NOT NULL, seed_id TEXT NOT NULL, anchor TEXT NOT NULL,
  weeks INTEGER NOT NULL CHECK(weeks BETWEEN 1 AND 12), until_date TEXT NOT NULL DEFAULT '',
  template TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, revision INTEGER NOT NULL DEFAULT 1,
+ lead_days INTEGER NOT NULL DEFAULT 7 CHECK(lead_days BETWEEN 1 AND 365),
  PRIMARY KEY(guild_id,id), UNIQUE(guild_id,seed_id)
 );
 CREATE TABLE IF NOT EXISTS raid_series_occurrences (
@@ -23,7 +24,8 @@ CREATE TABLE IF NOT EXISTS raid_series_occurrences (
  FOREIGN KEY(guild_id,series_id) REFERENCES raid_series(guild_id,id) ON DELETE CASCADE
 );
 """
-HORIZON=84
+DEFAULT_LEAD_DAYS=7
+MAX_LEAD_DAYS=365
 MAX_ACTIVE=50
 FIELDS=("title","description","eventType","capacity","signupDeadline","roleLimits","reminderMinutes","raidLead")
 
@@ -36,12 +38,26 @@ def rules(anchor,weeks,until):
     except (ValueError,TypeError,OverflowError):abort(400)
     return local,weeks,end
 
-def dates(anchor,weeks,end,now,zone):
+def migrate(db):
+    db.executescript(SCHEMA)
+    db.execute("BEGIN IMMEDIATE")
+    if "lead_days" not in {r[1] for r in db.execute("PRAGMA table_info(raid_series)")}:
+        db.execute("ALTER TABLE raid_series ADD COLUMN lead_days INTEGER NOT NULL DEFAULT 7 CHECK(lead_days BETWEEN 1 AND 365)")
+    db.commit()
+
+def parse_lead_days(value):
+    try:
+        days=int(value)
+        if not 1<=days<=MAX_LEAD_DAYS:raise ValueError()
+    except (ValueError,TypeError,OverflowError):abort(400)
+    return days
+
+def dates(anchor,weeks,end,now,zone,lead_days=DEFAULT_LEAD_DAYS):
     """Advance in wall-clock weeks, skip ambiguous/nonexistent DST slots."""
     interval=dt.timedelta(weeks=weeks)
     n=max(0,(now.date()-anchor.date()).days//interval.days)
     value=anchor+n*interval
-    horizon=now+dt.timedelta(days=HORIZON)
+    horizon=now+dt.timedelta(days=lead_days)
     result=[]
     while value<=horizon and (end is None or value.date()<=end):
         if value>=now:
@@ -69,7 +85,7 @@ def materialize(db,obj,now=None,limit=16*1024*1024):
         if not series["enabled"]:continue
         anchor,weeks,end=rules(series["anchor"],series["weeks"],series["until_date"])
         template=json.loads(series["template"])
-        for value,valid in dates(anchor,weeks,end,now,zone):
+        for value,valid in dates(anchor,weeks,end,now,zone,series["lead_days"]):
             day=value.date().isoformat()
             if not valid or db.execute("SELECT 1 FROM raid_series_occurrences WHERE guild_id=? AND series_id=? AND local_date=?",(obj["id"],series["id"],day)).fetchone():continue
             if len(data["events"])>=5000:break
@@ -134,23 +150,24 @@ def install(bp,app,connect,manage,write_owner):
             anchor=request.form.get("anchor","")
             weeks=request.form.get("weeks","1")
             until=request.form.get("until_date","")
+            lead_days=parse_lead_days(request.form.get("lead_days",str(old["lead_days"] if old else DEFAULT_LEAD_DAYS)))
             local,weeks,end=rules(anchor,weeks,until)
             zone=ZoneInfo(obj["timezone"])
             now=dt.datetime.now(zone).replace(tzinfo=None)
             # Preview and save share exactly the same validated wall-clock rule.
             known={x[0] for x in db.execute("SELECT local_date FROM raid_series_occurrences WHERE guild_id=? AND series_id=?",(gid,sid))}
             if not old:known.add(source["startTime"][:10])
-            preview=[dict(start=v.isoformat(timespec="minutes"),state="existing" if v.date().isoformat() in known else "new" if valid else "dst") for v,valid in dates(local,weeks,end,now,zone)]
-            draft=dict(series=sid,revision=old["revision"] if old else "",seed=seed_id,template_source=request.form.get("template_source",""),anchor=anchor,weeks=weeks,until_date=until)
+            preview=[dict(start=v.isoformat(timespec="minutes"),state="existing" if v.date().isoformat() in known else "new" if valid else "dst") for v,valid in dates(local,weeks,end,now,zone,lead_days)]
+            draft=dict(series=sid,revision=old["revision"] if old else "",seed=seed_id,template_source=request.form.get("template_source",""),anchor=anchor,weeks=weeks,until_date=until,lead_days=lead_days)
             if action=="preview":return page(db,obj,preview,draft)
             if request.form.get("confirm")!="1":abort(400)
             if old:
-                db.execute("UPDATE raid_series SET anchor=?,weeks=?,until_date=?,template=?,enabled=1,revision=revision+1 WHERE guild_id=? AND id=?",(anchor,weeks,until,json.dumps(template,ensure_ascii=False),gid,sid))
+                db.execute("UPDATE raid_series SET anchor=?,weeks=?,until_date=?,template=?,lead_days=?,enabled=1,revision=revision+1 WHERE guild_id=? AND id=?",(anchor,weeks,until,json.dumps(template,ensure_ascii=False),lead_days,gid,sid))
             else:
                 if db.execute("SELECT 1 FROM raid_series WHERE guild_id=? AND seed_id=?",(gid,seed_id)).fetchone():abort(409)
                 if db.execute("SELECT count(*) FROM raid_series WHERE guild_id=?",(gid,)).fetchone()[0]>=MAX_ACTIVE:abort(429)
                 sid=secrets.token_hex(16)
-                db.execute("INSERT INTO raid_series VALUES (?,?,?,?,?,?,?,1,1)",(gid,sid,seed_id,anchor,weeks,until,json.dumps(template,ensure_ascii=False)))
+                db.execute("INSERT INTO raid_series (guild_id,id,seed_id,anchor,weeks,until_date,template,enabled,revision,lead_days) VALUES (?,?,?,?,?,?,?,1,1,?)",(gid,sid,seed_id,anchor,weeks,until,json.dumps(template,ensure_ascii=False),lead_days))
                 db.execute("INSERT INTO raid_series_occurrences VALUES (?,?,?,?)",(gid,sid,source["startTime"][:10],seed_id))
             materialize(db,obj,now,app.config["GUILD_STORAGE_LIMIT"])
         return redirect(url_for("portal.raid_series_page",gid=gid),code=303)
