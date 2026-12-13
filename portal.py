@@ -27,6 +27,7 @@ import warcraft_logs
 import privacy
 import raid_series
 import raid_plan
+import wishlist
 import discord_nickname_sync
 import discord_rank_sync
 import discord_dm_reminders
@@ -112,6 +113,7 @@ def install(app, connect):
         db.executescript(discord_oauth.SCHEMA)
         db.executescript(raid_series.SCHEMA)
         db.executescript(raid_plan.SCHEMA)
+        db.executescript(wishlist.SCHEMA)
         db.executescript(discord_nickname_sync.SCHEMA)
         db.executescript(discord_rank_sync.SCHEMA)
         db.executescript(discord_dm_reminders.SCHEMA)
@@ -341,6 +343,7 @@ def install(app, connect):
         return render_template("portal.html",view="control",nickname_config=nickname_config,rank_sync=rank_sync,dm_config=dm_config,landing=landing_settings(),wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
 
     features = {
+        "wishlist": ("BiS & Wunschliste", "Private Itemwünsche je Charakter und Spezialisierung"),
         "signups": ("Terminantworten", "Zusagen, Absagen und Charakterwechsel im Webkalender"),
         "dashboard": ("Meine Termine", "Persönliche Terminliste und Filter im Dashboard"),
         "discord": ("Discord", "Bot-Nachrichten, Raidübersicht und Rezeptanfragen"),
@@ -1598,6 +1601,7 @@ def install(app, connect):
     install_assets(app,connect)
     raid_plan.install(bp,connect,manage,write_owner,read_data,find_event)
     raid_series.install(bp,app,connect,manage,write_owner)
+    wishlist.install(bp,connect,write_user)
     app.register_blueprint(bp)
     def create_setup_token():
         token=secrets.token_urlsafe(32)
