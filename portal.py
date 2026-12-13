@@ -111,7 +111,7 @@ def install(app, connect):
         db.commit()
         db.executescript(DISCORD_SCHEMA)
         db.executescript(discord_oauth.SCHEMA)
-        db.executescript(raid_series.SCHEMA)
+        raid_series.migrate(db)
         db.executescript(raid_plan.SCHEMA)
         db.executescript(wishlist.SCHEMA)
         db.executescript(discord_nickname_sync.SCHEMA)
