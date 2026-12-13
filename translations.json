@@ -742,5 +742,12 @@
   "Bisherige Vorlage behalten": "Keep existing template",
   "Nur zukünftige Erzeugung stoppen; vorhandene Termine behalten.": "Stop future generation only; retain existing events.",
   "Serie stoppen": "Stop series",
-  "weitere · Webansicht": "more · web view"
+  "Ziehe Charaktere auf freie oder belegte Plätze (Tausch). Alternativ wähle den Platz direkt aus.": "Drag characters onto empty or occupied slots (swap). Alternatively select a slot directly.",
+  "Gruppe": "Group",
+  "Platz": "Slot",
+  "Nicht eingeplant": "Unplanned",
+  "Ungültiger bisheriger Platz": "Previous slot no longer valid",
+  "Nicht planbare Antworten": "Ineligible responses",
+  "weitere · Webansicht": "more · web view",
+  "Charakter verschieben": "Move character"
 }

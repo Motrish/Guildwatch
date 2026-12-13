@@ -19,6 +19,7 @@ EXPORT = {
     "main_characters": ("bnet_main", "guild_id,character_key"),
     "specializations": ("bnet_character_specs", "region,character_id,main_spec,off_spec,main_slot"),
     "raid_signups": ("event_signups", "guild_id,event_id,character_key,name,role,status,spec"),
+    "raid_plan_positions": ("raid_plan_positions", "guild_id,event_id,stage,position,spec,role"),
     "dashboard_layout": ("dashboard_layout", "version,payload"),
     "dashboard_calendar": ("dashboard_calendar", "mode"),
     "languages": ("user_languages", "ui_language,wow_language"),

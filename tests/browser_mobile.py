@@ -236,7 +236,50 @@ try:
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.locator(".dashboard-editor summary").click()
             page.locator('.dashboard-editor button[value=reset]').click()
-        page.get_by_role("link",name="Control Center").click()
+        # Exercise the actual persisted lineup form, drag/swap and mobile select fallback.
+        with connect() as db:
+            db.execute("INSERT INTO users VALUES (2,'plan-fixture-member','',0)")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-board-fixture',1,'verylongmaincharactername example','VeryLongMainCharacterName Example','T',6,'paladin_protection')")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-board-fixture',2,'fixture-healer','Fixture Healer','H',6,'')")
+            row=db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()
+            payload=json.loads(row[0])
+            payload["events"].append(dict(id="web-board-fixture",source="web",revision=1,title="Board fixture",startTime="2099-12-11T20:00:00",eventType="raid",capacity=10,roleLimits={},participantsComplete=True,participants=[]))
+            db.execute("UPDATE snapshots SET payload=? WHERE guild='Guild A'",(json.dumps(payload),))
+        plan_path=origin+"/guild/g1/events/plan?id=web-board-fixture"
+        for width in (375,1280):
+            page.set_viewport_size({"width":width,"height":812})
+            assert page.goto(plan_path).ok
+            assert page.locator(".raid-plan-group").count()==2
+            assert page.locator(".raid-plan-slot").count()==10
+            a=page.locator('[name="position_1"]')
+            z=page.locator('[name="position_2"]')
+            a.select_option("1")
+            z.select_option("2")
+            if width==1280:
+                # Start on a dedicated drag handle, not a nested select/link;
+                # drop on the slot label, not the occupant's interactive controls.
+                page.locator('[data-plan-card="1"] [data-plan-drag]').drag_to(
+                    page.locator('[data-plan-drop="2"] .raid-plan-slot-label'))
+                page.wait_for_function("""() => document.querySelector('[name="position_1"]').value === '2' &&
+                    document.querySelector('[name="position_2"]').value === '1'""")
+            else:a.select_option("2")
+            assert (a.input_value(),z.input_value())==("2","1"),(width,a.input_value(),z.input_value())
+            z.select_option("0")
+            assert page.locator('[data-plan-drop="0"] [data-plan-card="2"]').count()==1
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1"),width
+            with page.expect_navigation():page.locator('[data-raid-plan] button[value="save"]').click()
+            assert a.input_value()=="2" and z.input_value()=="0"
+            assert page.locator('[data-plan-drop="2"] [data-plan-card="1"]').count()==1
+        with connect() as db:
+            assert [tuple(x) for x in db.execute("SELECT role,status FROM event_signups WHERE event_id='web-board-fixture' ORDER BY user_id")]==[("T",6),("H",6)]
+        # The lineup page has no dashboard shortcut: open the actual profile menu.
+        menu=page.locator("#profile-menu")
+        assert menu.count()==1
+        if not menu.evaluate("(element)=>element.open"):
+            menu.locator("summary").click()
+        with page.expect_navigation():
+            menu.get_by_role("link",name="Control Center",exact=True).click()
+        assert page.url==origin+"/admin"
         page.locator('[name="theme"]').select_option("violet")
         with page.expect_navigation():
             page.get_by_role("button",name="Änderungen speichern").click()

@@ -1,11 +1,32 @@
+{% from 'portal_components.html' import character_ref with context %}
 <section class="panel stack"><p class="eyebrow">{{guild.name}}</p><h1>{{"Raidaufstellung planen"|ui}} · {{event.title}}</h1>
 <p>{{"Die Aufstellung ist ein separater Vorschlag. Spielerantworten und gewählte Spezialisierungen bleiben unverändert."|ui}}</p>
 <p>{{"Plätze 1–40, 0 = Ersatzbank. Leeres Feld = nicht eingeplant."|ui}}</p>
 {% if plan_stale %}<p class="notice">{{"Veröffentlichte Aufstellung ist veraltet und wird nicht angezeigt. Bitte erneut prüfen und veröffentlichen."|ui}}</p>{% endif %}
 {% if plan_head.published_at and not plan_stale %}<p>{{"Veröffentlicht"|ui}} · {{plan_head.published_at|stamp}}</p>{% endif %}
-<form method="post" class="stack">{{hidden_csrf()}}<input type="hidden" name="id" value="{{event.id}}"><input type="hidden" name="revision" value="{{plan_head.revision}}"><input type="hidden" name="source" value="{{plan_source}}">
-{% for s in plan_answers %}<div class="manage-row"><div><strong>{{s.name}}</strong><div class="muted">{{s.status|invite_label|ui}} · {{raid_roles.get(s.role,s.role)}}{% if s.spec %} · {{s.spec}}{% endif %}</div></div>
-{% if s.eligible %}<label>{{"Geplanter Platz"|ui}}<input type="number" min="0" max="40" name="position_{{s.user_id}}" value="{{s.planned.position if s.planned else ''}}"></label>
-<label>{{"Geplanter Specc (Vorschlag)"|ui}}<select name="spec_{{s.user_id}}"><option value="">{{"Aktuelle Anmeldung verwenden"|ui}}</option>{% for key,label,role in s.options %}<option value="{{key}}" {% if s.planned and s.planned.spec==key %}selected{% endif %}>{{label}} · {{raid_roles[role]}}</option>{% endfor %}</select></label>{% endif %}</div>{% else %}<p>{{"Noch keine Anmeldungen."|ui}}</p>{% endfor %}
+<form method="post" class="stack" data-raid-plan><input type="hidden" name="id" value="{{event.id}}">{{hidden_csrf()}}<input type="hidden" name="revision" value="{{plan_head.revision}}"><input type="hidden" name="source" value="{{plan_source}}">
+<p class="muted">{{"Ziehe Charaktere auf freie oder belegte Plätze (Tausch). Alternativ wähle den Platz direkt aus."|ui}}</p>
+<div class="raid-plan-board" data-plan-board hidden>
+{% for group in range(1,9) if (group-1)*5<plan_capacity %}
+<section class="raid-plan-group"><h2>{{"Gruppe"|ui}} {{group}}</h2>
+{% for pos in range((group-1)*5+1,group*5+1) if pos<=plan_capacity %}
+<div class="raid-plan-slot" data-plan-drop="{{pos}}"><span class="raid-plan-slot-label">{{"Platz"|ui}} {{pos}}</span><div data-plan-content></div></div>
+{% endfor %}</section>{% endfor %}
+</div>
+<section class="raid-plan-pool" data-plan-drop="0"><h2>{{"Ersatzbank"|ui}}</h2><div class="raid-plan-cards" data-plan-content></div></section>
+<section class="raid-plan-pool" data-plan-drop=""><h2>{{"Nicht eingeplant"|ui}}</h2><div class="raid-plan-cards" data-plan-content>
+{% for s in plan_answers if s.eligible %}
+<article class="raid-plan-card" data-plan-card="{{s.user_id}}">
+<div class="raid-plan-card-heading"><span class="raid-plan-handle" data-plan-drag title="{{'Charakter verschieben'|ui}}" aria-hidden="true">⠿</span><div>{{character_ref(s)}} <span class="muted">{{s.status|invite_label|ui}}</span></div></div>
+<div class="raid-plan-role"><span data-plan-role="{{s.role}}">{{raid_roles.get(s.role,s.role)|ui}}</span>{% if s.spec in raid_specs %}<img class="wow-icon" src="{{url_for('wow_icon',name=raid_specs[s.spec].icon)}}" width="20" height="20" alt="{{raid_specs[s.spec].label}}">{% endif %}</div>
+<label>{{"Geplanter Platz"|ui}}<select name="position_{{s.user_id}}" data-plan-position aria-label="{{'Geplanter Platz'|ui}} · {{s.name}}"><option value="" {% if not s.planned %}selected{% endif %}>{{"Nicht eingeplant"|ui}}</option><option value="0" {% if s.planned and s.planned.position==0 %}selected{% endif %}>{{"Ersatzbank"|ui}}</option>
+{% if s.planned and s.planned.position>plan_capacity %}<option value="{{s.planned.position}}" selected>{{"Ungültiger bisheriger Platz"|ui}} {{s.planned.position}}</option>{% endif %}
+{% for pos in range(1,plan_capacity+1) %}<option value="{{pos}}" {% if s.planned and s.planned.position==pos %}selected{% endif %}>{{"Gruppe"|ui}} {{(pos-1)//5+1}} · {{(pos-1)%5+1}}</option>{% endfor %}</select></label>
+<label>{{"Geplanter Specc (Vorschlag)"|ui}}<select name="spec_{{s.user_id}}" data-plan-spec data-actual-role="{{s.role}}"><option value="" data-role="{{s.role}}" data-label="{{raid_roles.get(s.role,s.role)|ui}}">{{"Aktuelle Anmeldung verwenden"|ui}}</option>{% for key,label,role in s.options %}<option value="{{key}}" data-role="{{role}}" data-label="{{raid_roles[role]|ui}}" {% if s.planned and s.planned.spec==key %}selected{% endif %}>{{label}} · {{raid_roles[role]|ui}}</option>{% endfor %}</select></label>
+</article>{% endfor %}
+</div></section>
+{% if not plan_answers %}<p>{{"Noch keine Anmeldungen."|ui}}</p>{% endif %}
+{% if plan_answers|rejectattr('eligible')|list %}<section class="panel"><h2>{{"Nicht planbare Antworten"|ui}}</h2>{% for s in plan_answers if not s.eligible %}<div>{{character_ref(s)}} · {{s.status|invite_label|ui}}</div>{% endfor %}</section>{% endif %}
+<p class="muted" data-plan-announcement role="status" aria-live="polite"></p>
 <label><input type="checkbox" name="confirm" value="1">{{"Geplante Aufstellung für Website und Discord freigeben."|ui}}</label><div class="actions"><button name="action" value="save">{{"Entwurf speichern"|ui}}</button><button name="action" value="publish">{{"Aufstellung veröffentlichen"|ui}}</button>{% if plan_head.published_at %}<button name="action" value="unpublish" class="danger">{{"Freigabe zurückziehen"|ui}}</button>{% endif %}</div></form>
 <a href="{{url_for('portal.guild_page',gid=guild.id,_anchor=event.id)}}">{{"Zurück zum Kalender"|ui}}</a></section>
