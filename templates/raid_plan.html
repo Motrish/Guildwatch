@@ -1,0 +1,11 @@
+<section class="panel stack"><p class="eyebrow">{{guild.name}}</p><h1>{{"Raidaufstellung planen"|ui}} · {{event.title}}</h1>
+<p>{{"Die Aufstellung ist ein separater Vorschlag. Spielerantworten und gewählte Spezialisierungen bleiben unverändert."|ui}}</p>
+<p>{{"Plätze 1–40, 0 = Ersatzbank. Leeres Feld = nicht eingeplant."|ui}}</p>
+{% if plan_stale %}<p class="notice">{{"Veröffentlichte Aufstellung ist veraltet und wird nicht angezeigt. Bitte erneut prüfen und veröffentlichen."|ui}}</p>{% endif %}
+{% if plan_head.published_at and not plan_stale %}<p>{{"Veröffentlicht"|ui}} · {{plan_head.published_at|stamp}}</p>{% endif %}
+<form method="post" class="stack">{{hidden_csrf()}}<input type="hidden" name="id" value="{{event.id}}"><input type="hidden" name="revision" value="{{plan_head.revision}}"><input type="hidden" name="source" value="{{plan_source}}">
+{% for s in plan_answers %}<div class="manage-row"><div><strong>{{s.name}}</strong><div class="muted">{{s.status|invite_label|ui}} · {{raid_roles.get(s.role,s.role)}}{% if s.spec %} · {{s.spec}}{% endif %}</div></div>
+{% if s.eligible %}<label>{{"Geplanter Platz"|ui}}<input type="number" min="0" max="40" name="position_{{s.user_id}}" value="{{s.planned.position if s.planned else ''}}"></label>
+<label>{{"Geplanter Specc (Vorschlag)"|ui}}<select name="spec_{{s.user_id}}"><option value="">{{"Aktuelle Anmeldung verwenden"|ui}}</option>{% for key,label,role in s.options %}<option value="{{key}}" {% if s.planned and s.planned.spec==key %}selected{% endif %}>{{label}} · {{raid_roles[role]}}</option>{% endfor %}</select></label>{% endif %}</div>{% else %}<p>{{"Noch keine Anmeldungen."|ui}}</p>{% endfor %}
+<label><input type="checkbox" name="confirm" value="1">{{"Geplante Aufstellung für Website und Discord freigeben."|ui}}</label><div class="actions"><button name="action" value="save">{{"Entwurf speichern"|ui}}</button><button name="action" value="publish">{{"Aufstellung veröffentlichen"|ui}}</button>{% if plan_head.published_at %}<button name="action" value="unpublish" class="danger">{{"Freigabe zurückziehen"|ui}}</button>{% endif %}</div></form>
+<a href="{{url_for('portal.guild_page',gid=guild.id,_anchor=event.id)}}">{{"Zurück zum Kalender"|ui}}</a></section>

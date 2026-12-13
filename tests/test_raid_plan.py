@@ -1,0 +1,57 @@
+import json
+import unittest
+from werkzeug.exceptions import HTTPException
+import test_portal as fixture
+from app import app,connect
+from raid_plan import signups,signature,head,save,published
+
+class RaidPlanTests(unittest.TestCase):
+    def setUp(self):
+        fixture.PortalTest.setUp(self)
+        self.addCleanup(fixture.PortalTest.clear_setup_config,self)
+        fixture.PortalTest.login(self)
+        self.e=dict(id="web-plan",source="web",revision=1,title="Planning raid",startTime="2099-12-11T20:00:00",capacity=2,roleLimits={"T":1},participantsComplete=True,participants=[])
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO users VALUES (2,'planner-member','',0)")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-plan',1,'main','Main','T',6,'')")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-plan',2,'alt','Alt','H',5,'')")
+            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,?)",(json.dumps(dict(events=[self.e],exportedAt=1)),))
+        self.path="/guild/g1/events/plan"
+        self.assertEqual(self.c.get(self.path+"?id=web-plan").status_code,200)
+        with self.c.session_transaction() as s:self.csrf=s["csrf"]
+    def form(self):
+        with connect() as db:
+            return dict(csrf=self.csrf,id="web-plan",revision=str(head(db,"g1","web-plan")["revision"]),source=signature(self.e,signups(db,"g1","web-plan")),position_1="1",position_2="0")
+    def test_publish_separate_and_conflicts(self):
+        form=self.form()
+        with connect() as db:before=signups(db,"g1","web-plan")
+        self.assertEqual(self.c.post(self.path,data=dict(form,action="save")).status_code,303)
+        with connect() as db:self.assertIsNone(published(db,"g1",self.e))
+        self.assertEqual(self.c.post(self.path,data=dict(form,action="publish",confirm="1")).status_code,409)
+        form=self.form()
+        self.assertEqual(self.c.post(self.path,data=dict(form,action="publish")).status_code,400)
+        self.assertEqual(self.c.post(self.path,data=dict(form,action="publish",confirm="1",position_2="1")).status_code,400)
+        self.assertEqual(self.c.post(self.path,data=dict(form,action="publish",confirm="1",position_2="3")).status_code,400)
+        self.assertEqual(self.c.post(self.path,data=dict(form,action="publish",confirm="1",spec_2="mage_fire")).status_code,400)
+        self.assertEqual(self.c.post(self.path,data=dict(form,action="publish",confirm="1")).status_code,303)
+        with connect() as db:
+            self.assertEqual(signups(db,"g1","web-plan"),before)
+            self.assertEqual([(p["name"],p["position"]) for p in published(db,"g1",self.e)],[("Main",1),("Alt",0)])
+        self.assertIn("Veröffentlichte Aufstellung",self.c.get("/guild/g1").text)
+        self.assertNotIn("Veröffentlichte Aufstellung",app.test_client().get("/guild/g1").text)
+        stale=self.form()
+        with connect() as db:
+            db.execute("UPDATE event_signups SET status=2 WHERE user_id=2")
+            self.assertIsNone(published(db,"g1",self.e))
+        self.assertEqual(self.c.post(self.path,data=dict(stale,action="save")).status_code,409)
+        self.assertNotIn("Veröffentlichte Aufstellung",self.c.get("/guild/g1").text)
+    def test_unauthorized_and_disable(self):
+        form=self.form()
+        with connect() as db:db.execute("INSERT INTO disabled_modules VALUES ('g1','signups')")
+        self.assertEqual(self.c.post(self.path,data=dict(form,action="save")).status_code,404)
+        with connect() as db:
+            db.execute("DELETE FROM disabled_modules")
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+            db.execute("UPDATE guilds SET owner=NULL WHERE id='g1'")
+        self.assertEqual(self.c.post(self.path,data=dict(form,action="save")).status_code,404)
