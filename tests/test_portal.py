@@ -26,7 +26,7 @@ class PortalTest(unittest.TestCase):
     def setUp(self):
         app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,BNET_ORIGIN=ORIGIN,GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
         with connect() as db:
-            for table in ("bnet_character_specs","recipe_game_catalog","recipe_product_attempt","user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_oauth_flows","discord_oauth_profiles","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
+            for table in ("bnet_character_specs","recipe_game_catalog","recipe_product_attempt","user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_layout","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_oauth_flows","discord_oauth_profiles","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
                 db.execute("DELETE FROM "+table)
             db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader',?,1)",(generate_password_hash("test-password-123"),))
             db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever','Guild A',1,1,'public',1,1,1)")
@@ -34,9 +34,187 @@ class PortalTest(unittest.TestCase):
             import hashlib
             for key,kind in (("upload-key","upload"),("read-key","calendar")):
                 db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1',?,?,?,0)",(hashlib.sha256(key.encode()).hexdigest(),kind,kind))
-            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','blizzard_settings','discord_oauth','warcraft_logs')")
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_theme_palettes_and_accent_validation(self):
+        from theme_config import PALETTES, contrast, validate_accent, palette
+        self.assertGreaterEqual(len(PALETTES),6)
+        for key,colors in PALETTES.items():
+            self.assertGreaterEqual(contrast(colors["text"],colors["panel"]),4.5,key)
+            self.assertGreaterEqual(contrast(colors["muted"],colors["panel"]),4.5,key)
+            self.assertGreaterEqual(contrast(colors["gold"],colors["panel"]),4.5,key)
+        self.assertFalse(validate_accent("classic","#000000"))
+        self.assertFalse(validate_accent("light","#ffffff"))
+        self.assertFalse(validate_accent("classic","#ffffff; background:red"))
+        self.assertTrue(validate_accent("classic","#ffffff"))
+        self.assertTrue(validate_accent("light","#111111"))
+        self.assertEqual(palette("classic","#000000"),PALETTES["classic"])
+        with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        html=self.c.get("/admin").text
+        csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
+        data=dict(csrf=csrf,theme="light",use_accent="1",accent="#111111")
+        self.assertEqual(self.c.post("/admin",data={**data,"accent":"#ffffff;--gold:red"}).status_code,400)
+        self.assertEqual(self.c.post("/admin",data={**data,"accent":"#ffffff"}).status_code,400)
+        self.assertEqual(self.c.post("/admin",data=data).status_code,302)
+        html=app.test_client().get("/").text
+        self.assertIn('data-theme="light"',html)
+        self.assertIn("--gold:#111111",html)
+        self.assertIn("guildwatch-icon.svg",html)
+        self.assertEqual(self.c.post("/admin",data={**data,"use_accent":"0"}).status_code,302)
+        self.assertIn("--gold:"+PALETTES["light"]["gold"],app.test_client().get("/").text)
+
+    def test_public_landing_opt_in_and_xss(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
+        self.login()
+        html=self.c.get("/admin").text
+        csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
+        data=dict(csrf=csrf,landing_enabled="1",show_about="1",show_events="1",show_overview="1",about_de="<script>alert(1)</script>",about_en="English about")
+        guest=app.test_client()
+        self.assertNotIn("English about",guest.get("/?lang=en").text)
+        self.assertEqual(guest.post("/admin/landing",data=data).status_code,400)
+        self.assertEqual(self.c.post("/admin/landing",data={**data,"csrf":"wrong"}).status_code,400)
+        self.assertEqual(self.c.post("/admin/landing",data={**data,"about_de":"x"*2001}).status_code,400)
+        self.assertEqual(self.c.post("/admin/landing",data=data).status_code,303)
+        html=guest.get("/").text
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",html)
+        self.assertNotIn("<script>alert(1)</script>",html)
+        self.assertNotIn("Öffentliche kommende Termine",html)
+        self.assertNotIn("/guild/g1/overview",html)
+        self.assertIn("English about",guest.get("/?lang=en").text)
+        with connect() as db:db.execute("UPDATE guilds SET visibility='public' WHERE id='g1'")
+        self.assertIn("Öffentliche kommende Termine",guest.get("/").text)
+        self.assertIn("/guild/g1/overview",guest.get("/").text)
+        self.assertEqual(self.c.post("/admin/landing",data={**data,"landing_enabled":"0"}).status_code,303)
+        self.assertNotIn("&lt;script&gt;alert(1)&lt;/script&gt;",guest.get("/").text)
+        self.assertEqual(self.c.get("/").location,"/dashboard")
+        with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
+        self.assertEqual(self.c.post("/admin/landing",data=data).status_code,403)
+
+    def test_localization_catalog_and_cache_isolation(self):
+        from localization import UI_EN, ui, format_number
+        from jinja2 import nodes
+        from pathlib import Path
+        for path in Path("templates").glob("*.html"):
+            tree=app.jinja_env.parse(path.read_text(encoding="utf-8"))
+            for node in tree.find_all(nodes.Filter):
+                if node.name=="ui" and isinstance(node.node,nodes.Const) and isinstance(node.node.value,str):
+                    self.assertIn(node.node.value,UI_EN,(path,node.node.value))
+        self.assertTrue(all(isinstance(v,str) and v for v in UI_EN.values()))
+        from flask import g
+        from armory_v2 import section_data
+        from armory import equipment
+        now=int(time.time())
+        realm="Forever:EU:PvE:Alliance"
+        with connect() as db:
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','reputations',?,?)",(now,json.dumps({"reputations":[{"name":"Deutsch"}]})))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','reputations:en_US',?,?)",(now,json.dumps({"reputations":[{"name":"English"}]})))
+            db.execute("INSERT INTO armory_cache VALUES ('eu','test-mage',?,?)",(now,json.dumps([{"id":42,"name":"Deutsch","tooltip":[]}])) )
+            db.execute("INSERT INTO armory_cache VALUES ('eu','test-mage:en_US',?,?)",(now,json.dumps([{"id":42,"name":"English","tooltip":[]}])) )
+        with app.test_request_context():
+            g.ui_language="en";g.wow_language="de"
+            self.assertEqual(format_number(1234.5),"1,234.5")
+            self.assertEqual(section_data(connect,realm,"Test Mage","reputations",True)["data"]["reputations"][0]["name"],"Deutsch")
+            self.assertEqual(equipment(connect,realm,"Test Mage",testing=True)["items"][0]["name"],"Deutsch")
+            g.ui_language="de";g.wow_language="en"
+            self.assertEqual(format_number(1234.5),"1.234,5")
+            self.assertEqual(section_data(connect,realm,"Test Mage","reputations",True)["data"]["reputations"][0]["name"],"English")
+            self.assertEqual(equipment(connect,realm,"Test Mage",testing=True)["items"][0]["name"],"English")
+            self.assertIsNone(section_data(connect,realm,"Test Mage","quests",True))
+        self.assertEqual(ui("Anmeldung geschlossen.","en"),"Signup closed.")
+
+    def test_dashboard_statistics_missing_and_permissions(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        html=self.c.get("/dashboard").text
+        self.assertIn('data-dashboard-widget="gear"',html)
+        self.assertIn('data-dashboard-widget="raid_activity"',html)
+        self.assertIn("Keine Cache-Daten",html)
+        with connect() as db:
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','loot')")
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','signups')")
+            db.execute("INSERT INTO users(id,username,password) VALUES (2,'visitor','')")
+            db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
+        html=self.c.get("/dashboard").text
+        self.assertNotIn('data-dashboard-widget="gear"',html)
+        self.assertNotIn('data-dashboard-widget="raid_activity"',html)
+        other=app.test_client()
+        with other.session_transaction() as s:s["sid"]=fixture_session("visitor")
+        html=other.get("/dashboard").text
+        self.assertNotIn('data-dashboard-widget="professions"',html)
+        self.assertNotIn('data-dashboard-widget="guild_activity"',html)
+
+    def test_dashboard_widget_order(self):
+        with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        html=self.c.get("/dashboard").text
+        csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
+        data=dict(csrf=csrf,visibility="available",visible=["calendar","shortcuts","characters"],order=["calendar","shortcuts","characters","gear","professions","raid_activity","guild_activity"])
+        self.assertEqual(self.c.post("/dashboard/layout",data=data).status_code,303)
+        html=self.c.get("/dashboard").text
+        self.assertLess(html.index('data-dashboard-widget="calendar"'),html.index('data-dashboard-widget="shortcuts"'))
+        self.c.post("/dashboard/layout",data={**data,"visible":["shortcuts"]})
+        self.assertNotIn('data-dashboard-widget="calendar"',self.c.get("/dashboard").text)
+        self.c.post("/dashboard/layout",data=data)
+        self.c.post("/dashboard/layout",data={**data,"order":["unknown","calendar"]})
+        html=self.c.get("/dashboard").text
+        self.assertLess(html.index('data-dashboard-widget="calendar"'),html.index('data-dashboard-widget="shortcuts"'))
+
+    def test_dashboard_widget_visibility(self):
+        with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        html=self.c.get("/dashboard").text
+        self.assertIn('data-dashboard-widget="calendar"',html)
+        self.assertIn('data-dashboard-widget="shortcuts"',html)
+        csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
+        self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,visibility="available",visible=["shortcuts","unknown"])).status_code,303)
+        html=self.c.get("/dashboard").text
+        self.assertNotIn('data-dashboard-widget="calendar"',html)
+        self.assertIn('data-dashboard-widget="shortcuts"',html)
+        with connect() as db:db.execute("INSERT INTO disabled_modules VALUES ('g1','dashboard')")
+        self.c.post("/dashboard/layout",data=dict(csrf=csrf,visibility="available",visible=["calendar","shortcuts"]))
+        html=self.c.get("/dashboard").text
+        self.assertNotIn('data-dashboard-widget="calendar"',html)
+        self.assertNotIn('name="visible" value="calendar"',html)
+        self.assertEqual(self.c.post("/dashboard/calendar",data=dict(csrf=csrf,mode="all")).status_code,404)
+        with connect() as db:db.execute("DELETE FROM disabled_modules WHERE guild_id='g1'")
+        self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="reset"))
+        self.assertIn('data-dashboard-widget="calendar"',self.c.get("/dashboard").text)
+
+    def test_dashboard_layout_storage_and_reset(self):
+        import dashboard_layout as layout
+        with connect() as db:
+            db.execute("INSERT INTO users(id,username,password) VALUES (2,'other','')")
+            db.execute("INSERT INTO dashboard_calendar VALUES (1,'off')")
+            layout.migrate(db)
+            self.assertEqual(layout.load(db,1)["hidden"],["calendar"])
+            self.assertEqual(layout.load(db,2),layout.normalize({}))
+        with self.c.session_transaction() as s:s["sid"]=fixture_session()
+        self.c.get("/dashboard")
+        with self.c.session_transaction() as s:csrf=s["csrf"]
+        self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf="wrong")).status_code,400)
+        self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="wrong")).status_code,400)
+        self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,order=["calendar","unknown","calendar"],hidden=["shortcuts","unknown"],visibility="1",user_id=2)).status_code,303)
+        with connect() as db:
+            self.assertEqual(layout.load(db,1),{"order":["calendar","shortcuts","characters","gear","professions","raid_activity","guild_activity"],"hidden":["shortcuts"]})
+            self.assertEqual(layout.load(db,2),layout.normalize({}))
+            layout.migrate(db)
+            self.assertEqual(layout.load(db,1)["hidden"],["shortcuts"])
+        other=app.test_client()
+        with other.session_transaction() as s:s["sid"]=fixture_session("other")
+        other.get("/dashboard")
+        with other.session_transaction() as s:other_csrf=s["csrf"]
+        self.assertEqual(other.post("/dashboard/layout",data=dict(csrf=other_csrf,action="reset")).status_code,303)
+        with connect() as db:self.assertEqual(layout.load(db,1)["hidden"],["shortcuts"])
+        self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="reset")).status_code,303)
+        with connect() as db:
+            self.assertEqual(layout.load(db,1),layout.normalize({}))
+            self.assertIsNone(db.execute("SELECT mode FROM dashboard_calendar WHERE user_id=1").fetchone())
+
     def test_local_asset_cache_and_reject_unsigned_sources(self):
         import io
         from PIL import Image
@@ -627,7 +805,14 @@ class PortalTest(unittest.TestCase):
         self.assertRegex(page.text,r'name="unavailable-main"[^>]+disabled')
         self.assertIn("Nicht in der Gilde",page.text)
         self.assertNotIn("beanspruchen",page.text)
-        self.assertIn("Test Mage",self.c.get("/dashboard").text)
+        dashboard=self.c.get("/dashboard").text
+        self.assertIn('data-dashboard-widget="characters"',dashboard)
+        self.assertIn('dashboard-main',dashboard)
+        self.assertIn("Test Mage",dashboard)
+        self.assertIn("classicon_mage",dashboard)
+        self.assertNotIn("Other Mage",dashboard)
+        with connect() as db:db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=1")
+        self.assertNotIn("Test Mage",self.c.get("/dashboard").text)
 
     def test_native_recipe_page_and_discord_use_blizzard_cache(self):
         from discord_bot import lookup
