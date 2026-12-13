@@ -6,7 +6,7 @@ import hashlib
 import threading
 from pathlib import Path
 from urllib.request import Request, urlopen
-from flask import abort, send_file, jsonify
+from flask import abort, jsonify
 from localization import data_language, wow
 from local_assets import local_asset_url, serve_image
 

@@ -3,7 +3,6 @@ import base64
 import hashlib
 import hmac
 import io
-import logging
 import os
 import re
 import tempfile
@@ -15,7 +14,6 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 from flask import Response, current_app, send_file, url_for
 from PIL import Image, UnidentifiedImageError
 
-log=logging.getLogger(__name__)
 MAX_DOWNLOAD=8*1024*1024
 MAX_IMAGE=12*1024*1024
 CACHE_LIMIT=512*1024*1024

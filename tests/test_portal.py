@@ -68,6 +68,14 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(result.status_code,200)
         self.assertNotIn("Location",result.headers)
         result.close()
+        # A failing upstream may not redirect a browser, even for an uncached icon.
+        from urllib.error import HTTPError
+        with patch("local_assets.fetch_image",side_effect=HTTPError(source,302,"redirect",{},None)),patch.dict(app.config,TESTING=False):
+            failed=self.c.get("/assets/wow/classicon_warrior.jpg")
+            self.assertEqual(failed.status_code,200)
+            self.assertNotIn("Location",failed.headers)
+            self.assertEqual(failed.mimetype,"image/svg+xml")
+            failed.close()
 
     def test_local_armory_art_and_render_urls(self):
         from armory_ui import talent_art
