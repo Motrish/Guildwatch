@@ -1,5 +1,5 @@
 services:
-  guildsync:
+  guildwatch:
     build: .
     restart: unless-stopped
     read_only: true
@@ -47,7 +47,7 @@ services:
     volumes:
       - calendar:/data
     depends_on:
-      - guildsync
+      - guildwatch
 networks:
   web:
   bot:
