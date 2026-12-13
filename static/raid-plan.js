@@ -36,16 +36,17 @@
   }
   board.hidden = false;
   for (const card of cards) {
-    card.draggable = true;
+    const handle = card.querySelector('[data-plan-drag]');
+    handle.draggable = true;
     select(card).addEventListener('change', () => move(card,select(card).value));
     card.querySelector('[data-plan-spec]').addEventListener('change', render);
-    card.addEventListener('dragstart', e => {
+    handle.addEventListener('dragstart', e => {
       dragging = card;
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData('text/plain',card.dataset.planCard);
       card.classList.add('raid-plan-dragging');
     });
-    card.addEventListener('dragend', () => {
+    handle.addEventListener('dragend', () => {
       dragging = null;
       card.classList.remove('raid-plan-dragging');
       for (const zone of zones.values()) zone.classList.remove('raid-plan-over');
@@ -59,7 +60,7 @@
       zone.classList.add('raid-plan-over');
     });
     zone.addEventListener('dragleave', e => {
-      if (!zone.contains(e.relatedTarget)) zone.classList.remove('raid-plan-over');
+      if (!(e.relatedTarget instanceof Node) || !zone.contains(e.relatedTarget)) zone.classList.remove('raid-plan-over');
     });
     zone.addEventListener('drop', e => {
       if (!dragging) return;

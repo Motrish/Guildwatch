@@ -256,9 +256,14 @@ try:
             a.select_option("1")
             z.select_option("2")
             if width==1280:
-                page.locator('[data-plan-card="1"]').drag_to(page.locator('[data-plan-drop="2"]'))
+                # Start on a dedicated drag handle, not a nested select/link;
+                # drop on the slot label, not the occupant's interactive controls.
+                page.locator('[data-plan-card="1"] [data-plan-drag]').drag_to(
+                    page.locator('[data-plan-drop="2"] .raid-plan-slot-label'))
+                page.wait_for_function("""() => document.querySelector('[name="position_1"]').value === '2' &&
+                    document.querySelector('[name="position_2"]').value === '1'""")
             else:a.select_option("2")
-            assert a.input_value()=="2" and z.input_value()=="1"
+            assert (a.input_value(),z.input_value())==("2","1"),(width,a.input_value(),z.input_value())
             z.select_option("0")
             assert page.locator('[data-plan-drop="0"] [data-plan-card="2"]').count()==1
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1"),width

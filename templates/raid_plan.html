@@ -17,7 +17,7 @@
 <section class="raid-plan-pool" data-plan-drop=""><h2>{{"Nicht eingeplant"|ui}}</h2><div class="raid-plan-cards" data-plan-content>
 {% for s in plan_answers if s.eligible %}
 <article class="raid-plan-card" data-plan-card="{{s.user_id}}">
-<div>{{character_ref(s)}} <span class="muted">{{s.status|invite_label|ui}}</span></div>
+<div class="raid-plan-card-heading"><span class="raid-plan-handle" data-plan-drag title="{{'Charakter verschieben'|ui}}" aria-hidden="true">⠿</span><div>{{character_ref(s)}} <span class="muted">{{s.status|invite_label|ui}}</span></div></div>
 <div class="raid-plan-role"><span data-plan-role="{{s.role}}">{{raid_roles.get(s.role,s.role)|ui}}</span>{% if s.spec in raid_specs %}<img class="wow-icon" src="{{url_for('wow_icon',name=raid_specs[s.spec].icon)}}" width="20" height="20" alt="{{raid_specs[s.spec].label}}">{% endif %}</div>
 <label>{{"Geplanter Platz"|ui}}<select name="position_{{s.user_id}}" data-plan-position aria-label="{{'Geplanter Platz'|ui}} · {{s.name}}"><option value="" {% if not s.planned %}selected{% endif %}>{{"Nicht eingeplant"|ui}}</option><option value="0" {% if s.planned and s.planned.position==0 %}selected{% endif %}>{{"Ersatzbank"|ui}}</option>
 {% if s.planned and s.planned.position>plan_capacity %}<option value="{{s.planned.position}}" selected>{{"Ungültiger bisheriger Platz"|ui}} {{s.planned.position}}</option>{% endif %}
