@@ -496,4 +496,4 @@
 {% if kind in ('calendar','personal') %}<label>{{ "Privater Kalenderlink"|ui }}<input readonly value="{{url_for('portal.personal_feed' if kind=='personal' else 'portal.private_feed',token=token,_external=True)}}"></label><p class="muted">{{"Die Kalenderfunktion muss in den Gildeneinstellungen aktiviert sein. Der Link berechtigt ausschließlich zum Lesen des Kalenderfeeds."|ui}}</p>{% else %}<label>{{"Lese-Key für registrierte Mitglieder"|ui}}<input readonly value="{{token}}"></label>{% endif %}
 <a class="btn" href="{{url_for('portal.settings',gid=guild.id)}}">{{ "Zurück zur Gildenverwaltung"|ui }}</a></section>
 {% endif %}
-</main><footer class="wrap">Powered by Guildwatch · <a href="https://github.com/Motrish/Guildwatch">GitHub</a></footer></body></html>
+</main><footer class="wrap">Powered by Guildwatch · v{{guildwatch_version}} · <a href="https://github.com/Motrish/Guildwatch">GitHub</a></footer></body></html>

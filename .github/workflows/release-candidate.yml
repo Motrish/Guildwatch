@@ -1,0 +1,43 @@
+name: Release candidate
+on:
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: Proposed version tag (vVERSION)
+        required: true
+      reviewed_sha:
+        description: Reviewed current main commit (40 hex characters)
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_TAG: ${{ inputs.version_tag }}
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: python3 scripts/check_release.py "$VERSION_TAG" "$REVIEWED_SHA"
+      - name: Build deterministic source archive
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: |
+          git archive --format=tar --prefix=Guildwatch/ "$REVIEWED_SHA" | gzip -n > "$RUNNER_TEMP/guildwatch-source.tar.gz"
+          cd "$RUNNER_TEMP"
+          sha256sum guildwatch-source.tar.gz > guildwatch-source.sha256
+          cat guildwatch-source.sha256 >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain candidate artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: guildwatch-release-candidate
+          path: |
+            ${{ runner.temp }}/guildwatch-source.tar.gz
+            ${{ runner.temp }}/guildwatch-source.sha256
+          if-no-files-found: error
