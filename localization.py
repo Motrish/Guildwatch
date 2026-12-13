@@ -18,8 +18,15 @@ def ui_language():
 def data_language():
     return getattr(g,"wow_language","de") if has_request_context() else "de"
 
-def ui(value):
-    return UI_EN.get(value,value) if ui_language()=="en" and isinstance(value,str) else value
+def ui(value, language=None):
+    """German source keys with deterministic fallback; language can be explicit outside Flask."""
+    return UI_EN.get(value,value) if (language or ui_language())=="en" and isinstance(value,str) else value
+
+def format_number(value):
+    if type(value) not in (int,float):
+        return value
+    formatted = format(value,",")
+    return formatted.translate(str.maketrans(",.",".,")) if ui_language()=="de" else formatted
 
 def wow(value):
     return WOW_EN.get(value,value) if data_language()=="en" and isinstance(value,str) else value

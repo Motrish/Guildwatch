@@ -37,6 +37,38 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','blizzard_settings','discord_oauth')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_localization_catalog_and_cache_isolation(self):
+        from localization import UI_EN, ui, format_number
+        from jinja2 import nodes
+        from pathlib import Path
+        for path in Path("templates").glob("*.html"):
+            tree=app.jinja_env.parse(path.read_text(encoding="utf-8"))
+            for node in tree.find_all(nodes.Filter):
+                if node.name=="ui" and isinstance(node.node,nodes.Const) and isinstance(node.node.value,str):
+                    self.assertIn(node.node.value,UI_EN,(path,node.node.value))
+        self.assertTrue(all(isinstance(v,str) and v for v in UI_EN.values()))
+        from flask import g
+        from armory_v2 import section_data
+        from armory import equipment
+        now=int(time.time())
+        realm="Forever:EU:PvE:Alliance"
+        with connect() as db:
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','reputations',?,?)",(now,json.dumps({"reputations":[{"name":"Deutsch"}]})))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','reputations:en_US',?,?)",(now,json.dumps({"reputations":[{"name":"English"}]})))
+            db.execute("INSERT INTO armory_cache VALUES ('eu','test-mage',?,?)",(now,json.dumps([{"id":42,"name":"Deutsch","tooltip":[]}])) )
+            db.execute("INSERT INTO armory_cache VALUES ('eu','test-mage:en_US',?,?)",(now,json.dumps([{"id":42,"name":"English","tooltip":[]}])) )
+        with app.test_request_context():
+            g.ui_language="en";g.wow_language="de"
+            self.assertEqual(format_number(1234.5),"1,234.5")
+            self.assertEqual(section_data(connect,realm,"Test Mage","reputations",True)["data"]["reputations"][0]["name"],"Deutsch")
+            self.assertEqual(equipment(connect,realm,"Test Mage",testing=True)["items"][0]["name"],"Deutsch")
+            g.ui_language="de";g.wow_language="en"
+            self.assertEqual(format_number(1234.5),"1.234,5")
+            self.assertEqual(section_data(connect,realm,"Test Mage","reputations",True)["data"]["reputations"][0]["name"],"English")
+            self.assertEqual(equipment(connect,realm,"Test Mage",testing=True)["items"][0]["name"],"English")
+            self.assertIsNone(section_data(connect,realm,"Test Mage","quests",True))
+        self.assertEqual(ui("Anmeldung geschlossen.","en"),"Signup closed.")
+
     def test_dashboard_statistics_missing_and_permissions(self):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")

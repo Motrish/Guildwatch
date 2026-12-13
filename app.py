@@ -59,7 +59,9 @@ def signed_count(event):
 
 @app.template_filter("stamp")
 def stamp(ts):
-    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
+    from localization import ui_language
+    pattern="%Y-%m-%d %H:%M UTC" if ui_language()=="en" else "%d.%m.%Y %H:%M UTC"
+    return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime(pattern)
 
 from portal import install
 from werkzeug.middleware.proxy_fix import ProxyFix
