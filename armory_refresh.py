@@ -87,6 +87,12 @@ def refresh_once(connect):
             if not db.execute("SELECT 1 FROM bnet_rosters WHERE guild_id=? AND enabled=1 AND fetched=?",
                               (gid,snapshot["exportedAt"])).fetchone():
                 break
+            # The module may have been disabled after the batch was assembled.
+            # Do not start another loot-only equipment refresh in that case.
+            if character_class is not None and db.execute(
+                    "SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='loot'",
+                    (gid,)).fetchone():
+                continue
         if character_class is None:
             section_data(connect,realm,name,"professions",background=True)
         else:
