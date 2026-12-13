@@ -37,6 +37,30 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_single_guild_navigation_and_settings_aliases(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        guest=app.test_client()
+        self.assertEqual(guest.get("/settings/account").status_code,403)
+        self.assertEqual(guest.get("/settings/admin").status_code,403)
+        self.assertEqual(guest.get("/settings/my-characters").status_code,403)
+        self.assertEqual(guest.get("/settings/guild").status_code,404)
+        self.assertEqual(guest.get("/settings/roles").status_code,404)
+        self.assertEqual(guest.get("/guild/overview").status_code,200)
+        self.login()
+        for path in ("/settings/account","/settings/admin","/settings/my-characters",
+                     "/settings/guild","/settings/roles","/guild","/guild/overview"):
+            response=self.c.get(path)
+            self.assertEqual(response.status_code,200,path)
+            self.assertIn('href="/settings/account"',response.text,path) if path.startswith("/settings/") else None
+        html=self.c.get("/settings/account").text
+        for path in ("/settings/admin","/settings/my-characters","/settings/guild","/settings/roles","/guild/overview"):
+            self.assertIn('href="'+path+'"',html)
+        self.assertNotIn('class="navlinks desktop-nav"',html)
+        self.assertEqual(self.c.get("/guild/g1/overview").status_code,200)
+        self.assertEqual(self.c.get("/account").status_code,200)
+        self.assertEqual(self.c.post("/settings/guild",data={}).status_code,400)
+
     def test_theme_palettes_and_accent_validation(self):
         from theme_config import PALETTES, contrast, validate_accent, palette
         self.assertGreaterEqual(len(PALETTES),6)
@@ -87,7 +111,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn("English about",guest.get("/?lang=en").text)
         with connect() as db:db.execute("UPDATE guilds SET visibility='public' WHERE id='g1'")
         self.assertIn("Öffentliche kommende Termine",guest.get("/").text)
-        self.assertIn("/guild/g1/overview",guest.get("/").text)
+        self.assertIn("/guild/overview",guest.get("/").text)
         with connect() as db:
             events=[dict(id="web-open",source="web",revision=1,title="VisibleRaidTitle",startTime="2099-12-11T20:00:00",description="PrivateRaidNotes",raidLead="PrivateLeader",participantsComplete=True,participants=[dict(name="PrivateParticipant",status=6)]),
                     dict(id="web-hidden",source="web",revision=1,title="HiddenRaidTitle",startTime="2099-12-12T20:00:00"),
@@ -306,7 +330,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn("My account",page)
         self.assertIn('id="profile-menu"',page)
         result=self.c.post(url,data={"csrf":csrf,"field":"wow_language","value":"en","return_to":"//evil.example/"})
-        self.assertEqual(result.location,"/account")
+        self.assertEqual(result.location,"/settings/account")
         page=self.c.get("/account").get_data(as_text=True)
         self.assertIn('lang="en" data-wow-language="en"',page)
         with connect() as db:

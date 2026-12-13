@@ -321,6 +321,7 @@ def install(app, connect):
         return Response(logo[0], mimetype="image/png")
 
     @bp.route("/admin", methods=["GET", "POST"])
+    @bp.route("/settings/admin", methods=["GET", "POST"])
     def control_center():
         if not g.site_id or not g.user or not g.user["admin"]:
             abort(403)
@@ -412,7 +413,7 @@ def install(app, connect):
     def common():
         if "csrf" not in session: session["csrf"]=secrets.token_urlsafe(24)
         site=one("SELECT id,name,visibility,EXISTS(SELECT 1 FROM portal_config WHERE name='site_logo') AS custom_logo FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
-        return dict(ui_language=g.ui_language,wow_language=g.wow_language,profile_avatar=profile_avatar(),site=site,features=features,disabled=g.disabled & features.keys(),preferences=g.preferences,themes=themes,theme_palette=PALETTES,theme_surfaces=SURFACES,theme_style=css_variables(g.preferences.get("theme","classic"),g.preferences.get("accent","")),guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
+        return dict(ui_language=g.ui_language,wow_language=g.wow_language,profile_avatar=profile_avatar(),site=site,features=features,disabled=g.disabled & features.keys(),preferences=g.preferences,themes=themes,theme_palette=PALETTES,theme_surfaces=SURFACES,theme_style=css_variables(g.preferences.get("theme","classic"),g.preferences.get("accent","")),guild_nav=guild_nav,main_nav=main_nav,settings_nav=settings_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
     @app.after_request
     def headers(response):
         if request.is_secure:response.headers["Strict-Transport-Security"]="max-age=31536000"
@@ -531,6 +532,7 @@ def install(app, connect):
         if not g.user or not g.user["admin"]:abort(404)
         return render_template("portal.html",view="security-audit",audit_rows=rows("SELECT stamp,actor,action,guild_id FROM security_audit ORDER BY id DESC LIMIT 200"))
     @bp.get("/account")
+    @bp.get("/settings/account")
     def account():
         require_login()
         with connect() as db:
@@ -782,6 +784,54 @@ def install(app, connect):
     def module_visible(obj,module):
         row=one("SELECT visible FROM guild_view_visibility WHERE guild_id=? AND module=?",(obj["id"],module))
         return bool(row and row["visible"])
+    def current_guild_id(gid):
+        if gid is None:
+            if not g.site_id: abort(404)
+            return g.site_id
+        return gid
+
+    @bp.url_defaults
+    def single_guild_urls(endpoint, values):
+        if endpoint in {"portal."+name for name in (
+            "guild_overview","guild_page","module_page","recipe_page","character_page",
+            "roles","roster_page","month_page","settings"
+        )} and g.get("site_id") and values.get("gid") == g.site_id:
+            values.pop("gid")
+
+    @bp.get("/settings")
+    def settings_index():
+        require_login()
+        return redirect(url_for("portal.account"))
+
+    def settings_nav():
+        if not g.user: return []
+        tabs = [("account","Account",url_for("portal.account")),
+                ("my-characters","Meine Charaktere",url_for("portal.my_characters"))]
+        if g.site_id:
+            obj = guild(g.site_id)
+            if owner(obj):
+                tabs.append(("settings","Gilde",url_for("portal.settings",gid=g.site_id)))
+                if obj["approved"]:
+                    tabs.append(("roles","Rollen",url_for("portal.roles",gid=g.site_id)))
+            if g.user["admin"]:
+                tabs.append(("control","Control Center",url_for("portal.control_center")))
+        return tabs
+
+    def main_nav(obj=None):
+        result = []
+        if g.user:
+            result.append(("dashboard","Dashboard",url_for("portal.dashboard")))
+        if obj is None and g.site_id:
+            obj = guild(g.site_id)
+        if obj is not None:
+            result.extend(guild_nav(obj))
+        if g.user:
+            result.append(("preferences","Einstellungen",url_for("portal.settings_index")))
+        elif g.site_id:
+            result.insert(0,("landing","Startseite",url_for("portal.home")))
+            result.append(("login","Anmelden",url_for("portal.login")))
+        return result
+
     def guild_nav(obj):
         if not can_view(obj): return []
         gid=obj["id"]; privileged=owner(obj)
@@ -790,13 +840,11 @@ def install(app, connect):
         if privileged or module_visible(obj,"loot"):result.append(("loot","Raid & Loot",url_for("portal.module_page",gid=gid,module="loot")))
         if privileged or roster_visible(obj):result.append(("roster","Mitglieder",url_for("portal.roster_page",gid=gid)))
         if privileged or recipes_visible(obj):result.append(("recipes","Rezepte & Berufe",url_for("portal.recipe_page",gid=gid)))
-        if privileged and g.site_id == gid:
-            result.append(("roles","Rollen",url_for("portal.roles",gid=gid)))
-        if privileged:
-            result.append(("settings","Einstellungen",url_for("portal.settings",gid=gid)))
         return [(key,ui(label),href) for key,label,href in result if key not in g.disabled]
     @bp.get("/guild/<gid>/overview")
-    def guild_overview(gid):
+    @bp.get("/guild/overview")
+    def guild_overview(gid=None):
+        gid = current_guild_id(gid)
         obj=guild(gid)
         if not can_view(obj):abort(404)
         data=snapshot(obj,owner(obj))
@@ -815,7 +863,9 @@ def install(app, connect):
         ]
 
     @bp.get("/guild/<gid>/modules/<module>")
-    def module_page(gid,module):
+    @bp.get("/guild/modules/<module>")
+    def module_page(module,gid=None):
+        gid = current_guild_id(gid)
         obj = guild(gid)
         if module!="loot" or module in g.disabled or not can_view(obj) or not (owner(obj) or module_visible(obj,module)):
             abort(404)
@@ -893,7 +943,9 @@ def install(app, connect):
         row=one("SELECT visible FROM recipe_visibility WHERE guild_id=?",(obj["id"],))
         return bool(row and row["visible"])
     @bp.get("/guild/<gid>/recipes")
-    def recipe_page(gid):
+    @bp.get("/guild/recipes")
+    def recipe_page(gid=None):
+        gid = current_guild_id(gid)
         obj=guild(gid)
         if not can_view(obj) or not (owner(obj) or recipes_visible(obj)): abort(404)
         q=request.args.get("q","").strip()[:150]
@@ -1021,7 +1073,9 @@ def install(app, connect):
     @app.context_processor
     def profile_links():return dict(profile_href=profile_href,profile_href_id=profile_href_id)
     @bp.get("/guild/<gid>/character/<path:name>")
-    def character_page(gid,name):
+    @bp.get("/guild/character/<path:name>")
+    def character_page(name,gid=None):
+        gid = current_guild_id(gid)
         if len(name)>200:abort(404)
         obj=guild(gid)
         roster=armory_roster(obj,refresh=request.args.get("tab")!="history")
@@ -1088,7 +1142,9 @@ def install(app, connect):
             gear_history,stats_history=compare(connect,obj["realm"],person["name"])
         return render_template("portal.html",view="character",compact_stats=compact_stats,reputation_groups=reputations,merged_profs=merged_profs,character_professions=character_professions,quest_completed=quest_completed,active_quests=active_quests,completed_quests=completed_quests,armory_tab=tab,armory_tabs=tabs,armory_detail=detail,armory_media=media,gear_history=gear_history,stats_history=stats_history,gear_layout=equipment_layout(gear["items"]),guild=obj,person=person,group=group,character_loot=sorted(loot_rows,key=lambda v:-v["timestamp"])[:30],gear=gear,own_claim=own,manage=privileged)
     @bp.get("/guild/<gid>/roles")
-    def roles(gid):
+    @bp.get("/settings/roles")
+    def roles(gid=None):
+        gid = current_guild_id(gid)
         obj = manage(gid)
         if g.site_id != gid or not obj["approved"]:
             abort(404)
@@ -1193,6 +1249,7 @@ def install(app, connect):
         else:flash("Armory-Import deaktiviert.")
         return redirect(url_for("portal.settings",gid=gid))
     @bp.get("/my-characters")
+    @bp.get("/settings/my-characters")
     def my_characters():
         require_login()
         uid=g.user["id"]
@@ -1258,7 +1315,9 @@ def install(app, connect):
         lines.append("END:VCALENDAR")
         return Response("\r\n".join(fold(line) for line in lines)+"\r\n",mimetype="text/calendar")
     @bp.get("/guild/<gid>/roster")
-    def roster_page(gid):
+    @bp.get("/guild/roster")
+    def roster_page(gid=None):
+        gid = current_guild_id(gid)
         obj=guild(gid)
         if not can_view(obj) or not (owner(obj) or roster_visible(obj)): abort(404)
         return render_template("portal.html",view="roster",guild=obj,roster=armory_roster(obj),manage=owner(obj),show_recipes=bool(owner(obj) or recipes_visible(obj)),show_roster=True)
@@ -1411,7 +1470,9 @@ def install(app, connect):
         return redirect(url_for("portal.guild_page", gid=gid))
 
     @bp.get("/guild/<gid>/month")
-    def month_page(gid):
+    @bp.get("/guild/month")
+    def month_page(gid=None):
+        gid = current_guild_id(gid)
         obj=guild(gid)
         if not can_view(obj):abort(404)
         today=dt.datetime.now(ZoneInfo(obj["timezone"])).date()
@@ -1430,7 +1491,9 @@ def install(app, connect):
         labels=["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"]
         return render_template("portal.html",view="month",guild=obj,month=month,month_label=ui(labels[month.month-1])+" "+str(month.year),weeks=weeks,today=today,previous=previous,following=following,manage=owner(obj),calendar_manager=calendar_manager)
     @bp.get("/guild/<gid>")
-    def guild_page(gid):
+    @bp.get("/guild")
+    def guild_page(gid=None):
+        gid = current_guild_id(gid)
         obj=guild(gid)
         if not can_view(obj): abort(404)
         calendar_manager=can_manage(obj,"events")
@@ -1449,7 +1512,9 @@ def install(app, connect):
                         event["can_reply"] = event["native"] and not event["hidden"] and (dt.datetime.fromisoformat(event["startTime"])-dt.timedelta(minutes=event.get("signupDeadline",0))).isoformat() > now
         return render_template("portal.html",view="guild",guild=obj,data=data,choices=choices,responses=responses,manage=owner(obj),calendar_manager=calendar_manager,personal=False,show_roster=bool(owner(obj) or roster_visible(obj)),show_recipes=bool(owner(obj) or recipes_visible(obj)))
     @bp.route("/guild/<gid>/settings",methods=["GET","POST"])
-    def settings(gid):
+    @bp.route("/settings/guild",methods=["GET","POST"])
+    def settings(gid=None):
+        gid = current_guild_id(gid)
         obj=manage(gid)
         if request.method=="POST":
             visibility=request.form.get("visibility","private")
