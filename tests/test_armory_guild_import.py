@@ -90,6 +90,25 @@ class GuildImportTest(unittest.TestCase):
                                        crafters=[dict(name="Test Mage",classToken="MAGE")])])
         self.assertEqual(search_guild_recipes(profiles,"Arkanitbarren","164"),[])
 
+    def test_loot_disabled_mid_batch_skips_equipment_not_professions(self):
+        from armory_refresh import refresh_once
+        from armory import SCHEMA as GEAR_SCHEMA
+        from armory_v2 import SCHEMA as ARMORY_SCHEMA
+        with self.connect() as db:
+            db.executescript(ARMORY_SCHEMA+GEAR_SCHEMA)
+            db.execute("CREATE TABLE disabled_modules (guild_id TEXT,module TEXT)")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g')")
+        def disable_loot(*args, **kwargs):
+            with self.connect() as db:
+                db.execute("INSERT INTO disabled_modules VALUES ('g','loot')")
+        with patch("armory_refresh.configured",return_value=True), patch("battlenet.configured",return_value=True), patch("battlenet.credentials",return_value="test"), patch("battlenet.read_json",side_effect=[self.meta,self.roster]), patch("armory_refresh.section_data",side_effect=disable_loot) as professions, patch("armory_refresh.equipment") as gear, patch("recipe_assets.refresh_recipe_products"):
+            refresh_once(self.connect)
+            professions.assert_called_once()
+            gear.assert_not_called()
+        with self.connect() as db:
+            self.assertIsNotNone(roster_snapshot(db,"g"))
+            self.assertEqual(db.execute("SELECT module FROM disabled_modules").fetchone()[0],"loot")
+
     def test_failed_refresh_preserves_last_good_data(self):
         self.refresh(self.meta,self.roster)
         with self.connect() as db:

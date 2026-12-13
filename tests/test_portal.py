@@ -627,6 +627,23 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(discord_respond(connect,server,channel,message,other,"remove"),"remove")
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(csrf=csrf,event=eid,character="main",role="T",status="8",revision="1")).status_code,302)
         with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,status FROM event_signups").fetchone()),("T",8))
+        # A stale Discord post or direct web POST cannot mutate frozen signups.
+        from raid_signup import discord_choices
+        with connect() as db:
+            frozen = [tuple(row) for row in db.execute("SELECT * FROM event_signups")]
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','signups')")
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(csrf=csrf,event=eid,character="main",role="T",status="6",revision="1")).status_code,404)
+        for action in (lambda: discord_choices(connect,server,channel,message,did),
+                       lambda: discord_respond(connect,server,channel,message,did,"remove")):
+            with self.assertRaises(HTTPException):action()
+        with connect() as db:
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM event_signups")],frozen)
+            db.execute("DELETE FROM disabled_modules WHERE guild_id='g1' AND module='signups'")
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','discord')")
+        with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,did,"remove")
+        with connect() as db:
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM event_signups")],frozen)
+            db.execute("DELETE FROM disabled_modules WHERE guild_id='g1' AND module='discord'")
         self.assertEqual(discord_respond(connect,server,channel,message,did,"remove"),"remove")
         with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
         with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,"523456789012345678","6","T")
