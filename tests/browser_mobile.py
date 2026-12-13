@@ -32,7 +32,7 @@ with connect() as db:
     db.execute("INSERT INTO bnet_main VALUES ('g1',1,'verylongmaincharactername example')")
     data=dict(professions=[dict(id=186,name="Bergbau",skill=300,maximum=300,recipes=["Kupfer verhütten","Bronze verhütten"])])
     db.execute("INSERT INTO armory_sections VALUES ('eu','verylongmaincharactername-example','professions',?,?)",(stamp,json.dumps(data)))
-    db.execute("INSERT INTO armory_visibility VALUES (?,?)",("g1",json.dumps(["gear","statistics","specializations","professions","quests","reputations","pvp-summary"])))
+    db.execute("INSERT INTO armory_visibility VALUES (?,?)",("g1",json.dumps(["gear","character-media","statistics","specializations","professions","quests","reputations","pvp-summary"])))
     slug="verylongmaincharactername-example"
     render="https://render.worldofwarcraft.com/forever-eu/character/20/123-main-raw.png"
     avatar="https://render.worldofwarcraft.com/forever-eu/character/20/123-avatar.jpg"
@@ -101,6 +101,17 @@ try:
             assert page.locator(".armory-item").count()==1
             assert page.locator(".armory-render img").get_attribute("src").startswith("/assets/local/")
             assert page.locator(".armory-render img").evaluate("(e)=>e.complete && e.naturalWidth>0")
+            # Public image visibility must not leak cached character media.
+            with connect() as db:
+                original=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id='g1'").fetchone()[0]
+                db.execute("UPDATE armory_visibility SET public_sections=? WHERE guild_id='g1'",(json.dumps([v for v in json.loads(original) if v!="character-media"]),))
+            try:
+                visit("/guild/g1/character/VeryLongMainCharacterName%20Example")
+                assert page.locator(".armory-render img").count()==0
+                assert page.locator(".armory-render").is_visible()
+            finally:
+                with connect() as db:
+                    db.execute("UPDATE armory_visibility SET public_sections=? WHERE guild_id='g1'",(original,))
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=statistics")
             assert page.get_by_text("314",exact=True).is_visible()
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=specializations")
