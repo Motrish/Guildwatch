@@ -1,0 +1,151 @@
+"""Same-origin, signed, bounded image cache. No upstream redirects reach the browser."""
+import base64
+import hashlib
+import hmac
+import io
+import os
+import re
+import tempfile
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from flask import Response, current_app, send_file, url_for
+from PIL import Image, UnidentifiedImageError
+
+MAX_DOWNLOAD=8*1024*1024
+MAX_IMAGE=12*1024*1024
+CACHE_LIMIT=512*1024*1024
+CACHE_FILES=12000
+_lock=threading.Lock()
+_failed={}
+_last_trim=0
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):return None
+_opener=build_opener(NoRedirect())
+
+def allowed_source(url):
+    if not isinstance(url,str) or not 1<=len(url)<=512:return False
+    if any(ord(c)<33 or ord(c)>126 for c in url):return False
+    try:p=urlsplit(url)
+    except ValueError:return False
+    if p.scheme!="https" or p.fragment:return False
+    if p.netloc=="wow.zamimg.com" and not p.query:
+        return bool(re.fullmatch(r"/images/wow/(?:icons/large/[a-z0-9_]{1,100}|talents/backgrounds/classic/[0-9]{1,4})\.jpg",p.path))
+    if p.netloc=="render.worldofwarcraft.com" and not p.query:
+        return bool(re.fullmatch(r"/forever-(?:eu|us)/character/[0-9]{1,20}/[0-9]{1,20}-(?:avatar|avatar-sd|inset|main|main-raw|main-sd-raw)\.(?:png|jpg|jpeg|webp)",p.path) or re.fullmatch(r"/(?:forever(?:-(?:eu|us))?|eu|us)/icons/(?:18|36|56|64|128)/[a-zA-Z0-9_-]{1,120}\.(?:jpg|jpeg|png|webp)",p.path))
+    if p.netloc=="cdn.discordapp.com" and p.query in ("","size=64","size=128"):
+        return bool(re.fullmatch(r"/(?:emojis/[0-9]{17,20}|avatars/[0-9]{17,20}/(?:a_)?[0-9a-f]{32})\.png",p.path))
+    return False
+
+def signature(app,token):
+    secret=app.secret_key.encode() if isinstance(app.secret_key,str) else app.secret_key
+    return hmac.new(secret,("local-asset-v1:"+token).encode(),hashlib.sha256).hexdigest()
+
+def local_asset_url(url):
+    if not allowed_source(url):return ""
+    token=base64.urlsafe_b64encode(url.encode()).decode().rstrip("=")
+    return url_for("local_image",token=token,sig=signature(current_app,token))
+
+def role_asset_url(emoji_id):
+    return local_asset_url(f"https://cdn.discordapp.com/emojis/{emoji_id}.png?size=64")
+
+def discord_avatar_url(discord_id,avatar):
+    return local_asset_url(f"https://cdn.discordapp.com/avatars/{discord_id}/{avatar}.png?size=64")
+
+def fetch_image(url):
+    if not allowed_source(url):raise ValueError("Invalid asset source")
+    with _opener.open(Request(url,headers={"User-Agent":"Guildwatch asset cache","Accept":"image/png,image/jpeg,image/webp"}),timeout=4) as response:
+        raw=response.read(MAX_DOWNLOAD+1)
+    if len(raw)>MAX_DOWNLOAD:raise ValueError("Asset too large")
+    with Image.open(io.BytesIO(raw)) as image:
+        if image.format not in ("PNG","JPEG","WEBP") or not 1<=image.width<=4096 or not 1<=image.height<=4096 or image.width*image.height>12000000:
+            raise ValueError("Invalid image")
+        image.load()
+        # Strip upstream metadata and active content; only decoded raster pixels leave this server.
+        converted=image.convert("RGBA" if "A" in image.getbands() or "transparency" in image.info else "RGB")
+        output=io.BytesIO()
+        converted.save(output,format="PNG")
+        result=output.getvalue()
+    if len(result)>MAX_IMAGE:raise ValueError("Decoded image too large")
+    return result
+
+def cache_dir():
+    return Path(os.environ.get("GUILDSYNC_DB","/data/calendar.db")).parent/"web-assets"
+
+def trim_cache(cache):
+    global _last_trim
+    now=time.monotonic()
+    if now-_last_trim<60:return
+    _last_trim=now
+    files=[]
+    for path in cache.glob("*.png"):
+        try:
+            stat=path.stat()
+            files.append((stat.st_mtime,stat.st_size,path))
+        except OSError:continue
+    size=sum(x[1] for x in files)
+    count=len(files)
+    for _,length,path in sorted(files):
+        if size<=CACHE_LIMIT and count<=CACHE_FILES:return
+        try:path.unlink()
+        except OSError:continue
+        size-=length;count-=1
+
+def unavailable(app,url):
+    if "/character/" in url and url.startswith("https://render.worldofwarcraft.com/"):
+        return Response(status=404)
+    return app.send_static_file("icon-fallback.svg")
+
+def serve_image(app,url,legacy=None):
+    if not allowed_source(url):return Response(status=404)
+    cache=cache_dir()
+    key=hashlib.sha256(url.encode()).hexdigest()
+    file=cache/(key+".png")
+    ttl=86400 if "/character/" in url or "/avatars/" in url else 30*86400
+    def fresh():
+        try:return time.time()-file.stat().st_mtime<ttl
+        except OSError:return False
+    def cached():
+        try:return send_file(file,mimetype="image/png",max_age=3600)
+        except OSError:return None
+    if fresh():
+        result=cached()
+        if result is not None:return result
+    if legacy is not None and legacy.is_file():
+        try:return send_file(legacy,mimetype="image/jpeg",max_age=86400)
+        except OSError:pass
+    if not app.testing and time.monotonic()>=_failed.get(key,0) and _lock.acquire(timeout=1):
+        try:
+            if not fresh() and time.monotonic()>=_failed.get(key,0):
+                try:
+                    raw=fetch_image(url)
+                    cache.mkdir(parents=True,exist_ok=True)
+                    temp=None
+                    try:
+                        with tempfile.NamedTemporaryFile(dir=cache,delete=False) as t:
+                            temp=t.name;t.write(raw)
+                        os.replace(temp,file)
+                    finally:
+                        if temp and os.path.exists(temp):os.unlink(temp)
+                    _failed.pop(key,None)
+                    trim_cache(cache)
+                except (OSError,ValueError,UnidentifiedImageError,Image.DecompressionBombError):
+                    if len(_failed)>=2048:_failed.clear()
+                    _failed[key]=time.monotonic()+300
+        finally:_lock.release()
+    result=cached()
+    return result if result is not None else unavailable(app,url)
+
+def install_local_assets(app):
+    app.add_template_filter(local_asset_url,"local_asset")
+    app.jinja_env.globals.update(role_asset_url=role_asset_url,discord_avatar_url=discord_avatar_url)
+    @app.get("/assets/local/<token>/<sig>")
+    def local_image(token,sig):
+        if len(token)>700 or not re.fullmatch(r"[A-Za-z0-9_-]+",token) or not re.fullmatch(r"[0-9a-f]{64}",sig) or not hmac.compare_digest(sig,signature(app,token)):
+            return Response(status=404)
+        try:url=base64.urlsafe_b64decode(token+"="*(-len(token)%4)).decode("ascii")
+        except (ValueError,UnicodeError):return Response(status=404)
+        return serve_image(app,url)

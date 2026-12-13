@@ -34,6 +34,10 @@ with connect() as db:
     db.execute("INSERT INTO armory_sections VALUES ('eu','verylongmaincharactername-example','professions',?,?)",(stamp,json.dumps(data)))
     db.execute("INSERT INTO armory_visibility VALUES (?,?)",("g1",json.dumps(["gear","statistics","specializations","professions","quests","reputations","pvp-summary"])))
     slug="verylongmaincharactername-example"
+    render="https://render.worldofwarcraft.com/forever-eu/character/20/123-main-raw.png"
+    avatar="https://render.worldofwarcraft.com/forever-eu/character/20/123-avatar.jpg"
+    db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"character-media",stamp,json.dumps(dict(render=render,avatar=avatar,fallbacks=[avatar]))))
+    db.execute("INSERT INTO armory_static VALUES (?,?,?,?)",("eu","ui-item-2840",stamp,json.dumps(dict(url="https://render.worldofwarcraft.com/forever/icons/56/inv_ingot_02.jpg"))))
     db.execute("INSERT INTO armory_cache VALUES (?,?,?,?)",("eu",slug,stamp,json.dumps([dict(id=2840,name="Sehr langer Ausrüstungsgegenstand mit Testwerten",slot="Kopf",slotType="HEAD",quality=3,level=60,tooltip=["+19 Intelligenz","Setbonus: Test"])])))
     db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"statistics",stamp,json.dumps(dict(rows=[dict(name="Intelligenz",value="314")]))))
     from armory_v2 import tree_nodes
@@ -54,6 +58,13 @@ with connect() as db:
     db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"pvp-summary",stamp,json.dumps(dict(rank=5,rank_name="Test Rang",rows=[dict(name="Ehrenhafte Siege",value="10")],maps=[]))))
     db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
     db.execute("INSERT INTO item_tooltips VALUES (?,?,?)",(2840,stamp,json.dumps(dict(id=2840,name="Kupferbarren",quality=1,lines=[dict(t="Handwerksmaterial",r="",c="",k="")],notes=[]))))
+# Seed valid local image bytes; test render URLs and cached image delivery without external network.
+import hashlib
+from PIL import Image
+from local_assets import cache_dir
+cache_dir().mkdir(parents=True,exist_ok=True)
+for source in (render,avatar,"https://render.worldofwarcraft.com/forever/icons/56/inv_ingot_02.jpg"):
+    Image.new("RGBA",(32,32),(30,40,50,255)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
 server=make_server("127.0.0.1",0,app,threaded=True)
 thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
 base=f"http://127.0.0.1:{server.server_port}"
@@ -67,12 +78,16 @@ try:
             mobile=width<=700
             context=browser.new_context(viewport={"width":width,"height":850},device_scale_factor=1,is_mobile=mobile,has_touch=mobile)
             page=context.new_page()
+            external_assets=[]
+            page.on("request",lambda req: external_assets.append(req.url) if not req.url.startswith(base+"/") and not req.is_navigation_request() else None)
+            page.on("console",lambda msg: external_assets.append(msg.text) if "Content Security Policy" in msg.text and ("img-src" in msg.text or "font-src" in msg.text or "connect-src" in msg.text) else None)
             def visit(path):
                 response=page.goto(base+path)
                 assert response and response.ok,(width,path,response.status if response else None)
                 page.wait_for_load_state("networkidle")
                 dimensions=page.evaluate("({w:document.documentElement.clientWidth,s:document.documentElement.scrollWidth})")
                 assert dimensions["s"]<=dimensions["w"]+1,(width,path,dimensions)
+                assert not external_assets,(width,path,external_assets)
             for path in ("/","/guild/g1/overview","/guild/g1","/guild/g1/roster","/guild/g1/recipes","/guild/g1/month?month=2099-12","/guild/g1/modules/loot"):
                 visit(path)
             visit("/guild/g1/month?month=2099-12")
@@ -84,11 +99,14 @@ try:
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example")
             assert page.get_by_role("heading",name="Ausrüstung").is_visible()
             assert page.locator(".armory-item").count()==1
+            assert page.locator(".armory-render img").get_attribute("src").startswith("/assets/local/")
+            assert page.locator(".armory-render img").evaluate("(e)=>e.complete && e.naturalWidth>0")
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=statistics")
             assert page.get_by_text("314",exact=True).is_visible()
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=specializations")
             assert page.locator(".talent-spec").count()==2
             assert page.locator(".talent-tree-panel").count()==6
+            assert "/assets/local/" in page.locator(".talent-tree-panel").first.get_attribute("style")
             assert page.locator(".talent-edges").count()==6
             assert page.locator(".talent-node.maxed").count()==1
             assert page.locator(".talent-node.learned").count()==1
@@ -148,6 +166,7 @@ try:
             assert page.locator('input[name="password"]').count()==0
             browser_login(context)
             visit("/dashboard")
+            assert page.locator(".profile-avatar img").get_attribute("src").startswith("/assets/local/")
             visit("/guild/g1/settings")
             visit("/guild/g1/roster")
             visit("/my-characters")

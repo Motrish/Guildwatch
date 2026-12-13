@@ -42,7 +42,7 @@
       if(data.name)d.wowName=data.name;
       d.wowQuality=String(data.quality);
       const img=target.querySelector("img.wow-icon");
-      if(img&&/^[a-z0-9_]{1,100}$/.test(data.icon||""))img.src="https://wow.zamimg.com/images/wow/icons/large/"+data.icon+".jpg";
+      if(img&&typeof data.iconUrl==="string"&&data.iconUrl.startsWith("/assets/local/"))img.src=data.iconUrl;
     }
     header(target,data?.name||d.wowName||"Item #"+d.wowItem,quality[data?.quality??Number(d.wowQuality)]||quality[1]);
     let armoryLines=[];
@@ -144,7 +144,7 @@
     }else if(img.hasAttribute("data-render-fallback")){
       let options=[];try{options=JSON.parse(img.dataset.renderFallback);}catch{}
       const idx=Number(img.dataset.fallbackUsed||0);
-      if(Array.isArray(options)&&idx<options.length&&options[idx]){img.dataset.fallbackUsed=String(idx+1);img.src=options[idx];}
+      if(Array.isArray(options)&&idx<options.length&&typeof options[idx]==="string"&&options[idx].startsWith("/assets/local/")){img.dataset.fallbackUsed=String(idx+1);img.src=options[idx];}
       else{img.hidden=true;const msg=img.parentElement.querySelector(".render-unavailable");if(msg)msg.hidden=false;}
     }
   }
