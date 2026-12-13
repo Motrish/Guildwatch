@@ -1,5 +1,7 @@
 # Guildwatch · Battle.net-only authentication
 
+Development plan and release acceptance criteria: [ROADMAP.md](ROADMAP.md).
+
 ## Battle.net setup and migration
 Create a Blizzard OAuth application at https://develop.battle.net/ and register the exact redirect URI `https://YOUR-HOST/account/battlenet/callback`. For a new installation run Compose and `docker compose exec guildsync python app.py setup-token`. Open /setup via your public HTTPS address, enter the setup code, guild information, Blizzard client ID/secret, and Armory guild slug. The setup validates client credentials, then redirects to Battle.net; the first administrator is created only after the successful callback. Credentials can subsequently be rotated (same client ID) in Control Center. An alternative is setting BLIZZARD_CLIENT_ID, BLIZZARD_CLIENT_SECRET and GUILDWATCH_PUBLIC_ORIGIN in the environment; the previous GUILDWATCH_PASSKEY_ORIGIN is a compatibility alias. GUI settings override the environment. The credentials are stored in the protected SQLite volume, not in the browser or source repository. Protect backups and restrict database/host access.
 
@@ -207,6 +209,22 @@ The web calendar now shows full-width raid boards with visible role and attendan
 ### Local web assets
 
 All website images (WoW icons, talent backgrounds, character renders, Discord avatars and raid-role icons) use same-origin endpoints. The server fetches only validated image paths from the fixed game/Discord CDN allowlist, without forwarding cookies, authorization headers or upstream redirects. Signed URLs prevent arbitrary proxy requests. Valid raster images are re-encoded and cached under the database volume in `web-assets/` (periodic trimming, target 512 MiB / 12,000 files). Character images refresh daily; other assets after 30 days; stale copies remain available on temporary failure. Missing images use local placeholders or the character-render fallback, never an external browser redirect. Existing locally cached WoW icons are reused. CSP limits image/font/media/connect sources to the local site (inline data images are permitted). Explicit external navigation links, Battle.net/Discord OAuth and Discord posts are unchanged. The server still needs upstream connectivity for uncached assets and API data.
+
+Dashboard layout preferences are stored per Battle.net-linked account in SQLite (`dashboard_layout`, version 1), including stable widget IDs, order and hidden widgets. Existing calendar filters are retained; previously hidden calendars are migrated. Reset restores the default layout and calendar filter. Unknown widget IDs are ignored. The widget editor is provided by DASH-01/DASH-02.
+
+Use Customize dashboard to select individual widgets. Unavailable widgets are omitted server-side based on current guild access and module switches. The editor preserves preferences for temporarily unavailable widgets; reset restores the default layout.
+
+Reorder dashboard widgets by dragging or using the up/down buttons (keyboard and touch compatible), then save. Hidden widgets keep their order; unavailable widgets retain their slots.
+
+The verified-character widget shows only the current account's eligible guild characters from the fresh official roster and Battle.net verification; main first, with class icons and accessible profile links when roster visibility permits. The event widget uses the calendar's own visibility rules, personal responses and guild timezone, with direct links to the event response form.
+
+Optional dashboard widgets show personal epic gear changes, professions, responses to currently visible raids, and visible upcoming guild events. These are local-cache observations, not Warcraft Logs attendance or guaranteed item drops. Missing cache data is distinguished from recorded zero counts, and module/roster visibility checks apply. No per-character remote API calls are made for these widgets.
+
+UI language and WoW data language are independent. Armory sections and equipment use the requested API locale and locale-specific cache/attempt keys; regional-default entries retain their original keys. The guild recipe index retains canonical recipe observations, resolves known localized names, and the profession profile marks regional-language fallback when localized data is unavailable. Canonical equipment history is not overwritten by an alternate locale. Discord public raid embeds use the Control Center Discord language (German default); interaction feedback uses the Discord user's locale. Missing translations fall back to source text. The catalog regression test checks literal UI filter keys.
+
+The Control Center's Public landing page section enables optional public presentation. About/recruitment text can be written separately in German and English (German fallback). Each block requires explicit opt-in; events show only titles and start times and require a public guild plus non-hidden events. The optional overview link also requires a public guild. No roster or participant data is included in the landing payload. The existing public welcome, logo and sign-in remain available; signed-in users still go straight to their dashboard.
+
+The Control Center offers Classic, Emerald, Amethyst, Steel blue, Ember and Light parchment palettes. Optional custom accent colors must be six-digit hexadecimal colors and meet 4.5:1 contrast against all main palette surfaces. Preview is client-side, with server-side validation on save; uncheck the custom accent to restore the palette default. WoW class/item colors and signup statuses remain separate. Existing logo/favicon are unchanged. Production responsive and real-touch acceptance (QA-13) remains a prerequisite for release.
 
 ## Warcraft Logs (optional, Forever)
 

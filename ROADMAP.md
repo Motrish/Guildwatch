@@ -6,7 +6,7 @@ Stand: 2026-12-13. GitHub Issues sind die verbindliche Quelle für den aktuellen
 Single-Guild-Selfhosting für WoW Forever. GUI-Setup und Control Center, Battle.net als einzige Web-Authentifizierung, automatische Charakter-/Gildenidentität, optionale Discord- und Warcraft-Logs-Module, native Raidplanung, persönliche Dashboards, lokale Website-Assets. Keine verpflichtenden Addons oder externen Browser-CDNs.
 
 ## P0 – Integration und Stabilität
-- #100: fehlgeleitete Web-/Dashboard-Merges (#49–#53, #72–#74) über PR #101 nach main integrieren; WCL und Browser-Fix erhalten.
+- #100: fehlgeleitete Web-/Dashboard-Merges (#49–#53, #72–#74) über PR #101 nach main integriert (573b9e9); abschließende CI und Abnahme dokumentieren; WCL und Browser-Fix erhalten.
 - #102: main und CI absichern. Keine Feature-Branch-Merges als Abschluss zählen.
 - #99: Rezeptfilter während der Eingabe korrigieren; Regressionstest für Gilden- und Charakteransicht.
 - #103: Abschlussnachweise prüfen, insbesondere #33, #34, #54. #34 und #54 bleiben bis Live-Verifikation offen.
