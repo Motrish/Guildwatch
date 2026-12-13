@@ -243,3 +243,5 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 .dashboard-character-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px}.dashboard-character{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0;overflow-wrap:anywhere}.dashboard-character small{display:block}.dashboard-main{grid-column:1/-1;border-color:var(--gold);font-weight:700;font-size:1.15rem}.dashboard-main small{font-weight:400;font-size:.875rem}
 
 .dashboard-stat-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.dashboard-stat-row small{margin-inline-start:auto}
+
+.landing-logo{object-fit:contain;display:block;margin:10px auto 16px}.landing-copy{white-space:pre-wrap;overflow-wrap:anywhere}.landing-languages{margin-top:24px;color:var(--muted);font-size:13px}.landing-languages [aria-current=page]{font-weight:700;text-decoration:underline}.public-landing-grid>.panel{min-width:0}.public-landing-grid time{color:var(--muted);white-space:normal}

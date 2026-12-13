@@ -34,9 +34,38 @@ class PortalTest(unittest.TestCase):
             import hashlib
             for key,kind in (("upload-key","upload"),("read-key","calendar")):
                 db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1',?,?,?,0)",(hashlib.sha256(key.encode()).hexdigest(),kind,kind))
-            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','blizzard_settings','discord_oauth')")
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_public_landing_opt_in_and_xss(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
+        self.login()
+        html=self.c.get("/admin").text
+        csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
+        data=dict(csrf=csrf,enabled="1",show_about="1",show_events="1",show_overview="1",about_de="<script>alert(1)</script>",about_en="English about")
+        guest=app.test_client()
+        self.assertNotIn("English about",guest.get("/?lang=en").text)
+        self.assertEqual(guest.post("/admin/landing",data=data).status_code,400)
+        self.assertEqual(self.c.post("/admin/landing",data={**data,"csrf":"wrong"}).status_code,400)
+        self.assertEqual(self.c.post("/admin/landing",data={**data,"about_de":"x"*2001}).status_code,400)
+        self.assertEqual(self.c.post("/admin/landing",data=data).status_code,303)
+        html=guest.get("/").text
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;",html)
+        self.assertNotIn("<script>alert(1)</script>",html)
+        self.assertNotIn("Öffentliche kommende Termine",html)
+        self.assertNotIn("/guild/g1/overview",html)
+        self.assertIn("English about",guest.get("/?lang=en").text)
+        with connect() as db:db.execute("UPDATE guilds SET visibility='public' WHERE id='g1'")
+        self.assertIn("Öffentliche kommende Termine",guest.get("/").text)
+        self.assertIn("/guild/g1/overview",guest.get("/").text)
+        self.assertEqual(self.c.post("/admin/landing",data={**data,"enabled":"0"}).status_code,303)
+        self.assertNotIn("&lt;script&gt;alert(1)&lt;/script&gt;",guest.get("/").text)
+        self.assertEqual(self.c.get("/").location,"/dashboard")
+        with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
+        self.assertEqual(self.c.post("/admin/landing",data=data).status_code,403)
+
     def test_localization_catalog_and_cache_isolation(self):
         from localization import UI_EN, ui, format_number
         from jinja2 import nodes

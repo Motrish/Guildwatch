@@ -275,6 +275,25 @@ def install(app, connect):
         except (OSError, ValueError, Image.DecompressionBombError):
             abort(400, "Ungültige Bilddatei.")
 
+    def landing_settings():
+        row=one("SELECT value FROM portal_config WHERE name='landing_preferences'")
+        return json.loads(row[0]) if row else {}
+
+    @bp.post("/admin/landing")
+    def update_landing():
+        if not g.site_id or not g.user or not g.user["admin"]:abort(403)
+        values={}
+        for field,limit in (("welcome_en",280),("about_de",2000),("about_en",2000),("recruit_de",600),("recruit_en",600)):
+            value=request.form.get(field,"").strip()
+            if len(value)>limit:abort(400)
+            values[field]=value
+        for field in ("enabled","show_about","show_recruit","show_events","show_overview"):
+            values[field]=request.form.get(field)=="1"
+        with connect() as db:
+            write_owner(db,g.site_id,"site.landing",admin_only=True)
+            db.execute("INSERT OR REPLACE INTO portal_config VALUES ('landing_preferences',?)",(json.dumps(values,ensure_ascii=False),))
+        return redirect(url_for("portal.control_center",saved=1,_anchor="landing"),code=303)
+
     @bp.get("/site/logo.png")
     def site_logo():
         logo = one("SELECT value FROM portal_config WHERE name='site_logo'")
@@ -299,7 +318,7 @@ def install(app, connect):
             return redirect(url_for("portal.control_center", saved=1))
         cfg=blizzard_config()
         with connect() as db: dc=discord_oauth.config(db)
-        return render_template("portal.html",view="control",discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
+        return render_template("portal.html",view="control",landing=landing_settings(),discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
 
     features = {
         "signups": ("Terminantworten", "Zusagen, Absagen und Charakterwechsel im Webkalender"),
@@ -334,6 +353,8 @@ def install(app, connect):
             g.user=session_record(db) if session.get("sid") else None
             langs=db.execute("SELECT ui_language,wow_language FROM user_languages WHERE user_id=?",(g.user["id"],)).fetchone() if g.user else None
             g.ui_language,g.wow_language=tuple(langs) if langs else ("de","de")
+            if not g.user and request.endpoint=="portal.home" and request.args.get("lang") in ("de","en"):
+                g.ui_language=request.args["lang"]
             config = dict(db.execute("SELECT name,value FROM portal_config WHERE name IN ('site_guild','site_preferences')"))
             g.site_id = config.get("site_guild")
             g.disabled = disabled_modules(db, g.site_id) if g.site_id else set()
@@ -443,7 +464,23 @@ def install(app, connect):
         if g.site_id:
             if g.user:
                 return redirect(url_for("portal.dashboard"))
-            return render_template("portal.html",view="landing")
+            obj=guild(g.site_id)
+            config=landing_settings()
+            enabled=bool(config.get("enabled") and obj["approved"])
+            public=enabled and obj["visibility"]=="public"
+            public_events=[]
+            if public and config.get("show_events"):
+                now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
+                public_events=[dict(title=e["title"],start=e["startTime"]) for e in snapshot(obj,False)["events"]
+                               if not e["hidden"] and e["startTime"]>now][:6]
+            language=g.ui_language
+            # Deliberately pass no membership records or participant data to the public template.
+            presentation=dict(enabled=enabled,show_overview=bool(public and config.get("show_overview")),
+                about=(config.get("about_"+language) or config.get("about_de","")) if enabled and config.get("show_about") else "",
+                recruit=(config.get("recruit_"+language) or config.get("recruit_de","")) if enabled and config.get("show_recruit") else "",
+                welcome=(config.get("welcome_en") if enabled and language=="en" else "") or g.preferences.get("welcome",""),
+                events=public_events,show_events=bool(public and config.get("show_events")),zone=obj["timezone"])
+            return render_template("portal.html",view="landing",landing=presentation)
         q=request.args.get("q","").strip()[:100]
         gs=rows("SELECT * FROM guilds WHERE approved=1 AND visibility='public' ORDER BY name")
         if q: gs=[obj for obj in gs if q.casefold() in obj["name"].casefold()]
