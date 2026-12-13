@@ -76,7 +76,7 @@
 <p class="muted">{{"OAuth-Callback bei Blizzard:"|ui}} <code>{{bnet_origin}}/account/battlenet/callback</code>. <a href="https://develop.battle.net/" target="_blank" rel="noopener noreferrer">Blizzard Developer Portal</a></p>
 {% endmacro %}
 {% if view=='control' %}
-<p class="eyebrow">{{site.name}} · ADMINISTRATION</p><h1>Control Center</h1>
+<p class="eyebrow">{{site.name}} · ADMINISTRATION</p><h1>Control Center</h1><a class="btn secondary" href="{{url_for('portal.system_diagnostics')}}">{{"Systemdiagnose"|ui}}</a>
 {% if request.args.get('saved') %}<p role="status" class="notice">{{ "Einstellungen gespeichert."|ui }}</p>{% endif %}
 <form method="post" class="stack" enctype="multipart/form-data">{{hidden_csrf()}}
 <div class="dashboard-grid">
@@ -87,7 +87,7 @@
 <small class="muted">{{"PNG, JPEG oder WebP · bis 1 MiB und 2048 × 2048 Pixel"|ui}}</small>
 {% if site.custom_logo %}<label><input type="checkbox" name="reset_logo" value="1"> {{ "Guildwatch-Logo wiederherstellen"|ui }}</label>{% endif %}
 </section></div><button>{{ "Änderungen speichern"|ui }}</button><a href="{{url_for('portal.dashboard')}}">{{ "Zurück zum Dashboard"|ui }}</a></form>
-<section class="panel"><h2>{{ "Battle.net & Blizzard-API"|ui }}</h2><p class="muted">{{ ('Zugangsdaten vorhanden' if bnet_ready else 'Noch nicht eingerichtet')|ui }} · Einziger Anmeldeanbieter</p><form class="stack" method="post" action="{{url_for('portal.blizzard_settings')}}">{{hidden_csrf()}}{{blizzard_fields()}}<button>{{ "Verbindung testen & speichern"|ui }}</button></form></section>
+<section class="panel"><h2>{{ "Battle.net & Blizzard-API"|ui }}</h2><p class="muted">{{ ('Zugangsdaten vorhanden' if bnet_ready else 'Noch nicht eingerichtet')|ui }} · {{'Einziger Anmeldeanbieter'|ui}}</p><form class="stack" method="post" action="{{url_for('portal.blizzard_settings')}}">{{hidden_csrf()}}{{blizzard_fields()}}<button>{{ "Verbindung testen & speichern"|ui }}</button></form></section>
 <section class="panel stack" id="warcraft-logs">
 <h2>Warcraft Logs (Forever)</h2>
 <p class="muted">{% if wcl_admin.enabled %}{{'Aktiviert' if ui_language=='de' else 'Enabled'}}{% else %}{{'Deaktiviert' if ui_language=='de' else 'Disabled'}}{% endif %}{% if wcl_admin.verified_at %} · {{'Verifiziert' if ui_language=='de' else 'Verified'}}: {{wcl_admin.verified_at|stamp}}{% endif %}</p>
@@ -100,7 +100,7 @@
 <button>{{'Speichern / Verbindung testen' if ui_language=='de' else 'Save / test connection'}}</button>
 </form>
 </section>
-<section class="panel stack" id="discord-integration"><div class="section-title"><h2>{{"Discord-Integration"|ui}}</h2><span class="muted">{{'Aktiviert' if discord_admin.enabled else 'Deaktiviert'}}</span></div>
+<section class="panel stack" id="discord-integration"><div class="section-title"><h2>{{"Discord-Integration"|ui}}</h2><span class="muted">{{('Aktiviert' if discord_admin.enabled else 'Deaktiviert')|ui}}</span></div>
 <form class="stack" method="post" action="{{url_for('portal.discord_oauth_settings')}}">{{hidden_csrf()}}
 <label>Application / Client ID<input name="client_id" required value="{{discord_admin.client}}" maxlength="20" inputmode="numeric"></label>
 <label>Client Secret<input type="password" name="client_secret" autocomplete="new-password" maxlength="512" placeholder="{{('Leer lassen, um vorhandenes Secret zu behalten'|ui) if discord_admin.has_secret else 'Client Secret'}}" {% if not discord_admin.has_secret %}required{% endif %}></label>
@@ -170,6 +170,8 @@
 <section class="form-card narrow error-page"><p class="eyebrow">GUILDWATCH · {{error_code}}</p><h1>{{ (error_title)|ui }}</h1><p class="muted">{{ (error_detail)|ui }}</p><div class="actions"><a class="btn" href="{{url_for('portal.home')}}">{{ "Zur Startseite"|ui }}</a></div></section>
 {% elif view=='wishlist' %}
 {% include 'wishlist.html' %}
+{% elif view=='diagnostics' %}
+{% include 'system_diagnostics.html' %}
 {% elif view=='character' %}
 <section class="panel character-hero"><p class="eyebrow">{{guild.name}} · {{guild.realm|realm_label}}</p><h1>{{character_ref(person)}}</h1><p>{{person.get('level','–')}} · {{person.get('classToken','')|class_label}} · {{person.get('specialization','')}} · {{person.get('role','')|role_labels|join(' / ')}}</p>{% if group %}<p>Main: {{character_ref(group.main)}} {% for p in group.twinks %} · {{character_ref(p)}}{% endfor %}</p>{% endif %}
 {% if own_claim %}<p>{{"Mit deinem Battle.net-Konto verknüpft"|ui}}</p>{% if site and site.id==guild.id and "wishlist" not in disabled %}<a class="btn secondary" href="{{url_for('portal.wishlist_page',gid=guild.id,name=person.name)}}">{{"BiS & Wunschliste"|ui}}</a>{% endif %}{% endif %}

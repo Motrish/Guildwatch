@@ -88,6 +88,21 @@ class PortalTest(unittest.TestCase):
         with connect() as db:db.execute("UPDATE guilds SET visibility='public' WHERE id='g1'")
         self.assertIn("Öffentliche kommende Termine",guest.get("/").text)
         self.assertIn("/guild/g1/overview",guest.get("/").text)
+        with connect() as db:
+            events=[dict(id="web-open",source="web",revision=1,title="VisibleRaidTitle",startTime="2099-12-11T20:00:00",description="PrivateRaidNotes",raidLead="PrivateLeader",participantsComplete=True,participants=[dict(name="PrivateParticipant",status=6)]),
+                    dict(id="web-hidden",source="web",revision=1,title="HiddenRaidTitle",startTime="2099-12-12T20:00:00"),
+                    dict(id="web-old",source="web",revision=1,title="PastRaidTitle",startTime="2000-12-12T20:00:00")]
+            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,?)",(json.dumps(dict(events=events,exportedAt=1)),))
+            db.execute("INSERT INTO hidden_events VALUES ('g1','web-hidden')")
+        html=guest.get("/?lang=en").text
+        self.assertIn("VisibleRaidTitle",html)
+        for value in ("PrivateRaidNotes","PrivateLeader","PrivateParticipant","HiddenRaidTitle","PastRaidTitle"):
+            self.assertNotIn(value,html)
+        self.assertEqual(self.c.post("/admin/landing",data={**data,"show_events":"0"}).status_code,303)
+        self.assertNotIn("VisibleRaidTitle",guest.get("/").text)
+        self.assertEqual(self.c.post("/admin/landing",data=data).status_code,303)
+        with connect() as db:db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
+        self.assertNotIn("VisibleRaidTitle",guest.get("/").text)
         self.assertEqual(self.c.post("/admin/landing",data={**data,"landing_enabled":"0"}).status_code,303)
         self.assertNotIn("&lt;script&gt;alert(1)&lt;/script&gt;",guest.get("/").text)
         self.assertEqual(self.c.get("/").location,"/dashboard")

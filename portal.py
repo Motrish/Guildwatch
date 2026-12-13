@@ -27,6 +27,7 @@ import warcraft_logs
 import privacy
 import raid_series
 import raid_plan
+import diagnostics
 import wishlist
 import discord_nickname_sync
 import discord_rank_sync
@@ -113,6 +114,7 @@ def install(app, connect):
         db.executescript(discord_oauth.SCHEMA)
         raid_series.migrate(db)
         db.executescript(raid_plan.SCHEMA)
+        db.executescript(diagnostics.SCHEMA)
         db.executescript(wishlist.SCHEMA)
         db.executescript(discord_nickname_sync.SCHEMA)
         db.executescript(discord_rank_sync.SCHEMA)
@@ -499,9 +501,18 @@ def install(app, connect):
             public=enabled and obj["visibility"]=="public"
             public_events=[]
             if public and config.get("show_events"):
-                now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
-                public_events=[dict(title=e["title"],start=e["startTime"]) for e in snapshot(obj,False)["events"]
-                               if not e["hidden"] and e["startTime"]>now][:6]
+                # Revalidate current guild publication and project only the two allowed fields.
+                # Do not call the general participant/description projection for this public page.
+                with connect() as db:
+                    db.execute("BEGIN")
+                    permitted=db.execute("SELECT 1 FROM guilds WHERE id=? AND approved=1 AND visibility='public'",(obj["id"],)).fetchone()
+                    hidden={r[0] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=?",(obj["id"],))}
+                    row=db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"])).fetchone()
+                    now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
+                    if permitted and row:
+                        public_events=sorted((dict(title=e["title"],start=e["startTime"]) for e in json.loads(row[0]).get("events",[])
+                            if e["id"] not in hidden and e["startTime"]>now),key=lambda e:e["start"])[:6]
+                    if not permitted:public=False
             language=g.ui_language
             # Deliberately pass no membership records or participant data to the public template.
             presentation=dict(enabled=enabled,show_overview=bool(public and config.get("show_overview")),
@@ -1601,6 +1612,7 @@ def install(app, connect):
     install_assets(app,connect)
     raid_plan.install(bp,connect,manage,write_owner,read_data,find_event)
     raid_series.install(bp,app,connect,manage,write_owner)
+    diagnostics.install(bp,app,connect,write_owner)
     wishlist.install(bp,connect,write_user)
     app.register_blueprint(bp)
     def create_setup_token():
