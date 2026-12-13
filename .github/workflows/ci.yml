@@ -83,3 +83,26 @@ jobs:
       - run: python -m pip install pip-audit
       - run: python -m pip_audit -r requirements.txt --strict
 
+  merge-gate:
+    name: guildwatch-merge-gate
+    runs-on: ubuntu-latest
+    if: ${{ always() }}
+    needs: [test, secret-scan, codeql, dependency-audit]
+    permissions: {}
+    steps:
+      - name: Require successful CI and main integration target
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          required = {'test', 'secret-scan', 'codeql', 'dependency-audit'}
+          results = json.loads(os.environ['RESULTS'])
+          if set(results) != required or any(results[j]['result'] != 'success' for j in required):
+              sys.exit('Merge blocked: missing, failed, cancelled or skipped CI job')
+          if os.environ['EVENT'] == 'pull_request' and os.environ['BASE'] != 'main':
+              sys.exit('Integration gate requires a pull request targeting main')
+          print('All required CI jobs passed')
+          PY
