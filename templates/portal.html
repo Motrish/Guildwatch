@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="{{ui_language}}" data-wow-language="{{wow_language}}" data-theme="{{preferences.get('theme','classic')}}">
+<html lang="{{ui_language}}" data-wow-language="{{wow_language}}" data-theme="{{preferences.get('theme','classic')}}" style="{{theme_style}}">
 {% set registration_open = preferences.get('registration') != 'closed' %}
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{% if site %}{{site.name}} · {% endif %}Guildwatch · WoW Forever</title><link rel="icon" href="{{url_for('portal.site_logo') if site and site.custom_logo else url_for('static',filename='guildwatch-icon.svg' ,v=asset_version('guildwatch-icon.svg'))}}"><meta name="theme-color" content="#0e233d"><link rel="stylesheet" href="{{url_for('static',filename='portal.css',v=asset_version('portal.css'))}}"><link rel="stylesheet" href="{{url_for('static',filename='wow-tooltips.css',v=asset_version('wow-tooltips.css'))}}"><script src="{{url_for('static',filename='wow-tooltips.js',v=asset_version('wow-tooltips.js'))}}" defer></script><script src="{{url_for('static',filename='guild-views.js',v=asset_version('guild-views.js'))}}" defer></script><script src="{{url_for('static',filename='profile-menu.js',v=asset_version('profile-menu.js'))}}" defer></script><script src="{{url_for('static',filename='raid-signup.js',v=asset_version('raid-signup.js'))}}" defer></script><script src="{{url_for('static',filename='recipe-search.js',v=asset_version('recipe-search.js'))}}" defer></script>{% if view=='dashboard' %}<script src="{{url_for('static',filename='dashboard-order.js',v=asset_version('dashboard-order.js'))}}" defer></script>{% endif %}</head>
+<title>{% if site %}{{site.name}} · {% endif %}Guildwatch · WoW Forever</title><link rel="icon" href="{{url_for('portal.site_logo') if site and site.custom_logo else url_for('static',filename='guildwatch-icon.svg' ,v=asset_version('guildwatch-icon.svg'))}}"><meta name="theme-color" content="#0e233d"><link rel="stylesheet" href="{{url_for('static',filename='portal.css',v=asset_version('portal.css'))}}"><link rel="stylesheet" href="{{url_for('static',filename='wow-tooltips.css',v=asset_version('wow-tooltips.css'))}}"><script src="{{url_for('static',filename='wow-tooltips.js',v=asset_version('wow-tooltips.js'))}}" defer></script><script src="{{url_for('static',filename='guild-views.js',v=asset_version('guild-views.js'))}}" defer></script><script src="{{url_for('static',filename='profile-menu.js',v=asset_version('profile-menu.js'))}}" defer></script><script src="{{url_for('static',filename='raid-signup.js',v=asset_version('raid-signup.js'))}}" defer></script><script src="{{url_for('static',filename='recipe-search.js',v=asset_version('recipe-search.js'))}}" defer></script>{% if view=='dashboard' %}<script src="{{url_for('static',filename='dashboard-order.js',v=asset_version('dashboard-order.js'))}}" defer></script>{% endif %}{% if view in ('control','setup') %}<script src="{{url_for('static',filename='theme-preview.js',v=asset_version('theme-preview.js'))}}" defer></script>{% endif %}</head>
 <body>
 {% macro language_switch(field,selected,label) %}<form class="language-form" method="post" action="{{url_for('portal.language_preferences')}}"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="field" value="{{field}}"><input type="hidden" name="return_to" value="{{request.full_path}}"><fieldset><legend>{{label|ui}}</legend><div class="language-options"><button type="submit" name="value" value="de" aria-pressed="{{'true' if selected=='de' else 'false'}}"><svg aria-hidden="true" viewBox="0 0 24 16" class="language-flag"><path fill="#111" d="M0 0h24v16H0z"/><path fill="#d00" d="M0 5.33h24v10.67H0z"/><path fill="#ffce00" d="M0 10.67h24V16H0z"/></svg><span>Deutsch</span></button><button type="submit" name="value" value="en" aria-pressed="{{'true' if selected=='en' else 'false'}}"><svg aria-hidden="true" viewBox="0 0 24 16" class="language-flag"><path fill="#21468b" d="M0 0h24v16H0z"/><path stroke="#fff" stroke-width="4" d="m0 0 24 16M24 0 0 16"/><path stroke="#c8102e" stroke-width="1.5" d="m0 0 24 16M24 0 0 16"/><path stroke="#fff" stroke-width="6" d="M12 0v16M0 8h24"/><path stroke="#c8102e" stroke-width="3" d="M12 0v16M0 8h24"/></svg><span>English</span></button></div></fieldset></form>{% endmacro %}
 {% macro language_settings() %}{{language_switch('ui_language',ui_language,'Guildwatch-Oberfläche')}}{{language_switch('wow_language',wow_language,'WoW-Daten')}}{% endmacro %}
@@ -79,7 +79,14 @@
 
 {% macro appearance() %}
 <label>{{'Discord-Sprache'|ui}}<select name="discord_language"><option value="de" {{'selected' if preferences.get('discord_language','de')=='de' else ''}}>Deutsch</option><option value="en" {{'selected' if preferences.get('discord_language')=='en' else ''}}>English</option></select></label>
-<label>{{ "Farbvorlage"|ui }}<select name="theme">{% for key,label in themes.items() %}<option value="{{key}}" {% if preferences.theme==key %}selected{% endif %}>{{ (label)|ui }}</option>{% endfor %}</select></label>
+<label>{{ "Farbvorlage"|ui }}<select name="theme" data-theme-select>{% for key,label in themes.items() %}<option value="{{key}}" {% if preferences.theme==key %}selected{% endif %}>{{ (label)|ui }}</option>{% endfor %}</select></label>
+<div data-theme-preview data-palettes="{{theme_palette|tojson|forceescape}}" data-surfaces="{{theme_surfaces|tojson|forceescape}}">
+<label class="inline-check"><input type="checkbox" name="use_accent" value="1" {% if preferences.accent %}checked{% endif %}>{{'Individuelle Akzentfarbe verwenden'|ui}}</label>
+<label>{{'Akzentfarbe'|ui}}<input type="color" name="accent" value="{{preferences.accent or theme_palette.get(preferences.get('theme','classic'),theme_palette.classic).gold}}"></label>
+<small class="muted" data-theme-feedback role="status" data-valid="{{'Kontrast ausreichend'|ui}}" data-invalid="{{'Kontrast zu gering: andere Akzentfarbe wählen.'|ui}}"></small>
+<button type="button" class="secondary" data-theme-reset>{{'Akzentfarbe zurücksetzen'|ui}}</button>
+<div class="theme-sample"><span>{{'Vorschau'|ui}}</span><a class="btn" href="#landing">{{'Aktion'|ui}}</a><span class="status-6">{{'Angemeldet'|ui}}</span></div>
+</div>
 <label>{{ "Begrüßung auf der Startseite"|ui }}<textarea name="welcome" rows="3" maxlength="280" placeholder="{{ "Willkommen im Gildenportal"|ui }}">{{preferences.welcome or ''}}</textarea></label>
 <label>{{ "Neue Konten"|ui }}<select name="registration"><option value="open" {% if preferences.get('registration','open')=='open' %}selected{% endif %}>{{ "Neue Battle.net-Konten erlauben"|ui }}</option><option value="guild" {% if preferences.get('registration')=='guild' %}selected{% endif %}>{{ "Nur bestätigte Gildenmitglieder"|ui }}</option><option value="closed" {% if not registration_open %}selected{% endif %}>{{ "Registrierung sperren"|ui }}</option></select></label>
 <label>{{"Gildenränge mit Kalenderverwaltung (optional)"|ui}}<input name="calendar_ranks" value="{{preferences.get('calendar_ranks',[])|join(', ')}}" placeholder="{{'z. B. 0, 1'|ui}}" maxlength="120"></label><label>{{"Gildenränge für Charakterzuordnungen (optional)"|ui}}<input name="officer_ranks" value="{{preferences.get('officer_ranks',[])|join(', ')}}" placeholder="{{'z. B. 0, 1'|ui}}" maxlength="120"></label><small class="muted">{{"Nur Termine bzw. Charakterzuordnungen verwalten; keine Server- oder Gildenadministration."|ui}}</small>
@@ -113,6 +120,20 @@
 <label><input type="checkbox" name="membership" {% if discord_admin.membership %}checked{% endif %}> {{"Discord-Mitgliedschaft bei Verknüpfung überprüfen"|ui}}</label>
 <div class="actions"><button>{{"Verbindung testen & speichern"|ui}}</button>{% if discord_invite %}<a class="btn discord-button" href="{{discord_invite}}" rel="noreferrer" target="_blank">{{"Bot hinzufügen"|ui}}</a>{% endif %}</div></form>
 <a href="{{url_for('portal.settings',gid=site.id)}}#discord">{{"Discord-Server und Kanäle konfigurieren"|ui}}</a><p class="muted">{{"Der Bot-Dienst muss mit dem Compose-Profil discord gestartet werden. Nach Tokenänderungen neu starten."|ui}}</p></section>
+<section class="panel" id="landing"><h2>{{'Öffentliche Startseite'|ui}}</h2>
+<p class="muted">{{'Erweiterte Inhalte werden erst nach ausdrücklicher Freigabe veröffentlicht. Termine und Gildenübersicht benötigen zusätzlich eine öffentliche Gilde.'|ui}}</p>
+<form method="post" class="stack" action="{{url_for('portal.update_landing')}}">{{hidden_csrf()}}
+<label class="inline-check"><input type="checkbox" name="landing_enabled" value="1" {% if landing.enabled %}checked{% endif %}>{{'Öffentliche Präsentation aktivieren'|ui}}</label>
+<label>{{'Begrüßung (Englisch)'|ui}}<textarea name="welcome_en" maxlength="280" rows="2">{{landing.welcome_en or ''}}</textarea></label>
+<label class="inline-check"><input type="checkbox" name="show_about" value="1" {% if landing.show_about %}checked{% endif %}>{{'Gildenbeschreibung veröffentlichen'|ui}}</label>
+<label>{{'Beschreibung (Deutsch)'|ui}}<textarea name="about_de" maxlength="2000" rows="4">{{landing.about_de or ''}}</textarea></label>
+<label>{{'Beschreibung (Englisch)'|ui}}<textarea name="about_en" maxlength="2000" rows="4">{{landing.about_en or ''}}</textarea></label>
+<label class="inline-check"><input type="checkbox" name="show_recruit" value="1" {% if landing.show_recruit %}checked{% endif %}>{{'Rekrutierung veröffentlichen'|ui}}</label>
+<label>{{'Rekrutierung (Deutsch)'|ui}}<textarea name="recruit_de" maxlength="600" rows="3">{{landing.recruit_de or ''}}</textarea></label>
+<label>{{'Rekrutierung (Englisch)'|ui}}<textarea name="recruit_en" maxlength="600" rows="3">{{landing.recruit_en or ''}}</textarea></label>
+<label class="inline-check"><input type="checkbox" name="show_events" value="1" {% if landing.show_events %}checked{% endif %}>{{'Sichtbare Termintitel und Startzeiten veröffentlichen'|ui}}</label>
+<label class="inline-check"><input type="checkbox" name="show_overview" value="1" {% if landing.show_overview %}checked{% endif %}>{{'Öffentliche Gildenübersicht verlinken'|ui}}</label>
+<button>{{'Speichern'|ui}}</button></form></section>
 <section class="panel" id="modules">
 <div class="section-title"><h2>{{ "Module"|ui }}</h2><span class="muted">{{features|length - disabled|length}} {{ "von"|ui }} {{features|length}} {{ "aktiv"|ui }}</span></div>
 <p class="muted">{{"Deaktivierte Funktionen behalten ihre Daten und Freigaben. Die Gildenverwaltung regelt separat, wer aktive Inhalte sehen darf."|ui}}</p>
@@ -124,10 +145,19 @@
 {% endfor %}</div>
 <button>{{ "Module speichern"|ui }}</button></form></section>
 {% elif view=='landing' %}
-<section class="hero"><p class="eyebrow">WORLD OF WARCRAFT · FOREVER</p><h1>{{site.name}}</h1>
-<p>{{preferences.welcome or ('Willkommen im Gildenportal. Melde dich an, um dein Dashboard zu öffnen.'|ui)}}</p>
+<section class="hero public-landing"><p class="eyebrow">WORLD OF WARCRAFT · FOREVER</p><h1>{{site.name}}</h1>
+<img class="landing-logo" width="104" height="104" alt="" src="{{url_for('portal.site_logo') if site.custom_logo else url_for('static',filename='guildwatch-emblem.svg')}}">
+<p class="landing-copy">{{landing.welcome or ('Willkommen im Gildenportal. Melde dich an, um dein Dashboard zu öffnen.'|ui)}}</p>
 <a class="btn" href="{{url_for('portal.login')}}">{{ "Anmelden"|ui }}</a>
-{% if site.visibility=='public' %}<a class="btn secondary" href="{{url_for('portal.guild_overview',gid=site.id)}}">{{ "Zur Gilde"|ui }}</a>{% endif %}</section>
+{% if landing.show_overview %}<a class="btn secondary" href="{{url_for('portal.guild_overview',gid=site.id)}}">{{ "Zur Gilde"|ui }}</a>{% endif %}
+<nav class="landing-languages" aria-label="{{'Sprache'|ui}}"><a href="{{url_for('portal.home',lang='de')}}" {% if ui_language=='de' %}aria-current="page"{% endif %}>Deutsch</a> · <a href="{{url_for('portal.home',lang='en')}}" {% if ui_language=='en' %}aria-current="page"{% endif %}>English</a></nav>
+</section>
+{% if landing.enabled %}<div class="dashboard-grid public-landing-grid">
+{% if landing.about %}<section class="panel"><h2>{{'Über unsere Gilde'|ui}}</h2><p class="landing-copy">{{landing.about}}</p></section>{% endif %}
+{% if landing.recruit %}<section class="panel"><h2>{{'Rekrutierung'|ui}}</h2><p class="landing-copy">{{landing.recruit}}</p></section>{% endif %}
+{% if landing.show_events %}<section class="panel"><h2>{{'Öffentliche kommende Termine'|ui}}</h2><small class="muted">{{landing.zone}}</small>
+{% for e in landing.events %}<div class="manage-row"><strong>{{e.title}}</strong><time datetime="{{e.start}}">{{e.start[:10]}} · {{e.start[11:16]}}</time></div>{% else %}<p class="muted">{{'Keine öffentlichen Termine verfügbar.'|ui}}</p>{% endfor %}</section>{% endif %}
+</div>{% endif %}
 {% elif view=='home' %}
 <section class="hero"><p class="eyebrow">{{"DEIN GILDENKALENDER. ÜBERALL."|ui}}</p><h1>{{"Plane deinen nächsten"|ui}} <em>Raid.</em></h1><p>{{"Entdecke Gilden, sieh die neuesten Termine und abonniere deinen WoW-Forever-Kalender."|ui}}</p><a class="btn" href="{{url_for('portal.login') if not user else url_for('portal.dashboard')}}">{{ "Gilde verwalten"|ui }}</a></section>
 <form method="get" class="search"><input name="q" value="{{q}}" placeholder="{{ "Gilden suchen…"|ui }}" aria-label="{{ "Gilden suchen"|ui }}"><button>{{ "Suchen"|ui }}</button></form><div class="section-title"><h2>{{ "Öffentliche Gilden"|ui }}</h2><span class="muted">{{guilds|length}} {{ "Gilden"|ui }}</span></div>
