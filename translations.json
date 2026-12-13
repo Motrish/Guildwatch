@@ -749,5 +749,11 @@
   "Ungültiger bisheriger Platz": "Previous slot no longer valid",
   "Nicht planbare Antworten": "Ineligible responses",
   "weitere · Webansicht": "more · web view",
-  "Charakter verschieben": "Move character"
+  "Charakter verschieben": "Move character",
+  "Blizzard Armory · Beobachtungen, keine bestätigten Lootdrops. Fehlende Zwischenstände werden nicht ergänzt.": "Blizzard Armory · Observations, not confirmed loot drops. Missing intermediate states are not filled in.",
+  "Nicht mehr im Snapshot": "No longer in snapshot",
+  "Bereits beobachtetes Item": "Previously observed item",
+  "Erstmals im Vergleichszeitraum beobachtet": "First observed in comparison period",
+  "Tagesbeobachtung (UTC)": "Daily observation (UTC)",
+  "Mehr als 24 Stunden zwischen gespeicherten Zuständen; Zwischenstände unbekannt.": "More than 24 hours between stored states; intermediate states unknown."
 }

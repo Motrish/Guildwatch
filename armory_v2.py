@@ -6,7 +6,8 @@ from urllib.request import Request
 from urllib.error import HTTPError
 from blizzard_config import configured
 from armory import credentials, read_json, character_slug, character_matches, log
-from localization import wow_locale, locale_key
+from localization import wow_locale, locale_key, region_locale
+import character_history
 
 SECTIONS={"statistics":"Werte","specializations":"Spezialisierungen","professions":"Berufe","reputations":"Ruf","pvp-summary":"PvP","quests":"Quests","quests/completed":"Abgeschlossene Quests","character-media":"Charakterbild"}
 SCHEMA="""
@@ -20,7 +21,7 @@ CREATE TABLE IF NOT EXISTS armory_gear_samples(
     PRIMARY KEY(region,slug,fetched));
 CREATE INDEX IF NOT EXISTS armory_gear_samples_fetched ON armory_gear_samples(fetched);
 CREATE TABLE IF NOT EXISTS armory_history(region TEXT,slug TEXT,day INTEGER,payload TEXT NOT NULL,PRIMARY KEY(region,slug,day));
-"""
+"""+character_history.SCHEMA
 def identity(realm,name):
     parts=realm.split(":")
     region=parts[1].lower() if len(parts)==4 and parts[0]=="Forever" else ""
@@ -199,6 +200,8 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
                 if len(payload.encode())>256*1024:raise ValueError("Section too large")
                 with connect() as db:
                     db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?) ON CONFLICT(region,slug,section) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(*args,now,payload))
+                    if section=="statistics" and locale==region_locale(region):
+                        character_history.record_stats(db,region,slug,now,data.get("rows",[]))
                     db.execute("DELETE FROM armory_sections WHERE fetched<?",(now-7*86400,))
                     db.execute("""DELETE FROM armory_sections WHERE rowid IN (
                         SELECT rowid FROM armory_sections WHERE (section='professions' OR section LIKE 'professions:%')=?
@@ -222,9 +225,10 @@ def record_equipment(db,region,slug,stamp,items):
         WHERE region=? AND slug=? ORDER BY fetched DESC LIMIT 1""",(region,slug)).fetchone()
     if not previous or payload != previous[0]:
         db.execute("INSERT OR IGNORE INTO armory_gear_samples VALUES (?,?,?,?)",(region,slug,stamp,payload))
-    db.execute("DELETE FROM armory_gear_samples WHERE fetched<?",(stamp-90*86400,))
+    days,maximum,_=character_history.limits()
+    db.execute("DELETE FROM armory_gear_samples WHERE fetched<?",(int(time.time())-days*86400,))
     db.execute("""DELETE FROM armory_gear_samples WHERE rowid IN
-        (SELECT rowid FROM armory_gear_samples ORDER BY fetched DESC LIMIT -1 OFFSET 20000)""")
+        (SELECT rowid FROM armory_gear_samples ORDER BY fetched DESC,rowid DESC LIMIT -1 OFFSET ?)""",(maximum,))
 
 
 def guild_equipment_changes(connect,realm,roster):
@@ -534,11 +538,12 @@ def attach_layouts(connect,realm,name,detail,testing,class_token="",preferences=
 
 def record_stats(connect,realm,name,detail):
     key=identity(realm,name)
-    if not key or not detail:return
+    if not key or not detail or wow_locale(key[0])!=region_locale(key[0]):return
     now=int(time.time());stamp=detail["stamp"]
     if not now-86400<stamp<=now:return
     payload=json.dumps(detail["data"].get("rows",[]),ensure_ascii=False)
     with connect() as db:
+        character_history.record_stats(db,*key,stamp,detail["data"].get("rows",[]))
         db.execute("INSERT INTO armory_stat_history VALUES (?,?,?,?) ON CONFLICT(region,slug,day) DO UPDATE SET payload=excluded.payload",(*key,stamp//86400,payload))
         db.execute("DELETE FROM armory_stat_history WHERE day<?",(now//86400-90,))
         db.execute("DELETE FROM armory_stat_history WHERE rowid IN (SELECT rowid FROM armory_stat_history ORDER BY day DESC LIMIT -1 OFFSET 10000)")

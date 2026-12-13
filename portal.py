@@ -1010,7 +1010,7 @@ def install(app, connect):
     def character_page(gid,name):
         if len(name)>200:abort(404)
         obj=guild(gid)
-        roster=armory_roster(obj)
+        roster=armory_roster(obj,refresh=request.args.get("tab")!="history")
         if not roster:abort(404)
         person=next((p for p in roster["characters"] if p["name"].casefold()==name.casefold()),None)
         if not person:abort(404)
@@ -1036,7 +1036,7 @@ def install(app, connect):
         tabs=[("gear","Übersicht")]+[(k,v) for k,v in SECTIONS.items() if k in permitted and k not in ("character-media","quests/completed")]
         if privileged or own:tabs.append(("history","Verlauf"))
         if tab not in dict(tabs):abort(404)
-        gear=equipment(connect,obj["realm"],person["name"],person.get("classToken",""),testing=app.testing) if tab in ("gear","history") and "gear" in permitted else dict(items=[],url="",message="Ausrüstung nicht freigegeben.",stamp=0)
+        gear=equipment(connect,obj["realm"],person["name"],person.get("classToken",""),testing=app.testing) if tab=="gear" and "gear" in permitted else dict(items=[],url="",message="Ausrüstung nicht freigegeben.",stamp=0)
         media=section_data(connect,obj["realm"],person["name"],"character-media",app.testing) if tab=="gear" and "character-media" in permitted else None
         detail=section_data(connect,obj["realm"],person["name"],tab,app.testing) if tab in SECTIONS and (tab!="professions" or privileged or own or (visibility and "professions" in json.loads(visibility["public_sections"]))) else None
         from armory_ui import filter_stats, reputation_groups, merge_professions, grouped_quests
@@ -1067,8 +1067,11 @@ def install(app, connect):
                 prefs=character_spec_preferences(db,*proof,person.get("classToken","")) if proof else {}
             attach_layouts(connect,obj["realm"],person["name"],detail,app.testing,person.get("classToken",""),prefs)
         if tab=="statistics" and (privileged or own):record_stats(connect,obj["realm"],person["name"],detail)
-        gear_history=history(connect,obj["realm"],person["name"],gear) if tab in ("gear","history") and (privileged or own) else []
-        stats_history=stat_history(connect,obj["realm"],person["name"]) if tab=="history" else []
+        gear_history=[];stats_history=[]
+        if tab=="gear" and (privileged or own):history(connect,obj["realm"],person["name"],gear)
+        if tab=="history":
+            from character_history import compare
+            gear_history,stats_history=compare(connect,obj["realm"],person["name"])
         return render_template("portal.html",view="character",compact_stats=compact_stats,reputation_groups=reputations,merged_profs=merged_profs,character_professions=character_professions,quest_completed=quest_completed,active_quests=active_quests,completed_quests=completed_quests,armory_tab=tab,armory_tabs=tabs,armory_detail=detail,armory_media=media,gear_history=gear_history,stats_history=stats_history,gear_layout=equipment_layout(gear["items"]),guild=obj,person=person,group=group,character_loot=sorted(loot_rows,key=lambda v:-v["timestamp"])[:30],gear=gear,own_claim=own,manage=privileged)
     @bp.get("/guild/<gid>/roles")
     def roles(gid):
