@@ -1,0 +1,54 @@
+import datetime as dt
+import json
+import unittest
+from zoneinfo import ZoneInfo
+import test_portal as fixture
+from app import connect
+from raid_series import dates,materialize,tick
+
+class RaidSeriesTests(unittest.TestCase):
+    def setUp(self):
+        fixture.PortalTest.setUp(self)
+        self.addCleanup(fixture.PortalTest.clear_setup_config,self)
+        fixture.PortalTest.login(self)
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.c.get("/guild/g1/events/edit")
+        with self.c.session_transaction() as s:self.csrf=s["csrf"]
+    def test_dst(self):
+        zone=ZoneInfo("Europe/Berlin")
+        slots=dates(dt.datetime(2027,3,21,20,30),1,dt.date(2027,4,4),dt.datetime(2027,3,20),zone)
+        self.assertEqual([x.hour for x,valid in slots],[20,20,20])
+        self.assertTrue(all(valid for x,valid in slots))
+        self.assertNotEqual(slots[0][0].replace(tzinfo=zone).utcoffset(),slots[1][0].replace(tzinfo=zone).utcoffset())
+        invalid=dates(dt.datetime(2027,3,21,2,30),1,dt.date(2027,3,28),dt.datetime(2027,3,20),zone)
+        self.assertEqual([valid for _,valid in invalid],[True,False])
+    def test_preview_save_exception_stop_and_permissions(self):
+        today=dt.datetime.now(ZoneInfo("Europe/Berlin")).replace(tzinfo=None,second=0,microsecond=0)
+        anchor=(today+dt.timedelta(days=2)).replace(hour=20,minute=30).isoformat(timespec="minutes")
+        self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=self.csrf,action="save",title="Series raid",event_type="raid",start=anchor)).status_code,302)
+        with connect() as db:seed=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"][0]["id"]
+        path="/guild/g1/series"
+        form=dict(csrf=self.csrf,seed=seed,anchor=anchor,weeks="1",until_date=(today.date()+dt.timedelta(days=16)).isoformat())
+        self.assertEqual(self.c.post(path,data=dict(form,action="preview")).status_code,200)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM raid_series").fetchone()[0],0)
+        self.assertEqual(self.c.post(path,data=dict(form,action="save")).status_code,400)
+        self.assertEqual(self.c.post(path,data=dict(form,action="save",confirm="1")).status_code,303)
+        self.assertEqual(tick(connect),0)
+        with connect() as db:
+            sid,rev=db.execute("SELECT id,revision FROM raid_series").fetchone()
+            data=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])
+            self.assertEqual(len(data["events"]),3)
+            victim=data["events"][1]
+            db.execute("INSERT INTO event_signups VALUES ('g1',?,1,'main','Main','T',6,'')",(seed,))
+        self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=self.csrf,action="delete",id=victim["id"],revision=1,confirm="1")).status_code,302)
+        self.assertEqual(tick(connect),0)
+        self.assertEqual(self.c.post(path,data=dict(form,action="save",confirm="1",series=sid,revision=rev,weeks="2")).status_code,303)
+        self.assertEqual(self.c.post(path,data=dict(csrf=self.csrf,action="stop",series=sid,revision=rev,confirm="1")).status_code,409)
+        self.assertEqual(self.c.post(path,data=dict(csrf=self.csrf,action="stop",series=sid,revision=rev+1,confirm="1")).status_code,303)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT status FROM event_signups WHERE event_id=?",(seed,)).fetchone()[0],6)
+            self.assertNotIn(victim["id"],[e["id"] for e in json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"]])
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+            db.execute("UPDATE guilds SET owner=NULL WHERE id='g1'")
+        self.assertEqual(self.c.post(path,data=dict(csrf=self.csrf,action="stop",series=sid,revision=rev+2,confirm="1")).status_code,404)
