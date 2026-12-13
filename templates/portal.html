@@ -116,7 +116,7 @@
 <section class="panel" id="landing"><h2>{{'Öffentliche Startseite'|ui}}</h2>
 <p class="muted">{{'Erweiterte Inhalte werden erst nach ausdrücklicher Freigabe veröffentlicht. Termine und Gildenübersicht benötigen zusätzlich eine öffentliche Gilde.'|ui}}</p>
 <form method="post" class="stack" action="{{url_for('portal.update_landing')}}">{{hidden_csrf()}}
-<label class="inline-check"><input type="checkbox" name="enabled" value="1" {% if landing.enabled %}checked{% endif %}>{{'Öffentliche Präsentation aktivieren'|ui}}</label>
+<label class="inline-check"><input type="checkbox" name="landing_enabled" value="1" {% if landing.enabled %}checked{% endif %}>{{'Öffentliche Präsentation aktivieren'|ui}}</label>
 <label>{{'Begrüßung (Englisch)'|ui}}<textarea name="welcome_en" maxlength="280" rows="2">{{landing.welcome_en or ''}}</textarea></label>
 <label class="inline-check"><input type="checkbox" name="show_about" value="1" {% if landing.show_about %}checked{% endif %}>{{'Gildenbeschreibung veröffentlichen'|ui}}</label>
 <label>{{'Beschreibung (Deutsch)'|ui}}<textarea name="about_de" maxlength="2000" rows="4">{{landing.about_de or ''}}</textarea></label>

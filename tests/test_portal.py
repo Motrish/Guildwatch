@@ -44,7 +44,7 @@ class PortalTest(unittest.TestCase):
         self.login()
         html=self.c.get("/admin").text
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
-        data=dict(csrf=csrf,enabled="1",show_about="1",show_events="1",show_overview="1",about_de="<script>alert(1)</script>",about_en="English about")
+        data=dict(csrf=csrf,landing_enabled="1",show_about="1",show_events="1",show_overview="1",about_de="<script>alert(1)</script>",about_en="English about")
         guest=app.test_client()
         self.assertNotIn("English about",guest.get("/?lang=en").text)
         self.assertEqual(guest.post("/admin/landing",data=data).status_code,400)
@@ -60,7 +60,7 @@ class PortalTest(unittest.TestCase):
         with connect() as db:db.execute("UPDATE guilds SET visibility='public' WHERE id='g1'")
         self.assertIn("Öffentliche kommende Termine",guest.get("/").text)
         self.assertIn("/guild/g1/overview",guest.get("/").text)
-        self.assertEqual(self.c.post("/admin/landing",data={**data,"enabled":"0"}).status_code,303)
+        self.assertEqual(self.c.post("/admin/landing",data={**data,"landing_enabled":"0"}).status_code,303)
         self.assertNotIn("&lt;script&gt;alert(1)&lt;/script&gt;",guest.get("/").text)
         self.assertEqual(self.c.get("/").location,"/dashboard")
         with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")

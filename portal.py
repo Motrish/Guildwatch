@@ -288,7 +288,7 @@ def install(app, connect):
             if len(value)>limit:abort(400)
             values[field]=value
         for field in ("enabled","show_about","show_recruit","show_events","show_overview"):
-            values[field]=request.form.get(field)=="1"
+            values[field]=request.form.get("landing_enabled" if field=="enabled" else field)=="1"
         with connect() as db:
             write_owner(db,g.site_id,"site.landing",admin_only=True)
             db.execute("INSERT OR REPLACE INTO portal_config VALUES ('landing_preferences',?)",(json.dumps(values,ensure_ascii=False),))
@@ -606,7 +606,7 @@ def install(app, connect):
         view = bool(obj and can_view(obj))
         roster = view and (owner(obj) or roster_visible(obj))
         calendar = view and "dashboard" not in g.disabled
-        available = dashboard_layout.available(navigation=bool(navigation),
+        available = dashboard_layout.available(shortcuts=bool(navigation),
             calendar=calendar, characters=bool(obj and obj["approved"]),
             gear=bool(roster and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
             professions=bool(roster), raid_activity=bool(calendar and "signups" not in g.disabled),
