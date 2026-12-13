@@ -39,13 +39,12 @@ class FeatureTests(unittest.TestCase):
         self.assertNotIn("Druid",str(raid_embed(e,c,{},spec_icons={"druid_balance":icon}).to_dict()))
 
     def test_custom_raid_role_emojis(self):
-        from discord_visuals import ROLE_EMOJI_IDS, role_icon, component_emoji, emoji_role
+        from discord_visuals import ROLE_EMOJI_IDS, role_icon, component_emoji
         from discord_bot import raid_embed
         self.assertEqual(ROLE_EMOJI_IDS,{"H":898011741735235645,"T":878310168289505301,"R":592446395596931072,"M":734439523328720913})
         icons={key:f"<:role_{key.lower()}:{value}>" for key,value in ROLE_EMOJI_IDS.items()}
         for key,value in ROLE_EMOJI_IDS.items():
             self.assertEqual(component_emoji(role_icon(key,icons)).id,value)
-            self.assertEqual(emoji_role(value,icons),key)
         self.assertEqual(role_icon("H",{}),"💚")
         e=dict(id="web-test",source="web",revision=1,title="Raid",startTime="2099-12-11T20:00:00",participantsComplete=True,participants=[])
         c=dict(guild_id="g1",timezone="Europe/Berlin",participant_names=1)
@@ -152,3 +151,47 @@ class DiscordBoardTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(icons["T"],str(saved))
             await provision_role_icons(bot,icons)
             self.assertEqual(bot.create_application_emoji.await_count,2)
+
+    async def test_buttons_only_cleanup_existing_raid_posts(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock,patch
+        from discord_bot import GuildsyncBot,raid_embed,SignupBoard,intents
+        from discord_support import stable_key
+        self.assertFalse(intents.guild_reactions)
+        self.assertNotIn("on_raw_reaction_add",GuildsyncBot.__dict__)
+        self.assertNotIn("ensure_signup_reactions",GuildsyncBot.__dict__)
+        c=dict(guild_id="g1",approved=1,enabled=1,server_id="123",raid_channel="456",participant_names=0,timezone="Europe/Berlin")
+        event=dict(id="web-test",source="web",revision=1,title="Raid",startTime="2099-12-11T20:00:00",participantsComplete=True,participants=[])
+        old=dict(guild_id="g1",event_id=event["id"],server_id="123",channel_id="456",message_id="1",fingerprint="1:"+stable_key(raid_embed(event,c,{}).to_dict()))
+        existing=SimpleNamespace(author=SimpleNamespace(id=99),reactions=[SimpleNamespace(me=True,emoji="✅")],clear_reactions=AsyncMock(),edit=AsyncMock(),add_reaction=AsyncMock())
+        channel=SimpleNamespace(id=456,fetch_message=AsyncMock(return_value=existing),send=AsyncMock(return_value=SimpleNamespace(id=2)))
+        bot=SimpleNamespace(channel=AsyncMock(return_value=channel),board_verified={},class_icons={},role_icons={},spec_icons={},user=SimpleNamespace(id=99))
+        def one(sql,args=()):
+            return old if "discord_raid_posts" in sql else None
+        with patch("discord_bot.rows",return_value=[old]),patch("discord_bot.one",side_effect=one),patch("discord_bot.current_config",return_value=c),patch("discord_bot.write"):
+            await GuildsyncBot.sync_board(bot,c,[event])
+        existing.clear_reactions.assert_awaited_once()
+        existing.edit.assert_not_awaited()
+        existing.add_reaction.assert_not_awaited()
+        channel.send.assert_not_awaited()
+        # A new raid post has its existing signup buttons, but no seeded reactions.
+        with patch("discord_bot.rows",return_value=[]),patch("discord_bot.one",return_value=None),patch("discord_bot.current_config",return_value=c),patch("discord_bot.write"):
+            await GuildsyncBot.sync_board(bot,c,[event])
+        channel.send.assert_awaited_once()
+        self.assertIsInstance(channel.send.call_args.kwargs["view"],SignupBoard)
+        self.assertTrue(channel.send.call_args.kwargs["view"].children)
+    
+    async def test_reaction_cleanup_fallback_and_ownership(self):
+        import discord
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from discord_bot import clear_raid_reactions
+        user=SimpleNamespace(id=99)
+        forbidden=discord.Forbidden(SimpleNamespace(status=403,reason="Forbidden"),"Missing Permissions")
+        message=SimpleNamespace(author=SimpleNamespace(id=42),channel=SimpleNamespace(id=456),reactions=[SimpleNamespace(me=True,emoji="✅"),SimpleNamespace(me=False,emoji="❌")],clear_reactions=AsyncMock(side_effect=forbidden),remove_reaction=AsyncMock())
+        await clear_raid_reactions(message,user)
+        message.clear_reactions.assert_not_awaited()
+        message.author=user
+        await clear_raid_reactions(message,user)
+        message.clear_reactions.assert_awaited_once()
+        message.remove_reaction.assert_awaited_once_with("✅",user)

@@ -25,9 +25,6 @@ def role_icon(role,icons=None):
 def component_emoji(value):
     return discord.PartialEmoji.from_str(value) if value.startswith("<") else value
 
-def emoji_role(emoji_id,icons):
-    return next((role for role,value in icons.items() if discord.PartialEmoji.from_str(value).id==emoji_id),None)
-
 def fetch_role_icon(role):
     # Only the four explicitly configured public CDN assets are accepted.
     emoji_id=ROLE_EMOJI_IDS[role]
