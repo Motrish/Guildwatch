@@ -231,7 +231,7 @@ def install(app, connect):
             else:
                 db.execute("INSERT INTO attempts VALUES (?,?,1) ON CONFLICT(bucket) DO UPDATE SET start=excluded.start,count=1",(bucket,now))
             db.execute("DELETE FROM attempts WHERE start<?",(now-86400,))
-    themes = {"classic": "Nachtblau & Gold", "forest": "Smaragd", "violet": "Amethyst"}
+    from theme_config import THEMES as themes, PALETTES, SURFACES, css_variables, validate_accent
 
     def site_preferences():
         theme = request.form.get("theme", "classic")
@@ -245,9 +245,12 @@ def install(app, connect):
             values=sorted(set(int(v) for v in raw.split(","))) if raw else []
             if any(v>100 for v in values):abort(400,"Ungültige Gildenränge.")
             return values
+        accent=request.form.get("accent","").strip().lower() if request.form.get("use_accent")=="1" else ""
+        if accent and not validate_accent(theme,accent):abort(400,"Akzentfarbe ungültig oder Kontrast zu gering.")
+        if request.form.get("use_accent")=="1" and not accent:abort(400,"Akzentfarbe ungültig oder Kontrast zu gering.")
         discord_language=request.form.get("discord_language","de")
         if discord_language not in ("de","en"):abort(400)
-        return dict(theme=theme,welcome=welcome,registration=registration,calendar_ranks=ranks("calendar_ranks"),officer_ranks=ranks("officer_ranks"),discord_language=discord_language)
+        return dict(theme=theme,welcome=welcome,registration=registration,calendar_ranks=ranks("calendar_ranks"),officer_ranks=ranks("officer_ranks"),discord_language=discord_language,accent=accent)
 
     def save_preferences(db, preferences):
         db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_preferences',?)",
@@ -387,7 +390,7 @@ def install(app, connect):
     def common():
         if "csrf" not in session: session["csrf"]=secrets.token_urlsafe(24)
         site=one("SELECT id,name,visibility,EXISTS(SELECT 1 FROM portal_config WHERE name='site_logo') AS custom_logo FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
-        return dict(ui_language=g.ui_language,wow_language=g.wow_language,profile_avatar=profile_avatar(),site=site,features=features,disabled=g.disabled & features.keys(),preferences=g.preferences,themes=themes,guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
+        return dict(ui_language=g.ui_language,wow_language=g.wow_language,profile_avatar=profile_avatar(),site=site,features=features,disabled=g.disabled & features.keys(),preferences=g.preferences,themes=themes,theme_palette=PALETTES,theme_surfaces=SURFACES,theme_style=css_variables(g.preferences.get("theme","classic"),g.preferences.get("accent","")),guild_nav=guild_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
     @app.after_request
     def headers(response):
         if request.is_secure:response.headers["Strict-Transport-Security"]="max-age=31536000"
