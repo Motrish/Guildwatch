@@ -24,6 +24,7 @@ from characters import group_characters, role_labels, raid_role_groups
 from discord_support import SCHEMA as DISCORD_SCHEMA, snowflake, account_link, unlink_account, link_guild
 import discord_oauth
 import warcraft_logs
+import privacy
 
 REGIONS=("EU","US","KR","TW","CN")
 RULESETS=("PvE","PvP","RP-PvE","RP-PvP","Hardcore")
@@ -130,7 +131,7 @@ def install(app, connect):
             db.execute("INSERT OR IGNORE INTO guilds(id,realm,name) VALUES (?,?,?)",(secrets.token_urlsafe(15),realm,name))
         app.secret_key = db.execute("SELECT value FROM portal_config WHERE name='session_secret'").fetchone()[0]
     from local_assets import install_local_assets
-    install_local_assets(app)
+    install_local_assets(app,connect)
     from armory_ui import install_ui_assets
     install_ui_assets(app,connect)
     app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SECURE=True,SESSION_COOKIE_SAMESITE="Lax",PERMANENT_SESSION_LIFETIME=dt.timedelta(hours=12))
@@ -503,7 +504,20 @@ def install(app, connect):
             discord_link=account_link(db,g.user["id"])
             discord_ready=discord_oauth.ready(discord_oauth.config(db)) and bool(discord_oauth.eligible_servers(db,g.user["id"]))
             discord_profile=discord_oauth.profile(db,discord_link)
-        return render_template("portal.html",view="account",discord_link=discord_link,discord_ready=discord_ready,discord_profile=discord_profile,feeds=rows("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=?",(g.user["id"],)))
+            privacy_protected=privacy.protected_account(db,g.user)
+        return render_template("portal.html",view="account",privacy_protected=privacy_protected,discord_link=discord_link,discord_ready=discord_ready,discord_profile=discord_profile,feeds=rows("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=?",(g.user["id"],)))
+
+    @bp.post("/account/privacy/export")
+    def privacy_export():
+        require_login()
+        with connect() as db:
+            db.execute("BEGIN")
+            user=session_record(db)
+            if not user:abort(403)
+            data=privacy.export_account(db,user)
+        return Response(json.dumps(data,ensure_ascii=False,indent=2),mimetype="application/json",
+                        headers={"Content-Disposition":"attachment; filename=guildwatch-account.json",
+                                 "Cache-Control":"private, no-store","Pragma":"no-cache"})
 
     discord_oauth.install(bp,app,connect,rate,write_user,require_login)
     warcraft_logs.install(bp,connect,rate,write_user)
@@ -1334,7 +1348,7 @@ def install(app, connect):
                     creator=session_record(db)
                     if not creator:abort(403)
                     event = dict(id="web-"+secrets.token_urlsafe(18), source="web", revision=0,
-                                 creatorName=default_raid_lead(db,gid,creator),participantsComplete=True, participants=[])
+                                 creatorName=default_raid_lead(db,gid,creator),creatorUserId=creator["id"],participantsComplete=True, participants=[])
                     data["events"].append(event)
                 # Never replace the original creator with the last editor.
                 lead=request.form.get("raid_lead",event.get("raidLead","")).strip() or event.get("creatorName","")

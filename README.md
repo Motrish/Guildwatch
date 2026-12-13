@@ -47,6 +47,10 @@ If using a trusted reverse proxy set GUILDSYNC_TRUST_PROXY=1 in .env and recreat
 ## Calendar
 Enable subscriptions in guild settings. Copy the .ics URL to Google Calendar (Other calendars > From URL), Outlook or Apple Calendar. Personal feeds filter by selected character, not verified character ownership. They require login and visible names/statuses, and honor membership revocation. Feeds use the guild time zone, default Europe/Berlin; no end time is fabricated. External calendar providers control refresh timing and can retain previously downloaded data.
 
+## Privacy and account data
+
+Account settings provide a JSON export and an explicitly confirmed deletion requiring renewed Battle.net authorization. Administrator and guild-owner accounts require an operator-managed transfer first. See [docs/PRIVACY.md](docs/PRIVACY.md) for retained shared data, external copies and operational responsibilities.
+
 ## Security
 Owners manage approved guilds. Access keys are scoped, hashed and separately revocable. CSRF and secure cookies protect authenticated web actions.
 

@@ -656,5 +656,14 @@
   "Kontrast zu gering: andere Akzentfarbe wählen.": "Contrast is too low: choose another accent color.",
   "Akzentfarbe zurücksetzen": "Reset accent color",
   "Vorschau": "Preview",
-  "Akzentfarbe ungültig oder Kontrast zu gering.": "Invalid accent color or insufficient contrast."
+  "Akzentfarbe ungültig oder Kontrast zu gering.": "Invalid accent color or insufficient contrast.",
+  "Datenschutz und Kontodaten": "Privacy and account data",
+  "Exportiere deine gespeicherten Kontodaten als JSON-Datei. Zugangsdaten und geheime Schlüssel sind nicht enthalten.": "Export your stored account data as JSON. Credentials and secret keys are excluded.",
+  "Meine Daten exportieren": "Export my data",
+  "Eine Kontolöschung entfernt persönliche Einstellungen, Verknüpfungen, Anmeldungen und Kalenderabonnements. Gemeinsame Gildendaten, externe Kopien und Backups können bestehen bleiben.": "Deleting your account removes personal settings, links, signups and calendar subscriptions. Shared guild data, external copies and backups may remain.",
+  "Administratoren und Gildenbesitzer müssen ihre Verantwortung vor einer Kontolöschung übergeben. Wende dich an den Betreiber.": "Administrators and guild owners must transfer responsibility before deleting their accounts. Contact the operator.",
+  "Zur Bestätigung DELETE eingeben": "Enter DELETE to confirm",
+  "Die Löschung wird nach erneuter Battle.net-Autorisierung ausgeführt und kann nicht rückgängig gemacht werden.": "Deletion is executed after another Battle.net authorization and cannot be undone.",
+  "Mein Guildwatch-Konto löschen": "Delete my Guildwatch account",
+  "Guildwatch-Konto gelöscht.": "Guildwatch account deleted."
 }
