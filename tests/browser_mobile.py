@@ -272,7 +272,14 @@ try:
             assert page.locator('[data-plan-drop="2"] [data-plan-card="1"]').count()==1
         with connect() as db:
             assert [tuple(x) for x in db.execute("SELECT role,status FROM event_signups WHERE event_id='web-board-fixture' ORDER BY user_id")]==[("T",6),("H",6)]
-        page.get_by_role("link",name="Control Center").click()
+        # The lineup page has no dashboard shortcut: open the actual profile menu.
+        menu=page.locator("#profile-menu")
+        assert menu.count()==1
+        if not menu.evaluate("(element)=>element.open"):
+            menu.locator("summary").click()
+        with page.expect_navigation():
+            menu.get_by_role("link",name="Control Center",exact=True).click()
+        assert page.url==origin+"/admin"
         page.locator('[name="theme"]').select_option("violet")
         with page.expect_navigation():
             page.get_by_role("button",name="Änderungen speichern").click()
