@@ -40,7 +40,18 @@ class PortalTest(unittest.TestCase):
     def test_local_asset_cache_and_reject_unsigned_sources(self):
         import io
         from PIL import Image
-        from local_assets import local_asset_url,allowed_source,cache_dir
+        from local_assets import local_asset_url,allowed_source
+        # These tests are also inherited by SecurityRegressionTests. Use a
+        # separate disk and negative-cache state for each invocation.
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        cache=Path(directory.name)/"web-assets"
+        patcher=patch("local_assets.cache_dir",return_value=cache)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        failures=patch("local_assets._failed",{})
+        failures.start()
+        self.addCleanup(failures.stop)
         source="https://cdn.discordapp.com/emojis/898011741735235645.png?size=64"
         for bad in ("http://cdn.discordapp.com/emojis/898011741735235645.png","https://cdn.discordapp.com.evil.invalid/emojis/898011741735235645.png","https://cdn.discordapp.com/emojis/../../x.png","https://127.0.0.1/x.png","https://wow.zamimg.com/images/wow/icons/large/x.jpg?redirect=evil"):
             self.assertFalse(allowed_source(bad))
@@ -61,7 +72,7 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(second.data,raw)
             second.close()
             fetch.assert_called_once_with(source)
-        self.assertTrue(any(cache_dir().glob("*.png")))
+        self.assertTrue(any(cache.glob("*.png")))
         self.assertNotIn("cdn.discordapp.com",self.c.get("/").headers["Content-Security-Policy"])
         self.assertIn("img-src 'self' data:;",self.c.get("/").headers["Content-Security-Policy"])
         result=self.c.get("/assets/wow/classicon_shaman.jpg")
