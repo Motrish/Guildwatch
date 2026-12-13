@@ -29,7 +29,7 @@ elif [[ "$1" == image ]]; then exit 0
 elif [[ "$1" == compose ]]; then
   shift 3
   case "$1" in
-    ps) if [[ "${@: -1}" == guildsync || "${BOT:-0}" == 1 ]]; then echo "${@: -1}"; fi;;
+    ps) if [[ "${@: -1}" == guildwatch || "${BOT:-0}" == 1 ]]; then echo "${@: -1}"; fi;;
     exec) if [[ "$*" == *sys.stdout.buffer* ]]; then
       if [[ "${BACKUP_FAIL:-0}" == 1 ]]; then exit 1; fi
       printf 'SQLite mock backup'
@@ -92,13 +92,13 @@ class HostUpdaterTests(unittest.TestCase):
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertEqual(self.head.read_text().strip(),NEW)
         self.assertEqual(len(list((self.state/"backups").glob("calendar-*.db"))),1)
-        self.assertIn("build guildsync discord-bot",self.log.read_text())
+        self.assertIn("build guildwatch discord-bot",self.log.read_text())
     def test_failed_build_restores_checkout(self):
         r=self.run_update(BUILD_FAIL="1")
         self.assertNotEqual(r.returncode,0)
         self.assertEqual(self.head.read_text().strip(),OLD)
         self.assertEqual((self.state/"failed").read_text().strip(),NEW)
-        self.assertIn("up -d --no-build --force-recreate guildsync",self.log.read_text())
+        self.assertIn("up -d --no-build --force-recreate guildwatch",self.log.read_text())
         self.log.write_text("")
         r=self.run_update()
         self.assertEqual(r.returncode,0,r.stderr)

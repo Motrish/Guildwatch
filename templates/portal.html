@@ -172,7 +172,7 @@
 <p>{{'1. Öffentliche HTTPS-Adresse und Reverse Proxy prüfen.'|ui}} · {{('Bereit' if setup_https else 'HTTPS erforderlich')|ui}}</p>
 {% if not setup_https %}<p role="alert" class="notice">{{'Öffne diese Seite über die öffentliche HTTPS-Adresse. Prüfe bei einem Reverse Proxy die vertrauenswürdigen Weiterleitungsheader.'|ui}}</p>{% endif %}
 <p>{{'2. Einmaligen Setup-Code auf dem Docker-Host erzeugen.'|ui}} · {{('Bereit' if setup_code_ready else 'Noch nicht eingerichtet')|ui}}</p>
-<code>docker compose exec guildsync python app.py setup-token</code>
+<code>docker compose exec guildwatch python app.py setup-token</code>
 <p>{{'3. Blizzard-Anwendung konfigurieren und Callback-Adresse hinterlegen.'|ui}}</p>
 <p class="muted">{{'Bei einem abgebrochenen Login kannst du die Einrichtung erneut öffnen. Bereits gespeicherte Blizzard-Zugangsdaten bleiben erhalten; der Setup-Code wird erst bei erfolgreicher Einrichtung verbraucht.'|ui}}</p>
 <p class="muted">{{'Automatischer Gildenabgleich wird für EU und US unterstützt.'|ui}}</p>
