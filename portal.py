@@ -45,11 +45,12 @@ def realm_label(value):
     return " · ".join((p["region"],p["ruleset"],"Allianz" if p["faction"]=="Alliance" else "Horde"))
 
 def install(app, connect):
-    from localization import SCHEMA as LANGUAGE_SCHEMA, ui, wow, item_catalog_row
+    from localization import SCHEMA as LANGUAGE_SCHEMA, ui, wow, item_catalog_row, format_number
     from jinja2 import pass_context
     # Request-specific filters must not be constant-folded by Jinja.
     app.jinja_env.filters["ui"]=pass_context(lambda context,value:ui(value))
     app.jinja_env.filters["wow"]=pass_context(lambda context,value:wow(value))
+    app.jinja_env.filters["localized_number"]=pass_context(lambda context,value:format_number(value))
     app.jinja_env.filters['realm_label']=realm_label
     app.jinja_env.filters['raid_role_groups']=raid_role_groups
     from characters import SPECS, RAID_ROLES, SELECTABLE_SPECS, canonical_spec, web_raid_groups, ROLE_EMOJI_IDS
@@ -244,7 +245,9 @@ def install(app, connect):
             values=sorted(set(int(v) for v in raw.split(","))) if raw else []
             if any(v>100 for v in values):abort(400,"Ungültige Gildenränge.")
             return values
-        return dict(theme=theme,welcome=welcome,registration=registration,calendar_ranks=ranks("calendar_ranks"),officer_ranks=ranks("officer_ranks"))
+        discord_language=request.form.get("discord_language","de")
+        if discord_language not in ("de","en"):abort(400)
+        return dict(theme=theme,welcome=welcome,registration=registration,calendar_ranks=ranks("calendar_ranks"),officer_ranks=ranks("officer_ranks"),discord_language=discord_language)
 
     def save_preferences(db, preferences):
         db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_preferences',?)",
@@ -390,7 +393,7 @@ def install(app, connect):
         labels={400:"Ungültige Eingabe",401:"Anmeldung erforderlich",403:"Kein Zugriff",404:"Seite nicht gefunden",405:"Aktion nicht verfügbar",409:"Konflikt",413:"Daten zu groß",429:"Zu viele Anfragen",500:"Interner Fehler",503:"Dienst nicht verfügbar"}
         detail="Die Anfrage konnte nicht verarbeitet werden."
         if code in (400,409,413,429):detail=error.description
-        return render_template("portal.html",view="error",error_code=code,error_title=labels[code],error_detail=detail),code
+        return render_template("portal.html",view="error",error_code=code,error_title=ui(labels[code]),error_detail=ui(detail)),code
 
     def raid_roles_visible(obj):
         row=one("SELECT visible FROM raid_role_visibility WHERE guild_id=?",(obj["id"],))
@@ -513,7 +516,10 @@ def install(app, connect):
                     abort(400)
                 layout = dashboard_layout.load(db, uid)
                 if "order" in request.form:
-                    layout["order"] = request.form.getlist("order")
+                    if request.form.get("visibility") == "available":
+                        layout["order"] = dashboard_layout.reorder_available(layout["order"], request.form.getlist("order"), dashboard_widgets()[0])
+                    else:
+                        layout["order"] = request.form.getlist("order")
                 if request.form.get("visibility") == "1":
                     layout["hidden"] = request.form.getlist("hidden")
                 elif request.form.get("visibility") == "available":
@@ -560,9 +566,54 @@ def install(app, connect):
     def dashboard_widgets():
         obj = guild(g.site_id) if g.site_id else None
         navigation = guild_nav(obj) if obj else []
-        available = dashboard_layout.available(navigation=bool(navigation),
-            calendar=bool(obj and can_view(obj) and "dashboard" not in g.disabled))
+        view = bool(obj and can_view(obj))
+        roster = view and (owner(obj) or roster_visible(obj))
+        calendar = view and "dashboard" not in g.disabled
+        available = dashboard_layout.available(shortcuts=bool(navigation),
+            calendar=calendar, characters=bool(obj and obj["approved"]),
+            gear=bool(roster and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
+            professions=bool(roster), raid_activity=bool(calendar and "signups" not in g.disabled),
+            guild_activity=view)
         return available, navigation
+
+    def dashboard_statistics(obj, people, visible):
+        """Read only local caches; missing observations are represented by None."""
+        from armory_v2 import guild_equipment_changes, identity
+        from localization import locale_key, wow_locale
+        result = {}
+        if "gear" in visible:
+            changes = guild_equipment_changes(connect,obj["realm"],people)
+            changes.sort(key=lambda item:-item["timestamp"])
+            result["gear"] = changes[:6]
+        if "professions" in visible:
+            keys = {key:p for p in people if (key:=identity(obj["realm"],p["name"]))}
+            result["professions"] = [dict(name=p["name"],classToken=p["classToken"],data=None,fetched=None) for p in people]
+            if keys:
+                cached = {}
+                for region in {key[0] for key in keys}:
+                    section = locale_key("professions",region,wow_locale(region))
+                    records=rows("""SELECT slug,payload,fetched FROM armory_sections
+                        WHERE region=? AND section=? AND fetched>?""",(region,section,int(time.time())-7*86400))
+                    for record in records:
+                        key=(region,record["slug"])
+                        if key in keys:
+                            data=json.loads(record["payload"])
+                            if isinstance(data.get("professions"),list):
+                                cached[keys[key]["name"]] = (data["professions"],record["fetched"])
+                for person in result["professions"]:
+                    if person["name"] in cached:
+                        person["data"],person["fetched"]=cached[person["name"]]
+        if "raid_activity" in visible or "guild_activity" in visible:
+            data=snapshot(obj,owner(obj))
+            events=[e for e in data["events"] if e["native"] and not e["hidden"]]
+            if "raid_activity" in visible:
+                ids={e["id"] for e in events}
+                replies=[r["status"] for r in rows("SELECT event_id,status FROM event_signups WHERE guild_id=? AND user_id=?",(obj["id"],g.user["id"])) if r["event_id"] in ids]
+                result["raid_activity"]=dict(known=bool(data["exportedAt"]),total=len(replies),attending=sum(status in raid_signup.ATTENDING for status in replies),fetched=data["exportedAt"])
+            if "guild_activity" in visible:
+                now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
+                result["guild_activity"]=dict(known=bool(data["exportedAt"]),upcoming=sum(e["startTime"]>now for e in events),fetched=data["exportedAt"])
+        return result
 
     @bp.get("/dashboard")
     def dashboard():
@@ -574,18 +625,27 @@ def install(app, connect):
         site_guild = guild(g.site_id) if g.site_id else None
         with connect() as db:
             can_join = not site_guild or not (owner(site_guild) or member_of(db,g.site_id,g.user["id"]))
-        main = one("SELECT c.name FROM bnet_main m JOIN character_claims c USING(guild_id, user_id, character_key) WHERE m.guild_id=? AND m.user_id=?",
-                   (g.site_id,g.user["id"])) if site_guild else None
         with connect() as db:
             layout = dashboard_layout.load(db, g.user["id"])
         available, navigation = dashboard_widgets()
         widgets = [key for key in layout["order"] if key in available]
         visible = [key for key in widgets if key not in layout["hidden"]]
+        people = []
+        if set(visible) & {"characters","gear","professions"}:
+            with connect() as db:
+                people = [p for p in character_overview(db,g.user["id"],g.site_id)
+                          if p["eligible"] and p["guild_id"] == g.site_id]
+            # Do not fetch a roster from Blizzard simply to render dashboard links.
+            link_allowed = can_view(site_guild) and (owner(site_guild) or roster_visible(site_guild))
+            for person in people:
+                person["href"] = url_for("portal.character_page",gid=g.site_id,name=person["name"]) if link_allowed else ""
+        main = next((p for p in people if p["is_main"]), None)
         return render_template("portal.html",view="dashboard",layout=layout,widget_ids=widgets,
                                widget_labels=dashboard_layout.REGISTRY,visible_widgets=visible,
                                upcoming=upcoming_events() if "calendar" in visible else None,
                                guilds=gs,member_guilds=member_guilds,
-                               dashboard_nav=navigation,main_character=main,can_join=can_join)
+                               dashboard_nav=navigation,main_character=main if "characters" in visible else None,dashboard_characters=people,
+                               dashboard_stats=dashboard_statistics(site_guild,people,visible) if site_guild else {},can_join=can_join)
     @bp.post("/guilds")
     def create_guild():
         require_login()
@@ -1251,7 +1311,7 @@ def install(app, connect):
         previous=(month-dt.timedelta(days=1)).strftime("%Y-%m")
         following=(month+dt.timedelta(days=32)).replace(day=1).strftime("%Y-%m")
         labels=["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"]
-        return render_template("portal.html",view="month",guild=obj,month=month,month_label=labels[month.month-1]+" "+str(month.year),weeks=weeks,today=today,previous=previous,following=following,manage=owner(obj),calendar_manager=calendar_manager)
+        return render_template("portal.html",view="month",guild=obj,month=month,month_label=ui(labels[month.month-1])+" "+str(month.year),weeks=weeks,today=today,previous=previous,following=following,manage=owner(obj),calendar_manager=calendar_manager)
     @bp.get("/guild/<gid>")
     def guild_page(gid):
         obj=guild(gid)
