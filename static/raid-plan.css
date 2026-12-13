@@ -1,0 +1,17 @@
+.raid-plan-board[hidden]{display:none}
+.raid-plan-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+.raid-plan-group,.raid-plan-pool{min-width:0;border:1px solid currentColor;border-color:color-mix(in srgb,currentColor 18%,transparent);border-radius:12px;padding:12px}
+.raid-plan-group h2,.raid-plan-pool h2{font-size:1rem;margin:0 0 10px}
+.raid-plan-slot{min-height:64px;border:1px dashed color-mix(in srgb,currentColor 25%,transparent);border-radius:8px;padding:7px;margin:6px 0;min-width:0}
+.raid-plan-slot-label{font-size:.76rem;opacity:.65}
+.raid-plan-card{border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:8px;padding:8px;margin:4px 0;min-width:0;overflow-wrap:anywhere}
+.raid-plan-card[draggable=true]{cursor:grab}
+.raid-plan-card label{display:block;font-size:.78rem;margin:5px 0}
+.raid-plan-card select{width:100%;min-width:0;max-width:100%}
+.raid-plan-card .character-link{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.raid-plan-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:8px}
+.raid-plan-role{display:flex;align-items:center;gap:6px;font-size:.8rem;margin:4px 0}
+[data-plan-role=T]{color:#87a9f5}[data-plan-role=H]{color:#54b889}[data-plan-role=M],[data-plan-role=R],[data-plan-role=D]{color:#dc9965}
+.raid-plan-over{outline:2px solid currentColor;outline-offset:2px}
+.raid-plan-dragging{opacity:.55}
+@media(max-width:700px){.raid-plan-board,.raid-plan-cards{grid-template-columns:1fr}}

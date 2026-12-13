@@ -46,6 +46,20 @@ class RaidPlanTests(unittest.TestCase):
             self.assertIsNone(published(db,"g1",self.e))
         self.assertEqual(self.c.post(self.path,data=dict(stale,action="save")).status_code,409)
         self.assertNotIn("Veröffentlichte Aufstellung",self.c.get("/guild/g1").text)
+    def test_forty_slots_and_server_side_limits(self):
+        with connect() as db:
+            data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
+            data["events"][0]["capacity"]=40
+            self.e["capacity"]=40
+            db.execute("UPDATE snapshots SET payload=? WHERE guild='Guild A'",(json.dumps(data),))
+        page=self.c.get(self.path+"?id=web-plan")
+        self.assertEqual(page.text.count('class="raid-plan-group"'),8)
+        self.assertEqual(page.text.count('class="raid-plan-slot"'),40)
+        self.assertEqual(self.c.post(self.path,data=dict(self.form(),action="save",position_1="40",position_2="41")).status_code,400)
+        self.assertEqual(self.c.post(self.path,data=dict(self.form(),action="save",position_1="40",position_2="0")).status_code,303)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT position FROM raid_plan_positions WHERE stage='draft' AND user_id=1").fetchone()[0],40)
+            self.assertEqual(db.execute("SELECT status FROM event_signups WHERE user_id=1").fetchone()[0],6)
     def test_unauthorized_and_disable(self):
         form=self.form()
         with connect() as db:db.execute("INSERT INTO disabled_modules VALUES ('g1','signups')")

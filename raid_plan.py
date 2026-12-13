@@ -145,7 +145,9 @@ def install(bp,connect,manage,write_owner,read_data,find_event):
             for s in answers:
                 s["planned"]=draft.get(s["user_id"],{})
                 person=next((p for p in choices(db,gid,s["user_id"]) if p["character_key"]==s["character_key"]),{})
+                s["classToken"]=person.get("class_token","")
                 s["options"]=[(key,sp["label"],sp["roles"]) for key,sp in SELECTABLE_SPECS.items() if sp["class_token"]==person.get("class_token")]
                 s["eligible"]=s["status"] in ELIGIBLE
             return render_template("portal.html",view="raid_plan",guild=obj,event=event,plan_head=h,plan_source=source,plan_answers=answers,
-                                   plan_stale=bool(h["published_source"] and h["published_source"]!=source))
+                                   plan_stale=bool(h["published_source"] and h["published_source"]!=source),
+                                   plan_capacity=min(40,event.get("capacity",0) or 40))
