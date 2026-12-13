@@ -225,3 +225,13 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 .my-character-details .my-character-class{margin-left:0}
 .my-character-table .character-spec-form .character-spec-save{width:42px;height:42px;min-height:42px;padding:0;justify-self:end}
 @media(max-width:720px){.my-character-table .my-character-identity{width:auto}.my-character-table .character-spec-cell{min-width:170px}.my-character-table .my-character-details{margin-left:0}.my-character-table .character-spec-form .character-spec-save{justify-self:end}}
+
+/* Keep all specialization controls on a single desktop row. */
+.my-character-table tbody td{padding-top:8px;padding-bottom:8px}
+.my-character-table .my-character-identity{width:30%}
+.my-character-table .character-spec-form{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,.82fr) 34px;gap:6px;align-items:end;max-width:640px}
+.my-character-table .character-spec-form label{gap:2px;line-height:1.25}
+.my-character-table .character-spec-form select{height:34px;min-height:34px;padding:3px 5px;text-overflow:ellipsis}
+.my-character-table .character-spec-form .character-spec-save{width:34px;height:34px;min-height:34px}
+@media(max-width:900px){.my-character-table .my-character-identity{width:auto}.my-character-table .character-spec-form{grid-template-columns:repeat(2,minmax(0,1fr))}.my-character-table .character-spec-form .character-spec-save{justify-self:end}}
+@media(max-width:480px){.my-character-table .character-spec-form{grid-template-columns:minmax(0,1fr)}.my-character-table .character-spec-form .character-spec-save{justify-self:end}}

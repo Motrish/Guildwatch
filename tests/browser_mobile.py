@@ -170,6 +170,16 @@ try:
             visit("/guild/g1/settings")
             visit("/guild/g1/roster")
             visit("/my-characters")
+            forms=page.locator(".character-spec-form")
+            assert forms.count()>0,(width,"missing specialization controls")
+            for form in forms.all():
+                assert form.locator("select").count()==3
+                assert form.locator(".character-spec-save").count()==1
+                layout=form.evaluate("""e=>[...e.querySelectorAll('select,button.character-spec-save')].map(n=>({y:n.getBoundingClientRect().bottom,h:n.getBoundingClientRect().height,w:n.getBoundingClientRect().width}))""")
+                if width>=1000:
+                    assert max(v["y"] for v in layout)-min(v["y"] for v in layout)<=2,(width,layout)
+                    assert max(v["h"] for v in layout)<=36,(width,layout)
+                assert all(v["w"]>0 for v in layout),(width,layout)
             context.close()
         origin=base
         context=browser.new_context()
