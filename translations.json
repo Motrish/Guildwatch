@@ -764,5 +764,8 @@
   "Keine passenden Items im lokalen Katalog.": "No matching items in the local catalog.",
   "Zurückgestellt": "Deferred",
   "Erhalten": "Acquired",
-  "Suchergebnisse": "Search results"
+  "Suchergebnisse": "Search results",
+  "Entfernen": "Remove",
+  "Hinzufügen": "Add",
+  "Offen": "Open"
 }
