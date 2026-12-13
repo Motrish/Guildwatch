@@ -839,5 +839,14 @@
   "Discord-Verbindung fehlgeschlagen. Bitte erneut versuchen.": "Discord connection failed. Please try again.",
   "Discord-Konto erfolgreich verknüpft.": "Discord account linked successfully.",
   "Konflikt bei Serien-Termin-ID.": "Series event ID conflict.",
-  "Gilden-Speicherlimit erreicht.": "Guild storage quota exceeded."
+  "Gilden-Speicherlimit erreicht.": "Guild storage quota exceeded.",
+  "Einrichtung vorbereiten": "Prepare installation",
+  "1. Öffentliche HTTPS-Adresse und Reverse Proxy prüfen.": "1. Check public HTTPS address and reverse proxy.",
+  "Bereit": "Ready",
+  "HTTPS erforderlich": "HTTPS required",
+  "Öffne diese Seite über die öffentliche HTTPS-Adresse. Prüfe bei einem Reverse Proxy die vertrauenswürdigen Weiterleitungsheader.": "Open this page via the public HTTPS address. If using a reverse proxy, check the trusted forwarding headers.",
+  "2. Einmaligen Setup-Code auf dem Docker-Host erzeugen.": "2. Generate a one-time setup code on the Docker host.",
+  "3. Blizzard-Anwendung konfigurieren und Callback-Adresse hinterlegen.": "3. Configure the Blizzard application and register the callback address.",
+  "Bei einem abgebrochenen Login kannst du die Einrichtung erneut öffnen. Bereits gespeicherte Blizzard-Zugangsdaten bleiben erhalten; der Setup-Code wird erst bei erfolgreicher Einrichtung verbraucht.": "If login is cancelled, reopen setup. Previously saved Blizzard credentials are retained; the setup code is consumed only upon successful setup.",
+  "Automatischer Gildenabgleich wird für EU und US unterstützt.": "Automatic guild synchronization is supported for EU and US."
 }
