@@ -39,3 +39,12 @@ def configured():
 
 def save(db, config):
     db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(config),))
+
+def public_origin(config, environ=None):
+    """Use configured origin, never a hard-coded deployment hostname."""
+    values = os.environ if environ is None else environ
+    origin = (config.get("origin") or values.get("GUILDWATCH_PUBLIC_URL") or values.get("GUILDSYNC_PUBLIC_URL") or "").rstrip("/")
+    if not origin:
+        return ""
+    # Reuse the same origin policy without requiring real credentials.
+    return validate("origin-check", "origin-check", origin)["origin"]

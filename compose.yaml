@@ -43,7 +43,9 @@ services:
     environment:
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
       DISCORD_MESSAGE_CONTENT: ${DISCORD_MESSAGE_CONTENT:-0}
-      GUILDSYNC_PUBLIC_URL: ${GUILDSYNC_PUBLIC_URL:-https://guildsync.motrish.de}
+      GUILDSYNC_PUBLIC_URL: ${GUILDSYNC_PUBLIC_URL:-}
+      GUILDWATCH_PUBLIC_URL: ${GUILDWATCH_PUBLIC_URL:-}
+      GUILDWATCH_PUBLIC_ORIGIN: ${GUILDWATCH_PUBLIC_ORIGIN:-}
     volumes:
       - calendar:/data
     depends_on:
