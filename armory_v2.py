@@ -564,7 +564,7 @@ def search_guild_recipes(profiles,q="",profession="",character="",limit=500,reso
                 continue
             for recipe,rid in learned_recipes(prof):
                 info=resolver.resolve(prof,recipe,rid) if resolver else dict(name=recipe,profession=prof["name"])
-                if q and not all(word in (" ".join((info["name"],info.get("aliases",""),name))).casefold() for word in q.split()):
+                if q and not all(word in (" ".join((info["name"],info.get("aliases",""),info.get("profession",""),name))).casefold() for word in q.split()):
                     continue
                 key=(prof.get("id") or prof["name"],info.get("recipeId") or info.get("spellId") or info["name"].casefold())
                 if len(result) >= limit and key not in result:

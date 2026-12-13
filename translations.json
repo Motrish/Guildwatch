@@ -352,5 +352,9 @@
   "Weitere gelernte Talente": "Other learned talents",
   "Blizzard hat keine zweite Skillung geliefert.": "Blizzard did not return a second talent build.",
   "Main-Spec Talentgruppe": "Main-Spec talent group",
-  "Automatisch": "Automatic"
+  "Automatisch": "Automatic",
+  "Rezepte werden gefiltert…": "Filtering recipes…",
+  "Rezeptsuche fehlgeschlagen. Bitte erneut versuchen.": "Recipe search failed. Please try again.",
+  "Rezept oder Item suchen …": "Search recipe or item …",
+  "Alle Charaktere": "All characters"
 }

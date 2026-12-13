@@ -189,6 +189,36 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 
 .talent-nodes.exact-tree{gap:0}.talent-builds .talent-tree-panel{max-width:none;width:100%;margin:0}.talent-builds .talent-node .talent-rank{white-space:nowrap;overflow-wrap:normal}
 
+/* Shared guild/character profession list. */
+.shared-professions .live-recipe-search{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.shared-professions .recipe-query-label{grid-column:1/-1}
+.shared-professions .live-recipe-search input,.shared-professions .live-recipe-search select{width:100%;min-width:0}
+.shared-professions .live-recipe-search [hidden]{display:none}
+.shared-professions .recipe-reset{grid-column:1/-1;justify-self:end}
+.shared-professions .recipe-search-status{grid-column:1/-1;margin:0;font-size:12px}
+.shared-professions .recipe-search-status:empty{display:none}
+.shared-professions .recipe-profession{padding:0;margin:0 0 14px;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--bg)}
+.shared-professions .profession-heading{display:flex;align-items:center;gap:10px;padding:12px;background:color-mix(in srgb,var(--panel) 72%,var(--gold) 9%);border:0;border-left:3px solid var(--gold);border-radius:0;list-style:none;cursor:pointer;min-height:56px}
+.shared-professions .profession-heading::-webkit-details-marker{display:none}
+.shared-professions .profession-heading::marker{content:""}
+.shared-professions .profession-heading:hover{background:color-mix(in srgb,var(--panel) 80%,var(--gold) 15%)}
+.shared-professions .profession-name{flex:1;min-width:0;overflow-wrap:anywhere}
+.shared-professions .profession-name strong{color:var(--gold);font-size:15px}
+.shared-professions .profession-meta{color:var(--muted);font-size:12px;text-align:right;white-space:normal}
+.shared-professions .profession-chevron{color:var(--gold);font-size:20px;line-height:1;transform:rotate(-90deg);flex:none}
+.shared-professions .recipe-profession[open]>.profession-heading .profession-chevron{transform:none}
+.shared-professions .recipe-profession[open]>.profession-heading{border-bottom:1px solid var(--line)}
+.shared-professions .recipe-rows{padding:4px 10px}
+.shared-professions .profession-recipe{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:42px;padding:7px 0}
+.shared-professions .profession-recipe .recipe-product,.shared-professions .profession-recipe .wow-ref{min-width:0;white-space:normal;overflow-wrap:anywhere}
+.shared-professions .profession-recipe .wow-ref strong{min-width:0}
+.shared-professions .recipe-crafters{flex:0 1 auto;min-width:0;padding:0;text-align:right}
+.shared-professions .recipe-crafters summary{font-size:12px;color:var(--gold);white-space:nowrap;cursor:pointer;list-style-position:inside}
+.shared-professions .recipe-crafter-list{display:grid;gap:5px;text-align:left;padding-top:7px;min-width:0}
+.shared-professions .recipe-crafter-list .character-link{white-space:normal;overflow-wrap:anywhere}
+.shared-professions .recipe-attribution{font-size:11px;margin:12px 0 0}
+@media(max-width:600px){.shared-professions .profession-heading{padding:10px 8px;gap:7px}.shared-professions .profession-recipe{flex-wrap:wrap}.shared-professions .recipe-crafters{margin-left:auto}.shared-professions .live-recipe-search{grid-template-columns:1fr}.shared-professions .profession-meta{font-size:11px}}
+
 /* Compact personal character rows: metadata stays with the character. */
 .my-character-table .my-character-identity{width:34%;overflow-wrap:anywhere}
 .my-character-details{margin-left:26px;display:grid;gap:2px;color:var(--muted);font-size:12px;line-height:1.45}
