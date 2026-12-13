@@ -21,7 +21,7 @@ class UpgradeMatrixTests(unittest.TestCase):
     def boot(self, path):
         env = dict(os.environ, GUILDSYNC_DB=str(path), GUILDWATCH_TRUSTED_HOSTS="localhost")
         result = subprocess.run(
-            [sys.executable, "-c", "from app import app; assert app.test_client().get('/health').json == {'status':'ok'}"],
+            [sys.executable, "-c", "from app import app; from release_version import VERSION; response=app.test_client().get('/health'); assert response.status_code == 200 and response.json == {'status':'ok','version':VERSION}"],
             cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
