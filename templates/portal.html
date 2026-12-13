@@ -111,6 +111,7 @@
 <div class="actions"><button>{{"Verbindung testen & speichern"|ui}}</button>{% if discord_invite %}<a class="btn discord-button" href="{{discord_invite}}" rel="noreferrer" target="_blank">{{"Bot hinzufügen"|ui}}</a>{% endif %}</div></form>
 <a href="{{url_for('portal.settings',gid=site.id)}}#discord">{{"Discord-Server und Kanäle konfigurieren"|ui}}</a><p class="muted">{{"Der Bot-Dienst muss mit dem Compose-Profil discord gestartet werden. Nach Tokenänderungen neu starten."|ui}}</p></section>
 {% include "discord_dm_settings.html" %}
+{% include "discord_rank_settings.html" %}
 <section class="panel" id="landing"><h2>{{'Öffentliche Startseite'|ui}}</h2>
 <p class="muted">{{'Erweiterte Inhalte werden erst nach ausdrücklicher Freigabe veröffentlicht. Termine und Gildenübersicht benötigen zusätzlich eine öffentliche Gilde.'|ui}}</p>
 <form method="post" class="stack" action="{{url_for('portal.update_landing')}}">{{hidden_csrf()}}
