@@ -741,5 +741,6 @@
   "Neue Vorlage (optional)": "New template (optional)",
   "Bisherige Vorlage behalten": "Keep existing template",
   "Nur zukünftige Erzeugung stoppen; vorhandene Termine behalten.": "Stop future generation only; retain existing events.",
-  "Serie stoppen": "Stop series"
+  "Serie stoppen": "Stop series",
+  "weitere · Webansicht": "more · web view"
 }

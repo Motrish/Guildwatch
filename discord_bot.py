@@ -70,6 +70,32 @@ def current_config(gid):
     return next(iter(bot_configs(gid)), None)
 def active(c):
     return c and c["approved"] and c["enabled"]
+def attach_main_context(db,gid,events):
+    """Only add a verified, guild-visible main label to an actual signup.
+    Never enumerate an account's other characters or expose account IDs."""
+    from bnet_auth import character_overview
+    from discord_support import link_member
+    db.row_factory=sqlite3.Row
+    guild=db.execute("""SELECT g.names,g.statuses,r.visible FROM guilds g
+      JOIN roster_visibility r ON r.guild_id=g.id WHERE g.id=? AND g.approved=1""",(gid,)).fetchone()
+    if not guild or not all(guild):return
+    if db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=? AND module IN ('discord','signups')",(gid,)).fetchone():return
+    cached={}
+    for e in events:
+        if e.get("source")!="web" or not e["id"].startswith("web-") or not e.get("participantsComplete"):continue
+        answers={s["name"].casefold():s for s in raid_plan.signups(db,gid,e["id"])}
+        for p in e.get("participants",[]):
+            s=answers.get(p["name"].casefold())
+            if not s or p.get("status")!=s["status"] or p.get("role")!=s["role"] or canonical_spec(p.get("spec",""),p.get("role"))!=canonical_spec(s["spec"],s["role"]):continue
+            uid=s["user_id"]
+            if uid not in cached:
+                cached[uid]=character_overview(db,uid,gid) if link_member(db,gid,uid) else []
+            eligible=[x for x in cached[uid] if x["eligible"] and x["guild_id"]==gid]
+            signed=next((x for x in eligible if x["character_key"]==s["character_key"] and x["name"].casefold()==p["name"].casefold()),None)
+            main=next((x for x in eligible if x["is_main"]),None)
+            if signed and main and signed["character_key"]!=main["character_key"]:
+                p["mainContext"]={"name":main["name"],"classToken":main["classToken"]}
+
 def events(c):
     gid=c["guild_id"]
     row=one("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(c["realm"],c["name"]))
@@ -81,6 +107,7 @@ def events(c):
         with connect() as db:
             db.execute("BEGIN")
             raid_plan.attach(db,gid,visible)
+            attach_main_context(db,gid,visible)
     return visible
 def loot(c):
     row=one("SELECT payload FROM guild_view_data WHERE guild_id=? AND module='loot'",(c["guild_id"],))
@@ -123,7 +150,7 @@ def raid_embed(e,c,role_map,class_map=None,icons=None,spec_icons=None,role_icons
     def lines(people,budget):
         if not c.get("participant_names"):return "–"
         buf=[];size=0
-        for player in sorted(people,key=lambda x:x["name"].casefold()):
+        for player in sorted(people,key=lambda x:(x.get("mainContext",{}).get("name",x["name"]).casefold(),x["name"].casefold())):
             token=class_token(player.get("classToken"),player.get("class"),player.get("className"),class_map.get(player["name"].casefold()))
             spec_key=canonical_spec(player.get("spec",""),player.get("role"))
             spec=SPECS.get(spec_key)
@@ -131,9 +158,15 @@ def raid_embed(e,c,role_map,class_map=None,icons=None,spec_icons=None,role_icons
             name=character_name(player["name"],token,{token:icon} if icon else {},40)
             if spec and spec_key not in spec_icons:name+=" · "+plain(spec["label"],28)
             if not icon and not spec and token:name+=" · "+plain(token,20)
-            if size+len(name)+1>budget:break
+            main=player.get("mainContext")
+            if main and not c.get("signup_disabled"):
+                main_token=class_token(main.get("classToken"))
+                label=character_name(main["name"],main_token,icons,40)
+                name=label+" · "+t("Main")+"\n  ↳ "+name
+            # A context label never counts as a second participant.
+            if size+len(name)+1>max(0,budget-40):break
             buf.append(name);size+=len(name)+1
-        if len(buf)<len(people):buf.append(f"… +{len(people)-len(buf)} weitere")
+        if len(buf)<len(people):buf.append(f"… +{len(people)-len(buf)} "+t("weitere · Webansicht"))
         return "\n".join(buf) or "–"
     if e.get("participantsComplete"):
         for key in ("T","M","R","H","D","5","9","8","2","other"):

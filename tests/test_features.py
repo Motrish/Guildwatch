@@ -38,6 +38,25 @@ class FeatureTests(unittest.TestCase):
         c["participant_names"]=0
         self.assertNotIn("Druid",str(raid_embed(e,c,{},spec_icons={"druid_balance":icon}).to_dict()))
 
+    def test_discord_main_context_embed_does_not_count_twice(self):
+        from discord_bot import raid_embed
+        e=dict(id="web-test",source="web",revision=1,title="Raid",startTime="2099-12-11T20:00:00",participantsComplete=True,
+               participants=[dict(name="SignedAlt",role="R",status=6,spec="mage_fire",**{"class":"MAGE"},
+                                  mainContext=dict(name="VisibleMain",classToken="PALADIN"))])
+        c=dict(guild_id="g1",timezone="Europe/Berlin",participant_names=1)
+        result=raid_embed(e,c,{})
+        self.assertIn("VisibleMain",str(result.to_dict()))
+        self.assertIn("SignedAlt",str(result.to_dict()))
+        self.assertIn("**1**",result.description)
+        self.assertTrue(any("Ranged (1)" in f.name or "Ranged" in f.name and "(1)" in f.name for f in result.fields))
+        c["participant_names"]=0
+        self.assertNotIn("VisibleMain",str(raid_embed(e,c,{}).to_dict()))
+        self.assertNotIn("SignedAlt",str(raid_embed(e,c,{}).to_dict()))
+        c["participant_names"]=1
+        c["signup_disabled"]=1
+        self.assertNotIn("VisibleMain",str(raid_embed(e,c,{}).to_dict()))
+        self.assertIn("SignedAlt",str(raid_embed(e,c,{}).to_dict()))
+
     def test_custom_raid_role_emojis(self):
         from discord_visuals import ROLE_EMOJI_IDS, role_icon, component_emoji
         from discord_bot import raid_embed
