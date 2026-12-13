@@ -296,6 +296,15 @@
 {% for key,label,href in dashboard_nav if key in ['guild','loot','roster','recipes','roles','settings'] %}
 <a href="{{href}}"><span>{{ (label)|ui }}</span><span aria-hidden="true">→</span></a>
 {% endfor %}</nav>
+{% elif widget=='characters' %}
+<section class="panel" data-dashboard-widget="characters">
+<div class="section-title"><h2>{{ "Meine bestätigten Charaktere"|ui }}</h2><a href="{{url_for('portal.my_characters')}}">{{ "Meine Charaktere"|ui }} →</a></div>
+<div class="dashboard-character-list">
+{% for p in dashboard_characters %}<article class="dashboard-character {{'dashboard-main' if p.is_main else ''}}">
+{% if p.classToken %}<img class="wow-icon" src="{{url_for('wow_icon',name=p.classToken|class_icon)}}" width="32" height="32" alt="{{p.classToken|class_label}}" loading="lazy">{% endif %}
+<div>{% if p.href %}<a href="{{p.href}}" style="color:{{p.classToken|class_color}}">{{p.name}}</a>{% else %}<span style="color:{{p.classToken|class_color}}">{{p.name}}</span>{% endif %}<small class="muted">{{ "Main" if p.is_main else "Twink" }}{% if p.main_spec in raid_specs %} · {{raid_specs[p.main_spec].label}}{% endif %}</small></div>
+</article>{% else %}<p class="muted">{{ "Keine bestätigten Gildencharaktere verfügbar."|ui }}</p>{% endfor %}
+</div></section>
 {% elif widget=='calendar' and upcoming %}
 <section data-dashboard-widget="calendar" class="panel dashboard-calendar">
 <div class="section-title"><h2>{{ "Meine Termine"|ui }}</h2><a href="{{url_for('portal.guild_page',gid=site.id)}}">{{ "Zum Kalender →"|ui }}</a></div>
@@ -308,7 +317,7 @@
 {% for e,reply in upcoming.events %}
 <a class="dashboard-event" href="{{url_for('portal.guild_page',gid=site.id,_anchor=e.id)}}"><span class="date-block"><strong>{{e.startTime[8:10]}}</strong><span>{{e.startTime[5:7]}}/{{e.startTime[:4]}}</span></span>
 <span><strong>{{e.title}}</strong><small class="muted">{{e.startTime[11:16]}} {{ "Uhr"|ui }}</small></span>
-<span>{{(reply.name ~ ' · ' ~ (reply.status|invite_label)) if reply else 'Ohne Antwort'}} →</span></a>
+<span>{% if reply %}{{reply.name}} · {{reply.status|invite_label|ui}}{% else %}{{ "Ohne Antwort"|ui }}{% endif %}<small>{{ "Zum Termin"|ui }} →</small></span></a>
 {% else %}<p class="muted">{{ "Keine kommenden Termine für diese Auswahl."|ui }}</p>{% endfor %}
 {% endif %}</section>
 {% endif %}

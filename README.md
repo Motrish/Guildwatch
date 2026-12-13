@@ -213,3 +213,5 @@ Dashboard layout preferences are stored per Battle.net-linked account in SQLite 
 Use Customize dashboard to select individual widgets. Unavailable widgets are omitted server-side based on current guild access and module switches. The editor preserves preferences for temporarily unavailable widgets; reset restores the default layout.
 
 Reorder dashboard widgets by dragging or using the up/down buttons (keyboard and touch compatible), then save. Hidden widgets keep their order; unavailable widgets retain their slots.
+
+The verified-character widget shows only the current account's eligible guild characters from the fresh official roster and Battle.net verification; main first, with class icons and accessible profile links when roster visibility permits. The event widget uses the calendar's own visibility rules, personal responses and guild timezone, with direct links to the event response form.

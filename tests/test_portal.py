@@ -42,7 +42,7 @@ class PortalTest(unittest.TestCase):
         self.login()
         html=self.c.get("/dashboard").text
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
-        data=dict(csrf=csrf,visibility="available",visible=["calendar","shortcuts"],order=["calendar","shortcuts"])
+        data=dict(csrf=csrf,visibility="available",visible=["calendar","shortcuts","characters"],order=["calendar","shortcuts","characters"])
         self.assertEqual(self.c.post("/dashboard/layout",data=data).status_code,303)
         html=self.c.get("/dashboard").text
         self.assertLess(html.index('data-dashboard-widget="calendar"'),html.index('data-dashboard-widget="shortcuts"'))
@@ -89,7 +89,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="wrong")).status_code,400)
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,order=["calendar","unknown","calendar"],hidden=["shortcuts","unknown"],visibility="1",user_id=2)).status_code,303)
         with connect() as db:
-            self.assertEqual(layout.load(db,1),{"order":["calendar","shortcuts"],"hidden":["shortcuts"]})
+            self.assertEqual(layout.load(db,1),{"order":["calendar","shortcuts","characters"],"hidden":["shortcuts"]})
             self.assertEqual(layout.load(db,2),layout.normalize({}))
             layout.migrate(db)
             self.assertEqual(layout.load(db,1)["hidden"],["shortcuts"])
@@ -666,7 +666,14 @@ class PortalTest(unittest.TestCase):
         self.assertRegex(page.text,r'name="unavailable-main"[^>]+disabled')
         self.assertIn("Nicht in der Gilde",page.text)
         self.assertNotIn("beanspruchen",page.text)
-        self.assertIn("Test Mage",self.c.get("/dashboard").text)
+        dashboard=self.c.get("/dashboard").text
+        self.assertIn('data-dashboard-widget="characters"',dashboard)
+        self.assertIn('dashboard-main',dashboard)
+        self.assertIn("Test Mage",dashboard)
+        self.assertIn("classicon_mage",dashboard)
+        self.assertNotIn("Other Mage",dashboard)
+        with connect() as db:db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=1")
+        self.assertNotIn("Test Mage",self.c.get("/dashboard").text)
 
     def test_native_recipe_page_and_discord_use_blizzard_cache(self):
         from discord_bot import lookup

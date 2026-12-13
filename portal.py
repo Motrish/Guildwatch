@@ -564,7 +564,8 @@ def install(app, connect):
         obj = guild(g.site_id) if g.site_id else None
         navigation = guild_nav(obj) if obj else []
         available = dashboard_layout.available(navigation=bool(navigation),
-            calendar=bool(obj and can_view(obj) and "dashboard" not in g.disabled))
+            calendar=bool(obj and can_view(obj) and "dashboard" not in g.disabled),
+            characters=bool(obj and obj["approved"]))
         return available, navigation
 
     @bp.get("/dashboard")
@@ -577,18 +578,26 @@ def install(app, connect):
         site_guild = guild(g.site_id) if g.site_id else None
         with connect() as db:
             can_join = not site_guild or not (owner(site_guild) or member_of(db,g.site_id,g.user["id"]))
-        main = one("SELECT c.name FROM bnet_main m JOIN character_claims c USING(guild_id, user_id, character_key) WHERE m.guild_id=? AND m.user_id=?",
-                   (g.site_id,g.user["id"])) if site_guild else None
         with connect() as db:
             layout = dashboard_layout.load(db, g.user["id"])
         available, navigation = dashboard_widgets()
         widgets = [key for key in layout["order"] if key in available]
         visible = [key for key in widgets if key not in layout["hidden"]]
+        people = []
+        if "characters" in visible:
+            with connect() as db:
+                people = [p for p in character_overview(db,g.user["id"],g.site_id)
+                          if p["eligible"] and p["guild_id"] == g.site_id]
+            # Do not fetch a roster from Blizzard simply to render dashboard links.
+            link_allowed = can_view(site_guild) and (owner(site_guild) or roster_visible(site_guild))
+            for person in people:
+                person["href"] = url_for("portal.character_page",gid=g.site_id,name=person["name"]) if link_allowed else ""
+        main = next((p for p in people if p["is_main"]), None)
         return render_template("portal.html",view="dashboard",layout=layout,widget_ids=widgets,
                                widget_labels=dashboard_layout.REGISTRY,visible_widgets=visible,
                                upcoming=upcoming_events() if "calendar" in visible else None,
                                guilds=gs,member_guilds=member_guilds,
-                               dashboard_nav=navigation,main_character=main,can_join=can_join)
+                               dashboard_nav=navigation,main_character=main,dashboard_characters=people,can_join=can_join)
     @bp.post("/guilds")
     def create_guild():
         require_login()
