@@ -401,7 +401,7 @@ class PortalTest(unittest.TestCase):
         page=self.c.get("/admin").text
         csrf=re.search(r'name="csrf" value="([^"]+)"',page).group(1)
         keys=re.findall(r'name="enabled" value="([^"]+)"',page)
-        self.assertEqual(len(keys),4)
+        self.assertEqual(set(keys),{"signups","dashboard","discord","loot","wishlist"})
         def save(enabled, previous=""):
             return self.c.post("/admin/modules",data=dict(csrf=csrf,enabled=enabled,confirm="modules",previous=previous)).status_code
         self.assertEqual(save(["unknown"]),400)
