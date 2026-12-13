@@ -45,11 +45,12 @@ def realm_label(value):
     return " · ".join((p["region"],p["ruleset"],"Allianz" if p["faction"]=="Alliance" else "Horde"))
 
 def install(app, connect):
-    from localization import SCHEMA as LANGUAGE_SCHEMA, ui, wow, item_catalog_row
+    from localization import SCHEMA as LANGUAGE_SCHEMA, ui, wow, item_catalog_row, format_number
     from jinja2 import pass_context
     # Request-specific filters must not be constant-folded by Jinja.
     app.jinja_env.filters["ui"]=pass_context(lambda context,value:ui(value))
     app.jinja_env.filters["wow"]=pass_context(lambda context,value:wow(value))
+    app.jinja_env.filters["localized_number"]=pass_context(lambda context,value:format_number(value))
     app.jinja_env.filters['realm_label']=realm_label
     app.jinja_env.filters['raid_role_groups']=raid_role_groups
     from characters import SPECS, RAID_ROLES, SELECTABLE_SPECS, canonical_spec, web_raid_groups, ROLE_EMOJI_IDS
@@ -244,7 +245,9 @@ def install(app, connect):
             values=sorted(set(int(v) for v in raw.split(","))) if raw else []
             if any(v>100 for v in values):abort(400,"Ungültige Gildenränge.")
             return values
-        return dict(theme=theme,welcome=welcome,registration=registration,calendar_ranks=ranks("calendar_ranks"),officer_ranks=ranks("officer_ranks"))
+        discord_language=request.form.get("discord_language","de")
+        if discord_language not in ("de","en"):abort(400)
+        return dict(theme=theme,welcome=welcome,registration=registration,calendar_ranks=ranks("calendar_ranks"),officer_ranks=ranks("officer_ranks"),discord_language=discord_language)
 
     def save_preferences(db, preferences):
         db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_preferences',?)",
@@ -390,7 +393,7 @@ def install(app, connect):
         labels={400:"Ungültige Eingabe",401:"Anmeldung erforderlich",403:"Kein Zugriff",404:"Seite nicht gefunden",405:"Aktion nicht verfügbar",409:"Konflikt",413:"Daten zu groß",429:"Zu viele Anfragen",500:"Interner Fehler",503:"Dienst nicht verfügbar"}
         detail="Die Anfrage konnte nicht verarbeitet werden."
         if code in (400,409,413,429):detail=error.description
-        return render_template("portal.html",view="error",error_code=code,error_title=labels[code],error_detail=detail),code
+        return render_template("portal.html",view="error",error_code=code,error_title=ui(labels[code]),error_detail=ui(detail)),code
 
     def raid_roles_visible(obj):
         row=one("SELECT visible FROM raid_role_visibility WHERE guild_id=?",(obj["id"],))
@@ -1308,7 +1311,7 @@ def install(app, connect):
         previous=(month-dt.timedelta(days=1)).strftime("%Y-%m")
         following=(month+dt.timedelta(days=32)).replace(day=1).strftime("%Y-%m")
         labels=["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"]
-        return render_template("portal.html",view="month",guild=obj,month=month,month_label=labels[month.month-1]+" "+str(month.year),weeks=weeks,today=today,previous=previous,following=following,manage=owner(obj),calendar_manager=calendar_manager)
+        return render_template("portal.html",view="month",guild=obj,month=month,month_label=ui(labels[month.month-1])+" "+str(month.year),weeks=weeks,today=today,previous=previous,following=following,manage=owner(obj),calendar_manager=calendar_manager)
     @bp.get("/guild/<gid>")
     def guild_page(gid):
         obj=guild(gid)
