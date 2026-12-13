@@ -17,7 +17,7 @@ class RaidPlanTests(unittest.TestCase):
             db.execute("INSERT INTO event_signups VALUES ('g1','web-plan',1,'main','Main','T',6,'')")
             db.execute("INSERT INTO event_signups VALUES ('g1','web-plan',2,'alt','Alt','H',5,'')")
             db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,?)",(json.dumps(dict(events=[self.e],exportedAt=1)),))
-        self.path="/guild/g1/events/plan"
+        self.path="/guild/events/plan"
         self.assertEqual(self.c.get(self.path+"?id=web-plan").status_code,200)
         with self.c.session_transaction() as s:self.csrf=s["csrf"]
     def form(self):
@@ -38,14 +38,14 @@ class RaidPlanTests(unittest.TestCase):
         with connect() as db:
             self.assertEqual(signups(db,"g1","web-plan"),before)
             self.assertEqual([(p["name"],p["position"]) for p in published(db,"g1",self.e)],[("Main",1),("Alt",0)])
-        self.assertIn("Veröffentlichte Aufstellung",self.c.get("/guild/g1").text)
-        self.assertNotIn("Veröffentlichte Aufstellung",app.test_client().get("/guild/g1").text)
+        self.assertIn("Veröffentlichte Aufstellung",self.c.get("/guild/g1",follow_redirects=True).text)
+        self.assertNotIn("Veröffentlichte Aufstellung",app.test_client().get("/guild/g1",follow_redirects=True).text)
         stale=self.form()
         with connect() as db:
             db.execute("UPDATE event_signups SET status=2 WHERE user_id=2")
             self.assertIsNone(published(db,"g1",self.e))
         self.assertEqual(self.c.post(self.path,data=dict(stale,action="save")).status_code,409)
-        self.assertNotIn("Veröffentlichte Aufstellung",self.c.get("/guild/g1").text)
+        self.assertNotIn("Veröffentlichte Aufstellung",self.c.get("/guild/g1",follow_redirects=True).text)
     def test_forty_slots_and_server_side_limits(self):
         with connect() as db:
             data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])

@@ -432,8 +432,8 @@ class PortalTest(unittest.TestCase):
         self.login()
         member = app.test_client()
         visitor = app.test_client()
-        roles = "/guild/g1/roles"
-        edit = "/guild/g1/events/edit"
+        roles = "/settings/roles"
+        edit = "/guild/events/edit"
         def csrf(client,path):
             return re.search(r'name="csrf" value="([^"]+)"',client.get(path).text).group(1)
         self.assertIn("helper",self.c.get(roles).text)
@@ -744,7 +744,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
         page=self.c.get("/guild/g1",follow_redirects=True)
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
-        path="/guild/g1/events/edit"
+        path="/guild/events/edit"
         data=dict(csrf=csrf,action="save",title="Weekly raid",event_type="raid",start="2099-12-11T20:00",repeat_count="3",repeat_days="7",limit_T="1",reminder_minutes="30")
         self.assertEqual(self.c.post(path,data=data).status_code,302)
         with connect() as db:
@@ -791,7 +791,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
             db.execute("INSERT INTO bnet_main VALUES ('g1',1,'main')")
-        path="/guild/g1/events/edit"
+        path="/guild/events/edit"
         page=self.c.get(path)
         self.assertIn('name="raid_lead" maxlength="100" value="Main"',page.text)
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
@@ -872,7 +872,7 @@ class PortalTest(unittest.TestCase):
         self.addCleanup(self.clear_setup_config)
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
-        path="/guild/g1/events/edit"
+        path="/guild/events/edit"
         self.assertEqual(self.c.get(path).status_code,404)
         self.login()
         page=self.c.get(path)
@@ -1036,7 +1036,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,?,?)",(now,now,json.dumps(roster)))
             db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',?,?)",(now,json.dumps(cache)))
-        path = "/guild/g1/recipes"
+        path = "/guild/recipes"
         result = self.c.get(path,query_string=dict(profession="171")).text
         self.assertIn("Berufsdaten von 1 / 2",result)
         self.assertIn("Arkanitbarren",result)

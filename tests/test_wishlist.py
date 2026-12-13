@@ -18,7 +18,7 @@ class WishlistTests(unittest.TestCase):
             db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
             db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',42)")
             db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
-        self.path="/guild/g1/wishlist/Main"
+        self.path="/guild/wishlist/Main"
         page=self.c.get(self.path+"?spec=mage_fire&q=2840")
         self.assertEqual(page.status_code,200)
         self.assertIn("Kupferbarren",page.text)

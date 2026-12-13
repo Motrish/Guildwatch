@@ -18,7 +18,7 @@ from bnet_auth import SCHEMA as BNET_AUTH_SCHEMA, migrate as migrate_auth, auto_
 from bnet_portal import install_routes
 from blizzard_config import settings as blizzard_config
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, session, url_for, Response
+from flask import Blueprint, abort, flash, get_flashed_messages, g, jsonify, redirect, render_template, request, session, url_for, Response
 from wow_assets import initialize as initialize_assets, install_assets, FALLBACK
 from characters import group_characters, role_labels, raid_role_groups
 from discord_support import SCHEMA as DISCORD_SCHEMA, snowflake, account_link, unlink_account, link_guild
@@ -440,6 +440,11 @@ def install(app, connect):
                     from urllib.parse import unquote
                     if unquote(canonical) != request.path:
                         query = request.query_string.decode("ascii", errors="replace")
+                        # Rendering the legacy page may have consumed flash messages.
+                        # Preserve them for the canonical page instead of losing feedback.
+                        messages = get_flashed_messages(with_categories=True)
+                        if messages:
+                            session["_flashes"] = messages + session.get("_flashes", [])
                         result = redirect(canonical + ("?" + query if query else ""), code=302)
                         result.headers.update(response.headers)
                         result.headers["Location"] = canonical + ("?" + query if query else "")
