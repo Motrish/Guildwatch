@@ -377,7 +377,7 @@ class PortalTest(unittest.TestCase):
         self.addCleanup(self.clear_setup_config)
         page=self.c.get("/setup",base_url=ORIGIN)
         self.assertEqual(page.status_code,200)
-        self.assertIn("docker compose exec guildsync python app.py setup-token",page.text)
+        self.assertIn("docker compose exec guildwatch python app.py setup-token",page.text)
         self.assertIn("Noch nicht eingerichtet",page.text)
         self.assertRegex(page.text,r'<button disabled>Mit Battle.net anmelden</button>')
         with connect() as db:
