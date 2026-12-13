@@ -299,6 +299,7 @@ def install(app, connect):
         return json.loads(row[0]) if row else {}
 
     @bp.post("/admin/landing")
+    @bp.post("/settings/admin/landing")
     def update_landing():
         if not g.site_id or not g.user or not g.user["admin"]:abort(403)
         values={}
@@ -357,6 +358,7 @@ def install(app, connect):
         return {r[0] for r in db.execute("SELECT module FROM disabled_modules WHERE guild_id=?", (gid,))}
 
     @bp.post("/admin/modules")
+    @bp.post("/settings/admin/modules")
     def update_modules():
         if not g.site_id or not g.user or not g.user["admin"]: abort(403)
         enabled = set(request.form.getlist("enabled"))
@@ -422,6 +424,27 @@ def install(app, connect):
         response.headers["Referrer-Policy"]="no-referrer"
         response.headers["Cache-Control"]="private, no-store"
         response.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; media-src 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+        if (request.method == "GET" and response.status_code == 200
+                and response.mimetype == "text/html" and g.get("site_id")
+                and request.endpoint in {"portal."+name for name in (
+                    "account","control_center","my_characters","guild_overview","guild_page",
+                    "module_page","recipe_page","character_page","roles","roster_page",
+                    "month_page","settings","native_event","raid_plan_page","raid_series_page",
+                    "wishlist_page","system_diagnostics","security_audit")}
+                and request.args.get("recipe_results") != "1"):
+            values = dict(request.view_args or {})
+            if "gid" not in values or values["gid"] == g.site_id:
+                canonical = url_for(request.endpoint, **values)
+                if canonical != request.path:
+                    # Compare decoded paths to avoid redirect loops for escaped character names.
+                    from urllib.parse import unquote
+                    if unquote(canonical) != request.path:
+                        query = request.query_string.decode("ascii", errors="replace")
+                        result = redirect(canonical + ("?" + query if query else ""), code=302)
+                        result.headers.update(response.headers)
+                        result.headers["Location"] = canonical + ("?" + query if query else "")
+                        result.headers.pop("Content-Length", None)
+                        return result
         return response
 
     @app.errorhandler(400)
@@ -528,6 +551,7 @@ def install(app, connect):
         return render_template("portal.html",view="home",guilds=gs,q=q)
     install_routes(bp,app,connect,one,rate,realm_identity,realm_parts,site_preferences,save_preferences,session_record,write_user)
     @bp.get("/security-audit")
+    @bp.get("/settings/admin/security-audit")
     def security_audit():
         if not g.user or not g.user["admin"]:abort(404)
         return render_template("portal.html",view="security-audit",audit_rows=rows("SELECT stamp,actor,action,guild_id FROM security_audit ORDER BY id DESC LIMIT 200"))
@@ -547,6 +571,7 @@ def install(app, connect):
         return render_template("portal.html",view="account",nickname_config=nickname_config,nickname_preferences=nickname_preferences,dm_config=dm_config,dm_preferences=dm_preferences,privacy_protected=privacy_protected,discord_link=discord_link,discord_ready=discord_ready,discord_profile=discord_profile,feeds=rows("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=?",(g.user["id"],)))
 
     @bp.post("/account/privacy/export")
+    @bp.post("/settings/account/privacy/export")
     def privacy_export():
         require_login()
         with connect() as db:
@@ -565,6 +590,7 @@ def install(app, connect):
     discord_dm_reminders.install(bp,connect,write_user)
 
     @bp.post("/account/discord/unlink")
+    @bp.post("/settings/account/discord/unlink")
     def discord_unlink_account():
         require_login()
         with connect() as db:
@@ -575,6 +601,7 @@ def install(app, connect):
         return redirect(url_for("portal.account",_anchor="discord-account"))
 
     @bp.post("/account/language")
+    @bp.post("/settings/account/language")
     def language_preferences():
         from urllib.parse import urlsplit
         require_login()
@@ -590,7 +617,7 @@ def install(app, connect):
             parsed=urlsplit(target)
             safe=(target.startswith("/") and not target.startswith("//") and not parsed.netloc and not parsed.scheme
                   and "\\" not in target and not any(ord(ch)<32 for ch in target) and len(target)<=2048
-                  and parsed.path not in ("/logout","/account/language"))
+                  and parsed.path not in ("/logout","/account/language","/settings/account/language"))
         except ValueError:safe=False
         return redirect(target if safe else url_for("portal.account"),code=303)
     @bp.post("/logout")
@@ -665,16 +692,15 @@ def install(app, connect):
 
     def dashboard_widgets():
         obj = guild(g.site_id) if g.site_id else None
-        navigation = guild_nav(obj) if obj else []
         view = bool(obj and can_view(obj))
         roster = view and (owner(obj) or roster_visible(obj))
         calendar = view and "dashboard" not in g.disabled
-        available = dashboard_layout.available(shortcuts=bool(navigation),
+        available = dashboard_layout.available(
             calendar=calendar, characters=bool(obj and obj["approved"]),
             gear=bool(roster and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
             professions=bool(roster), raid_activity=bool(calendar and "signups" not in g.disabled),
             guild_activity=view)
-        return available, navigation
+        return available, []
 
     def dashboard_statistics(obj, people, visible):
         """Read only local caches; missing observations are represented by None."""
@@ -727,7 +753,7 @@ def install(app, connect):
             can_join = not site_guild or not (owner(site_guild) or member_of(db,g.site_id,g.user["id"]))
         with connect() as db:
             layout = dashboard_layout.load(db, g.user["id"])
-        available, navigation = dashboard_widgets()
+        available, _ = dashboard_widgets()
         widgets = [key for key in layout["order"] if key in available]
         visible = [key for key in widgets if key not in layout["hidden"]]
         people = []
@@ -744,7 +770,7 @@ def install(app, connect):
                                widget_labels=dashboard_layout.REGISTRY,visible_widgets=visible,
                                upcoming=upcoming_events() if "calendar" in visible else None,
                                guilds=gs,member_guilds=member_guilds,
-                               dashboard_nav=navigation,main_character=main if "characters" in visible else None,dashboard_characters=people,
+                               main_character=main if "characters" in visible else None,dashboard_characters=people,
                                dashboard_stats=dashboard_statistics(site_guild,people,visible) if site_guild else {},can_join=can_join)
     @bp.post("/guilds")
     def create_guild():
@@ -764,7 +790,11 @@ def install(app, connect):
             abort(409,"Gilde existiert bereits. Bitte Plattformadministrator kontaktieren.")
         return redirect(url_for("portal.settings",gid=gid))
     @bp.post("/guild/<gid>/approve")
-    def approve(gid):
+    @bp.post("/settings/guild/approve")
+    def approve(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         if not g.user or not g.user["admin"]: abort(403)
         guild(gid)
         username=request.form.get("owner","").strip()
@@ -794,7 +824,7 @@ def install(app, connect):
     def single_guild_urls(endpoint, values):
         if endpoint in {"portal."+name for name in (
             "guild_overview","guild_page","module_page","recipe_page","character_page",
-            "roles","roster_page","month_page","settings"
+            "roles","roster_page","month_page","settings","approve","discord_settings","module_settings","recipe_settings","assign_role","blizzard_roster_settings","roster_settings","respond","native_event","create_key","revoke","event_visibility","personal_create","raid_plan_page","raid_series_page","wishlist_page"
         )} and g.get("site_id") and values.get("gid") == g.site_id:
             values.pop("gid")
 
@@ -819,16 +849,19 @@ def install(app, connect):
 
     def main_nav(obj=None):
         result = []
+        if not g.site_id:
+            result.append(("home","Gilden entdecken",url_for("portal.home")))
         if g.user:
-            result.append(("dashboard","Dashboard",url_for("portal.dashboard")))
+            result.append(("dashboard","Dashboard" if g.site_id else "Meine Gilden",url_for("portal.dashboard")))
         if obj is None and g.site_id:
             obj = guild(g.site_id)
         if obj is not None:
             result.extend(guild_nav(obj))
         if g.user:
             result.append(("preferences","Einstellungen",url_for("portal.settings_index")))
-        elif g.site_id:
-            result.insert(0,("landing","Startseite",url_for("portal.home")))
+        else:
+            if g.site_id:
+                result.insert(0,("landing","Startseite",url_for("portal.home")))
             result.append(("login","Anmelden",url_for("portal.login")))
         return result
 
@@ -889,7 +922,11 @@ def install(app, connect):
                                total=len(filtered),page=page,pages=pages,q=q)
 
     @bp.post("/guild/<gid>/discord")
-    def discord_settings(gid):
+    @bp.post("/settings/guild/discord")
+    def discord_settings(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         if "discord" in g.disabled: abort(404)
         obj=manage(gid)
         if not obj["approved"]:abort(403)
@@ -931,7 +968,11 @@ def install(app, connect):
         flash("Discord-Einstellungen gespeichert.")
         return redirect(url_for("portal.settings",gid=gid))
     @bp.post("/guild/<gid>/module-visibility")
-    def module_settings(gid):
+    @bp.post("/settings/guild/module-visibility")
+    def module_settings(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         manage(gid)
         with connect() as db:
             write_owner(db,gid,"module.settings")
@@ -1016,7 +1057,11 @@ def install(app, connect):
                                profession_overview=profession_overview)
 
     @bp.post("/guild/<gid>/recipe-visibility")
-    def recipe_settings(gid):
+    @bp.post("/settings/guild/recipe-visibility")
+    def recipe_settings(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         manage(gid)
         with connect() as db:
             write_owner(db,gid,"recipe.settings")
@@ -1163,7 +1208,11 @@ def install(app, connect):
                                role_members=members[:50], q=query, page=page, has_next=len(members)>50)
 
     @bp.post("/guild/<gid>/roles/<int:uid>")
-    def assign_role(gid, uid):
+    @bp.post("/settings/roles/<int:uid>")
+    def assign_role(uid,gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         role = request.form.get("role")
         if role not in guild_roles or uid > 2**63-1:
             abort(400)
@@ -1219,7 +1268,11 @@ def install(app, connect):
         result.sort(key=lambda e:(e["start"],e["guild_id"],e["id"]))
         return result[:limit]
     @bp.post("/guild/<gid>/blizzard-roster")
-    def blizzard_roster_settings(gid):
+    @bp.post("/settings/guild/blizzard-roster")
+    def blizzard_roster_settings(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         from battlenet import guild_slug,suggested_guild_slug,refresh_roster
         obj=manage(gid)
         raw=request.form.get("slug","").strip().lower()
@@ -1267,6 +1320,7 @@ def install(app, connect):
             bnet_region=region,has_verified=bool(people),my_events=personal_events(uid,mode,50),calendar_mode=mode,
             account_feeds=rows("SELECT digest,mode,created FROM account_calendars WHERE user_id=?",(uid,)))
     @bp.post("/my-characters/specializations")
+    @bp.post("/settings/my-characters/specializations")
     def character_specializations():
         from characters import SELECTABLE_SPECS
         require_login()
@@ -1285,6 +1339,7 @@ def install(app, connect):
             db.execute("""INSERT INTO bnet_character_specs VALUES (?,?,?,?,?,?) ON CONFLICT(user_id,region,character_id) DO UPDATE SET main_spec=excluded.main_spec,off_spec=excluded.off_spec,main_slot=excluded.main_slot""",(user["id"],region,cid,main,off,slot))
         return redirect(url_for("portal.my_characters"),code=303)
     @bp.post("/my-characters/calendar")
+    @bp.post("/settings/my-characters/calendar")
     def account_calendar_create():
         mode=request.form.get("mode")
         if mode not in ("all","accepted"):abort(400)
@@ -1296,6 +1351,7 @@ def install(app, connect):
             audit(db,user["id"],"calendar.create")
         return render_template("portal.html",view="account-calendar-key",calendar_token=token)
     @bp.post("/my-characters/calendar/revoke")
+    @bp.post("/settings/my-characters/calendar/revoke")
     def account_calendar_revoke():
         with connect() as db:
             user=write_user(db)
@@ -1322,7 +1378,11 @@ def install(app, connect):
         if not can_view(obj) or not (owner(obj) or roster_visible(obj)): abort(404)
         return render_template("portal.html",view="roster",guild=obj,roster=armory_roster(obj),manage=owner(obj),show_recipes=bool(owner(obj) or recipes_visible(obj)),show_roster=True)
     @bp.post("/guild/<gid>/roster-visibility")
-    def roster_settings(gid):
+    @bp.post("/settings/guild/roster-visibility")
+    def roster_settings(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         manage(gid)
         with connect() as db:
             write_owner(db,gid,"roster.settings")
@@ -1345,7 +1405,11 @@ def install(app, connect):
         return bool(user["admin"] or member_of(db,obj["id"],user["id"]))
 
     @bp.post("/guild/<gid>/events/respond")
-    def respond(gid):
+    @bp.post("/guild/events/respond")
+    def respond(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         require_login()
         eid = request.form.get("event", "")
         key = request.form.get("character", "")
@@ -1363,7 +1427,11 @@ def install(app, connect):
         return (main[0] if main else user["username"])[:100]
 
     @bp.route("/guild/<gid>/events/edit", methods=["GET", "POST"])
-    def native_event(gid):
+    @bp.route("/guild/events/edit", methods=["GET", "POST"])
+    def native_event(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         obj = manage(gid, "events")
         if g.site_id != gid or not obj["approved"]:
             abort(404)
@@ -1540,7 +1608,11 @@ def install(app, connect):
         discord_catalog=discord_oauth.catalog(dc,bound[0] if bound else "") if dc["token"] and "discord" not in g.disabled else dict(servers=[],channels=[],error=True)
         return render_template("portal.html",view="settings",discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured(),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True),roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),loot_visible=module_visible(obj,"loot"),keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? AND kind<>'upload' ORDER BY id DESC",(gid,)))
     @bp.post("/guild/<gid>/keys")
-    def create_key(gid):
+    @bp.post("/settings/guild/keys")
+    def create_key(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         obj=manage(gid)
         if not obj["approved"]: abort(403)
         kind=request.form.get("kind")
@@ -1555,7 +1627,11 @@ def install(app, connect):
             db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES (?,?,?,?,?)",(gid,digest(token),kind,label,int(time.time())))
         return render_template("portal.html",view="key",guild=obj,token=token,kind=kind)
     @bp.post("/guild/<gid>/keys/<int:kid>/revoke")
-    def revoke(gid,kid):
+    @bp.post("/settings/guild/keys/<int:kid>/revoke")
+    def revoke(kid,gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         manage(gid)
         with connect() as db:
             write_owner(db,gid,"key.revoke")
@@ -1576,7 +1652,11 @@ def install(app, connect):
             db.execute("UPDATE guild_keys SET used=? WHERE id=?",(int(time.time()),k["id"]))
         return redirect(url_for("portal.guild_page",gid=k["guild_id"]))
     @bp.post("/guild/<gid>/event-visibility")
-    def event_visibility(gid):
+    @bp.post("/guild/event-visibility")
+    def event_visibility(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         eid=request.form.get("event_id","")
         with connect() as db:
             obj = write_owner(db,gid,"event.visibility",permission="events")
@@ -1641,7 +1721,11 @@ def install(app, connect):
         if not obj["approved"] or not obj["calendar"] or not obj["names"] or not obj["statuses"]:return False
         with connect() as db:return obj["visibility"] in ("public","unlisted") or member_of(db,obj["id"],uid)
     @bp.post("/guild/<gid>/personal-calendar")
-    def personal_create(gid):
+    @bp.post("/guild/personal-calendar")
+    def personal_create(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         require_login()
         obj=guild(gid)
         if not personal_allowed(obj,g.user["id"]): abort(404)
@@ -1667,6 +1751,7 @@ def install(app, connect):
         if not personal_allowed(obj,row["user_id"]): abort(404)
         return feed(obj,row["character"])
     @bp.post("/account/revoke-calendar")
+    @bp.post("/settings/account/revoke-calendar")
     def personal_revoke():
         require_login()
         with connect() as db:

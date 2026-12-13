@@ -150,6 +150,7 @@ class Client:
 
 def install(bp, connect, rate, write_user):
     @bp.post("/admin/warcraft-logs")
+    @bp.post("/settings/admin/warcraft-logs")
     def warcraft_logs_settings():
         if not g.site_id or not g.user or not g.user["admin"]:
             abort(403)

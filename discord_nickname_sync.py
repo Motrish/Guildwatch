@@ -67,6 +67,7 @@ def desired(db,gid,uid,did,server):
 
 def install(bp,connect,write_user):
     @bp.post("/admin/discord/nicknames")
+    @bp.post("/settings/admin/discord/nicknames")
     def discord_nickname_admin():
         if not g.user or not g.user["admin"] or not g.site_id:abort(403)
         enabled=int("enabled" in request.form)
@@ -81,6 +82,7 @@ def install(bp,connect,write_user):
             audit(db,user["id"],"discord.nickname.settings",g.site_id)
         return redirect(url_for("portal.control_center",_anchor="discord-nicknames"),code=303)
     @bp.post("/account/discord/nickname")
+    @bp.post("/settings/account/discord/nickname")
     def discord_nickname_account():
         if not g.site_id:abort(404)
         enabled=int("enabled" in request.form)

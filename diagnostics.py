@@ -90,6 +90,7 @@ def collect(db,gid):
 
 def install(bp,app,connect,write_owner):
     @bp.route("/admin/diagnostics",methods=["GET","POST"])
+    @bp.route("/settings/admin/diagnostics",methods=["GET","POST"])
     def system_diagnostics():
         if not g.site_id or not g.user or not g.user["admin"]:abort(403)
         if request.method=="POST":

@@ -224,8 +224,8 @@ try:
         for width in (375,1280):
             page.set_viewport_size({"width":width,"height":812})
             page.locator(".dashboard-editor summary").click()
-            page.locator('[data-widget-id="calendar"] [data-widget-move="up"]').focus()
-            page.keyboard.press("Enter")
+            assert page.locator('[data-widget-id="shortcuts"]').count()==0
+            assert page.locator('[data-dashboard-widget="shortcuts"]').count()==0
             page.locator('[data-widget-id="calendar"] input[name=visible]').uncheck()
             page.locator('.dashboard-editor button[value=save]').click()
             assert page.locator('[data-dashboard-widget="calendar"]').count()==0
@@ -245,7 +245,7 @@ try:
             payload=json.loads(row[0])
             payload["events"].append(dict(id="web-board-fixture",source="web",revision=1,title="Board fixture",startTime="2099-12-11T20:00:00",eventType="raid",capacity=10,roleLimits={},participantsComplete=True,participants=[]))
             db.execute("UPDATE snapshots SET payload=? WHERE guild='Guild A'",(json.dumps(payload),))
-        plan_path=origin+"/guild/g1/events/plan?id=web-board-fixture"
+        plan_path=origin+"/guild/events/plan?id=web-board-fixture"
         for width in (375,1280):
             page.set_viewport_size({"width":width,"height":812})
             assert page.goto(plan_path).ok
@@ -272,13 +272,13 @@ try:
             assert page.locator('[data-plan-drop="2"] [data-plan-card="1"]').count()==1
         with connect() as db:
             assert [tuple(x) for x in db.execute("SELECT role,status FROM event_signups WHERE event_id='web-board-fixture' ORDER BY user_id")]==[("T",6),("H",6)]
-        # Reach the consolidated settings from the profile, then use the settings tabs.
+        # Settings are reachable from the single main navigation, not the profile.
         menu=page.locator("#profile-menu")
-        assert menu.count()==1
-        if not menu.evaluate("(element)=>element.open"):
-            menu.locator("summary").click()
+        assert menu.locator('a[href="/settings"]').count()==0
+        assert menu.locator(".language-form").count()==0
+        main_tabs=page.locator("nav.desktop-guild-tabs").filter(has=page.locator('a[href="/settings"]'))
         with page.expect_navigation():
-            menu.get_by_role("link",name="Einstellungen",exact=True).click()
+            main_tabs.get_by_role("link",name="Einstellungen",exact=True).click()
         assert page.url==origin+"/settings/account"
         for width in (375,1280):
             page.set_viewport_size({"width":width,"height":812})

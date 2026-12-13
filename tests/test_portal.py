@@ -57,9 +57,37 @@ class PortalTest(unittest.TestCase):
         for path in ("/settings/admin","/settings/my-characters","/settings/guild","/settings/roles","/guild/overview"):
             self.assertIn('href="'+path+'"',html)
         self.assertNotIn('class="navlinks desktop-nav"',html)
-        self.assertEqual(self.c.get("/guild/g1/overview").status_code,200)
-        self.assertEqual(self.c.get("/account").status_code,200)
+        self.assertEqual(self.c.get("/guild/g1/overview",follow_redirects=True).status_code,200)
+        self.assertEqual(self.c.get("/account",follow_redirects=True).status_code,200)
         self.assertEqual(self.c.post("/settings/guild",data={}).status_code,400)
+
+    def test_navigation_cleanup_legacy_routes_and_widgets(self):
+        import dashboard_layout
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT OR REPLACE INTO dashboard_layout VALUES (1,1,?)",
+                       (json.dumps({"order":["shortcuts","characters","calendar"],"hidden":["shortcuts","gear"]}),))
+            self.assertEqual(dashboard_layout.load(db,1)["order"][:2],["characters","calendar"])
+            self.assertEqual(dashboard_layout.load(db,1)["hidden"],["gear"])
+        self.login()
+        for old,new in (("/account","/settings/account"),("/admin","/settings/admin"),
+                        ("/my-characters","/settings/my-characters"),("/guild/g1","/guild"),
+                        ("/guild/g1/overview","/guild/overview"),("/guild/g1/settings","/settings/guild"),
+                        ("/guild/g1/roles?q=abc","/settings/roles?q=abc"),
+                        ("/guild/g1/series","/guild/events/series"),
+                        ("/guild/g1/events/edit","/guild/events/edit")):
+            result=self.c.get(old)
+            self.assertEqual(result.status_code,302,old)
+            self.assertEqual(result.location,new)
+        html=self.c.get("/dashboard").text
+        self.assertNotIn('data-dashboard-widget="shortcuts"',html)
+        self.assertNotIn('data-widget-id="shortcuts"',html)
+        self.assertNotIn('class="profile-languages"',html)
+        self.assertNotIn('class="navlinks desktop-nav"',html)
+        self.assertEqual(self.c.post("/settings/account/language",data={}).status_code,400)
+        self.assertEqual(self.c.post("/settings/roles/2",data={}).status_code,400)
+        self.assertEqual(app.test_client().get("/settings/admin").status_code,403)
+        self.assertEqual(app.test_client().get("/settings/roles").status_code,404)
 
     def test_theme_palettes_and_accent_validation(self):
         from theme_config import PALETTES, contrast, validate_accent, palette
@@ -76,7 +104,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(palette("classic","#000000"),PALETTES["classic"])
         with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
-        html=self.c.get("/admin").text
+        html=self.c.get("/admin",follow_redirects=True).text
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
         data=dict(csrf=csrf,theme="light",use_accent="1",accent="#111111")
         self.assertEqual(self.c.post("/admin",data={**data,"accent":"#ffffff;--gold:red"}).status_code,400)
@@ -94,7 +122,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
         self.login()
-        html=self.c.get("/admin").text
+        html=self.c.get("/admin",follow_redirects=True).text
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
         data=dict(csrf=csrf,landing_enabled="1",show_about="1",show_events="1",show_overview="1",about_de="<script>alert(1)</script>",about_en="English about")
         guest=app.test_client()
@@ -192,30 +220,30 @@ class PortalTest(unittest.TestCase):
         self.login()
         html=self.c.get("/dashboard").text
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
-        data=dict(csrf=csrf,visibility="available",visible=["calendar","shortcuts","characters"],order=["calendar","shortcuts","characters","gear","professions","raid_activity","guild_activity"])
+        data=dict(csrf=csrf,visibility="available",visible=["calendar","characters"],order=["calendar","characters","gear","professions","raid_activity","guild_activity"])
         self.assertEqual(self.c.post("/dashboard/layout",data=data).status_code,303)
         html=self.c.get("/dashboard").text
-        self.assertLess(html.index('data-dashboard-widget="calendar"'),html.index('data-dashboard-widget="shortcuts"'))
-        self.c.post("/dashboard/layout",data={**data,"visible":["shortcuts"]})
+        self.assertLess(html.index('data-dashboard-widget="calendar"'),html.index('data-dashboard-widget="characters"'))
+        self.c.post("/dashboard/layout",data={**data,"visible":["characters"]})
         self.assertNotIn('data-dashboard-widget="calendar"',self.c.get("/dashboard").text)
         self.c.post("/dashboard/layout",data=data)
         self.c.post("/dashboard/layout",data={**data,"order":["unknown","calendar"]})
         html=self.c.get("/dashboard").text
-        self.assertLess(html.index('data-dashboard-widget="calendar"'),html.index('data-dashboard-widget="shortcuts"'))
+        self.assertLess(html.index('data-dashboard-widget="calendar"'),html.index('data-dashboard-widget="characters"'))
 
     def test_dashboard_widget_visibility(self):
         with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
         html=self.c.get("/dashboard").text
         self.assertIn('data-dashboard-widget="calendar"',html)
-        self.assertIn('data-dashboard-widget="shortcuts"',html)
+        self.assertNotIn('data-dashboard-widget="shortcuts"',html)
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
-        self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,visibility="available",visible=["shortcuts","unknown"])).status_code,303)
+        self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,visibility="available",visible=["characters","unknown"])).status_code,303)
         html=self.c.get("/dashboard").text
         self.assertNotIn('data-dashboard-widget="calendar"',html)
-        self.assertIn('data-dashboard-widget="shortcuts"',html)
+        self.assertNotIn('data-dashboard-widget="shortcuts"',html)
         with connect() as db:db.execute("INSERT INTO disabled_modules VALUES ('g1','dashboard')")
-        self.c.post("/dashboard/layout",data=dict(csrf=csrf,visibility="available",visible=["calendar","shortcuts"]))
+        self.c.post("/dashboard/layout",data=dict(csrf=csrf,visibility="available",visible=["calendar","characters"]))
         html=self.c.get("/dashboard").text
         self.assertNotIn('data-dashboard-widget="calendar"',html)
         self.assertNotIn('name="visible" value="calendar"',html)
@@ -239,16 +267,16 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="wrong")).status_code,400)
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,order=["calendar","unknown","calendar"],hidden=["shortcuts","unknown"],visibility="1",user_id=2)).status_code,303)
         with connect() as db:
-            self.assertEqual(layout.load(db,1),{"order":["calendar","shortcuts","characters","gear","professions","raid_activity","guild_activity"],"hidden":["shortcuts"]})
+            self.assertEqual(layout.load(db,1),{"order":["calendar","characters","gear","professions","raid_activity","guild_activity"],"hidden":[]})
             self.assertEqual(layout.load(db,2),layout.normalize({}))
             layout.migrate(db)
-            self.assertEqual(layout.load(db,1)["hidden"],["shortcuts"])
+            self.assertEqual(layout.load(db,1)["hidden"],[])
         other=app.test_client()
         with other.session_transaction() as s:s["sid"]=fixture_session("other")
         other.get("/dashboard")
         with other.session_transaction() as s:other_csrf=s["csrf"]
         self.assertEqual(other.post("/dashboard/layout",data=dict(csrf=other_csrf,action="reset")).status_code,303)
-        with connect() as db:self.assertEqual(layout.load(db,1)["hidden"],["shortcuts"])
+        with connect() as db:self.assertEqual(layout.load(db,1)["hidden"],[])
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="reset")).status_code,303)
         with connect() as db:
             self.assertEqual(layout.load(db,1),layout.normalize({}))
@@ -325,20 +353,20 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post(url,data={"csrf":csrf,"field":"ui_language","value":"fr"}).status_code,400)
         result=self.c.post(url,data={"csrf":csrf,"field":"ui_language","value":"en","return_to":"/account"})
         self.assertEqual(result.status_code,303)
-        page=self.c.get("/account").get_data(as_text=True)
+        page=self.c.get("/account",follow_redirects=True).get_data(as_text=True)
         self.assertIn('lang="en" data-wow-language="de"',page)
         self.assertIn("My account",page)
         self.assertIn('id="profile-menu"',page)
         result=self.c.post(url,data={"csrf":csrf,"field":"wow_language","value":"en","return_to":"//evil.example/"})
         self.assertEqual(result.location,"/settings/account")
-        page=self.c.get("/account").get_data(as_text=True)
+        page=self.c.get("/account",follow_redirects=True).get_data(as_text=True)
         self.assertIn('lang="en" data-wow-language="en"',page)
         with connect() as db:
             self.assertEqual(tuple(db.execute("SELECT ui_language,wow_language FROM user_languages WHERE user_id=1").fetchone()),("en","en"))
             db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
         self.assertEqual(self.c.get("/assets/wow/item/2840/tooltip").json["name"],"Copper Bar")
         self.c.post(url,data={"csrf":csrf,"field":"ui_language","value":"de"})
-        page=self.c.get("/account").get_data(as_text=True)
+        page=self.c.get("/account",follow_redirects=True).get_data(as_text=True)
         self.assertIn('lang="de" data-wow-language="en"',page)
 
     def test_setup_readiness_does_not_expose_secrets(self):
@@ -421,24 +449,24 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(member.get(edit).status_code,404)
         self.assertEqual(assign(2,"officer").status_code,302)
         self.assertEqual(assign(2,"raid_leader").status_code,409)
-        self.assertEqual(member.get("/guild/g1/claims").status_code,404)
+        self.assertEqual(member.get("/guild/g1/claims",follow_redirects=True).status_code,404)
         self.assertEqual(member.post("/guild/g1/claim",data=dict(csrf=member_csrf)).status_code,404)
         self.assertEqual(member.get(roles).status_code,404)
         self.assertEqual(member.post(roles+"/2",data=dict(csrf=member_csrf,role="raid_leader",previous="officer")).status_code,404)
-        self.assertEqual(member.get("/guild/g1/settings").status_code,404)
-        self.assertEqual(member.get("/admin").status_code,403)
+        self.assertEqual(member.get("/guild/g1/settings",follow_redirects=True).status_code,404)
+        self.assertEqual(member.get("/admin",follow_redirects=True).status_code,403)
         self.assertEqual(member.get(edit).status_code,404)
         self.assertEqual(assign(2,"raid_leader","officer").status_code,302)
-        self.assertIn(edit,member.get("/guild/g1").text)
-        self.assertEqual(member.get("/guild/g1/claims").status_code,404)
-        self.assertEqual(member.get("/guild/g2/events/edit").status_code,404)
+        self.assertIn(edit,member.get("/guild/g1",follow_redirects=True).text)
+        self.assertEqual(member.get("/guild/g1/claims",follow_redirects=True).status_code,404)
+        self.assertEqual(member.get("/guild/g2/events/edit",follow_redirects=True).status_code,404)
         data = dict(csrf=member_csrf,action="save",title="Test raid",event_type="raid",start="2099-12-11T20:00")
         self.assertEqual(member.post(edit,data=data).status_code,302)
         event_id = self.c.get("/api/v1/guilds/g1/events").json["events"][0]["id"]
         self.assertEqual(member.post("/guild/g1/event-visibility",data=dict(csrf=member_csrf,event_id=event_id,hidden="1")).status_code,302)
-        self.assertIn("Test raid",member.get("/guild/g1").text)
+        self.assertIn("Test raid",member.get("/guild/g1",follow_redirects=True).text)
         self.assertEqual(member.get("/api/v1/guilds/g1/events").json["events"],[])
-        self.assertEqual(visitor.get("/guild/g1").status_code,404)
+        self.assertEqual(visitor.get("/guild/g1",follow_redirects=True).status_code,404)
         self.assertEqual(assign(2,"member","raid_leader").status_code,302)
         self.assertEqual(member.post(edit,data=data).status_code,404)
         self.assertEqual(assign(2,"raid_leader").status_code,302)
@@ -457,7 +485,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO guild_view_data VALUES ('g1','loot',1,'[]')")
             db.execute("INSERT INTO discord_config(guild_id,server_id,loot_news) VALUES ('g1','123456789012345678',1)")
         self.login()
-        page=self.c.get("/admin").text
+        page=self.c.get("/admin",follow_redirects=True).text
         csrf=re.search(r'name="csrf" value="([^"]+)"',page).group(1)
         keys=re.findall(r'name="enabled" value="([^"]+)"',page)
         self.assertEqual(set(keys),{"signups","dashboard","discord","loot","wishlist"})
@@ -469,19 +497,19 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(current_config("g1")["loot_news"],0)
         self.assertNotIn("Meine Termine",self.c.get("/dashboard").text)
         self.assertEqual(self.c.post("/dashboard/calendar",data=dict(csrf=csrf,mode="all")).status_code,404)
-        self.assertEqual(self.c.get("/guild/g1/modules/loot").status_code,404)
-        self.assertNotIn("/modules/loot",self.c.get("/guild/g1/overview").text)
+        self.assertEqual(self.c.get("/guild/g1/modules/loot",follow_redirects=True).status_code,404)
+        self.assertNotIn("/modules/loot",self.c.get("/guild/g1/overview",follow_redirects=True).text)
         self.assertEqual(self.c.post("/guild/g1/module-visibility",data=dict(csrf=csrf,loot="on")).status_code,404)
         self.assertEqual(self.c.post("/guild/g1/module-visibility",data=dict(csrf=csrf)).status_code,404)
         self.assertEqual(save([],",".join(sorted(set(keys)-{"discord"}))),302)
         self.assertEqual(configs(),[])
         self.assertIsNone(current_config("g1"))
         self.assertEqual(self.c.post("/guild/g1/discord",data=dict(csrf=csrf)).status_code,404)
-        self.assertNotIn("Discord-Integration",self.c.get("/guild/g1/settings").text)
+        self.assertNotIn("Discord-Integration",self.c.get("/guild/g1/settings",follow_redirects=True).text)
         all_disabled=",".join(sorted(keys))
         self.assertEqual(save(keys,all_disabled),302)
         self.assertEqual(current_config("g1")["loot_news"],1)
-        self.assertEqual(app.test_client().get("/guild/g1/modules/loot").status_code,200)
+        self.assertEqual(app.test_client().get("/guild/g1/modules/loot",follow_redirects=True).status_code,200)
         with connect() as db:
             self.assertEqual(db.execute("SELECT payload FROM guild_view_data WHERE module='loot'").fetchone()[0],"[]")
             db.execute("UPDATE users SET admin=0 WHERE id=1")
@@ -521,7 +549,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO bnet_auth_flow VALUES ('refresh-flow','state',?,?)",
                        (json.dumps(dict(mode="refresh",session=sha256(other_sid.encode()).hexdigest())),int(time.time())+600))
         with member.session_transaction(base_url=ORIGIN) as sess:sess["sid"]=sid
-        page=member.get("/account",base_url=ORIGIN)
+        page=member.get("/account",follow_redirects=True,base_url=ORIGIN)
         self.assertIn("Export my data",page.text)
         self.assertIn("Delete my Guildwatch account",page.text)
         with member.session_transaction(base_url=ORIGIN) as sess:csrf=sess["csrf"]
@@ -584,7 +612,7 @@ class PortalTest(unittest.TestCase):
 
     def test_privacy_protects_admin_and_guild_owner(self):
         self.login()
-        self.c.get("/account")
+        self.c.get("/account",follow_redirects=True)
         with self.c.session_transaction() as sess:csrf=sess["csrf"]
         for admin in (1,0):
             with connect() as db:db.execute("UPDATE users SET admin=? WHERE id=1",(admin,))
@@ -605,7 +633,7 @@ class PortalTest(unittest.TestCase):
         with patch("warcraft_logs.Client.verify_forever",return_value=True) as verify:
             self.assertEqual(self.c.post(path,data=data).status_code,302)
             verify.assert_called_once_with("A"*16)
-        page=self.c.get("/admin").text
+        page=self.c.get("/admin",follow_redirects=True).text
         self.assertIn("warcraft-logs",page)
         self.assertNotIn("fixture-value",page)
         with patch("warcraft_logs.Client.verify_forever",side_effect=__import__("warcraft_logs").WarcraftLogsError("graphql")):
@@ -625,9 +653,9 @@ class PortalTest(unittest.TestCase):
         self.addCleanup(self.clear_setup_config)
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
-        self.assertEqual(self.c.get("/admin").status_code,403)
+        self.assertEqual(self.c.get("/admin",follow_redirects=True).status_code,403)
         self.login()
-        page=self.c.get("/admin")
+        page=self.c.get("/admin",follow_redirects=True)
         self.assertEqual(page.status_code,200)
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
         data=dict(csrf=csrf,theme="forest",registration="closed",welcome="<Test>")
@@ -667,7 +695,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
             db.execute("INSERT INTO discord_config(guild_id,server_id,raid_channel,enabled) VALUES ('g1',?,?,1)",(server,channel))
             db.execute("INSERT INTO discord_account_links VALUES ('fixture-leader',?,'example',0)",(did,))
-        page=self.c.get("/guild/g1")
+        page=self.c.get("/guild/g1",follow_redirects=True)
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
         self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00",capacity="1")).status_code,302)
         event=self.c.get("/api/v1/guilds/g1/events").json["events"][0];eid=event["id"]
@@ -675,7 +703,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(discord_respond(connect,server,channel,message,did,"6",class_token="SHAMAN",spec="shaman_restoration"),"6")
         with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("H","shaman_restoration"))
         with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,did,"6","D",class_token="MAGE")
-        self.assertIn("Main · Angemeldet",self.c.get("/guild/g1").text)
+        self.assertIn("Main · Angemeldet",self.c.get("/guild/g1",follow_redirects=True).text)
         other="623456789012345678"
         with connect() as db:
             db.execute("INSERT INTO users VALUES (2,'second','',1)")
@@ -714,7 +742,7 @@ class PortalTest(unittest.TestCase):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
-        page=self.c.get("/guild/g1")
+        page=self.c.get("/guild/g1",follow_redirects=True)
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
         path="/guild/g1/events/edit"
         data=dict(csrf=csrf,action="save",title="Weekly raid",event_type="raid",start="2099-12-11T20:00",repeat_count="3",repeat_days="7",limit_T="1",reminder_minutes="30")
@@ -739,7 +767,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'main','Main',?)",(int(time.time()),))
             db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',100,'DRUID')")
             db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
-        csrf=re.search(r'name="csrf" value="([^"]+)"',self.c.get("/guild/g1").text).group(1)
+        csrf=re.search(r'name="csrf" value="([^"]+)"',self.c.get("/guild/g1",follow_redirects=True).text).group(1)
         self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",raid_lead="Main",event_type="raid",start="2099-12-11T20:00",limit_R="5")).status_code,302)
         event=self.c.get("/api/v1/guilds/g1/events").json["events"][0]
         self.assertEqual(event["raidLead"],"Main")
@@ -748,7 +776,7 @@ class PortalTest(unittest.TestCase):
         with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("R","druid_balance"))
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="mage_fire")).status_code,400)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,role="T")).status_code,400)
-        self.assertIn("Gleichgewicht (Eule)",self.c.get("/guild/g1").text)
+        self.assertIn("Gleichgewicht (Eule)",self.c.get("/guild/g1",follow_redirects=True).text)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="druid_feral_t")).status_code,302)
         with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("T","druid_feral_t"))
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="druid_feral_m")).status_code,302)
@@ -777,7 +805,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post(path,data=dict(data,id=event["id"],revision=2,raid_lead="")).status_code,302)
         with connect() as db:event=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"][0]
         self.assertEqual(event["raidLead"],"Main")
-        board=self.c.get("/guild/g1").text
+        board=self.c.get("/guild/g1",follow_redirects=True).text
         self.assertIn("web-raid-roles",board)
         self.assertIn("data-role=\"T\"",board)
         self.assertIn("data-countdown=",board)
@@ -788,12 +816,12 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.executemany("INSERT INTO character_claims VALUES ('g1',?,1,?)",[("main","Main"),("alt","Alt")])
         self.login()
-        csrf=re.search(r'name="csrf" value="([^"]+)"',self.c.get("/guild/g1").text).group(1)
+        csrf=re.search(r'name="csrf" value="([^"]+)"',self.c.get("/guild/g1",follow_redirects=True).text).group(1)
         self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00"))
         def event():
             return app.test_client().get("/api/v1/guilds/g1/events").json["events"][0]
         eid=event()["id"]
-        self.assertIn('name="revision" value="1"',self.c.get("/guild/g1").text)
+        self.assertIn('name="revision" value="1"',self.c.get("/guild/g1",follow_redirects=True).text)
         def reply(**changes):
             data=dict(csrf=csrf,event=eid,character="main",role="H",status="6",revision="1")
             return self.c.post("/guild/g1/events/respond",data={**data,**changes}).status_code
@@ -802,7 +830,7 @@ class PortalTest(unittest.TestCase):
         with connect() as db:
             db.execute("INSERT INTO disabled_modules VALUES ('g1','signups')")
         self.assertEqual(reply(),404)
-        self.assertNotIn("/events/respond",self.c.get("/guild/g1").text)
+        self.assertNotIn("/events/respond",self.c.get("/guild/g1",follow_redirects=True).text)
         with connect() as db:
             db.execute("DELETE FROM disabled_modules WHERE module='signups'")
         self.assertEqual(reply(revision="2"),409)
@@ -818,7 +846,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("#"+eid,self.c.get("/dashboard").text)
         self.assertEqual(change("all").status_code,302)
         self.assertNotIn("role",event()["participants"][0])
-        self.assertIn("Main · Angemeldet",self.c.get("/guild/g1").text)
+        self.assertIn("Main · Angemeldet",self.c.get("/guild/g1",follow_redirects=True).text)
         with connect() as db:
             db.execute("UPDATE guilds SET owner=NULL WHERE id='g1'")
             db.execute("UPDATE users SET admin=0 WHERE id=1")
@@ -863,7 +891,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.get(path,query_string={"id":event["id"]}).status_code,200)
         self.assertEqual(self.c.post(path,data=edit).status_code,302)
         self.assertEqual(self.c.post(path,data=edit).status_code,409)
-        self.assertIn("Updated raid",self.c.get("/guild/g1").text)
+        self.assertIn("Updated raid",self.c.get("/guild/g1",follow_redirects=True).text)
         self.assertEqual(self.c.post("/guild/g1/event-visibility",data=dict(csrf=csrf,event_id=event["id"],hidden="1")).status_code,302)
         self.assertNotIn("Updated raid",app.test_client().get("/guild/g1/calendar.ics").text)
         delete=dict(csrf=csrf,action="delete",id=event["id"],revision="2")
@@ -919,18 +947,18 @@ class PortalTest(unittest.TestCase):
         self.seed_events()
         self.assertEqual(self.c.get("/api/v1/guilds/g2/events").status_code,404)
         self.assertEqual(self.c.get("/guild/g2/calendar.ics").status_code,404)
-        self.assertIn("Testmage",self.c.get("/guild/g1").get_data(as_text=True))
+        self.assertIn("Testmage",self.c.get("/guild/g1",follow_redirects=True).get_data(as_text=True))
         self.assertIn("Test raid",self.c.get("/guild/g1/calendar.ics").get_data(as_text=True))
         with connect() as db: db.execute("UPDATE guilds SET names=0 WHERE id='g1'")
         self.assertNotIn("Testmage",self.c.get("/api/v1/guilds/g1/events").get_data(as_text=True))
         with connect() as db: db.execute("INSERT INTO hidden_events VALUES ('g1','1')")
         self.assertNotIn("Test raid",self.c.get("/guild/g1/calendar.ics").get_data(as_text=True))
     def test_login_settings_and_csrf(self):
-        self.assertEqual(self.c.get("/guild/g1/settings").status_code,404)
+        self.assertEqual(self.c.get("/guild/g1/settings",follow_redirects=True).status_code,404)
         self.login()
         self.assertEqual(self.c.get("/dashboard").status_code,200)
-        self.assertEqual(self.c.get("/account").status_code,200)
-        self.assertEqual(self.c.get("/guild/g1/settings").status_code,200)
+        self.assertEqual(self.c.get("/account",follow_redirects=True).status_code,200)
+        self.assertEqual(self.c.get("/guild/g1/settings",follow_redirects=True).status_code,200)
         self.assertEqual(self.c.post("/guild/g1/keys",data={"kind":"upload"}).status_code,400)
     def test_raid_and_loot_reports_new_epic_equipment_with_visibility(self):
         from armory_v2 import record_equipment
@@ -979,7 +1007,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO character_claims VALUES ('g1','test mage',1,'Test Mage')")
             db.execute("INSERT INTO bnet_claims VALUES ('g1','test mage',1,'eu',101)")
             db.execute("INSERT INTO bnet_main VALUES ('g1',1,'test mage')")
-        page = self.c.get("/my-characters")
+        page = self.c.get("/my-characters",follow_redirects=True)
         self.assertIn('class="is-main ',page.text)
         self.assertIn('classicon_mage',page.text)
         self.assertRegex(page.text,r'name="unavailable-main"[^>]+disabled')
@@ -1052,16 +1080,16 @@ class PortalTest(unittest.TestCase):
             db.executemany("INSERT INTO recipe_game_catalog VALUES (?,?,?,?,?,?)",parse_catalog({"recipes":[
                 dict(recipe=12345,spell=17187,product=12360,profession="alchemy",name="Transmutieren: Arkanit",name_en="Transmute: Arcanite")]}))
             db.execute("INSERT INTO item_catalog VALUES (12360,'Arkanitbarren','Arcanite Bar','inv_misc_stonetablet_05',2)")
-        page=self.c.get("/guild/g1/recipes").text
+        page=self.c.get("/guild/g1/recipes",follow_redirects=True).text
         self.assertIn("Arkanitbarren",page)
         self.assertIn('data-wow-item="12360"',page)
         self.assertIn('data-wow-quality="2"',page)
         self.assertIn("inv_misc_stonetablet_05",page)
         self.assertIn("Alchimie",page)
-        self.assertIn("Arkanitbarren",self.c.get("/guild/g1/recipes?q=Arcanite").text)
+        self.assertIn("Arkanitbarren",self.c.get("/guild/g1/recipes?q=Arcanite",follow_redirects=True).text)
         with self.c.session_transaction() as session:csrf=session["csrf"]
         self.assertEqual(self.c.post("/account/language",data=dict(csrf=csrf,field="wow_language",value="en")).status_code,303)
-        page=self.c.get("/guild/g1/recipes?q=Arkanitbarren").text
+        page=self.c.get("/guild/g1/recipes?q=Arkanitbarren",follow_redirects=True).text
         self.assertIn("Arcanite Bar",page)
         self.assertIn('data-wow-item="12360"',page)
         self.assertIn("Alchemy",page)
@@ -1072,7 +1100,7 @@ class PortalTest(unittest.TestCase):
 
     def test_mobile_markup(self):
         self.seed_events()
-        page=self.c.get("/guild/g1/month?month=2099-12").get_data(as_text=True)
+        page=self.c.get("/guild/g1/month?month=2099-12",follow_redirects=True).get_data(as_text=True)
         self.assertIn('class="month-agenda"',page)
         self.assertIn('class="mobile-guild-nav"',page)
         self.assertIn("Test raid",page)
@@ -1082,7 +1110,7 @@ class PortalTest(unittest.TestCase):
     def test_personal_feed(self):
         self.seed_events()
         self.login()
-        self.c.get("/guild/g1")
+        self.c.get("/guild/g1",follow_redirects=True)
         with self.c.session_transaction() as s: csrf=s["csrf"]
         r=self.c.post("/guild/g1/personal-calendar",data={"csrf":csrf,"character":"Testmage"})
         self.assertEqual(r.status_code,200)
@@ -1114,7 +1142,7 @@ class SecurityRegressionTests(PortalTest):
             db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',?,1)",(server,))
             db.execute("INSERT INTO portal_config VALUES ('discord_oauth',?)",(json.dumps(dict(client=server,secret="fixture",token="fixture",enabled=True,membership=True)),))
         with self.c.session_transaction(base_url=ORIGIN) as s:s["sid"]=fixture_session()
-        self.assertIn("Mit Discord verbinden",self.c.get("/account",base_url=ORIGIN).text)
+        self.assertIn("Mit Discord verbinden",self.c.get("/account",follow_redirects=True,base_url=ORIGIN).text)
         with self.c.session_transaction(base_url=ORIGIN) as s:csrf=s["csrf"]
         start=self.c.post("/account/discord/link",data=dict(csrf=csrf),base_url=ORIGIN)
         self.assertEqual(start.status_code,200)
@@ -1135,7 +1163,7 @@ class SecurityRegressionTests(PortalTest):
             callback=self.c.get("/auth/discord/callback?"+urlencode(dict(state=state,code="test")),base_url=ORIGIN)
             self.assertEqual(callback.status_code,302)
             self.assertEqual(self.c.get("/auth/discord/callback?"+urlencode(dict(state=state,code="test")),base_url=ORIGIN).status_code,400)
-        self.assertIn(discord_id,self.c.get("/account",base_url=ORIGIN).text)
+        self.assertIn(discord_id,self.c.get("/account",follow_redirects=True,base_url=ORIGIN).text)
         with connect() as db:
             self.assertEqual(account_link(db,1)["discord_id"],discord_id)
             self.assertEqual(discord_event_user(db,server,discord_id,"g1"),1)
@@ -1175,7 +1203,7 @@ class SecurityRegressionTests(PortalTest):
 
     def test_retired_auth_routes_and_credentials(self):
         self.login()
-        self.assertNotIn("Passkey",self.c.get("/account").text)
+        self.assertNotIn("Passkey",self.c.get("/account",follow_redirects=True).text)
         for path in ("/mfa","/login/passkey/start","/account/totp/start"):
             self.assertEqual(self.c.get(path).status_code,404)
             self.assertEqual(self.security_post(path).status_code,404)
@@ -1216,11 +1244,11 @@ class SecurityRegressionTests(PortalTest):
         self.oauth(app.test_client(),subject="outsider",expected=403)
         outsider=dict(id=44,slug="other-rogue",name="Other Rogue",classToken="ROGUE")
         self.oauth(self.c,subject="member",people=[person,alt,outsider])
-        self.assertEqual(self.c.get("/guild/g1").status_code,200)
-        self.assertEqual(self.c.get("/guild/g1/events/edit").status_code,200)
-        self.assertEqual(self.c.get("/admin").status_code,403)
-        self.assertEqual(self.c.get("/guild/g1/settings").status_code,404)
-        page=self.c.get("/my-characters").text
+        self.assertEqual(self.c.get("/guild/g1",follow_redirects=True).status_code,200)
+        self.assertEqual(self.c.get("/guild/g1/events/edit",follow_redirects=True).status_code,200)
+        self.assertEqual(self.c.get("/admin",follow_redirects=True).status_code,403)
+        self.assertEqual(self.c.get("/guild/g1/settings",follow_redirects=True).status_code,404)
+        page=self.c.get("/my-characters",follow_redirects=True).text
         self.assertIn("classicon_mage",page)
         self.assertIn("classicon_rogue",page)
         self.assertIn("Nicht in der Gilde",page)
@@ -1234,21 +1262,21 @@ class SecurityRegressionTests(PortalTest):
         self.assertNotIn("Verifiziert ",page)
         self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="other rogue").status_code,403)
         self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test mage").status_code,302)
-        page=self.c.get("/my-characters").text
+        page=self.c.get("/my-characters",follow_redirects=True).text
         self.assertRegex(page,r'(?s)value="test mage"[^>]*checked')
         self.assertIn("character-main-tag",page)
         self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test alt").status_code,302)
-        self.assertRegex(self.c.get("/my-characters").text,r'(?s)value="test alt"[^>]*checked')
+        self.assertRegex(self.c.get("/my-characters",follow_redirects=True).text,r'(?s)value="test alt"[^>]*checked')
         self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test mage").status_code,302)
         with connect() as db:
             self.assertEqual(db.execute("SELECT character_key FROM bnet_main").fetchone()[0],"test mage")
             db.execute("UPDATE bnet_rosters SET payload=? WHERE guild_id='g1'",(json.dumps([dict(person,rank=0),dict(alt,rank=None)]),))
-        page=self.c.get("/my-characters").text
+        page=self.c.get("/my-characters",follow_redirects=True).text
         self.assertIn('<span class="character-guild-name">Rang 0</span>',page)
         self.assertIn('<span class="character-guild-name">Rang unbekannt</span>',page)
         with connect() as db:
             reconcile_roster(db,"g1",[])
-        self.assertEqual(self.c.get("/guild/g1").status_code,404)
+        self.assertEqual(self.c.get("/guild/g1",follow_redirects=True).status_code,404)
 
     def test_manual_character_refresh_updates_fresh_guild_roster(self):
         import json
@@ -1262,7 +1290,7 @@ class SecurityRegressionTests(PortalTest):
             db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",
                        ("g1","guild-a",1,now-120,now-120,json.dumps([main])))
         self.oauth(self.c,subject="member",people=[main,alt])
-        self.assertIn("Nicht in der Gilde",self.c.get("/my-characters").text)
+        self.assertIn("Nicht in der Gilde",self.c.get("/my-characters",follow_redirects=True).text)
         meta=dict(id=12,name="Guild A",ruleset=dict(name="Normal"),faction=dict(type="ALLIANCE"))
         roster=dict(guild=dict(id=12),members=[
             dict(character=dict(id=42,name="Test Mage",level=60,playable_class=dict(id=8)),rank=1),
@@ -1271,7 +1299,7 @@ class SecurityRegressionTests(PortalTest):
             return refresh_roster(connect_fn,guild,force=force)
         def manual_refresh(subject="member"):
             with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=ORIGIN),patch("bnet_auth.exchange",return_value="fixture-access"),patch("bnet_auth.identity",return_value=(subject,"Fixture#1234")),patch("bnet_auth.account_characters",return_value=[main,alt]):
-                page=self.c.get("/my-characters",base_url=ORIGIN)
+                page=self.c.get("/my-characters",follow_redirects=True,base_url=ORIGIN)
                 csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
                 start=self.c.post("/account/battlenet/start",data=dict(csrf=csrf,region="eu"),base_url=ORIGIN)
                 self.assertEqual(start.status_code,200)
@@ -1286,13 +1314,13 @@ class SecurityRegressionTests(PortalTest):
             self.assertEqual(reader.call_count,2)
             with connect() as db:
                 self.assertIsNotNone(db.execute("SELECT 1 FROM bnet_claims WHERE guild_id='g1' AND character_id=43").fetchone())
-            page=self.c.get("/my-characters",base_url=ORIGIN).text
+            page=self.c.get("/my-characters",follow_redirects=True,base_url=ORIGIN).text
             self.assertIn("Gildenmitgliederliste aktualisiert.",page)
             self.assertNotIn("Nicht in der Gilde",page)
             self.assertNotIn("Test Alt als Main auswählen (nicht verfügbar)",page)
             self.assertEqual(manual_refresh().status_code,302)
             self.assertEqual(reader.call_count,2)
-            self.assertIn("60 Sekunden",self.c.get("/my-characters",base_url=ORIGIN).text)
+            self.assertIn("60 Sekunden",self.c.get("/my-characters",follow_redirects=True,base_url=ORIGIN).text)
 
     def test_account_classes_are_parsed(self):
         from battlenet import clean_account
@@ -1396,10 +1424,10 @@ class CharacterProfileTests(PortalTest):
         response=self.c.get(path)
         self.assertEqual(response.status_code,200)
         self.assertIn("314",response.get_data(as_text=True))
-        self.assertEqual(self.c.get("/guild/g1/character/Test%20Mage?tab=unknown").status_code,404)
+        self.assertEqual(self.c.get("/guild/g1/character/Test%20Mage?tab=unknown",follow_redirects=True).status_code,404)
         with connect() as db:db.execute("INSERT INTO armory_visibility VALUES (?,?)",("g1",'["statistics"]'))
         self.assertEqual(app.test_client().get(path).status_code,200)
-        self.assertEqual(app.test_client().get("/guild/g1/character/Test%20Mage?tab=history").status_code,404)
+        self.assertEqual(app.test_client().get("/guild/g1/character/Test%20Mage?tab=history",follow_redirects=True).status_code,404)
     def test_armory_v2_parsers(self):
         from armory_v2 import clean,media_url,tree_nodes,tree_index
         base=dict(character=dict(name="Test",surname="Mage"))
@@ -1441,7 +1469,7 @@ class CharacterProfileTests(PortalTest):
             self.assertEqual(character_spec_preferences(db,1,"eu",999,"MAGE"),dict(main_spec="mage_fire",off_spec="mage_frost",main_slot=2))
             self.assertTrue(sync_characters(db,1,"eu",[dict(id=999,slug="test-mage",name="Test Mage",classToken="MAGE")]))
             self.assertEqual(character_spec_preferences(db,1,"eu",999,"MAGE")["main_spec"],"mage_fire")
-        page=self.c.get("/my-characters").text
+        page=self.c.get("/my-characters",follow_redirects=True).text
         self.assertIn('value="mage_fire" selected',page)
         self.assertIn('name="region" value="eu"',page)
         self.assertRegex(page,r'<button type="submit" class="secondary character-spec-save"[^>]+aria-label="Speichern · Test Mage"><svg')
@@ -1509,7 +1537,7 @@ class CharacterProfileTests(PortalTest):
         sid=fixture_session()
         serializer=app.session_interface.get_signing_serializer(app)
         client.set_cookie("session",serializer.dumps(dict(sid=sid)),domain="guildsync.motrish.de")
-        html=client.get("/my-characters",base_url=origin).get_data(as_text=True)
+        html=client.get("/my-characters",follow_redirects=True,base_url=origin).get_data(as_text=True)
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
         person=dict(id=42,slug="test-mage",name="Test Mage",level=60,classToken="MAGE")
         with connect() as db:
@@ -1529,7 +1557,7 @@ class CharacterProfileTests(PortalTest):
             self.assertEqual(db.execute("SELECT character_id FROM bnet_characters").fetchone()[0],42)
             self.assertEqual(db.execute("SELECT count(*) FROM bnet_claims").fetchone()[0],1)
             self.assertEqual(db.execute("SELECT count(*) FROM character_claims").fetchone()[0],2)
-        html=client.get("/my-characters",base_url=origin).get_data(as_text=True)
+        html=client.get("/my-characters",follow_redirects=True,base_url=origin).get_data(as_text=True)
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
         self.assertEqual(client.post("/account/battlenet/unlink",data=dict(csrf=csrf),base_url=origin).status_code,302)
         with connect() as db:
@@ -1577,12 +1605,12 @@ class CharacterProfileTests(PortalTest):
             db.execute("INSERT INTO roster_visibility VALUES ('g1',1)")
             db.execute("INSERT INTO bnet_rosters VALUES (?,'guild-a',1,?,0,?)",("g1",int(time.time()),json.dumps([dict(name="Testmage",level=60,classToken="MAGE")])))
         self.seed_events()
-        html=self.c.get("/guild/g1").get_data(as_text=True)
+        html=self.c.get("/guild/g1",follow_redirects=True).get_data(as_text=True)
         self.assertIn('href="/guild/g1/character/Testmage"',html)
         with connect() as db:db.execute("UPDATE roster_visibility SET visible=0 WHERE guild_id='g1'")
-        html=self.c.get("/guild/g1").get_data(as_text=True)
+        html=self.c.get("/guild/g1",follow_redirects=True).get_data(as_text=True)
         self.assertNotIn('href="/guild/g1/character/Testmage"',html)
-        self.assertEqual(self.c.get("/guild/g1/character/Testmage").status_code,404)
+        self.assertEqual(self.c.get("/guild/g1/character/Testmage",follow_redirects=True).status_code,404)
     def test_character_removed_tabs_and_combined_quests(self):
         import json
         stamp=int(time.time())
