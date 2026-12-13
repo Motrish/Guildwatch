@@ -293,6 +293,24 @@ try:
             page.set_viewport_size({"width":width,"height":812})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         context.close()
+        # Public landing: explicit opt-in, language, responsive layout and no external assets.
+        with connect() as db:
+            db.execute("UPDATE guilds SET visibility='public' WHERE id='g1'")
+            db.execute("INSERT OR REPLACE INTO portal_config VALUES ('landing_preferences',?)",(json.dumps(dict(enabled=True,show_about=True,about_de="Gildenbeschreibung",about_en="Guild description",show_events=True,show_overview=True)),))
+        for width in (375,1280):
+            guest_context=browser.new_context(viewport={"width":width,"height":812})
+            guest=guest_context.new_page()
+            external=[]
+            guest.on("request",lambda req: external.append(req.url) if not req.url.startswith(base+"/") and not req.is_navigation_request() else None)
+            assert guest.goto(base+"/?lang=en").ok
+            guest.wait_for_load_state("networkidle")
+            assert guest.get_by_text("Guild description",exact=True).is_visible()
+            assert guest.locator(".public-landing").is_visible()
+            assert guest.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1")
+            assert not external,external
+            assert guest.goto(base+"/?lang=de").ok
+            assert guest.get_by_text("Gildenbeschreibung",exact=True).is_visible()
+            guest_context.close()
         # Exercise the actual login POST and client-side navigation with CSP
         # enforced by Chromium. No requests reach the real Blizzard service.
         import os
