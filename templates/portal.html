@@ -76,7 +76,7 @@
 <p class="muted">{{"OAuth-Callback bei Blizzard:"|ui}} <code>{{bnet_origin}}/account/battlenet/callback</code>. <a href="https://develop.battle.net/" target="_blank" rel="noopener noreferrer">Blizzard Developer Portal</a></p>
 {% endmacro %}
 {% if view=='control' %}
-<p class="eyebrow">{{site.name}} · ADMINISTRATION</p><h1>Control Center</h1>
+<p class="eyebrow">{{site.name}} · ADMINISTRATION</p><h1>Control Center</h1><a class="btn secondary" href="{{url_for('portal.system_diagnostics')}}">{{"Systemdiagnose"|ui}}</a>
 {% if request.args.get('saved') %}<p role="status" class="notice">{{ "Einstellungen gespeichert."|ui }}</p>{% endif %}
 <form method="post" class="stack" enctype="multipart/form-data">{{hidden_csrf()}}
 <div class="dashboard-grid">
@@ -168,6 +168,8 @@
 {% if view=='login' %}<p><a href="{{url_for('portal.recover')}}">{{"Bestehendes Konto übernehmen / wiederherstellen"|ui}}</a></p>{% endif %}</section>
 {% elif view=='error' %}
 <section class="form-card narrow error-page"><p class="eyebrow">GUILDWATCH · {{error_code}}</p><h1>{{ (error_title)|ui }}</h1><p class="muted">{{ (error_detail)|ui }}</p><div class="actions"><a class="btn" href="{{url_for('portal.home')}}">{{ "Zur Startseite"|ui }}</a></div></section>
+{% elif view=='diagnostics' %}
+{% include 'system_diagnostics.html' %}
 {% elif view=='character' %}
 <section class="panel character-hero"><p class="eyebrow">{{guild.name}} · {{guild.realm|realm_label}}</p><h1>{{character_ref(person)}}</h1><p>{{person.get('level','–')}} · {{person.get('classToken','')|class_label}} · {{person.get('specialization','')}} · {{person.get('role','')|role_labels|join(' / ')}}</p>{% if group %}<p>Main: {{character_ref(group.main)}} {% for p in group.twinks %} · {{character_ref(p)}}{% endfor %}</p>{% endif %}
 {% if own_claim %}<p>{{"Mit deinem Battle.net-Konto verknüpft"|ui}}</p>{% endif %}

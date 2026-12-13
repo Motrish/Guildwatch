@@ -27,6 +27,7 @@ import warcraft_logs
 import privacy
 import raid_series
 import raid_plan
+import diagnostics
 import discord_nickname_sync
 import discord_rank_sync
 import discord_dm_reminders
@@ -112,6 +113,7 @@ def install(app, connect):
         db.executescript(discord_oauth.SCHEMA)
         db.executescript(raid_series.SCHEMA)
         db.executescript(raid_plan.SCHEMA)
+        db.executescript(diagnostics.SCHEMA)
         db.executescript(discord_nickname_sync.SCHEMA)
         db.executescript(discord_rank_sync.SCHEMA)
         db.executescript(discord_dm_reminders.SCHEMA)
@@ -1595,6 +1597,7 @@ def install(app, connect):
     install_assets(app,connect)
     raid_plan.install(bp,connect,manage,write_owner,read_data,find_event)
     raid_series.install(bp,app,connect,manage,write_owner)
+    diagnostics.install(bp,app,connect,write_owner)
     app.register_blueprint(bp)
     def create_setup_token():
         token=secrets.token_urlsafe(32)
