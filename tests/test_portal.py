@@ -317,6 +317,26 @@ class PortalTest(unittest.TestCase):
         page=self.c.get("/account").get_data(as_text=True)
         self.assertIn('lang="de" data-wow-language="en"',page)
 
+    def test_setup_readiness_does_not_expose_secrets(self):
+        with connect() as db:
+            db.execute("DELETE FROM guild_keys")
+            db.execute("DELETE FROM guilds")
+            db.execute("DELETE FROM users")
+        self.addCleanup(self.clear_setup_config)
+        page=self.c.get("/setup",base_url=ORIGIN)
+        self.assertEqual(page.status_code,200)
+        self.assertIn("docker compose exec guildsync python app.py setup-token",page.text)
+        self.assertIn("Noch nicht eingerichtet",page.text)
+        self.assertRegex(page.text,r'<button disabled>Mit Battle.net anmelden</button>')
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('setup_token','fixture-private-digest')")
+        page=self.c.get("/setup",base_url=ORIGIN)
+        self.assertNotIn("fixture-private-digest",page.text)
+        self.assertRegex(page.text,r'<button >Mit Battle.net anmelden</button>')
+        insecure=self.c.get("/setup",base_url="http://guildsync.motrish.de")
+        self.assertIn("HTTPS erforderlich",insecure.text)
+        self.assertRegex(insecure.text,r'<button disabled>Mit Battle.net anmelden</button>')
+
     def test_setup_single_guild(self):
         import hashlib
         with connect() as db:

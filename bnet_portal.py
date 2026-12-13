@@ -72,7 +72,11 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
     def setup():
         if one("SELECT 1 FROM users WHERE admin=1"):abort(404)
         existing=one("SELECT 1 FROM guilds LIMIT 1")
-        if request.method=="GET":return display("setup",existing=existing)
+        if request.method=="GET":
+            # Only expose readiness booleans, never the setup token or secret.
+            return display("setup",existing=existing,
+                           setup_code_ready=bool(one("SELECT 1 FROM portal_config WHERE name='setup_token'")),
+                           setup_https=request.is_secure)
         rate("setup:"+str(request.remote_addr))
         token=setup_allowed()
         payload=dict(mode="setup",token=token,region=region())
