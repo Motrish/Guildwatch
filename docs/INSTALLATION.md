@@ -2,6 +2,8 @@
 
 This guide is for a disposable test instance or a new single-guild deployment. Existing installations must follow the backup and migration guidance in OPERATIONS.md. Do not remove existing volumes.
 
+Existing installations must follow [SERVICE_MIGRATION.md](SERVICE_MIGRATION.md) before starting the renamed service.
+
 ## Host preparation
 
 Install Git, Docker Engine and Compose v2 on a supported Linux host. Configure DNS, TLS and a trusted HTTPS reverse proxy. Restrict SSH and Docker administration to operators. Never expose the Docker socket to Guildwatch.
@@ -19,9 +21,9 @@ Use a private .env file (chmod 600). Example for a proxy running on the same hos
 Replace the hostname everywhere. The legacy proxy variable remains supported; do not rename the Compose project or named volume. For a remote reverse proxy, bind a restricted private interface instead and firewall the port. The proxy must overwrite forwarded proto and client address, preserve the public Host and forward to port 8080. Enable proxy trust only with direct backend access restricted.
 
     docker compose config --quiet
-    docker compose up -d --build guildsync
+    docker compose up -d --build guildwatch
     curl -fsS https://YOUR-GUILDWATCH-HOST/health
-    docker compose exec guildsync python app.py setup-token
+    docker compose exec guildwatch python app.py setup-token
 
 Keep the printed setup code private. Create a Blizzard application and register the exact redirect URI described in CONFIGURATION.md.
 

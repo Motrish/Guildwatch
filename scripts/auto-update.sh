@@ -62,8 +62,8 @@ if ! openssl dgst -sha256 -verify "$key" -signature "$signature_dir/server.sig" 
   die "Invalid release approval signature."
 fi
 compose=(docker compose --profile discord)
-services=(guildsync)
-[[ -n "$("${compose[@]}" ps --status running -q guildsync)" ]] || die "Web service not running; initial deployment must be manual."
+services=(guildwatch)
+[[ -n "$("${compose[@]}" ps --status running -q guildwatch)" ]] || die "Web service not running; initial deployment must be manual."
 if [[ -n "$("${compose[@]}" ps --status running -q discord-bot)" ]]; then services+=(discord-bot); fi
 
 # Save exact previous container images before a build can overwrite their tags.
@@ -79,7 +79,7 @@ done
 
 # SQLite online backup is consistent even when web/bot are writing.
 backup=$(mktemp "$state/backups/.calendar-XXXXXXXX")
-if ! "${compose[@]}" exec -T guildsync python -c '
+if ! "${compose[@]}" exec -T guildwatch python -c '
 import sqlite3,tempfile,os,sys,shutil
 path=os.environ.get("GUILDSYNC_DB","/data/calendar.db")
 with tempfile.TemporaryDirectory() as d:
@@ -104,7 +104,7 @@ log "Database backup: $backup_final"
 healthy(){
   local attempt service cid
   for attempt in $(seq 1 30); do
-    if "${compose[@]}" exec -T guildsync python -c 'import json,urllib.request; assert json.load(urllib.request.urlopen("http://127.0.0.1:8080/health",timeout=3))["status"]=="ok"' >/dev/null 2>&1; then
+    if "${compose[@]}" exec -T guildwatch python -c 'import json,urllib.request; assert json.load(urllib.request.urlopen("http://127.0.0.1:8080/health",timeout=3))["status"]=="ok"' >/dev/null 2>&1; then
       local ok=1
       for service in "${services[@]}"; do
         cid=$("${compose[@]}" ps --status running -q "$service")
