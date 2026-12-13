@@ -23,6 +23,8 @@ EXPORT = {
     "dashboard_calendar": ("dashboard_calendar", "mode"),
     "languages": ("user_languages", "ui_language,wow_language"),
     "discord_nickname_preferences": ("discord_nickname_preferences", "guild_id,server_id,enabled,include_rank,last_nick,status,checked"),
+    "discord_reminder_preferences": ("discord_dm_preferences", "guild_id,server_id,enabled,minutes"),
+    "discord_reminder_jobs": ("discord_dm_jobs", "guild_id,event_id,start_epoch,server_id,status,stamp"),
     "personal_feeds": ("personal_feeds", "guild_id,character,created"),
     "account_calendars": ("account_calendars", "mode,created"),
 }
