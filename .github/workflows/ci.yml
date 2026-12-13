@@ -28,15 +28,15 @@ jobs:
           set -euo pipefail
           trap 'docker compose down -v' EXIT
           docker compose config --quiet
-          docker compose up -d --build guildsync
+          docker compose up -d --build guildwatch
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8080/health; then break; fi
             sleep 2
           done
           curl -fsS http://127.0.0.1:8080/health
-          if docker compose logs --no-color guildsync | grep -q 'Control server error'; then exit 1; fi
-          docker compose exec -T guildsync python -c 'import os; assert os.getuid()!=0'
-          test "$(docker inspect "$(docker compose ps -q guildsync)" --format '{{.HostConfig.ReadonlyRootfs}}')" = true
+          if docker compose logs --no-color guildwatch | grep -q 'Control server error'; then exit 1; fi
+          docker compose exec -T guildwatch python -c 'import os; assert os.getuid()!=0'
+          test "$(docker inspect "$(docker compose ps -q guildwatch)" --format '{{.HostConfig.ReadonlyRootfs}}')" = true
 
   secret-scan:
     runs-on: ubuntu-latest

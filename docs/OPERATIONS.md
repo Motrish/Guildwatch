@@ -5,7 +5,7 @@
 Use /health for database readability and Control Center system diagnostics for local worker and integration observations. Check service status and sanitized logs:
 
     docker compose ps
-    docker compose logs --tail=100 guildsync
+    docker compose logs --tail=100 guildwatch
     docker compose logs --tail=100 discord-bot
 
 Check HTTPS origin, exact OAuth callback, proxy forwarding, allowed hosts and API credentials for failed login. Never post raw OAuth callback URLs, tokens, private ICS URLs or database files. A healthy web process does not prove Discord or Blizzard connectivity.
@@ -17,7 +17,7 @@ Before upgrades, store a consistent SQLite online backup and separately protect 
     umask 077
     mkdir -p backups
     backup=$(mktemp backups/calendar-XXXXXXXX.db)
-    if docker compose exec -T guildsync python -c '
+    if docker compose exec -T guildwatch python -c '
     import sqlite3, tempfile, shutil, sys
     from pathlib import Path
     with tempfile.TemporaryDirectory() as d:
