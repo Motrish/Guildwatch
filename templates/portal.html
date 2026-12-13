@@ -87,7 +87,7 @@
 <small class="muted">{{"PNG, JPEG oder WebP · bis 1 MiB und 2048 × 2048 Pixel"|ui}}</small>
 {% if site.custom_logo %}<label><input type="checkbox" name="reset_logo" value="1"> {{ "Guildwatch-Logo wiederherstellen"|ui }}</label>{% endif %}
 </section></div><button>{{ "Änderungen speichern"|ui }}</button><a href="{{url_for('portal.dashboard')}}">{{ "Zurück zum Dashboard"|ui }}</a></form>
-<section class="panel"><h2>{{ "Battle.net & Blizzard-API"|ui }}</h2><p class="muted">{{ ('Zugangsdaten vorhanden' if bnet_ready else 'Noch nicht eingerichtet')|ui }} · Einziger Anmeldeanbieter</p><form class="stack" method="post" action="{{url_for('portal.blizzard_settings')}}">{{hidden_csrf()}}{{blizzard_fields()}}<button>{{ "Verbindung testen & speichern"|ui }}</button></form></section>
+<section class="panel"><h2>{{ "Battle.net & Blizzard-API"|ui }}</h2><p class="muted">{{ ('Zugangsdaten vorhanden' if bnet_ready else 'Noch nicht eingerichtet')|ui }} · {{'Einziger Anmeldeanbieter'|ui}}</p><form class="stack" method="post" action="{{url_for('portal.blizzard_settings')}}">{{hidden_csrf()}}{{blizzard_fields()}}<button>{{ "Verbindung testen & speichern"|ui }}</button></form></section>
 <section class="panel stack" id="warcraft-logs">
 <h2>Warcraft Logs (Forever)</h2>
 <p class="muted">{% if wcl_admin.enabled %}{{'Aktiviert' if ui_language=='de' else 'Enabled'}}{% else %}{{'Deaktiviert' if ui_language=='de' else 'Disabled'}}{% endif %}{% if wcl_admin.verified_at %} · {{'Verifiziert' if ui_language=='de' else 'Verified'}}: {{wcl_admin.verified_at|stamp}}{% endif %}</p>
@@ -100,7 +100,7 @@
 <button>{{'Speichern / Verbindung testen' if ui_language=='de' else 'Save / test connection'}}</button>
 </form>
 </section>
-<section class="panel stack" id="discord-integration"><div class="section-title"><h2>{{"Discord-Integration"|ui}}</h2><span class="muted">{{'Aktiviert' if discord_admin.enabled else 'Deaktiviert'}}</span></div>
+<section class="panel stack" id="discord-integration"><div class="section-title"><h2>{{"Discord-Integration"|ui}}</h2><span class="muted">{{('Aktiviert' if discord_admin.enabled else 'Deaktiviert')|ui}}</span></div>
 <form class="stack" method="post" action="{{url_for('portal.discord_oauth_settings')}}">{{hidden_csrf()}}
 <label>Application / Client ID<input name="client_id" required value="{{discord_admin.client}}" maxlength="20" inputmode="numeric"></label>
 <label>Client Secret<input type="password" name="client_secret" autocomplete="new-password" maxlength="512" placeholder="{{('Leer lassen, um vorhandenes Secret zu behalten'|ui) if discord_admin.has_secret else 'Client Secret'}}" {% if not discord_admin.has_secret %}required{% endif %}></label>

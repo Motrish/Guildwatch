@@ -74,7 +74,7 @@ def materialize(db,obj,now=None,limit=16*1024*1024):
             if not valid or db.execute("SELECT 1 FROM raid_series_occurrences WHERE guild_id=? AND series_id=? AND local_date=?",(obj["id"],series["id"],day)).fetchone():continue
             if len(data["events"])>=5000:break
             eid="web-series-"+hashlib.sha256((series["id"]+":"+day).encode()).hexdigest()[:32]
-            if eid in existing:abort(409,"Series event ID collision")
+            if eid in existing:abort(409,"Konflikt bei Serien-Termin-ID.")
             event=dict(template,id=eid,source="web",revision=1,startTime=value.isoformat(timespec="seconds"),participantsComplete=True,participants=[])
             data["events"].append(event);existing.add(eid);created+=1
             db.execute("INSERT INTO raid_series_occurrences VALUES (?,?,?,?)",(obj["id"],series["id"],day,eid))

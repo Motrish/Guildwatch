@@ -201,12 +201,13 @@ def lookup(c,query):
     profiles = cached_guild_professions(connect,c["realm"],roster)
     return rank_recipes(search_guild_recipes(profiles,q=query),query)
 
-def answer(matches,class_map=None,icons=None):
+def answer(matches,class_map=None,icons=None,language="de"):
     class_map=class_map or {}
     icons=icons or {}
-    if not matches:return "Kein passendes Rezept in den synchronisierten Gildendaten gefunden."
+    t=lambda value:translate_ui(value,language)
+    if not matches:return t("Kein passendes Rezept in den synchronisierten Gildendaten gefunden.")
     lines=[]
-    footer="\n\n*Gespeicherte Daten – keine Live-Verfügbarkeit.*"
+    footer="\n\n*"+t("Gespeicherte Daten – keine Live-Verfügbarkeit.")+"*"
     for r in matches:
         people=r["crafters"]
         header="**"+plain(r["name"],100)+"** ("+plain(r["profession"],60)+")\n"
@@ -389,7 +390,8 @@ class GuildsyncBot(discord.Client):
             await interaction.response.defer(ephemeral=True,thinking=True)
             with connect() as db:
                 available=link_guild(db,str(interaction.guild_id))
-            message=("Verbinde dein Discord-Konto sicher über OAuth2: "+BASE+"/account#discord-account" if available else "Guildwatch ist auf diesem Discord-Server nicht aktiv.")
+            language=interaction_language(interaction)
+            message=(translate_ui("Verbinde dein Discord-Konto sicher über OAuth2:",language)+" "+BASE+"/account#discord-account" if available else translate_ui("Guildwatch ist auf diesem Discord-Server nicht aktiv.",language))
             await interaction.followup.send(message,ephemeral=True,allowed_mentions=MENTIONS)
 
         @self.tree.command(name="guildwatch-trennen",description="Deine Guildwatch-Kontoverknüpfung entfernen")
@@ -399,7 +401,7 @@ class GuildsyncBot(discord.Client):
                 await interaction.response.send_message(translate_ui("Nur auf einem verbundenen Gildenserver verfügbar.",interaction_language(interaction)),ephemeral=True);return
             await interaction.response.defer(ephemeral=True,thinking=True)
             status=await asyncio.to_thread(unlink_discord,connect,str(interaction.guild_id),str(interaction.user.id))
-            message="Discord-Verknüpfung und offene Codes entfernt." if status=="unlinked" else "Guildwatch ist auf diesem Discord-Server nicht aktiv."
+            message=translate_ui("Discord-Verknüpfung und offene Codes entfernt." if status=="unlinked" else "Guildwatch ist auf diesem Discord-Server nicht aktiv.",interaction_language(interaction))
             await interaction.followup.send(message,ephemeral=True,allowed_mentions=MENTIONS)
     async def setup_hook(self):
         self.add_view(SignupBoard(self))
@@ -451,9 +453,10 @@ class GuildsyncBot(discord.Client):
         self.cooldowns[user]=now;return True
     async def search(self,c,query):
         now=time.monotonic();gid=c["guild_id"]
+        t=lambda value:translate_ui(value,c.get("language","de"))
         self.guild_lookup_budget={k:v for k,v in self.guild_lookup_budget.items() if now-v[0]<60}
         start,count=self.guild_lookup_budget.get(gid,(now,0))
-        if count>=12 or self.lookup_pending>=16:return "Rezeptabfrage ausgelastet. Bitte später erneut versuchen."
+        if count>=12 or self.lookup_pending>=16:return t("Rezeptabfrage ausgelastet. Bitte später erneut versuchen.")
         self.guild_lookup_budget[gid]=(start,count+1)
         self.lookup_pending+=1
         try:
@@ -461,11 +464,11 @@ class GuildsyncBot(discord.Client):
                 try:matches=await asyncio.to_thread(lookup,c,query)
                 except Exception:
                     log.exception("Recipe lookup failed")
-                    return "Rezeptabfrage momentan nicht verfügbar."
+                    return t("Rezeptabfrage momentan nicht verfügbar.")
         finally:self.lookup_pending-=1
         latest=current_config(c["guild_id"])
-        if not active(latest) or latest["server_id"]!=c["server_id"] or latest["recipe_channel"]!=c["recipe_channel"]:return "Rezeptabfrage wurde deaktiviert."
-        return answer(matches,await asyncio.to_thread(class_map_for,one,c),self.class_icons)
+        if not active(latest) or latest["server_id"]!=c["server_id"] or latest["recipe_channel"]!=c["recipe_channel"]:return t("Rezeptabfrage wurde deaktiviert.")
+        return answer(matches,await asyncio.to_thread(class_map_for,one,c),self.class_icons,c.get("language","de"))
     async def on_message(self,message):
         if not READ_CONTENT or not message.guild or message.author.bot or message.webhook_id:return
         c=self.recipe_config(message.guild.id,message.channel.id)
@@ -556,7 +559,7 @@ class GuildsyncBot(discord.Client):
                 if kind=="event":
                     # Recheck hidden events before publication.
                     if one("SELECT 1 FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,e["id"])):continue
-                    embed=discord.Embed(title="Neues Event: "+plain(e["title"],230),description="<t:"+str(time_stamp(e["startTime"],c))+":F>",color=0xc6a568,url=BASE+"/guild/"+gid)
+                    embed=discord.Embed(title=translate_ui("Neues Event:",c.get("language","de"))+" "+plain(e["title"],230),description="<t:"+str(time_stamp(e["startTime"],c))+":F>",color=0xc6a568,url=BASE+"/guild/"+gid)
                 else:
                     item=one("SELECT name,quality,icon FROM item_catalog WHERE id=?",(e["itemId"],))
                     if not item:
@@ -598,7 +601,8 @@ class GuildsyncBot(discord.Client):
             if not active(latest) or latest["raid_channel"]!=channel_id or latest["server_id"]!=c["server_id"]:return
             current=next((x for x in events(latest) if x["id"]==e["id"] and x.get("revision")==e.get("revision")),None)
             if not current:continue
-            embed=discord.Embed(title="⏰ Raid-Erinnerung: "+plain(e["title"],220),description=f"Beginn <t:{start}:R> · <t:{start}:F>\n[Termin in Guildwatch]({BASE}/guild/{gid}#{e['id']})",color=0xc6a568)
+            t=lambda value:translate_ui(value,c.get("language","de"))
+            embed=discord.Embed(title="⏰ "+t("Raid-Erinnerung:")+" "+plain(e["title"],220),description=f"{t('Beginn')} <t:{start}:R> · <t:{start}:F>\n[{t('Termin in Guildwatch')}]({BASE}/guild/{gid}#{e['id']})",color=0xc6a568)
             await channel.send(embed=embed,allowed_mentions=MENTIONS)
             write("INSERT OR IGNORE INTO discord_seen VALUES (?,?,?,?)",(gid,"reminder",channel_id,key))
     @tasks.loop(seconds=30)
