@@ -37,6 +37,34 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_theme_palettes_and_accent_validation(self):
+        from theme_config import PALETTES, contrast, validate_accent, palette
+        self.assertGreaterEqual(len(PALETTES),6)
+        for key,colors in PALETTES.items():
+            self.assertGreaterEqual(contrast(colors["text"],colors["panel"]),4.5,key)
+            self.assertGreaterEqual(contrast(colors["muted"],colors["panel"]),4.5,key)
+            self.assertGreaterEqual(contrast(colors["gold"],colors["panel"]),4.5,key)
+        self.assertFalse(validate_accent("classic","#000000"))
+        self.assertFalse(validate_accent("light","#ffffff"))
+        self.assertFalse(validate_accent("classic","#ffffff; background:red"))
+        self.assertTrue(validate_accent("classic","#ffffff"))
+        self.assertTrue(validate_accent("light","#111111"))
+        self.assertEqual(palette("classic","#000000"),PALETTES["classic"])
+        with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        html=self.c.get("/admin").text
+        csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
+        data=dict(csrf=csrf,theme="light",use_accent="1",accent="#111111")
+        self.assertEqual(self.c.post("/admin",data={**data,"accent":"#ffffff;--gold:red"}).status_code,400)
+        self.assertEqual(self.c.post("/admin",data={**data,"accent":"#ffffff"}).status_code,400)
+        self.assertEqual(self.c.post("/admin",data=data).status_code,302)
+        html=app.test_client().get("/").text
+        self.assertIn('data-theme="light"',html)
+        self.assertIn("--gold:#111111",html)
+        self.assertIn("guildwatch-icon.svg",html)
+        self.assertEqual(self.c.post("/admin",data={**data,"use_accent":"0"}).status_code,302)
+        self.assertIn("--gold:"+PALETTES["light"]["gold"],app.test_client().get("/").text)
+
     def test_public_landing_opt_in_and_xss(self):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")

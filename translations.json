@@ -646,5 +646,15 @@
   "Rekrutierung (Deutsch)": "Recruitment (German)",
   "Rekrutierung (Englisch)": "Recruitment (English)",
   "Sichtbare Termintitel und Startzeiten veröffentlichen": "Publish visible event titles and start times",
-  "Öffentliche Gildenübersicht verlinken": "Link the public guild overview"
+  "Öffentliche Gildenübersicht verlinken": "Link the public guild overview",
+  "Stahlblau": "Steel blue",
+  "Glut": "Ember",
+  "Helles Pergament": "Light parchment",
+  "Individuelle Akzentfarbe verwenden": "Use custom accent color",
+  "Akzentfarbe": "Accent color",
+  "Kontrast ausreichend": "Sufficient contrast",
+  "Kontrast zu gering: andere Akzentfarbe wählen.": "Contrast is too low: choose another accent color.",
+  "Akzentfarbe zurücksetzen": "Reset accent color",
+  "Vorschau": "Preview",
+  "Akzentfarbe ungültig oder Kontrast zu gering.": "Invalid accent color or insufficient contrast."
 }
