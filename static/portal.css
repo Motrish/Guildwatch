@@ -259,3 +259,5 @@ button:has(>.action-icon),.btn:has(>.action-icon){gap:7px;min-width:0}
 .action-label{min-width:0;overflow-wrap:anywhere}
 .twink-toggle>.action-icon{width:14px;height:14px;flex-basis:14px}
 .twink-toggle[aria-expanded="true"]>.action-icon{transform:rotate(90deg)}
+
+.raid-main-context{font-size:.82em;font-weight:400;color:var(--muted)}

@@ -1578,6 +1578,15 @@ def install(app, connect):
         if not can_view(obj): abort(404)
         calendar_manager=can_manage(obj,"events")
         data = snapshot(obj,owner(obj),manage_web_events=calendar_manager)
+        # Reuse the Discord visibility policy; never add main names to public API projections.
+        if obj["names"] and obj["statuses"] and roster_visible(obj) and "signups" not in g.disabled:
+            from raid_main_context import attach_main_context
+            with connect() as db:
+                db.execute("BEGIN")
+                # Only already visible participant fields can prove a matching signup.
+                for event in data["events"]:
+                    event["source"]="web" if event.get("native") else ""
+                attach_main_context(db,gid,data["events"])
         choices, responses = [], {}
         if g.user and gid == g.site_id and obj["approved"] and "signups" not in g.disabled:
             with connect() as db:

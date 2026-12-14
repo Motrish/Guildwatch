@@ -861,5 +861,7 @@
   "Blizzard-API derzeit nicht verfügbar.": "Blizzard API currently unavailable.",
   "Blizzard-API nicht erreichbar. DNS, Internetzugang und TLS auf dem Server prüfen.": "Blizzard API unreachable. Check server DNS, internet access and TLS.",
   "Blizzard-Verbindungstest fehlgeschlagen. Ungültige API-Antwort.": "Blizzard connection test failed. Invalid API response.",
-  "Zurück zur Einrichtung": "Back to setup"
+  "Zurück zur Einrichtung": "Back to setup",
+  "Main-Charakter": "Main character",
+  "Alt": "Alt"
 }
