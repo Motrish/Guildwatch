@@ -15,7 +15,7 @@ die(){ log "$*"; exit 1; }
 [[ "$(git branch --show-current)" == main ]] || die "Expected main branch."
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die "Tracked local changes; deployment skipped."
 case "$(git remote get-url origin)" in
-  https://github.com/Motrish/Guildsync_Server|https://github.com/Motrish/Guildsync_Server.git|git@github.com:Motrish/Guildsync_Server.git|https://github.com/Motrish/Guildwatch_Server|https://github.com/Motrish/Guildwatch_Server.git|git@github.com:Motrish/Guildwatch_Server.git) ;;
+  https://github.com/Motrish/Guildwatch|https://github.com/Motrish/Guildwatch.git|git@github.com:Motrish/Guildwatch.git|https://github.com/Motrish/Guildsync_Server|https://github.com/Motrish/Guildsync_Server.git|git@github.com:Motrish/Guildsync_Server.git|https://github.com/Motrish/Guildwatch_Server|https://github.com/Motrish/Guildwatch_Server.git|git@github.com:Motrish/Guildwatch_Server.git) ;;
   *) die "Unexpected origin remote." ;;
 esac
 old=$(git rev-parse HEAD)
@@ -32,7 +32,7 @@ if ! python3 - "$candidate" <<'PY'
 import json, sys, urllib.request, urllib.parse
 sha=sys.argv[1]
 params=urllib.parse.urlencode(dict(branch="main",event="push",head_sha=sha,per_page=10))
-url="https://api.github.com/repos/Motrish/Guildwatch_Server/actions/workflows/ci.yml/runs?"+params
+url="https://api.github.com/repos/Motrish/Guildwatch/actions/workflows/ci.yml/runs?"+params
 req=urllib.request.Request(url,headers={"User-Agent":"Guildwatch-Host-Updater","Accept":"application/vnd.github+json"})
 try:
     with urllib.request.urlopen(req,timeout=15) as response:
@@ -57,7 +57,7 @@ signature_dir=$(mktemp -d "$state/verify-XXXXXXXX")
 trap 'rm -rf -- "$signature_dir"' EXIT
 printf 'Guildwatch_Server\n%s\n' "$candidate" > "$signature_dir/manifest"
 if ! curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 20 --max-filesize 16384 \
-  "https://github.com/Motrish/Guildwatch_Server/releases/download/approved-$candidate/server.sig" -o "$signature_dir/server.sig"; then
+  "https://github.com/Motrish/Guildwatch/releases/download/approved-$candidate/server.sig" -o "$signature_dir/server.sig"; then
   log "No signed approval for $candidate; skipping."
   exit 0
 fi
