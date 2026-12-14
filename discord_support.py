@@ -140,6 +140,8 @@ def redeem_link(db, uid, code):
     if not identity:return "unavailable"
     subject=identity[0]
     if db.execute("SELECT 1 FROM discord_account_links WHERE subject=? OR discord_id=?",(subject,discord_id)).fetchone():return "conflict"
+    from raid_signup import guest_cleanup
+    guest_cleanup(db,discord_id,uid=uid)
     db.execute("INSERT INTO discord_account_links VALUES (?,?,?,?)",(subject,discord_id,username,now))
     db.execute("DELETE FROM discord_link_codes WHERE digest=?",(digest,))
     audit(db,uid,"discord.link",gid)

@@ -87,6 +87,7 @@ def attach_main_context(db,gid,events):
         for p in e.get("participants",[]):
             s=answers.get(p["name"].casefold())
             if not s or p.get("status")!=s["status"] or p.get("role")!=s["role"] or canonical_spec(p.get("spec",""),p.get("role"))!=canonical_spec(s["spec"],s["role"]):continue
+            if s.get("guest"):continue
             uid=s["user_id"]
             if uid not in cached:
                 cached[uid]=character_overview(db,uid,gid) if link_member(db,gid,uid) else []
@@ -291,22 +292,57 @@ class SignupSelection(discord.ui.View):
         except HTTPException as exc:
             await interaction.followup.send(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True)
 
+class GuestSpecSelection(discord.ui.View):
+    def __init__(self,actor,context,revision,status,name,preferred,role,icons,spec_icons):
+        super().__init__(timeout=180)
+        self.actor,self.context,self.revision,self.status,self.name=actor,context,revision,status,name
+        self.role,self.icons,self.spec_icons=role,icons,spec_icons
+        self.spec=preferred if preferred in SPECS and (not role or SPECS[preferred]["roles"]==role) else ""
+        self.token=SPECS[self.spec]["class_token"] if self.spec else ""
+        tokens=sorted({s["class_token"] for s in SPECS.values() if not role or role in s["roles"]})
+        self.classes=discord.ui.Select(placeholder="Klasse wählen",row=0,options=[discord.SelectOption(label=t.title(),value=t,default=t==self.token,emoji=component_emoji(icons[t]) if icons.get(t) else None) for t in tokens])
+        self.classes.callback=self.set_class;self.add_item(self.classes)
+        self.specs=discord.ui.Select(placeholder="Specc wählen",row=1,options=[discord.SelectOption(label="Zuerst Klasse wählen",value="-")])
+        self.specs.callback=self.set_spec;self.add_item(self.specs);self.refresh()
+    def refresh(self):
+        opts=spec_options(self.token,self.role)
+        if self.spec not in {k for k,s in opts}:self.spec=""
+        self.specs.options=[discord.SelectOption(label=s["label"],value=k,description=RAID_ROLES[s["roles"]],default=k==self.spec,emoji=component_emoji(self.spec_icons[k]) if self.spec_icons.get(k) else None) for k,s in opts] or [discord.SelectOption(label="Zuerst Klasse wählen",value="-")]
+        self.specs.disabled=not opts
+    async def interaction_check(self,interaction):return interaction.user.id==self.actor
+    async def set_class(self,interaction):
+        self.token=self.classes.values[0];self.spec=""
+        for option in self.classes.options:option.default=option.value==self.token
+        self.refresh()
+        await interaction.response.edit_message(view=self)
+    async def set_spec(self,interaction):
+        self.spec=self.specs.values[0]
+        for option in self.specs.options:option.default=option.value==self.spec
+        await interaction.response.edit_message(view=self)
+    @discord.ui.button(label="Anmeldung speichern",style=discord.ButtonStyle.success,row=2)
+    async def submit(self,interaction,button):
+        if not self.spec or self.spec=="-":
+            await interaction.response.send_message("Bitte zuerst einen Specc auswählen.",ephemeral=True);return
+        await interaction.response.defer(ephemeral=True)
+        try:
+            result=await asyncio.to_thread(raid_signup.guest_respond,connect,*self.context,self.status,revision=self.revision,name=self.name,spec=self.spec,display_name=interaction.user.display_name,limit=app.config["GUILD_STORAGE_LIMIT"])
+            await interaction.edit_original_response(content=signup_message(result,interaction_language(interaction)),view=None)
+            self.stop()
+        except HTTPException as exc:
+            await interaction.followup.send(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True)
+
 class GuestSignupModal(discord.ui.Modal):
-    def __init__(self,actor,context,revision,status,defaults):
+    def __init__(self,actor,context,revision,status,defaults,role,icons,spec_icons):
         super().__init__(title="Discord-Gastanmeldung")
         self.actor,self.context,self.revision,self.status=actor,context,revision,status
+        self.defaults,self.role,self.icons,self.spec_icons=defaults,role,icons,spec_icons
         self.character=discord.ui.TextInput(label="Charaktername (unverifiziert)",max_length=24,default=defaults["name"])
-        self.spec=discord.ui.TextInput(label="Specc-Code, z. B. shaman_restoration",max_length=40,default=defaults["spec"])
-        self.add_item(self.character);self.add_item(self.spec)
+        self.add_item(self.character)
     async def on_submit(self,interaction):
         if interaction.user.id!=self.actor:
             await interaction.response.send_message("Nicht erlaubt.",ephemeral=True);return
-        await interaction.response.defer(ephemeral=True)
-        try:
-            result=await asyncio.to_thread(raid_signup.guest_respond,connect,*self.context,self.status,revision=self.revision,name=str(self.character.value),spec=str(self.spec.value),display_name=interaction.user.display_name,limit=app.config["GUILD_STORAGE_LIMIT"])
-            await interaction.followup.send(signup_message(result,interaction_language(interaction)),ephemeral=True)
-        except HTTPException as exc:
-            await interaction.followup.send(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True)
+        view=GuestSpecSelection(self.actor,self.context,self.revision,self.status,str(self.character.value),self.defaults["spec"],self.role,self.icons,self.spec_icons)
+        await interaction.response.send_message("Klasse und Specc auswählen. Deine Angaben bleiben unverifiziert; dein Discord-Anzeigename ist für die Raidleitung sichtbar. Der Charakter wird als Standard gespeichert.",view=view,ephemeral=True)
 
 class SignupBoard(discord.ui.View):
     def __init__(self,bot):
@@ -324,7 +360,7 @@ class SignupBoard(discord.ui.View):
         try:
             guest=await asyncio.to_thread(raid_signup.guest_context,connect,*context)
             if guest is not None:
-                await interaction.response.send_modal(GuestSignupModal(interaction.user.id,context,guest["revision"],status,guest));return
+                await interaction.response.send_modal(GuestSignupModal(interaction.user.id,context,guest["revision"],status,guest,role,self.bot.class_icons,self.bot.spec_icons));return
         except HTTPException as exc:
             await interaction.response.send_message(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True);return
         await interaction.response.defer(ephemeral=True,thinking=True)
@@ -436,6 +472,29 @@ class GuildsyncBot(discord.Client):
             status=await asyncio.to_thread(unlink_discord,connect,str(interaction.guild_id),str(interaction.user.id))
             message=translate_ui("Discord-Verknüpfung und offene Codes entfernt." if status=="unlinked" else "Guildwatch ist auf diesem Discord-Server nicht aktiv.",interaction_language(interaction))
             await interaction.followup.send(message,ephemeral=True,allowed_mentions=MENTIONS)
+        @self.tree.command(name="guildwatch-gast-export",description="Eigene Gastanmeldungen dieses Servers exportieren")
+        @app_commands.guild_only()
+        async def guest_export_command(interaction:discord.Interaction):
+            import io
+            if not interaction.guild_id or interaction.user.bot:return
+            await interaction.response.defer(ephemeral=True,thinking=True)
+            with connect() as db:
+                data=raid_signup.guest_export(db,str(interaction.user.id),str(interaction.guild_id))
+            attachment=discord.File(io.BytesIO(json.dumps(data,ensure_ascii=False,indent=2).encode()),filename="guildwatch-gastdaten.json")
+            await interaction.followup.send("Deine Gastdaten dieses Servers.",file=attachment,ephemeral=True,allowed_mentions=MENTIONS)
+
+        @self.tree.command(name="guildwatch-gast-loeschen",description="Eigene Gastdaten dieses Servers löschen")
+        @app_commands.guild_only()
+        async def guest_delete_command(interaction:discord.Interaction,bestaetigung:str):
+            if not interaction.guild_id or interaction.user.bot:return
+            if bestaetigung!="DELETE":
+                await interaction.response.send_message("Zur Bestätigung DELETE eingeben.",ephemeral=True);return
+            await interaction.response.defer(ephemeral=True,thinking=True)
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                result=raid_signup.guest_cleanup(db,str(interaction.user.id),str(interaction.guild_id),limit=app.config["GUILD_STORAGE_LIMIT"])
+            await interaction.followup.send(f"Gastdaten gelöscht. Antworten entfernt: {result['withdrawn']}. Bereits versandte Discord-Nachrichten und Backups können bestehen bleiben.",ephemeral=True,allowed_mentions=MENTIONS)
+
     async def setup_hook(self):
         self.add_view(SignupBoard(self))
         try:await self.tree.sync()

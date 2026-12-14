@@ -4,6 +4,7 @@ import json
 import sqlite3
 import time
 import unicodedata
+import hashlib
 from zoneinfo import ZoneInfo
 from flask import abort
 from discord_support import link_member, discord_event_user, link_guild, snowflake
@@ -31,6 +32,9 @@ CREATE TABLE IF NOT EXISTS discord_guest_signups (
  FOREIGN KEY(guild_id,server_id,discord_id) REFERENCES discord_raid_guests(guild_id,server_id,discord_id) ON DELETE CASCADE
 );
 """
+def guest_plan_key(gid,eid,server,discord_id):
+    return "guest-"+hashlib.sha256(json.dumps([gid,eid,server,discord_id]).encode()).hexdigest()
+
 def guest_name(value,maximum=80):
     if not isinstance(value,str):abort(400)
     value=unicodedata.normalize("NFC",value).strip()
@@ -237,3 +241,53 @@ def guest_respond(connect,server,channel,message,discord_id,status,revision=None
         refresh_participants(db,obj,data,event,limit)
         audit(db,None,"event.respond.discord.guest",gid)
         return status
+
+def guest_export(db,discord_id,server=None):
+    """Only call with authenticated Discord interaction ID or verified account link."""
+    db.row_factory=sqlite3.Row
+    condition="discord_id=?" + (" AND server_id=?" if server else "")
+    args=(discord_id,server) if server else (discord_id,)
+    return {"defaults":[dict(r) for r in db.execute("SELECT guild_id,server_id,name,class_token,spec,display_name,updated FROM discord_raid_guests WHERE "+condition,args)],
+            "signups":[dict(r) for r in db.execute("SELECT guild_id,event_id,server_id,name,class_token,spec,role,status,display_name FROM discord_guest_signups WHERE "+condition,args)]}
+
+def guest_cleanup(db,discord_id,server=None,uid=None,limit=16*1024*1024):
+    """Caller owns write transaction. On linking, adopt only matching proven characters
+    without an existing account response. Withdraw unmatched/conflicting guest replies.
+    Never overwrite a verified response, infer ownership from a name, or transfer a plan.
+    """
+    db.row_factory=sqlite3.Row
+    condition="discord_id=?" + (" AND server_id=?" if server else "")
+    args=(discord_id,server) if server else (discord_id,)
+    replies=db.execute("SELECT * FROM discord_guest_signups WHERE "+condition,args).fetchall()
+    adopted=0;withdrawn=0
+    affected={}
+    for s in replies:
+        gid,eid=s["guild_id"],s["event_id"]
+        obj=db.execute("SELECT * FROM guilds WHERE id=?",(gid,)).fetchone()
+        if not obj:continue
+        if gid not in affected:
+            row=db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"])).fetchone()
+            affected[gid]=(obj,json.loads(row[0]) if row else {"events":[]},set())
+        data=affected[gid][1]
+        event=next((e for e in data["events"] if e["id"]==eid and e.get("source")=="web"),None)
+        db.execute("DELETE FROM discord_guest_signups WHERE guild_id=? AND event_id=? AND server_id=? AND discord_id=?",(gid,eid,s["server_id"],discord_id))
+        affected[gid][2].add(eid)
+        proof=db.execute("""SELECT c.name FROM character_claims c JOIN bnet_claims b USING(guild_id,user_id,character_key)
+            WHERE c.guild_id=? AND c.user_id=? AND c.character_key=?""",(gid,uid,s["character_key"])).fetchone() if uid is not None else None
+        existing=db.execute("SELECT 1 FROM event_signups WHERE guild_id=? AND event_id=? AND (user_id=? OR character_key=?)",(gid,eid,uid,s["character_key"])).fetchone()
+        person=next((p for p in choices(db,gid,uid) if p["character_key"]==s["character_key"]),None) if proof else None
+        selected=SELECTABLE_SPECS.get(s["spec"])
+        if (event and proof and person and selected and selected["class_token"]==person["class_token"] and selected["roles"]==s["role"]
+                and not existing and link_member(db,gid,uid) and link_guild(db,s["server_id"])==gid
+                and not db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='signups'",(gid,)).fetchone()
+                and not db.execute("SELECT 1 FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,eid)).fetchone()
+                and dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None)<dt.datetime.fromisoformat(event["startTime"])-dt.timedelta(minutes=event.get("signupDeadline",0))):
+            status=limit_status(db,gid,eid,event,s["role"],str(s["status"]),uid=uid)
+            db.execute("INSERT INTO event_signups VALUES (?,?,?,?,?,?,?,?)",(gid,eid,uid,s["character_key"],proof[0],s["role"],int(status),s["spec"]))
+            adopted+=1
+        else:withdrawn+=1
+    db.execute("DELETE FROM discord_raid_guests WHERE "+condition,args)
+    for obj,data,ids in affected.values():
+        for event in data["events"]:
+            if event["id"] in ids and event.get("source")=="web":refresh_participants(db,obj,data,event,limit)
+    return dict(adopted=adopted,withdrawn=withdrawn)
