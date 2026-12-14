@@ -58,8 +58,19 @@ def previous(db,gid,eid,uid):
     result["spec"]=canonical_spec(result["spec"],result["role"])
     return result
 
-def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web",manager_actor=None,spec=None):
-    if status not in STATUSES and not (manager_actor is not None and status=="3"):abort(400)
+def change_spec(db,gid,eid,uid,revision,key,spec,expected_spec,expected_status,limit=16*1024*1024):
+    # Caller holds the same write transaction as a regular reply.
+    obj,data,event=load_event(db,gid,eid,uid,revision)
+    old=previous(db,gid,eid,uid)
+    if not old or old["character_key"]!=key or old["spec"]!=expected_spec or str(old["status"])!=expected_status:
+        abort(409,"Anmeldung wurde geändert. Bitte erneut öffnen.")
+    if not spec or spec not in SELECTABLE_SPECS:abort(400)
+    # A character collision must never remove another account's reply.
+    if db.execute("SELECT 1 FROM event_signups WHERE guild_id=? AND event_id=? AND character_key=? AND user_id<>?",(gid,eid,key,uid)).fetchone():abort(409)
+    return respond(db,gid,eid,uid,revision,key,None,str(old["status"]),limit,spec=spec,preserve_status=True)
+
+def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web",manager_actor=None,spec=None,preserve_status=False):
+    if status not in STATUSES and not (manager_actor is not None and status=="3") and not (preserve_status and status in ("1","3")):abort(400)
     obj,data,event=load_event(db,gid,eid,uid,revision,manager=manager_actor is not None)
     if manager_actor is not None and not previous(db,gid,eid,uid):abort(404)
     identity=(gid,eid,uid)
@@ -101,7 +112,9 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
             role_used=db.execute("SELECT count(*) FROM event_signups WHERE guild_id=? AND event_id=? AND user_id<>? AND character_key<>? AND role=? AND status IN (1,3,6,9)",(*identity,key,role)).fetchone()[0]
             dps_max=event.get("roleLimits",{}).get("D",0) if role in ("D","M","R") else 0
             dps_used=db.execute("SELECT count(*) FROM event_signups WHERE guild_id=? AND event_id=? AND user_id<>? AND character_key<>? AND role IN ('D','M','R') AND status IN (1,3,6,9)",(*identity,key)).fetchone()[0]
-            if (maximum and occupied>=maximum) or (role_max and role_used>=role_max) or (dps_max and dps_used>=dps_max):status="5"
+            if (maximum and occupied>=maximum) or (role_max and role_used>=role_max) or (dps_max and dps_used>=dps_max):
+                if preserve_status:abort(409,"Rollen- oder Teilnehmerlimit erreicht. Bisherige Anmeldung bleibt erhalten.")
+                status="5"
         db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=? AND character_key=?",(gid,eid,key))
         db.execute("""INSERT INTO event_signups(guild_id,event_id,user_id,character_key,name,role,status,spec) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(guild_id,event_id,user_id)
             DO UPDATE SET character_key=excluded.character_key,name=excluded.name,role=excluded.role,status=excluded.status,spec=excluded.spec""",

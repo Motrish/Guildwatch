@@ -874,6 +874,14 @@ class PortalTest(unittest.TestCase):
         with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("M","druid_feral_m"))
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="")).status_code,409)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="druid_feral")).status_code,400)
+        change=dict(args,action="spec",expected_spec="druid_feral_m",expected_status="6",spec="druid_restoration")
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=change).status_code,302)
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec,status FROM event_signups").fetchone()),("H","druid_restoration",6))
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=change).status_code,409)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(change,expected_spec="druid_restoration",spec="mage_fire")).status_code,400)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,status="remove")).status_code,302)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=change).status_code,409)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
 
     def test_raidlead_defaults_to_creator_and_preserves_override(self):
         self.addCleanup(self.clear_setup_config)

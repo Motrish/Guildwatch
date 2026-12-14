@@ -861,5 +861,9 @@
   "Blizzard-API derzeit nicht verfügbar.": "Blizzard API currently unavailable.",
   "Blizzard-API nicht erreichbar. DNS, Internetzugang und TLS auf dem Server prüfen.": "Blizzard API unreachable. Check server DNS, internet access and TLS.",
   "Blizzard-Verbindungstest fehlgeschlagen. Ungültige API-Antwort.": "Blizzard connection test failed. Invalid API response.",
-  "Zurück zur Einrichtung": "Back to setup"
+  "Zurück zur Einrichtung": "Back to setup",
+  "Anmeldung wurde geändert. Bitte erneut öffnen.": "Signup changed. Please reopen.",
+  "Rollen- oder Teilnehmerlimit erreicht. Bisherige Anmeldung bleibt erhalten.": "Role or participant limit reached. Existing signup is retained.",
+  "Specc gespeichert.": "Spec saved.",
+  "Specc speichern": "Save spec"
 }

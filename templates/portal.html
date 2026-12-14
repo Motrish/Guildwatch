@@ -490,6 +490,7 @@
 </div><div class="raid-spec-preview"><img data-selected-spec-icon class="wow-icon" width="24" height="24" alt="" hidden><span class="muted" data-derived-role aria-live="polite">{{"Die Rolle ergibt sich automatisch aus dem Specc."|ui}}</span></div>
 <div class="reply-actions raid-status-actions">{% for code,label,symbol in [(6,'Zusagen','✓'),(5,'Ersatzbank','▤'),(9,'Verspätet','◷'),(8,'Unsicher','?'),(2,'Absagen','×')] %}<button name="status" value="{{code}}" class="{{'secondary' if code!=6 else ''}}" {% if reply and reply.status==code %}aria-current="true"{% endif %}>{{action_icon({6:'check',5:'list',9:'clock',8:'question',2:'cross'}[code])}}<span class="action-label">{{label|ui}}</span></button>{% endfor %}</div>
 {% else %}<a href="{{url_for('portal.my_characters')}}">{{"Zuerst einen Charakter bestätigen lassen"|ui}}</a>{% endif %}
+{% if reply and choices %}<input type="hidden" name="expected_spec" value="{{reply.spec}}"><input type="hidden" name="expected_status" value="{{reply.status}}"><button type="submit" class="secondary" name="action" value="spec" data-save-spec data-character="{{reply.character_key}}">{{"Specc speichern"|ui}}</button>{% endif %}
 {% if reply %}<button class="ghost" formnovalidate name="status" value="remove">{{action_icon('unlink')}}<span class="action-label">{{ "Antwort zurückziehen"|ui }}</span></button>{% endif %}
 </form></section>
 {% endif %}
