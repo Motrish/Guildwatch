@@ -95,3 +95,18 @@ def apply_postgres_migrations(backend, migrations):
             for statement in statements:
                 db.execute(statement)
             db.execute("INSERT INTO guildwatch_schema_versions(version) VALUES (%s)", (version,))
+
+
+def execute_portable(db, sql, params=()):
+    """Only for reviewed static statements with no literal question marks or percent signs.
+
+    This is not a general SQL translator. Native dialect-specific SQL stays explicit.
+    """
+    if isinstance(db, sqlite3.Connection):
+        return db.execute(sql, params)
+    from psycopg import Connection
+    if not isinstance(db, Connection):
+        raise TypeError("Unsupported database connection")
+    if "%" in sql or sql.count("?") != len(params):
+        raise ValueError("Invalid portable SQL parameter markers")
+    return db.execute(sql.replace("?", "%s"), params)

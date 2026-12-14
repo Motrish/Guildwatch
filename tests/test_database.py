@@ -59,3 +59,24 @@ class PostgreSQLBackendTests(unittest.TestCase):
             with backend.connect() as db:
                 self.assertIsNone(db.execute("SELECT to_regclass('gw_failed')").fetchone()[0])
                 self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions").fetchall(), [(1,)])
+
+
+@unittest.skipUnless(os.environ.get("GUILDWATCH_TEST_POSTGRES_DSN"), "isolated PostgreSQL service required")
+class PostgreSQLDashboardTests(unittest.TestCase):
+    def test_dashboard_repository_on_postgres(self):
+        import dashboard_layout
+        with PostgreSQLBackend(os.environ["GUILDWATCH_TEST_POSTGRES_DSN"]) as backend:
+            with backend.connect() as db:
+                db.execute("CREATE TEMP TABLE users (id bigint PRIMARY KEY) ON COMMIT DROP")
+                db.execute("CREATE TEMP TABLE dashboard_calendar (user_id bigint PRIMARY KEY, mode text NOT NULL) ON COMMIT DROP")
+                db.execute("CREATE TEMP TABLE dashboard_layout (user_id bigint PRIMARY KEY REFERENCES users(id), version integer NOT NULL, payload text NOT NULL) ON COMMIT DROP")
+                db.execute("INSERT INTO users VALUES (1),(2)")
+                db.execute("INSERT INTO dashboard_calendar VALUES (1,'off')")
+                first = dashboard_layout.save(db, 1, {"hidden": ["calendar"]})
+                self.assertEqual(dashboard_layout.load(db, 1), first)
+                second = dashboard_layout.save(db, 1, {"hidden": ["gear"]})
+                self.assertEqual(dashboard_layout.load(db, 1), second)
+                self.assertEqual(dashboard_layout.load(db, 2), dashboard_layout.normalize({}))
+                dashboard_layout.reset(db, 1)
+                self.assertEqual(dashboard_layout.load(db, 1), dashboard_layout.normalize({}))
+                self.assertEqual(db.execute("SELECT count(*) FROM dashboard_calendar").fetchone()[0], 0)
