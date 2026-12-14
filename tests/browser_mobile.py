@@ -289,8 +289,22 @@ try:
                     tabs.locator("summary").click()
             else:
                 tabs=page.locator("nav.desktop-guild-tabs").filter(has=page.locator('a[href="/settings/admin"]'))
+            main = (page.locator("details.mobile-guild-nav").filter(has=page.locator('a[href="/settings"]')) if width==375
+                    else page.locator("nav.desktop-guild-tabs").filter(has=page.locator('a[href="/settings"]')))
+            if width==375 and not main.evaluate("(element)=>element.open"):
+                main.locator("summary").click()
+            for group in (main,tabs):
+                links=group.locator("nav a" if width==375 else "a")
+                assert links.count()>0
+                for link in links.all():
+                    svg=link.locator("svg.nav-icon")
+                    assert svg.count()==1 and svg.is_visible(),(width,link.inner_text())
+                    assert svg.get_attribute("aria-hidden")=="true"
+                    assert svg.get_attribute("focusable")=="false"
+                assert group.locator('a[aria-current="page"] svg.nav-icon').count()==1
             for path in ("/settings/account","/settings/my-characters","/settings/guild","/settings/roles","/settings/admin"):
                 assert tabs.locator('a[href="'+path+'"]').is_visible(),(width,path)
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1"),width
         with page.expect_navigation():
             tabs.get_by_role("link",name="Control Center",exact=True).click()
         assert page.url==origin+"/settings/admin"

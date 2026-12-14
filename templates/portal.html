@@ -10,9 +10,29 @@
 <header class="topbar"><nav class="wrap"><a class="brand" href="{{url_for('portal.home')}}"><img class="mark" src="{{url_for('portal.site_logo') if site and site.custom_logo else url_for('static',filename='guildwatch-emblem.svg' ,v=asset_version('guildwatch-emblem.svg'))}}" width="44" height="44" alt=""><span>{% if site %}{{site.name}}<small>Powered by Guildwatch</small>{% else %}GUILDWATCH<small>WORLD OF WARCRAFT · FOREVER</small>{% endif %}</span></a>
 {% if user %}<details class="profile-menu" id="profile-menu"><summary aria-label="{{'Profilmenü öffnen'|ui}}" title="{{'Profilmenü öffnen'|ui}}"><span class="profile-avatar"><span aria-hidden="true">{{user.username[:2]|upper}}</span>{% if profile_avatar %}<img src="{{profile_avatar|local_asset}}" alt="" data-icon-fallback>{% endif %}</span><span class="profile-chevron" aria-hidden="true">⌄</span></summary><div class="profile-popup"><div class="profile-identity"><strong>{{user.username}}</strong><small>Battle.net</small></div><form method="post" action="{{url_for('portal.logout')}}"><input type="hidden" name="csrf" value="{{csrf}}"><button class="profile-logout">{{'Abmelden'|ui}}</button></form></div></details>{% endif %}</nav></header>
 <main class="wrap">
+{% macro navigation_icon(key) -%}
+<svg class="nav-icon" data-nav-icon="{{key}}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{% if key=='home' %}<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>
+{% elif key=='landing' %}<path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-6h6v6"/>
+{% elif key=='dashboard' %}<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+{% elif key=='overview' %}<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M10 9v12"/>
+{% elif key=='guild' %}<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 11h18M7 15h2m4 0h2M7 18h2"/>
+{% elif key=='loot' %}<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M3 12h18M9 7V4h6v3m-5 5v4h4v-4"/>
+{% elif key=='roster' %}<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6m5 10v-3a6 6 0 0 0-4-5.7"/>
+{% elif key=='recipes' %}<path d="M12 6C9 3 6 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-3-1-6-1-9 2zm0 0v15M6 8h3m-3 4h3m6-4h3m-3 4h3"/>
+{% elif key=='preferences' %}<circle cx="12" cy="12" r="3"/><path d="m10 3-.7 2.4-2 .9-2.3-1.1-2 3.5L5 10.4v2.2l-2 1.7 2 3.5 2.3-1.1 2 .9L10 20h4l.7-2.4 2-.9 2.3 1.1 2-3.5-2-1.7v-2.2l2-1.7-2-3.5-2.3 1.1-2-.9L14 3z"/>
+{% elif key=='account' %}<circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>
+{% elif key=='my-characters' %}<path d="m12 3 7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/><path d="M9 10h6m-3-3v6"/>
+{% elif key=='settings' %}<path d="M5 3v18m0-16c5-4 9 4 14 0v12c-5 4-9-4-14 0"/>
+{% elif key=='roles' %}<path d="m12 3 8 3v6c0 4-3 7-8 9-5-2-8-5-8-9V6z"/><path d="m8 12 3 3 5-6"/>
+{% elif key=='control' %}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 15h10m-7-8v4m4 2v4"/>
+{% elif key=='login' %}<path d="M13 4h6a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6M3 12h12m-5-5 5 5-5 5"/>
+{% else %}<circle cx="12" cy="12" r="8"/>{% endif %}
+</svg>
+{%- endmacro %}
 {% macro navigation_tabs(tabs,active,label) %}
-{% if tabs %}<nav class="guild-tabs desktop-guild-tabs" aria-label="{{label|ui}}">{% for key,title,href in tabs %}<a class="{% if key==active %}selected{% endif %}" {% if key==active %}aria-current="page"{% endif %} href="{{href}}">{{title|ui}}</a>{% endfor %}</nav>
-<details class="mobile-guild-nav"><summary><span>{{label|ui}}</span><strong>{% for key,title,href in tabs %}{% if key==active %}{{title|ui}}{% endif %}{% endfor %} ▾</strong></summary><nav aria-label="{{label|ui}}">{% for key,title,href in tabs %}<a class="{% if key==active %}selected{% endif %}" {% if key==active %}aria-current="page"{% endif %} href="{{href}}">{{title|ui}}</a>{% endfor %}</nav></details>{% endif %}
+{% if tabs %}<nav class="guild-tabs desktop-guild-tabs" aria-label="{{label|ui}}">{% for key,title,href in tabs %}<a class="{% if key==active %}selected{% endif %}" {% if key==active %}aria-current="page"{% endif %} href="{{href}}">{{navigation_icon(key)}}<span>{{title|ui}}</span></a>{% endfor %}</nav>
+<details class="mobile-guild-nav"><summary><span>{{label|ui}}</span><strong>{% for key,title,href in tabs %}{% if key==active %}{{navigation_icon(key)}}<span>{{title|ui}}</span>{% endif %}{% endfor %} ▾</strong></summary><nav aria-label="{{label|ui}}">{% for key,title,href in tabs %}<a class="{% if key==active %}selected{% endif %}" {% if key==active %}aria-current="page"{% endif %} href="{{href}}">{{navigation_icon(key)}}<span>{{title|ui}}</span></a>{% endfor %}</nav></details>{% endif %}
 {% endmacro %}
 {% set settings_views = ('account','control','my-characters','settings','roles','security-audit','diagnostics') %}
 {% set active_tab = 'preferences' if view in settings_views else (module if view=='module' else ('guild' if view in ('month','raid_plan','raid_series','event_edit') else ('roster' if view in ('character','wishlist') else view))) %}
