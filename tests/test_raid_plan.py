@@ -69,3 +69,18 @@ class RaidPlanTests(unittest.TestCase):
             db.execute("UPDATE users SET admin=0 WHERE id=1")
             db.execute("UPDATE guilds SET owner=NULL WHERE id='g1'")
         self.assertEqual(self.c.post(self.path,data=dict(form,action="save")).status_code,404)
+
+    def test_plan_render_does_not_refresh_roster_inside_read_transaction(self):
+        from unittest.mock import patch
+        import time
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("UPDATE snapshots SET realm='Forever:EU:PvE:Alliance' WHERE guild='Guild A'")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,0,?)",
+                       (int(time.time()),json.dumps([dict(id=101,name="Main",slug="main",classToken="PALADIN")])))
+        with patch("battlenet.refresh_roster",side_effect=AssertionError("render must not refresh")) as refresh:
+            response=self.c.get(self.path+"?id=web-plan")
+            self.assertEqual(response.status_code,200)
+            self.assertIn("Main",response.text)
+            refresh.assert_not_called()
+        self.assertEqual(self.c.post(self.path,data=dict(self.form(),action="save")).status_code,303)
