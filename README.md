@@ -51,7 +51,7 @@ For the service rename follow [SERVICE_MIGRATION.md](docs/SERVICE_MIGRATION.md) 
 
 Back up the SQLite volume before upgrading. Existing calendar records and historical loot stay available. Manual character links are archived in SQLite and removed from active access. Automatic character links use Battle.net. Older client upload URLs respond with HTTP 410.
 
-If using a trusted reverse proxy set GUILDSYNC_TRUST_PROXY=1 in .env and recreate the container. Ensure only the trusted proxy can reach port 8080 and that it overwrites forwarded headers. HTTPS is required for session cookies. Redact private ICS paths from proxy access logs. Do not expose the database.
+If using a trusted reverse proxy set GUILDWATCH_TRUST_PROXY=1 in .env and recreate the container. Ensure only the trusted proxy can reach port 8080 and that it overwrites forwarded headers. HTTPS is required for session cookies. Redact private ICS paths from proxy access logs. Do not expose the database.
 
 ## Calendar
 Enable subscriptions in guild settings. Copy the .ics URL to Google Calendar (Other calendars > From URL), Outlook or Apple Calendar. Personal feeds filter by selected character, not verified character ownership. They require login and visible names/statuses, and honor membership revocation. Feeds use the guild time zone, default Europe/Berlin; no end time is fabricated. External calendar providers control refresh timing and can retain previously downloaded data.
@@ -80,7 +80,7 @@ In the server's .env (do not commit or expose it):
 ```dotenv
 DISCORD_BOT_TOKEN=your-discord-bot-token
 DISCORD_MESSAGE_CONTENT=1
-GUILDSYNC_PUBLIC_URL=https://YOUR-GUILDWATCH-HOST
+GUILDWATCH_PUBLIC_URL=https://YOUR-GUILDWATCH-HOST
 ```
 
 ```bash
@@ -107,7 +107,7 @@ docker compose --profile discord up -d --build
 sudo bash scripts/install-auto-update.sh
 ```
 
-Omit `--profile discord` if you do not use the bot. The timer checks GitHub every two minutes and requires successful push CI AND independent RSA approval of the exact fast-forward main commit. The repository rename compatibility issue #77 must be resolved and #47 tested before enabling this updater. It preserves .env, Docker volumes and the running/disabled state of the optional Discord service. Before deploying it stores a consistent SQLite online backup (permissions 0600) in /var/lib/guildsync-auto-update/backups/. Recent backups are kept for at least 14 days; retain independent off-host backups as well. The updater builds images before recreating the services, then verifies /health and running container state. On failure it restores the prior checkout and image tags and blocks that failed commit until a new commit arrives. It does not roll back database writes or automatically reverse schema changes. The bot's live Discord authentication is not verified by the health check. Do not perform concurrent manual Git operations/deployments while the timer is active.
+Omit `--profile discord` if you do not use the bot. The timer checks GitHub every two minutes and requires successful push CI AND independent RSA approval of the exact fast-forward main commit. Complete the one-time service transition and validate signed updates (#47) before enabling this updater. It preserves .env, Docker volumes and the running/disabled state of the optional Discord service. Before deploying it stores a consistent SQLite online backup (permissions 0600) in /var/lib/guildsync-auto-update/backups/. Recent backups are kept for at least 14 days; retain independent off-host backups as well. The updater builds images before recreating the services, then verifies /health and running container state. On failure it restores the prior checkout and image tags and blocks that failed commit until a new commit arrives. It does not roll back database writes or automatically reverse schema changes. The bot's live Discord authentication is not verified by the health check. Do not perform concurrent manual Git operations/deployments while the timer is active.
 
 ```bash
 systemctl list-timers guildsync-auto-update.timer
@@ -124,7 +124,7 @@ sudo systemctl start guildsync-auto-update.service
 The updater uses outbound GitHub access, no webhook, no GitHub credentials and no privileged updater inside Docker. Only trusted maintainers should have write access to main: a successful CI build is not a security review. A host interruption during deployment or a failed rollback can require manual recovery. The mock-host tests exercise CI gating, backups and rollback decisions, not a real Docker production deployment.
 
 ## Rebranding and domain migration
-Guildwatch is the public name. The web Compose service is now `guildwatch`; the existing calendar volume, environment variables, SQLite data, calendar UIDs and host updater state remain compatible. Existing deployments must follow [the one-time service migration](docs/SERVICE_MIGRATION.md) before enabling updates. Do not rename the production checkout directory or Compose project without a separate volume migration. Update the existing checkout remote using `git remote set-url origin https://github.com/Motrish/Guildwatch.git`. The existing updater still expects legacy repository URLs; do not enable it for the renamed repository until #77 and #47 are resolved. Preserve the existing checkout and Compose project. Keep the existing HTTPS address until the new domain and TLS are configured; set `GUILDSYNC_PUBLIC_URL` to the new public URL only after it is live. Keep the old URL available for existing clients and subscriptions. Discord application display name and avatar are managed in the Discord Developer Portal.
+Guildwatch is the public name. The web Compose service is now `guildwatch`; the existing calendar volume, environment variables, SQLite data, calendar UIDs and host updater state remain compatible. Existing deployments must follow [the one-time service migration](docs/SERVICE_MIGRATION.md) before enabling updates. Do not rename the production checkout directory or Compose project without a separate volume migration. Update the existing checkout remote using `git remote set-url origin https://github.com/Motrish/Guildwatch.git`. The updater and signer target the canonical repository; existing historical origins are accepted only as compatibility aliases. Follow [environment migration](docs/ENV_MIGRATION.md), [repository migration](docs/REPOSITORY_MIGRATION.md) and [hostname migration](docs/DOMAIN_MIGRATION.md). Complete isolated upgrade and recovery acceptance before productive use.
 
 Discord loot embeds now link to the German Forever Wowhead item page and show the recipient, item quality, cached tooltip stats and a rendered PNG tooltip when Attach Files is permitted. The bot automatically provisions nine reusable application emojis from the same class icon source as the portal. Missing icons or class metadata fall back to text; no server emoji management permission is required. Existing loot posts are not replayed.
 

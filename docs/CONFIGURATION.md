@@ -18,7 +18,7 @@ Create an application and bot at https://discord.com/developers/applications. Re
 
 Enter application ID, client secret and bot token in Control Center. Select the intended server and trusted text channels in guild settings. Use bot and applications.commands scopes. Baseline channel permissions: View Channel, Send Messages, Embed Links and Read Message History. Attach Files is optional for loot images; Manage Messages is optional for removing old reactions. Do not grant Administrator. Opt-in rank and nickname synchronization requires the relevant Manage Roles or Manage Nicknames permission and sufficient hierarchy; only explicitly managed roles should be selected, never privileged roles. Enable Message Content Intent only if using free-text recipe queries.
 
-Set GUILDSYNC_PUBLIC_URL to your public HTTPS origin in the private .env. Start or recreate the bot after token changes:
+The bot uses the configured Blizzard public origin first, then GUILDWATCH_PUBLIC_URL (legacy GUILDSYNC_PUBLIC_URL fallback). Configure a valid HTTPS origin before starting it. See [hostname migration](DOMAIN_MIGRATION.md) and [environment migration](ENV_MIGRATION.md). Start or recreate the bot after token changes:
 
     docker compose --profile discord up -d --build --force-recreate discord-bot
 

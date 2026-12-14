@@ -1,6 +1,5 @@
 """One bot process; shares the portal's persistent SQLite database."""
 import asyncio
-from env_compat import setting
 import datetime as dt
 import json
 import logging
@@ -29,8 +28,8 @@ from discord_visuals import (class_token, character_name, class_map_for, provisi
 logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("guildsync.discord")
 TOKEN=bot_settings(connect)["token"].strip()
-from blizzard_config import settings as blizzard_settings
-BASE=(blizzard_settings()["origin"] or setting("GUILDWATCH_PUBLIC_URL","https://guildsync.motrish.de")).rstrip("/")
+from blizzard_config import settings as blizzard_settings, public_origin
+BASE=public_origin(blizzard_settings())
 READ_CONTENT=os.environ.get("DISCORD_MESSAGE_CONTENT","0")=="1"
 MENTIONS=discord.AllowedMentions.none()
 intents=discord.Intents.none()
@@ -640,4 +639,5 @@ class GuildsyncBot(discord.Client):
 
 if __name__=="__main__":
     if not TOKEN:raise SystemExit("DISCORD_BOT_TOKEN is required for the optional bot service")
+    if not BASE:raise SystemExit("Configure the public HTTPS origin before starting the optional bot service")
     GuildsyncBot().run(TOKEN,log_handler=None)
