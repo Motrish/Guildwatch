@@ -5,6 +5,7 @@ import sqlite3
 import time
 import unicodedata
 import hashlib
+import secrets
 from zoneinfo import ZoneInfo
 from flask import abort
 from discord_support import link_member, discord_event_user, link_guild, snowflake
@@ -16,6 +17,12 @@ ROLES=("T","M","R","H")
 VALID_ROLES=ROLES+("D",)
 ATTENDING=(1,3,6,9)
 GUEST_SCHEMA="""
+CREATE TABLE IF NOT EXISTS raid_dialog_tickets (
+ token_hash TEXT PRIMARY KEY, guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ event_id TEXT NOT NULL, context_hash TEXT NOT NULL, expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS raid_dialog_expiry ON raid_dialog_tickets(expires);
+CREATE INDEX IF NOT EXISTS raid_dialog_event ON raid_dialog_tickets(guild_id,event_id);
 CREATE TABLE IF NOT EXISTS discord_raid_guests (
  guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
  server_id TEXT NOT NULL, discord_id TEXT NOT NULL,
@@ -34,6 +41,26 @@ CREATE TABLE IF NOT EXISTS discord_guest_signups (
 """
 def guest_plan_key(gid,eid,server,discord_id):
     return "guest-"+hashlib.sha256(json.dumps([gid,eid,server,discord_id]).encode()).hexdigest()
+
+def dialog_context_hash(server,channel,message,discord_id,uid,revision):
+    return hashlib.sha256(json.dumps([server,channel,message,discord_id,uid,revision]).encode()).hexdigest()
+
+def issue_dialog(db,gid,eid,server,channel,message,discord_id,uid,revision):
+    now=int(time.time())
+    db.execute("DELETE FROM raid_dialog_tickets WHERE expires<=?",(now,))
+    context=dialog_context_hash(server,channel,message,discord_id,uid,revision)
+    # Only the newest dialog for the same actor and event can submit.
+    db.execute("DELETE FROM raid_dialog_tickets WHERE guild_id=? AND event_id=? AND context_hash=?",(gid,eid,context))
+    if db.execute("SELECT count(*) FROM raid_dialog_tickets WHERE guild_id=?",(gid,)).fetchone()[0]>=2000:abort(429)
+    token=secrets.token_urlsafe(32)
+    db.execute("INSERT INTO raid_dialog_tickets VALUES (?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),gid,eid,context,now+180))
+    return token
+
+def consume_dialog(db,gid,eid,server,channel,message,discord_id,uid,revision,ticket):
+    if not isinstance(ticket,str) or len(ticket)!=43:abort(409,"Anmeldung wurde geändert. Bitte erneut öffnen.")
+    context=dialog_context_hash(server,channel,message,discord_id,uid,revision)
+    result=db.execute("DELETE FROM raid_dialog_tickets WHERE token_hash=? AND guild_id=? AND event_id=? AND context_hash=? AND expires>?",(hashlib.sha256(ticket.encode()).hexdigest(),gid,eid,context,int(time.time())))
+    if result.rowcount!=1:abort(409,"Anmeldung wurde geändert. Bitte erneut öffnen.")
 
 def guest_name(value,maximum=80):
     if not isinstance(value,str):abort(400)
@@ -150,6 +177,7 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
 
 def refresh_participants(db,obj,data,event,limit):
     gid,eid=obj["id"],event["id"]
+    db.execute("DELETE FROM raid_dialog_tickets WHERE guild_id=? AND event_id=?",(gid,eid))
     roster=roster_classes(db,gid)
     event["participants"]=[dict(r) for r in db.execute("""SELECT s.name,s.role,s.status,s.spec,COALESCE(k.class_token,'') AS account_class FROM event_signups s LEFT JOIN bnet_claims b ON b.guild_id=s.guild_id AND b.character_key=s.character_key AND b.user_id=s.user_id LEFT JOIN bnet_character_classes k ON k.user_id=b.user_id AND k.region=b.region AND k.character_id=b.character_id WHERE s.guild_id=? AND s.event_id=? ORDER BY s.name""",(gid,eid))]
     for person in event["participants"]:
@@ -178,15 +206,18 @@ def discord_context(db,server,channel,message,discord_id,expected_revision=None,
     load_event(db,post["guild_id"],post["event_id"],uid,revision,guest=uid is None)
     return post["guild_id"],post["event_id"],uid,revision
 
-def discord_choices(connect,server,channel,message,discord_id):
+def discord_choices(connect,server,channel,message,discord_id,with_ticket=False):
     with connect() as db:
+        if with_ticket:db.execute("BEGIN IMMEDIATE")
         gid,eid,uid,revision=discord_context(db,server,channel,message,discord_id)
-        return gid,revision,choices(db,gid,uid),previous(db,gid,eid,uid)
+        result=(gid,revision,choices(db,gid,uid),previous(db,gid,eid,uid))
+        return (*result,issue_dialog(db,gid,eid,server,channel,message,discord_id,uid,revision)) if with_ticket else result
 
-def discord_respond(connect,server,channel,message,discord_id,status,role=None,key=None,revision=None,limit=16*1024*1024,class_token=None,spec=None):
+def discord_respond(connect,server,channel,message,discord_id,status,role=None,key=None,revision=None,limit=16*1024*1024,class_token=None,spec=None,ticket=None):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         gid,eid,uid,rev=discord_context(db,server,channel,message,discord_id,revision)
+        if ticket is not None:consume_dialog(db,gid,eid,server,channel,message,discord_id,uid,rev,ticket)
         old=previous(db,gid,eid,uid)
         if status!="remove":
             people=choices(db,gid,uid)
@@ -203,22 +234,25 @@ def discord_respond(connect,server,channel,message,discord_id,status,role=None,k
             # No default DPS: the shared service derives the role from the chosen spec.
         return respond(db,gid,eid,uid,rev,key,role,status,limit,source="discord",spec=spec)
 
-def guest_context(connect,server,channel,message,discord_id):
+def guest_context(connect,server,channel,message,discord_id,with_ticket=False):
     """Read-only modal preparation; authenticated interaction identity, not user input."""
     with connect() as db:
+        if with_ticket:db.execute("BEGIN IMMEDIATE")
         gid,eid,uid,revision=discord_context(db,server,channel,message,discord_id,allow_guest=True)
         if uid is not None:return None
         row=db.execute("SELECT name,spec FROM discord_raid_guests WHERE guild_id=? AND server_id=? AND discord_id=?",(gid,server,discord_id)).fetchone()
         answer=db.execute("SELECT name,spec,status FROM discord_guest_signups WHERE guild_id=? AND event_id=? AND server_id=? AND discord_id=?",(gid,eid,server,discord_id)).fetchone()
-        return dict(revision=revision,name=answer[0] if answer else row[0] if row else "",spec=answer[1] if answer else row[1] if row else "",status=str(answer[2]) if answer else None)
+        return dict(revision=revision,name=answer[0] if answer else row[0] if row else "",spec=answer[1] if answer else row[1] if row else "",status=str(answer[2]) if answer else None,
+                    ticket=issue_dialog(db,gid,eid,server,channel,message,discord_id,None,revision) if with_ticket else None)
 
-def guest_respond(connect,server,channel,message,discord_id,status,revision=None,name=None,spec=None,display_name=None,limit=16*1024*1024):
+def guest_respond(connect,server,channel,message,discord_id,status,revision=None,name=None,spec=None,display_name=None,limit=16*1024*1024,ticket=None):
     """Guest-only mutation. Recheck bound post, actor, deadlines, ownership and capacity in one transaction."""
     if status not in STATUSES:abort(400)
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         gid,eid,uid,rev=discord_context(db,server,channel,message,discord_id,revision,allow_guest=True)
         if uid is not None:abort(409,"Nutze deine verifizierte Anmeldung.")
+        if ticket is not None:consume_dialog(db,gid,eid,server,channel,message,discord_id,None,rev,ticket)
         obj,data,event=load_event(db,gid,eid,None,rev,guest=True)
         identity=(gid,server,discord_id)
         if status=="remove":
@@ -267,6 +301,7 @@ def guest_cleanup(db,discord_id,server=None,uid=None,limit=16*1024*1024):
     db.row_factory=sqlite3.Row
     condition="discord_id=?" + (" AND server_id=?" if server else "")
     args=(discord_id,server) if server else (discord_id,)
+    db.execute("DELETE FROM raid_dialog_tickets")
     replies=db.execute("SELECT * FROM discord_guest_signups WHERE "+condition,args).fetchall()
     adopted=0;withdrawn=0
     affected={}

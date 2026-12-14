@@ -157,3 +157,41 @@ class DiscordGuestTests(unittest.TestCase):
         with connect() as db:db.execute("INSERT INTO hidden_events VALUES (?,?)",("g1",self.eid))
         with self.assertRaises(HTTPException):self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration")
         with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],0)
+
+    def test_guest_dialog_replay_and_newer_dialog(self):
+        def ticket():
+            return guest_context(connect,self.server,self.channel,self.message,self.actor,with_ticket=True)["ticket"]
+        first=ticket();second=ticket()
+        args=dict(name="Guestfixture",spec="shaman_restoration",revision="1")
+        with self.assertRaises(HTTPException):self.guest(self.actor,"6",ticket=first,**args)
+        self.assertEqual(self.guest(self.actor,"6",ticket=second,**args),"6")
+        with self.assertRaises(HTTPException):self.guest(self.actor,"8",ticket=second,**args)
+        stale=ticket()
+        self.guest(self.actor,"remove")
+        with self.assertRaises(HTTPException):self.guest(self.actor,"6",ticket=stale,**args)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],0)
+
+    def test_guest_ticket_bound_to_actor_and_expiry(self):
+        ticket=guest_context(connect,self.server,self.channel,self.message,self.actor,with_ticket=True)["ticket"]
+        args=dict(name="Guestfixture",spec="shaman_restoration",revision="1",ticket=ticket)
+        with self.assertRaises(HTTPException):self.guest(self.other,"6",**args)
+        with connect() as db:db.execute("UPDATE raid_dialog_tickets SET expires=0")
+        with self.assertRaises(HTTPException):self.guest(self.actor,"6",**args)
+
+    def test_verified_dialog_rejects_web_change_and_aba(self):
+        from raid_signup import discord_choices
+        with connect() as db:db.execute("INSERT INTO discord_account_links VALUES ('fixture-leader',?,'example',0)",(self.actor,))
+        context=(connect,self.server,self.channel,self.message,self.actor)
+        ticket=discord_choices(*context,with_ticket=True)[4]
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=self.args).status_code,302)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(self.args,status="remove")).status_code,302)
+        with self.assertRaises(HTTPException):discord_respond(*context,"6",role="H",key="main",revision="1",ticket=ticket)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
+
+    def test_guest_delete_invalidates_unsubmitted_dialog(self):
+        from raid_signup import guest_cleanup
+        ticket=guest_context(connect,self.server,self.channel,self.message,self.actor,with_ticket=True)["ticket"]
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            guest_cleanup(db,self.actor,self.server)
+        with self.assertRaises(HTTPException):self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration",ticket=ticket)
