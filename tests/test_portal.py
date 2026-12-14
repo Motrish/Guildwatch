@@ -61,6 +61,23 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.get("/account",follow_redirects=True).status_code,200)
         self.assertEqual(self.c.post("/settings/guild",data={}).status_code,400)
 
+    def test_navigation_icons_are_local_and_accessible(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        html=self.c.get("/settings/account").text
+        for key in ("dashboard","overview","guild","loot","roster","recipes","preferences",
+                    "account","my-characters","settings","roles","control"):
+            self.assertGreaterEqual(html.count('data-nav-icon="'+key+'"'),2,key)
+        icons=re.findall(r'<svg class="nav-icon"[^>]*>.*?</svg>',html,re.S)
+        self.assertTrue(icons)
+        for svg in icons:
+            self.assertIn('aria-hidden="true"',svg)
+            self.assertIn('focusable="false"',svg)
+            self.assertIn('stroke="currentColor"',svg)
+            self.assertNotIn('href=',svg)
+        self.assertRegex(html,r'aria-current="page" href="/settings/account"><svg')
+
     def test_navigation_cleanup_legacy_routes_and_widgets(self):
         import dashboard_layout
         with connect() as db:
