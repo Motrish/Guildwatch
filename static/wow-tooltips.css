@@ -8,12 +8,12 @@ img.wow-icon.tiny{width:20px;height:20px;max-width:20px;max-height:20px;flex:0 0
 .wow-ref{display:inline-flex;align-items:center;gap:8px;min-width:0;text-align:left;vertical-align:middle;line-height:1.35}
 button.wow-ref{background:transparent;border:0;border-radius:3px;color:inherit;min-height:0;padding:0;justify-content:flex-start;box-shadow:none;font:inherit;cursor:help;filter:none}
 button.wow-ref:hover{filter:none;text-decoration:none}
-button.wow-ref:focus-visible,a.wow-ref:focus-visible{outline:2px solid #d6ad64;outline-offset:3px}
+button.wow-ref:focus-visible,a.wow-ref:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 .wow-ref strong{min-width:0;overflow-wrap:anywhere}.wow-ref:hover strong{text-decoration:underline;text-underline-offset:3px}
 .craft-ref{flex:1;align-self:stretch}.craft-ref .craft-title{flex:1}.craft-count{margin-left:auto;white-space:nowrap;min-width:25px;text-align:right}.craft-chevron{width:12px;text-align:center}
 .name-with-icon{display:inline-flex;align-items:center;gap:8px;vertical-align:middle;min-width:0}
 .class-icon-empty{display:block;width:20px;height:20px;flex:0 0 20px;border:1px solid #514332;border-radius:3px;box-sizing:border-box;background:#251f16;color:#9c8b70;text-align:center;font-size:13px;line-height:18px}
-.roster-table td{vertical-align:middle;padding:8px 12px}.roster-table th:first-child{width:42%}
+.roster-table td{vertical-align:middle;padding:var(--gw-table-padding-y) var(--gw-table-padding-x)}.roster-table th:first-child{width:42%}
 .twink-row td:first-child{padding-left:32px}.player{align-items:center;flex-wrap:wrap}
 .prof-link{align-items:center;gap:9px}.module-row{align-items:center}
 .wow-tooltip{position:fixed;z-index:10000;width:max-content;max-width:min(360px,calc(100vw - 20px));max-height:calc(100vh - 20px);overflow:auto;pointer-events:none;border:1px solid #817e86;border-radius:5px;background:linear-gradient(145deg,#101523,#090c19 85%);box-shadow:0 6px 24px #000b,inset 0 0 0 1px #343847;padding:11px 13px;color:#fff;font:13px/1.45 Arial,sans-serif;text-align:left}
@@ -22,14 +22,14 @@ button.wow-ref:focus-visible,a.wow-ref:focus-visible{outline:2px solid #d6ad64;o
 .wow-tooltip-line{display:flex;justify-content:space-between;gap:16px;white-space:pre-wrap;overflow-wrap:anywhere}.wow-tooltip-line>span{min-width:0}.wow-tooltip-line>span:last-child:not(:first-child){text-align:right}
 .wow-tooltip-line.c-y,.wow-tooltip-line.k-desc,.wow-tooltip-line.k-set{color:#ffd100}.wow-tooltip-line.c-g{color:#1eff00}.wow-tooltip-line.c-gr{color:#9d9d9d}.wow-tooltip-line.c-r{color:#ff5050}.wow-tooltip-line.c-b{color:#69ccf0}
 .wow-tooltip-space{height:6px}.wow-tooltip-rule{height:1px;background:#434751;margin:5px 0}.wow-tooltip-note{font-size:11px;color:#a6abb8;margin-top:6px}.wow-tooltip-footer{font-size:10px;color:#9ba0b0;border-top:1px solid #343847;margin-top:8px;padding-top:5px}
-@media(max-width:600px){.craft-row>summary{gap:7px}.craft-title strong{font-size:13px}.craft-title small{font-size:10px}.roster-table td{padding:7px 9px}.wow-tooltip{max-width:calc(100vw - 20px)}}
+@media(max-width:600px){.craft-row>summary{gap:7px}.craft-title strong{font-size:13px}.craft-title small{font-size:10px}.wow-tooltip{max-width:calc(100vw - 20px)}}
 
 /* Mobile-first interaction overrides. Loaded after portal.css. */
 .mobile-nav,.mobile-guild-nav,.month-agenda{display:none}
 .identity-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .craft-search{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr)}
 .craft-search button,.craft-search .secondary{grid-column:auto;justify-self:stretch}
-.craft-search .secondary{min-height:42px}
+.craft-search .secondary{min-height:var(--gw-control-height)}
 @media(max-width:850px){
   .craft-layout{grid-template-columns:minmax(0,1fr)}
   .craft-sidebar{grid-row:auto}
@@ -45,19 +45,19 @@ button.wow-ref:focus-visible,a.wow-ref:focus-visible{outline:2px solid #d6ad64;o
   .brand small{font-size:8px;letter-spacing:.5px}.mark{width:34px;height:34px;flex-shrink:0;font-size:23px}
   .desktop-nav,.desktop-guild-tabs{display:none}
   .mobile-nav{display:block;position:relative;flex-shrink:0}
-  .mobile-nav summary,.mobile-guild-nav summary{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:#231d15;color:var(--gold);cursor:pointer;list-style:none}
+  .mobile-nav summary,.mobile-guild-nav summary{display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 11px;border:1px solid var(--line);border-radius:var(--gw-radius-control);background:var(--surface-raised);color:var(--gold);cursor:pointer;list-style:none}
   .mobile-nav summary::-webkit-details-marker,.mobile-guild-nav summary::-webkit-details-marker{display:none}
-  .mobile-navlinks{position:absolute;right:0;top:calc(100% + 6px);display:grid;width:min(260px,calc(100vw - 24px));gap:4px;padding:8px;background:#1a1712;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 24px #0009}
+  .mobile-navlinks{position:absolute;right:0;top:calc(100% + 6px);display:grid;width:min(260px,calc(100vw - 24px));gap:4px;padding:var(--gw-space-2);background:var(--panel);border:1px solid var(--line);border-radius:var(--gw-radius-card);box-shadow:0 10px 24px #0009}
   .mobile-navlinks>a,.mobile-navlinks button{display:flex;align-items:center;min-height:44px;padding:8px 12px;width:100%;text-align:left;justify-content:flex-start}
   .mobile-guild-nav{display:block;margin:12px 0}
   .mobile-guild-nav summary{justify-content:space-between;color:var(--muted)}
   .mobile-guild-nav summary strong{color:var(--gold);text-align:right}
   .mobile-guild-nav nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:8px;border:1px solid var(--line);border-radius:8px;margin-top:5px}
   .mobile-guild-nav nav a{min-height:44px;padding:8px;display:flex;align-items:center;border:1px solid transparent;border-radius:6px;color:var(--text);font-size:14px;overflow-wrap:anywhere}
-  .mobile-guild-nav nav a.selected{border-color:#785c35;background:#352a1b;color:var(--gold)}
+  .mobile-guild-nav nav a.selected{border-color:var(--gold);background:var(--gw-row-selected);color:var(--gold)}
   .hero,.guild-hero{margin:12px 0 20px;padding:28px 14px;border-radius:12px}
-  .hero h1{font-size:clamp(28px,8vw,42px)}h1{font-size:26px}h2{font-size:19px}.guild-heading{margin:18px 0 12px}
-  .panel,.form-card,.guild-card{padding:14px;border-radius:10px}
+  .hero h1{font-size:clamp(28px,8vw,42px)}.guild-heading{margin:18px 0 12px}
+  .panel,.form-card,.guild-card{padding:var(--gw-card-padding);border-radius:var(--gw-radius-card)}
   .section-title{flex-wrap:wrap;gap:8px;margin:18px 0 12px}
   .section-title>*,.manage-row>*,.event-heading,.module-info,.guild-card>div,.name-with-icon,.wow-ref{min-width:0;max-width:100%;overflow-wrap:anywhere}
   .stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:8px;margin:14px 0}
@@ -66,37 +66,37 @@ button.wow-ref:focus-visible,a.wow-ref:focus-visible{outline:2px solid #d6ad64;o
   .dashboard-grid>*,.craft-layout>*,.stack>*{min-width:0}
   .event-header{padding:14px;gap:10px}.event-heading h3{font-size:20px}.event-body{padding:14px}
   .actions{gap:8px}.actions .btn{flex:1 1 140px}
-  .btn,button:not(.wow-ref){min-height:44px;padding:8px 12px}
+  .btn,button:not(.wow-ref):not(.talent-node){min-height:var(--gw-control-height);padding:var(--gw-space-2) var(--gw-space-3)}
   input:not([type=checkbox]),select,textarea{font-size:16px;min-width:0;max-width:100%}
   .inline,.search{align-items:stretch;gap:8px}.inline label{min-width:0;flex:1 1 100%}
   .inline button,.inline .btn{align-self:stretch;flex:1 1 100%}.search input{min-width:0}
   .checks label{min-height:42px}.checks input{flex-shrink:0;width:20px;height:20px}
   .identity-fields{grid-template-columns:minmax(0,1fr)}
   .module-row{flex-wrap:wrap;gap:6px}.module-row>small{margin-left:auto}
-  .craft-layout>.panel{padding:12px}.craft-row>summary{min-height:52px;padding:6px;gap:6px}
+  .craft-layout>.panel{padding:var(--gw-card-padding)}.craft-row>summary{min-height:52px;padding:6px;gap:6px}
   .craft-chevron{width:34px;min-height:44px;display:grid;place-items:center;flex-shrink:0}
   .craft-count{min-width:18px}.craft-title strong{overflow-wrap:anywhere}
   .craft-person{gap:5px}.craft-detail{padding:8px}
   .prof-link,.prof-entry summary,.skill-person{min-height:44px;align-items:center}
   .pagination{gap:8px;flex-wrap:wrap}
-  .roster-table{overflow:visible}
+  .roster-table{overflow:visible;border:0;border-radius:0}
   .member-table,.member-table tbody{display:block;width:100%}
   .member-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .member-table tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 10px;padding:10px 8px;border-bottom:1px solid var(--line)}
   .member-table td{display:block;min-width:0;border:0;padding:2px!important;overflow-wrap:anywhere;font-size:13px}
   .member-table td:first-child,.member-table td:last-child{grid-column:1/-1}
-  .member-table td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:11px}
-  .member-table .twink-row{margin-left:15px;padding-left:9px;border-left:2px solid #78613b;background:#211b14}
+  .member-table td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:var(--gw-font-xs)}
+  .member-table .twink-row{margin-left:15px;padding-left:9px;border-left:2px solid var(--border-strong);background:var(--surface-inset)}
   .member-table .twink-row td{background:transparent}
   .calendar-scroll{display:none}.month-agenda{display:block}
   .agenda-day{margin:14px 0}.agenda-day h3{font-size:14px;color:var(--gold);margin-bottom:5px}
-  .agenda-event{border:1px solid var(--line);border-radius:7px;background:#231c14;margin:5px 0;padding:8px}
+  .agenda-event{border:1px solid var(--line);border-radius:var(--gw-radius-control);background:var(--surface-inset);margin:var(--gw-space-1) 0;padding:var(--gw-space-2)}
   .agenda-event summary{display:flex;align-items:center;gap:10px;min-height:38px;cursor:pointer}
   .agenda-event time{color:var(--gold);flex-shrink:0}.agenda-event strong{min-width:0;overflow-wrap:anywhere}
   .agenda-event p{white-space:pre-wrap}
   footer{margin-top:24px!important;padding:20px 0}
 }
-@media(max-width:380px){.brand small{display:none}.craft-search{grid-template-columns:minmax(0,1fr)}.craft-search label:first-child{grid-column:auto}.mobile-guild-nav nav{grid-template-columns:minmax(0,1fr)}.panel,.form-card{padding:11px}}
+@media(max-width:380px){.brand small{display:none}.craft-search{grid-template-columns:minmax(0,1fr)}.craft-search label:first-child{grid-column:auto}.mobile-guild-nav nav{grid-template-columns:minmax(0,1fr)}}
 .wow-tooltip.touch-open{position:fixed;left:8px!important;right:8px!important;top:auto!important;bottom:calc(8px + env(safe-area-inset-bottom));width:auto;max-width:none;max-height:65vh;pointer-events:auto;overscroll-behavior:contain}
 .wow-tooltip-close{display:block;margin:0 0 8px auto;min-height:36px;padding:4px 12px;background:#252a3b;color:white;border:1px solid #666d80}
 
@@ -105,7 +105,7 @@ button.wow-ref:focus-visible,a.wow-ref:focus-visible{outline:2px solid #d6ad64;o
 .member-filters{display:grid;grid-template-columns:2fr 1fr 1fr minmax(100px,.7fr);gap:10px;align-items:end}
 .member-actions{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:12px 0}
 .member-actions>span{margin-right:auto}.member-actions .btn{font-size:12px;min-height:34px;padding:5px 10px}
-.twink-toggle{display:inline-flex;flex-shrink:0;gap:4px;padding:3px 6px;min-height:28px;min-width:40px;color:var(--gold);background:#292217;border:1px solid var(--line);border-radius:5px}
+.twink-toggle{display:inline-flex;flex-shrink:0;gap:4px;padding:3px 6px;min-height:28px;min-width:40px;color:var(--gold);background:var(--surface-raised);border:1px solid var(--line);border-radius:var(--gw-radius-sm)}
 .twink-toggle small{font-size:11px}.twink-toggle:disabled{opacity:.4;cursor:default}.twink-spacer{display:block;width:40px;flex-shrink:0}
 .member-context td{opacity:.65}.member-table tbody+tbody .main-row td{border-top:1px solid var(--line)}
 .loot-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:18px}
@@ -117,20 +117,20 @@ button.wow-ref:focus-visible,a.wow-ref:focus-visible{outline:2px solid #d6ad64;o
 .community-text,.community-text span,.community-log .module-info strong{font-weight:400}.community-text{white-space:pre-wrap;overflow-wrap:anywhere}
 .raid-role-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
 .event-card:has(.raid-role-grid) {grid-column:1/-1}
-.raid-role-group{border:1px solid var(--line);border-radius:7px;padding:9px;min-width:0;background:#17140f}
+.raid-role-group{border:1px solid var(--line);border-radius:var(--gw-radius-control);padding:var(--gw-space-2);min-width:0;background:var(--surface-inset)}
 .raid-role-group[data-role="multi"],.raid-role-group[data-role="unknown"]{grid-column:1/-1}
 .raid-role-heading{display:flex;justify-content:space-between;color:var(--gold);gap:6px}
-.raid-role-group[data-role="T"] .raid-role-heading{color:#8fbbeb}.raid-role-group[data-role="H"] .raid-role-heading{color:var(--green)}.raid-role-group[data-role="D"] .raid-role-heading{color:#eab09b}
+.raid-role-group[data-role="T"] .raid-role-heading{color:var(--tank-color)}.raid-role-group[data-role="H"] .raid-role-heading{color:var(--green)}.raid-role-group[data-role="D"] .raid-role-heading{color:var(--damage-color)}
 .raid-player{font-size:12px;gap:4px;align-items:center}.raid-player .wow-ref{flex:1;min-width:0}.raid-status{font-size:11px;overflow-wrap:anywhere}.raid-player .raid-role-tags{margin-left:auto}
 @media(max-width:1000px){.loot-columns .module-info{display:flex;flex-wrap:wrap}.loot-columns .module-row{flex-wrap:wrap}.loot-columns .module-row>small{margin-left:auto}}
 @media(max-width:700px){.member-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.member-filters label:first-child{grid-column:1/-1}.member-actions>span{flex:1 1 100%}.member-actions .btn{flex:1 1 120px}.twink-toggle{min-width:44px;min-height:44px}.loot-columns{grid-template-columns:minmax(0,1fr)}.loot-columns .module-info{display:flex;flex-wrap:wrap}.compact-log .module-info{gap:4px 8px}.raid-role-grid{grid-template-columns:minmax(0,1fr)}.raid-role-group[data-role="multi"],.raid-role-group[data-role="unknown"]{grid-column:auto}.raid-player{font-size:13px}}
 
 .error-page{margin:40px auto;max-width:560px}.character-hero h1 .wow-ref{font-size:clamp(22px,4vw,36px)}.character-hero .wow-icon.tiny{width:32px;height:32px}.profile-link{font-size:12px;color:var(--gold);white-space:nowrap;flex-shrink:0}.character-gear .module-row{display:grid;grid-template-columns:110px minmax(0,1fr) auto;gap:8px}.character-gear .wow-ref{min-width:0;overflow-wrap:anywhere}@media(max-width:700px){.character-gear .module-row{grid-template-columns:minmax(0,1fr) auto}.character-gear .module-row>.muted{grid-column:1/-1}.profile-link{min-height:44px;display:inline-flex;align-items:center}.error-page{margin:20px auto}}
 
-.armory-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.armory-tabs a{padding:9px 12px;border:1px solid #40516a;border-radius:8px}.armory-tabs a.active{background:#28374c;color:#e3c88a}.armory-paper{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) minmax(0,1fr);gap:10px;align-items:start}.armory-render{display:grid;place-items:center;min-height:220px}.armory-render img{max-width:100%;max-height:520px;object-fit:contain}.armory-item{padding:5px;border-bottom:1px solid #38455a}.armory-item summary{cursor:pointer;overflow-wrap:anywhere}.armory-item summary .wow-ref{display:flex;align-items:center;font-size:13px}.armory-tooltip-line{font-size:12px;white-space:pre-line;overflow-wrap:anywhere}.armory-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.armory-reputation{display:grid;grid-template-columns:1fr auto;gap:6px;margin:10px 0}.armory-reputation progress{grid-column:1/-1;width:100%;accent-color:#69a776}@media(max-width:700px){.armory-paper{grid-template-columns:repeat(2,minmax(0,1fr))}.armory-render{grid-column:1/-1;grid-row:1;min-height:0}.armory-render img{max-height:260px}.armory-stats{grid-template-columns:1fr}.armory-tabs a{min-height:44px}.armory-item .wow-ref{min-width:0;overflow-wrap:anywhere}}
+.armory-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.armory-tabs a{padding:var(--gw-space-2) var(--gw-space-3);border:1px solid var(--line);border-radius:var(--gw-radius-control);font-size:var(--gw-font-sm);color:var(--text)}.armory-tabs a.active{background:var(--gw-row-selected);color:var(--gold);border-color:var(--gold)}.armory-paper{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) minmax(0,1fr);gap:10px;align-items:start}.armory-render{display:grid;place-items:center;min-height:220px}.armory-render img{max-width:100%;max-height:520px;object-fit:contain}.armory-item{padding:5px;border-bottom:1px solid var(--line)}.armory-item summary{cursor:pointer;overflow-wrap:anywhere}.armory-item summary .wow-ref{display:flex;align-items:center;font-size:13px}.armory-tooltip-line{font-size:12px;white-space:pre-line;overflow-wrap:anywhere}.armory-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.armory-reputation{display:grid;grid-template-columns:1fr auto;gap:6px;margin:10px 0}.armory-reputation progress{grid-column:1/-1;width:100%;accent-color:var(--green)}@media(max-width:700px){.armory-paper{grid-template-columns:repeat(2,minmax(0,1fr))}.armory-render{grid-column:1/-1;grid-row:1;min-height:0}.armory-render img{max-height:260px}.armory-stats{grid-template-columns:1fr}.armory-tabs a{min-height:44px}.armory-item .wow-ref{min-width:0;overflow-wrap:anywhere}}
 
 @media(max-width:500px){}
 
-.character-link,.character-text-link{cursor:pointer;text-decoration:none}.character-link:hover,.character-text-link:hover{text-decoration:underline;text-underline-offset:3px}.character-link:not([href]){cursor:default}.character-link strong{font-weight:500}.character-craft .prof-link progress{width:100%;height:8px}.character-craft .prof-entry>summary{cursor:pointer}.character-craft .recipe-rows{padding:8px}.character-craft .recipe-rows .module-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.curated-stats{max-width:900px;column-gap:28px}.curated-stats .manage-row{padding:9px 0}.rep-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:960px}.rep-group{padding:12px;border:1px solid #40516a;border-radius:8px;min-width:0}.rep-group h3{margin:0 0 12px}.compact-reputation{grid-template-columns:1fr;gap:3px;margin:9px 0}.compact-reputation span{font-size:12px;color:#aab8ca}.compact-reputation progress{height:8px;width:min(100%,290px);grid-column:1}.pvp-rank-heading{display:flex;align-items:center;gap:14px;margin:12px 0}.pvp-rank-icon{display:grid;place-items:center;width:52px;height:60px;background:linear-gradient(135deg,#bb9a53,#494137);clip-path:polygon(10% 0,90% 0,100% 70%,50% 100%,0 70%);color:#fff;font-size:24px;text-shadow:0 1px 2px #000}.quest-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.quest-active,.quest-completed{min-width:0;border:1px solid #40516a;border-radius:8px;padding:12px}.quest-active{background:linear-gradient(135deg,#2c2922,#171d25)}.quest-columns details{margin:6px 0}.quest-columns summary{cursor:pointer;background:#29384a;padding:8px;border-radius:5px;font-weight:600;display:flex;justify-content:space-between;gap:8px}.quest-entry{display:flex;align-items:flex-start;gap:7px;padding:7px 8px;text-decoration:none;overflow-wrap:anywhere;border-bottom:1px solid #ffffff0a;color:#c4d2e0}.quest-entry:hover{background:#ffffff0b}.quest-entry.active-quest{color:#f1d29a}.quest-symbol{width:16px;flex-shrink:0;color:#e7bc58}.quest-completed .quest-symbol{color:#78b785}.quest-entry span:last-child{min-width:0}.quest-entry small{color:#a7b3c1}.armory-render img[hidden]{display:none}
+.character-link,.character-text-link{cursor:pointer;text-decoration:none}.character-link:hover,.character-text-link:hover{text-decoration:underline;text-underline-offset:3px}.character-link:not([href]){cursor:default}.character-link strong{font-weight:500}.character-craft .prof-link progress{width:100%;height:8px}.character-craft .prof-entry>summary{cursor:pointer}.character-craft .recipe-rows{padding:8px}.character-craft .recipe-rows .module-row{display:flex;justify-content:space-between;align-items:center;gap:8px}.curated-stats{max-width:900px;column-gap:28px}.curated-stats .manage-row{padding:9px 0}.rep-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:960px}.rep-group{padding:var(--gw-space-3);border:1px solid var(--line);border-radius:var(--gw-radius-card);min-width:0;background:var(--surface-inset)}.rep-group h3{margin:0 0 12px}.compact-reputation{grid-template-columns:1fr;gap:3px;margin:9px 0}.compact-reputation span{font-size:var(--gw-font-sm);color:var(--muted)}.compact-reputation progress{height:8px;width:min(100%,290px);grid-column:1}.pvp-rank-heading{display:flex;align-items:center;gap:14px;margin:12px 0}.pvp-rank-icon{display:grid;place-items:center;width:52px;height:60px;background:linear-gradient(135deg,#bb9a53,#494137);clip-path:polygon(10% 0,90% 0,100% 70%,50% 100%,0 70%);color:#fff;font-size:24px;text-shadow:0 1px 2px #000}.quest-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.quest-active,.quest-completed{min-width:0;border:1px solid var(--line);border-radius:var(--gw-radius-card);padding:var(--gw-space-3);background:var(--surface-inset)}.quest-active{border-color:var(--border-strong)}.quest-columns details{margin:6px 0}.quest-columns summary{cursor:pointer;background:var(--surface-raised);padding:var(--gw-space-2);border-radius:var(--gw-radius-sm);font-weight:600;display:flex;justify-content:space-between;gap:8px}.quest-entry{display:flex;align-items:flex-start;gap:7px;padding:7px 8px;text-decoration:none;overflow-wrap:anywhere;border-bottom:1px solid var(--line);color:var(--text)}.quest-entry:hover{background:var(--gw-row-hover)}.quest-entry.active-quest{color:var(--gold)}.quest-symbol{width:16px;flex-shrink:0;color:var(--gold)}.quest-completed .quest-symbol{color:var(--green)}.quest-entry span:last-child{min-width:0}.quest-entry small{color:var(--muted)}.armory-render img[hidden]{display:none}
 @media(max-width:850px){.rep-groups,.quest-columns{grid-template-columns:1fr}.curated-stats{gap:0}}
 @media(max-width:720px){}
