@@ -68,6 +68,9 @@ class DiscordGuestTests(unittest.TestCase):
             published=raid_plan.published(db,"g1",event)
             self.assertEqual({p["name"]:p["position"] for p in published},{"Guestfixture":1,"Main":0})
             self.assertEqual(len(guest_export(db,self.actor,self.server)["signups"]),1)
+            self.assertEqual(len(guest_export(db,self.actor,self.server)["positions"]),2)
+            self.assertEqual(guest_export(db,self.other,self.server)["positions"],[])
+            self.assertEqual(guest_export(db,self.actor,"923456789012345678")["positions"],[])
             self.assertEqual(guest_export(db,self.other,self.server)["signups"],[])
         page=self.c.get("/guild/g1/events/plan?id="+self.eid,follow_redirects=True)
         self.assertEqual(page.status_code,200)
@@ -105,3 +108,27 @@ class DiscordGuestTests(unittest.TestCase):
             self.assertEqual(guest_cleanup(db,self.actor,uid=1)["withdrawn"],1)
             self.assertEqual(tuple(db.execute("SELECT * FROM event_signups").fetchone()),old)
             self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],0)
+
+    def test_existing_guest_reply_is_preferred_over_global_default(self):
+        self.assertEqual(self.guest(self.actor,"8",name="Guestfixture",spec="shaman_restoration"),"8")
+        with connect() as db:
+            db.execute("UPDATE discord_raid_guests SET name='Otherfixture',spec='mage_fire' WHERE discord_id=?",(self.actor,))
+        context=guest_context(connect,self.server,self.channel,self.message,self.actor)
+        self.assertEqual((context["name"],context["spec"],context["status"]),("Guestfixture","shaman_restoration","8"))
+
+    def test_parallel_guest_and_verified_last_slot(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from raid_signup import respond
+        barrier=Barrier(2)
+        def guest():
+            barrier.wait(timeout=10)
+            return self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration")
+        def registered():
+            barrier.wait(timeout=10)
+            with connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                return respond(db,"g1",self.eid,1,"1","main","H","6")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a=pool.submit(guest);b=pool.submit(registered)
+            self.assertEqual(sorted([a.result(timeout=30),b.result(timeout=30)]),["5","6"])

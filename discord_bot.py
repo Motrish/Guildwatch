@@ -383,7 +383,9 @@ class SignupBoard(discord.ui.View):
         try:
             guest=await asyncio.to_thread(raid_signup.guest_context,connect,*context)
             if guest is not None:
-                await interaction.response.send_message("Wähle einen Statusbutton für die Gastanmeldung.",ephemeral=True);return
+                if guest["status"] not in raid_signup.STATUSES or guest["status"]=="remove":
+                    await interaction.response.send_message("Wähle zuerst einen Statusbutton für die Gastanmeldung.",ephemeral=True);return
+                await interaction.response.send_modal(GuestSignupModal(interaction.user.id,context,guest["revision"],guest["status"],guest,None,self.bot.class_icons,self.bot.spec_icons));return
         except HTTPException as exc:
             await interaction.response.send_message(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True);return
         await interaction.response.defer(ephemeral=True,thinking=True)
@@ -480,7 +482,10 @@ class GuildsyncBot(discord.Client):
             await interaction.response.defer(ephemeral=True,thinking=True)
             with connect() as db:
                 data=raid_signup.guest_export(db,str(interaction.user.id),str(interaction.guild_id))
-            attachment=discord.File(io.BytesIO(json.dumps(data,ensure_ascii=False,indent=2).encode()),filename="guildwatch-gastdaten.json")
+            payload=json.dumps(data,ensure_ascii=False,indent=2).encode()
+            if len(payload)>7*1024*1024:
+                await interaction.followup.send("Export zu groß. Bitte Betreiber kontaktieren.",ephemeral=True);return
+            attachment=discord.File(io.BytesIO(payload),filename="guildwatch-gastdaten.json")
             await interaction.followup.send("Deine Gastdaten dieses Servers.",file=attachment,ephemeral=True,allowed_mentions=MENTIONS)
 
         @self.tree.command(name="guildwatch-gast-loeschen",description="Eigene Gastdaten dieses Servers löschen")

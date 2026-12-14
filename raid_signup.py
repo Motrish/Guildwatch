@@ -203,7 +203,8 @@ def guest_context(connect,server,channel,message,discord_id):
         gid,eid,uid,revision=discord_context(db,server,channel,message,discord_id,allow_guest=True)
         if uid is not None:return None
         row=db.execute("SELECT name,spec FROM discord_raid_guests WHERE guild_id=? AND server_id=? AND discord_id=?",(gid,server,discord_id)).fetchone()
-        return dict(revision=revision,name=row[0] if row else "",spec=row[1] if row else "")
+        answer=db.execute("SELECT name,spec,status FROM discord_guest_signups WHERE guild_id=? AND event_id=? AND server_id=? AND discord_id=?",(gid,eid,server,discord_id)).fetchone()
+        return dict(revision=revision,name=answer[0] if answer else row[0] if row else "",spec=answer[1] if answer else row[1] if row else "",status=str(answer[2]) if answer else None)
 
 def guest_respond(connect,server,channel,message,discord_id,status,revision=None,name=None,spec=None,display_name=None,limit=16*1024*1024):
     """Guest-only mutation. Recheck bound post, actor, deadlines, ownership and capacity in one transaction."""
@@ -249,7 +250,8 @@ def guest_export(db,discord_id,server=None):
     condition="discord_id=?" + (" AND server_id=?" if server else "")
     args=(discord_id,server) if server else (discord_id,)
     return {"defaults":[dict(r) for r in db.execute("SELECT guild_id,server_id,name,class_token,spec,display_name,updated FROM discord_raid_guests WHERE "+condition,args)],
-            "signups":[dict(r) for r in db.execute("SELECT guild_id,event_id,server_id,name,class_token,spec,role,status,display_name FROM discord_guest_signups WHERE "+condition,args)]}
+            "signups":[dict(r) for r in db.execute("SELECT guild_id,event_id,server_id,name,class_token,spec,role,status,display_name FROM discord_guest_signups WHERE "+condition,args)],
+            "positions":[dict(r) for r in db.execute("SELECT guild_id,event_id,server_id,stage,position,spec,role FROM raid_guest_plan_positions WHERE "+condition,args)]}
 
 def guest_cleanup(db,discord_id,server=None,uid=None,limit=16*1024*1024):
     """Caller owns write transaction. On linking, adopt only matching proven characters
