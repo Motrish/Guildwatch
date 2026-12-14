@@ -448,6 +448,38 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM bnet_auth_flow").fetchone()[0],0)
             self.assertEqual(db.execute("SELECT count(*) FROM portal_config WHERE name='setup_token'").fetchone()[0],1)
 
+    def test_setup_reports_safe_upstream_failure_details(self):
+        from urllib.error import HTTPError, URLError
+        with connect() as db:
+            db.execute("DELETE FROM guild_keys")
+            db.execute("DELETE FROM guilds")
+            db.execute("DELETE FROM users")
+            db.execute("INSERT INTO portal_config VALUES ('setup_token',?)",(sha256(b"setup").hexdigest(),))
+        self.addCleanup(self.clear_setup_config)
+        page=self.c.get("/setup",base_url=ORIGIN)
+        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+        data=dict(csrf=csrf,token="setup",name="Fixture",region="EU",ruleset="PvE",faction="Alliance",
+                  client_id="fixture-client",client_secret="fixture-secret",origin=ORIGIN)
+        response=self.c.post("/setup",base_url=ORIGIN,data=dict(data,token="wrong"))
+        self.assertEqual(response.status_code,403)
+        self.assertIn("Setup-Code ungültig",response.text)
+        for error,status,message in (
+            (HTTPError("https://oauth.battle.net/token",401,"private-upstream-detail",{},None),400,"API-Zugangsdaten abgelehnt"),
+            (URLError("private-upstream-detail"),503,"DNS, Internetzugang und TLS"),
+            (HTTPError("https://oauth.battle.net/token",503,"private-upstream-detail",{},None),503,"derzeit nicht verfügbar"),
+            (ValueError("private-upstream-detail"),400,"Ungültige API-Antwort"),
+        ):
+            with self.subTest(message=message),patch("bnet_portal.credentials",side_effect=error):
+                response=self.c.post("/setup",base_url=ORIGIN,data=data)
+                self.assertEqual(response.status_code,status)
+                self.assertIn(message,response.text)
+                self.assertNotIn("private-upstream-detail",response.text)
+                self.assertNotIn("fixture-secret",response.text)
+                self.assertIn("Zurück zur Einrichtung",response.text)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_auth_flow").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM portal_config WHERE name='setup_token'").fetchone()[0],1)
+
     def test_setup_single_guild(self):
         import hashlib
         with connect() as db:

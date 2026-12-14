@@ -468,6 +468,13 @@ def install(app, connect):
         labels={400:"Ungültige Eingabe",401:"Anmeldung erforderlich",403:"Kein Zugriff",404:"Seite nicht gefunden",405:"Aktion nicht verfügbar",409:"Konflikt",413:"Daten zu groß",429:"Zu viele Anfragen",500:"Interner Fehler",503:"Dienst nicht verfügbar"}
         detail="Die Anfrage konnte nicht verarbeitet werden."
         if code in (400,409,413,429):detail=error.description
+        if request.endpoint in ("portal.setup","portal.blizzard_settings") and code in (403,503) and error.description in {
+            "Setup-Code fehlt auf dem Server. Erzeuge einen neuen Code und lade die Einrichtung neu.",
+            "Setup-Code ungültig. Prüfe den einmaligen Code vom Docker-Host.",
+            "Blizzard-API derzeit nicht verfügbar.",
+            "Blizzard-API nicht erreichbar. DNS, Internetzugang und TLS auf dem Server prüfen.",
+            "Blizzard-API nicht eingerichtet.",
+        }:detail=error.description
         return render_template("portal.html",view="error",error_code=code,error_title=ui(labels[code]),error_detail=ui(detail)),code
 
     def raid_roles_visible(obj):

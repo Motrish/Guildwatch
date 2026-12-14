@@ -855,5 +855,11 @@
   "Blizzard-Verbindung wird geprüft. Anschließend öffnet sich die Battle.net-Anmeldung.": "Checking the Blizzard connection. Battle.net sign-in will open next.",
   "HTTPS erforderlich. Reverse Proxy und vertrauenswürdige Weiterleitungsheader prüfen.": "HTTPS required. Check the reverse proxy and trusted forwarding headers.",
   "Setup-Code fehlt auf dem Server. Erzeuge einen neuen Code und lade die Einrichtung neu.": "No setup code exists on the server. Generate a new code and reload setup.",
-  "Setup-Code ungültig. Prüfe den einmaligen Code vom Docker-Host.": "Invalid setup code. Check the one-time code from the Docker host."
+  "Setup-Code ungültig. Prüfe den einmaligen Code vom Docker-Host.": "Invalid setup code. Check the one-time code from the Docker host.",
+  "Blizzard hat die API-Zugangsdaten abgelehnt. Client-ID und Secret prüfen.": "Blizzard rejected the API credentials. Check the client ID and secret.",
+  "Blizzard-API-Limit erreicht. Später erneut versuchen.": "Blizzard API rate limit reached. Try again later.",
+  "Blizzard-API derzeit nicht verfügbar.": "Blizzard API currently unavailable.",
+  "Blizzard-API nicht erreichbar. DNS, Internetzugang und TLS auf dem Server prüfen.": "Blizzard API unreachable. Check server DNS, internet access and TLS.",
+  "Blizzard-Verbindungstest fehlgeschlagen. Ungültige API-Antwort.": "Blizzard connection test failed. Invalid API response.",
+  "Zurück zur Einrichtung": "Back to setup"
 }
