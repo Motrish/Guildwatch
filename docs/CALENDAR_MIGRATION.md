@@ -1,0 +1,7 @@
+# Native calendar migration design (#80)
+
+Snapshots remain authoritative for native and historic events. Event identities, local start time, revisions, participant arrays and unknown fields must survive migration. Existing event_signups, hidden_events, raid_series, raid_series_occurrences, raid_plans and raid_plan_positions remain unchanged. ICS UID is SHA256(guild ID + ":" + event ID) plus @guildsync; neither identifier nor suffix may change.
+
+Offline prototype: python scripts/calendar_migration.py SOURCE_DB NEW_PRIVATE_COPY.db. The source is opened read-only, copied with SQLite online backup, and the versioned projection stores each event separately with its original ordinal and lossless JSON payload. Duplicate IDs abort the transaction. Canonical reconstruction and SQLite integrity checks are performed; rerunning projection on a copy is idempotent. No web worker, bot or scheduler reads the projection.
+
+Proposed cutover (not implemented): map snapshot realm/name to exactly one guild ID, reject ambiguous/orphan mappings, normalize identity and time/revision columns while retaining unknown legacy data, preserve signup/series/plan references, compare event and response counts plus ICS UID sets, and switch all readers/writers atomically after stopping writers. Keep snapshot data for rollback; no dual-write until transaction and conflict tests cover every writer. A projection is not a native storage migration. #44/#48/#80 require approved backup/recovery and operator authorization before cutover. Never deploy this offline copy over a running database.
