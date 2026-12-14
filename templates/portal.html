@@ -216,7 +216,7 @@
 <button {% if view=='setup' %}type="submit" {% if not setup_https or not setup_code_ready %}aria-describedby="setup-blocked" disabled{% endif %}{% elif not bnet_ready %}disabled{% endif %}>{{action_icon('login')}}<span class="action-label">{{ "Mit Battle.net anmelden"|ui }}</span></button></form>
 {% if view=='login' %}<p><a href="{{url_for('portal.recover')}}">{{"Bestehendes Konto übernehmen / wiederherstellen"|ui}}</a></p>{% endif %}</section>
 {% elif view=='error' %}
-<section class="form-card narrow error-page"><p class="eyebrow">GUILDWATCH · {{error_code}}</p><h1>{{ (error_title)|ui }}</h1><p class="muted">{{ (error_detail)|ui }}</p><div class="actions"><a class="btn" href="{{url_for('portal.home')}}">{{action_icon('home')}}<span class="action-label">{{ "Zur Startseite"|ui }}</span></a></div></section>
+<section class="form-card narrow error-page"><p class="eyebrow">GUILDWATCH · {{error_code}}</p><h1>{{ (error_title)|ui }}</h1><p class="muted">{{ (error_detail)|ui }}</p><div class="actions"><a class="btn" href="{{url_for('portal.setup') if request.endpoint=='portal.setup' else url_for('portal.home')}}">{{action_icon('home')}}<span class="action-label">{{ ("Zurück zur Einrichtung" if request.endpoint=='portal.setup' else "Zur Startseite")|ui }}</span></a></div></section>
 {% elif view=='wishlist' %}
 {% include 'wishlist.html' %}
 {% elif view=='diagnostics' %}

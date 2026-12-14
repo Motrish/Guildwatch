@@ -4,6 +4,7 @@ import json
 import secrets
 import sqlite3
 import time
+from urllib.error import HTTPError, URLError
 from flask import abort, flash, g, redirect, render_template, request, session, url_for
 import bnet_auth as auth
 from blizzard_config import settings, validate, save
@@ -37,8 +38,19 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         except ValueError:abort(400,"Gültige Blizzard-Zugangsdaten und exakte öffentliche HTTPS-Adresse erforderlich.")
         try:
             if not credentials(value,force=True):raise ValueError()
-        except (OSError,ValueError,TypeError,KeyError,OverflowError):
-            abort(400,"Blizzard-Verbindungstest fehlgeschlagen. Zugangsdaten prüfen.")
+        except HTTPError as exc:
+            app.logger.warning("Blizzard credential check HTTP %s",exc.code)
+            if exc.code in (400,401,403):
+                abort(400,"Blizzard hat die API-Zugangsdaten abgelehnt. Client-ID und Secret prüfen.")
+            if exc.code==429:
+                abort(429,"Blizzard-API-Limit erreicht. Später erneut versuchen.")
+            abort(503,"Blizzard-API derzeit nicht verfügbar.")
+        except (URLError,OSError):
+            app.logger.warning("Blizzard credential check transport failure")
+            abort(503,"Blizzard-API nicht erreichbar. DNS, Internetzugang und TLS auf dem Server prüfen.")
+        except (ValueError,TypeError,KeyError,OverflowError):
+            app.logger.warning("Blizzard credential check invalid response")
+            abort(400,"Blizzard-Verbindungstest fehlgeschlagen. Ungültige API-Antwort.")
         return value
 
     def start(payload):
