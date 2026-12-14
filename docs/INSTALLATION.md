@@ -16,7 +16,7 @@ Use a private .env file (chmod 600). Example for a proxy running on the same hos
     GUILDWATCH_BIND_ADDRESS=127.0.0.1
     GUILDWATCH_PUBLIC_ORIGIN=https://YOUR-GUILDWATCH-HOST
     GUILDWATCH_TRUSTED_HOSTS=YOUR-GUILDWATCH-HOST,127.0.0.1,localhost
-    GUILDSYNC_TRUST_PROXY=1
+    GUILDWATCH_TRUST_PROXY=1
 
 Replace the hostname everywhere. The legacy proxy variable remains supported; do not rename the Compose project or named volume. For a remote reverse proxy, bind a restricted private interface instead and firewall the port. The proxy must overwrite forwarded proto and client address, preserve the public Host and forward to port 8080. Enable proxy trust only with direct backend access restricted.
 

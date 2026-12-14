@@ -37,7 +37,7 @@ Before upgrades, store a consistent SQLite online backup and separately protect 
         exit 1
     fi
 
-Adapt for a custom GUILDSYNC_DB. Keep an encrypted off-host copy, document retention and test restoration separately. Never copy a live SQLite file alone while WAL writes may be pending.
+Adapt for a custom GUILDWATCH_DB (legacy GUILDSYNC_DB). Keep an encrypted off-host copy, document retention and test restoration separately. Never copy a live SQLite file alone while WAL writes may be pending.
 
 ## Recovery
 
@@ -45,7 +45,7 @@ Disable automatic updates first. Restore a copy to an isolated Compose project/v
 
 ## Signed updates
 
-The legacy host updater must require successful main push CI and detached RSA approval for the exact commit. The private key belongs only on an independent trusted signing workstation. Verify the public key fingerprint out of band. Existing scripts still refer to the legacy repository; #77 and #47 must be resolved before enabling on the renamed repository. Do not bypass these gates. See README signed automatic updates. Keep the same Compose project and volume. A failed deployment can restore previous code/images but cannot automatically undo schema changes or database writes.
+The legacy host updater must require successful main push CI and detached RSA approval for the exact commit. The private key belongs only on an independent trusted signing workstation. Verify the public key fingerprint out of band. The updater and signer use Motrish/Guildwatch. Follow [repository migration](REPOSITORY_MIGRATION.md) and [service migration](SERVICE_MIGRATION.md); live signed-update acceptance (#47) remains mandatory. Do not bypass these gates. See README signed automatic updates. Keep the same Compose project and volume. A failed deployment can restore previous code/images but cannot automatically undo schema changes or database writes.
 
 ## Acceptance
 

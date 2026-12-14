@@ -1,5 +1,6 @@
 import os, sqlite3, datetime
 from pathlib import Path
+from env_compat import setting
 from flask import Flask, request, jsonify, render_template_string, abort
 
 app = Flask(__name__)
@@ -8,7 +9,7 @@ app.jinja_env.globals['guildwatch_version'] = VERSION
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 if os.environ.get("GUILDWATCH_TRUSTED_HOSTS"):
     app.config["TRUSTED_HOSTS"]=os.environ["GUILDWATCH_TRUSTED_HOSTS"].split(",")
-DB = Path(os.environ.get("GUILDSYNC_DB", "/data/calendar.db"))
+DB = Path(setting("GUILDWATCH_DB", "/data/calendar.db"))
 DB.parent.mkdir(parents=True, exist_ok=True)
 class ClosingConnection(sqlite3.Connection):
     def __exit__(self,exc_type,exc_value,traceback):
@@ -70,7 +71,7 @@ def stamp(ts):
 
 from portal import install
 from werkzeug.middleware.proxy_fix import ProxyFix
-if os.environ.get('GUILDSYNC_TRUST_PROXY') == '1':
+if setting('GUILDWATCH_TRUST_PROXY') == '1':
     app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_for=1)
 create_setup_token = install(app, connect)
 
