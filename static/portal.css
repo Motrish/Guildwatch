@@ -279,3 +279,30 @@ button:has(>.action-icon),.btn:has(>.action-icon){gap:var(--gw-space-2);min-widt
 .action-label{min-width:0;overflow-wrap:anywhere;text-align:center}
 .twink-toggle>.action-icon{width:14px;height:14px;flex-basis:14px}
 .twink-toggle[aria-expanded="true"]>.action-icon{transform:rotate(90deg)}
+
+/* Compact application headings, without changing public landing or login heroes. */
+.compact-page-heading{display:flex;align-items:center;justify-content:space-between;gap:var(--gw-space-3);flex-wrap:wrap;margin:var(--gw-space-4) 0}
+.compact-page-heading>div{min-width:0}
+.compact-page-heading h1{margin:0}
+.compact-page-heading .eyebrow{margin-bottom:var(--gw-space-1)}
+.compact-page-heading .actions:empty{display:none}
+.compact-facts{display:flex;align-items:center;flex-wrap:wrap;gap:var(--gw-space-2) var(--gw-space-4);font-size:var(--gw-font-sm);color:var(--muted);padding:var(--gw-space-2) 0;border-bottom:1px solid var(--line)}
+.compact-facts strong{color:var(--text);font-weight:650}
+.context-help{margin:var(--gw-space-2) 0;font-size:var(--gw-font-sm);color:var(--muted)}
+.context-help>summary{cursor:pointer;color:var(--gold);width:fit-content;max-width:100%;padding:var(--gw-space-1) 0}
+.context-help[open]>p{margin:var(--gw-space-2) 0}
+.calendar-toolbar{margin:var(--gw-space-4) 0 var(--gw-space-3)}
+.calendar-toolbar .actions{gap:var(--gw-space-2)}
+.event-management{border-top:1px solid var(--line);padding-top:var(--gw-space-3);gap:var(--gw-space-2)}
+.event-management .inline{margin:0;display:inline-flex}
+.event-management .inline button{flex:none}
+.dashboard-event-arrow{display:inline-block;margin-left:var(--gw-space-2);color:var(--gold);font-size:1.1em}
+.dashboard-heading+.dashboard-editor{margin-top:0}
+.dashboard-editor [data-widget-status]:empty{display:none}
+.panel>.section-title:first-child{margin-top:0}
+.web-raid-card .event-heading h3{margin-top:var(--gw-space-1)}
+.web-raid-card .event-body{gap:var(--gw-space-3)}
+.web-raid-card .raid-meta:empty{display:none}
+.account-languages{max-width:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gw-space-3)}
+.account-languages>h2{grid-column:1/-1;margin-bottom:0}
+@media(max-width:700px){.compact-page-heading{align-items:flex-start;margin:var(--gw-space-3) 0}.calendar-toolbar .actions{width:100%}.event-management .inline{flex:1 1 140px}.event-management .inline button{width:100%}.account-languages{grid-template-columns:minmax(0,1fr)}}
