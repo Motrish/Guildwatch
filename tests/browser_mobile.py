@@ -90,7 +90,15 @@ try:
                 assert not external_assets,(width,path,external_assets)
             for path in ("/","/guild/g1/overview","/guild/g1","/guild/g1/roster","/guild/g1/recipes","/guild/g1/month?month=2099-12","/guild/g1/modules/loot"):
                 visit(path)
+            visit("/guild/g1")
+            assert page.locator("header.compact-page-heading").count()==1
+            assert page.locator(".hero.guild-hero").count()==0
+            assert page.locator(".calendar-facts").count()==1
+            assert page.locator(".event-card .date-block[datetime]").count()==page.locator(".event-card").count()
+            assert page.locator(".event-card .raid-meta").locator("span").filter(has_text="20:00 Uhr").count()==0
             visit("/guild/g1/roster")
+            assert page.locator("header.compact-page-heading").count()==1
+            assert page.locator(".hero.guild-hero").count()==0
             assert page.locator(".member-table").is_visible()
             assert page.locator(".member-table").evaluate("(e)=>getComputedStyle(e).fontSize")=="13px"
             assert page.locator(".panel").first.evaluate("(e)=>getComputedStyle(e).borderRadius")=="12px"

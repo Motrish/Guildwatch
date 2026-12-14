@@ -1,6 +1,6 @@
 {% from "action_icons.html" import action_icon %}
 <section class="panel stack"><p class="eyebrow">{{guild.name}}</p><h1>{{"Wiederkehrende Raidserien"|ui}}</h1>
-<p>{{"Neue Termine werden entsprechend dem eingestellten Vorlauf erzeugt. Bereits erzeugte Termine, Einzeltermin-Ausnahmen und Anmeldungen bleiben unverändert."|ui}}</p>
+<details class="context-help"><summary>{{'Hinweise'|ui}}</summary><p>{{"Neue Termine werden entsprechend dem eingestellten Vorlauf erzeugt. Bereits erzeugte Termine, Einzeltermin-Ausnahmen und Anmeldungen bleiben unverändert."|ui}}</p></details>
 <a href="{{url_for('portal.guild_page',gid=guild.id)}}">{{"Zurück zum Kalender"|ui}}</a></section>
 {% if series_preview is not none %}<section class="panel stack"><h2>{{"Vorschau"|ui}}</h2>
 {% for p in series_preview %}<div>{{p.start|replace('T',' ')}} · {{ {'new':'Neuer Termin','existing':'Bereits erzeugt oder Ausnahme','dst':'Ungültige Sommerzeit – übersprungen'}[p.state]|ui }}</div>{% else %}<p>{{"Keine neuen Termine im Planungshorizont."|ui}}</p>{% endfor %}

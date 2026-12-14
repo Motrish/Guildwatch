@@ -61,6 +61,36 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.get("/account",follow_redirects=True).status_code,200)
         self.assertEqual(self.c.post("/settings/guild",data={}).status_code,400)
 
+    def test_compact_interface_keeps_actions_and_safety_information(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.seed_events()
+        self.login()
+        calendar=self.c.get("/guild").text
+        self.assertIn('compact-page-heading',calendar)
+        self.assertNotIn('class="hero guild-hero"',calendar)
+        self.assertNotIn("Plane eure Raids und Gildenveranstaltungen",calendar)
+        self.assertIn('class="compact-facts calendar-facts"',calendar)
+        self.assertIn('datetime="2099-12-11T20:00:00"',calendar)
+        self.assertNotIn("📅 <strong>11.12.2099",calendar)
+        self.assertIn("Kalender-Abonnement: Kopiere",calendar)
+        self.assertIn('class="context-help calendar-help"',calendar)
+        self.assertIn('href="/guild/month"',calendar)
+        roster=self.c.get("/guild/roster").text
+        self.assertNotIn('class="hero guild-hero"',roster)
+        self.assertNotIn("Zum Raidkalender",roster)
+        dashboard=self.c.get("/dashboard").text
+        self.assertIn("dashboard-heading",dashboard)
+        self.assertNotIn('class="dashboard-hero"',dashboard)
+        account=self.c.get("/settings/account").text
+        self.assertIn("Anmeldung über Battle.net. Kontosicherheit",account)
+        self.assertIn("Kontolöschung",account)
+        self.assertIn('name="field" value="ui_language"',account)
+        self.assertIn('name="field" value="wow_language"',account)
+        recipes=self.c.get("/guild/recipes").text
+        self.assertNotIn("Wer kann es herstellen?",recipes)
+        self.assertIn('data-recipe-search',recipes)
+
     def test_action_icons_preserve_labels_and_semantics(self):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")

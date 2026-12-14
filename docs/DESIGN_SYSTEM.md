@@ -15,3 +15,7 @@ The shared tokens in `static/portal.css` apply to all palettes, including OAuth 
 Preserve class and item-quality colors, Warcraft artwork, talent coordinates, branded Discord controls and game tooltip palettes. Compact specialization editing and drag/drop raid groups remain feature-specific. No new external assets or dependencies.
 
 Regression coverage: `tests/browser_mobile.py` checks computed component styles, responsive widths and theme preview in addition to existing functional tests.
+
+## Information density
+
+Use a compact application page heading, not a marketing hero, for authenticated workflow pages. Keep date/time, guild/realm and counters in one primary location. Use the main navigation instead of repeating shortcuts; preserve context-specific actions and multi-guild management access. Keep security notices, consent, data freshness and missing-data states explicit. Optional explanatory text may use native `details` with a descriptive summary. Maintain native form and no-JavaScript behavior. Do not remove information solely to make a page look smaller.
