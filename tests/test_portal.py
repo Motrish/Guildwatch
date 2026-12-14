@@ -61,6 +61,26 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.get("/account",follow_redirects=True).status_code,200)
         self.assertEqual(self.c.post("/settings/guild",data={}).status_code,400)
 
+    def test_action_icons_preserve_labels_and_semantics(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        for path in ("/settings/account","/settings/admin","/settings/my-characters",
+                     "/settings/guild","/guild/recipes","/guild/events/edit","/dashboard"):
+            page=self.c.get(path)
+            self.assertEqual(page.status_code,200,path)
+            icons=re.findall(r'<svg class="action-icon"[^>]*>.*?</svg>',page.text,re.S)
+            self.assertTrue(icons,path)
+            for svg in icons:
+                self.assertIn('aria-hidden="true"',svg)
+                self.assertIn('focusable="false"',svg)
+                self.assertIn('stroke="currentColor"',svg)
+                self.assertNotIn('href=',svg)
+        html=self.c.get("/settings/admin").text
+        self.assertIn('data-action-icon="save"',html)
+        self.assertIn('class="action-label">Änderungen speichern</span>',html)
+        self.assertEqual(self.c.post("/settings/admin",data={}).status_code,400)
+
     def test_navigation_icons_are_local_and_accessible(self):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
@@ -396,15 +416,15 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(page.status_code,200)
         self.assertIn("docker compose exec guildwatch python app.py setup-token",page.text)
         self.assertIn("Noch nicht eingerichtet",page.text)
-        self.assertRegex(page.text,r'<button disabled>Mit Battle.net anmelden</button>')
+        self.assertRegex(page.text,r'<button disabled>[\\s\\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('setup_token','fixture-private-digest')")
         page=self.c.get("/setup",base_url=ORIGIN)
         self.assertNotIn("fixture-private-digest",page.text)
-        self.assertRegex(page.text,r'<button >Mit Battle.net anmelden</button>')
+        self.assertRegex(page.text,r'<button >[\\s\\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
         insecure=self.c.get("/setup",base_url="http://guildsync.motrish.de")
         self.assertIn("HTTPS erforderlich",insecure.text)
-        self.assertRegex(insecure.text,r'<button disabled>Mit Battle.net anmelden</button>')
+        self.assertRegex(insecure.text,r'<button disabled>[\\s\\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
 
     def test_setup_single_guild(self):
         import hashlib

@@ -252,3 +252,10 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 .nav-icon{display:block;width:18px;height:18px;flex:0 0 18px;pointer-events:none}
 .guild-tabs a>span,.mobile-guild-nav nav a>span{min-width:0;overflow-wrap:anywhere}
 .mobile-guild-nav summary strong{display:inline-flex;align-items:center;gap:6px;min-width:0}
+
+/* Action controls use the same local, theme-colored line icons as navigation. */
+.action-icon{display:inline-block;width:18px;height:18px;flex:0 0 18px;pointer-events:none;vertical-align:middle}
+button:has(>.action-icon),.btn:has(>.action-icon){gap:7px;min-width:0}
+.action-label{min-width:0;overflow-wrap:anywhere}
+.twink-toggle>.action-icon{width:14px;height:14px;flex-basis:14px}
+.twink-toggle[aria-expanded="true"]>.action-icon{transform:rotate(90deg)}

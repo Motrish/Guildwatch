@@ -1,3 +1,4 @@
+{% from "action_icons.html" import action_icon %}
 <section class="panel stack"><p class="eyebrow">Control Center</p><h1>{{"Systemdiagnose"|ui}}</h1>
 <p class="muted">{{"Messwerte aus lokalen Abrufen; ein erreichbarer Dienst ist kein Nachweis für eine erfolgreiche externe API."|ui}} · {{diag.now|stamp}}</p>
 <a href="{{url_for('portal.control_center')}}">{{"Zurück zur Administration"|ui}}</a></section>
@@ -7,7 +8,7 @@
 <section class="panel stack"><h2>Web / SQLite</h2><p>{{"Datenbank lesbar"|ui}}: {{yesno(diag.db_ok)}}</p><p>{{"Worker zuletzt aktiv"|ui}}: {{yesno(diag.worker_recent)}}</p><p>{{"Nächster frühestmöglicher Lauf"|ui}}: {{timestamp(diag.next_tick)}}</p></section>
 <section class="panel stack"><h2>Blizzard Armory</h2><p>{{"Zugangsdaten vorhanden"|ui}}: {{yesno(diag.blizzard_ready)}}</p><p>{{"Gildenimport aktiviert"|ui}}: {{yesno(diag.roster_enabled)}}</p><p>{{"Letzter erfolgreicher Import:"|ui}} {{timestamp(diag.roster_success)}}</p><p>{{"Letzter Versuch:"|ui}} {{timestamp(diag.roster_attempt)}}</p>
 <p>{{"API-Budget dieser Minute"|ui}}: {{diag.budget_used}} / 12 ({{"Hintergrundprofile"|ui}}: 8) · {{timestamp(diag.budget_reset)}}</p>
-<form method="post">{{hidden_csrf()}}<button name="action" value="roster" {% if not diag.blizzard_ready or not diag.roster_enabled or diag.manual_after>diag.now %}disabled{% endif %}>{{"Gildenimport jetzt anfordern"|ui}}</button></form>
+<form method="post">{{hidden_csrf()}}<button name="action" value="roster" {% if not diag.blizzard_ready or not diag.roster_enabled or diag.manual_after>{{action_icon('refresh')}}<span class="action-label">diag.now %}disabled{% endif %}>{{"Gildenimport jetzt anfordern"|ui}}</span></button></form>
 <p class="muted">{{"Mindestens 60 Sekunden Pause; bestehende API-Limits gelten."|ui}}</p></section>
 <section class="panel stack"><h2>Discord</h2><p>{{"Bot-Token vorhanden"|ui}}: {{yesno(diag.discord_configured)}}</p><p>OAuth: {{yesno(diag.discord_oauth)}}</p><p>{{"Aktiviert"|ui}}: {{yesno(diag.discord_enabled)}}</p><p>{{"Aktueller Gateway-Herzschlag"|ui}}: {{yesno(diag.discord_recent)}}</p></section>
 <section class="panel stack"><h2>Warcraft Logs</h2><p>{{"Zugangsdaten vorhanden"|ui}}: {{yesno(diag.wcl_configured)}}</p><p>{{"Aktiviert"|ui}}: {{yesno(diag.wcl_enabled)}}</p><p>{{"Letzte erfolgreiche Verifikation"|ui}}: {{timestamp(diag.wcl_verified)}}</p><p>{{"Kein periodischer Reportimport eingerichtet."|ui}}</p></section></div>

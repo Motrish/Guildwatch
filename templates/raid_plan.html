@@ -1,3 +1,4 @@
+{% from "action_icons.html" import action_icon %}
 {% from 'portal_components.html' import character_ref with context %}
 <section class="panel stack"><p class="eyebrow">{{guild.name}}</p><h1>{{"Raidaufstellung planen"|ui}} · {{event.title}}</h1>
 <p>{{"Die Aufstellung ist ein separater Vorschlag. Spielerantworten und gewählte Spezialisierungen bleiben unverändert."|ui}}</p>
@@ -28,5 +29,5 @@
 {% if not plan_answers %}<p>{{"Noch keine Anmeldungen."|ui}}</p>{% endif %}
 {% if plan_answers|rejectattr('eligible')|list %}<section class="panel"><h2>{{"Nicht planbare Antworten"|ui}}</h2>{% for s in plan_answers if not s.eligible %}<div>{{character_ref(s)}} · {{s.status|invite_label|ui}}</div>{% endfor %}</section>{% endif %}
 <p class="muted" data-plan-announcement role="status" aria-live="polite"></p>
-<label><input type="checkbox" name="confirm" value="1">{{"Geplante Aufstellung für Website und Discord freigeben."|ui}}</label><div class="actions"><button name="action" value="save">{{"Entwurf speichern"|ui}}</button><button name="action" value="publish">{{"Aufstellung veröffentlichen"|ui}}</button>{% if plan_head.published_at %}<button name="action" value="unpublish" class="danger">{{"Freigabe zurückziehen"|ui}}</button>{% endif %}</div></form>
+<label><input type="checkbox" name="confirm" value="1">{{"Geplante Aufstellung für Website und Discord freigeben."|ui}}</label><div class="actions"><button name="action" value="save">{{action_icon('save')}}<span class="action-label">{{"Entwurf speichern"|ui}}</span></button><button name="action" value="publish">{{action_icon('publish')}}<span class="action-label">{{"Aufstellung veröffentlichen"|ui}}</span></button>{% if plan_head.published_at %}<button name="action" value="unpublish" class="danger">{{action_icon('unlink')}}<span class="action-label">{{"Freigabe zurückziehen"|ui}}</span></button>{% endif %}</div></form>
 <a href="{{url_for('portal.guild_page',gid=guild.id,_anchor=event.id)}}">{{"Zurück zum Kalender"|ui}}</a></section>

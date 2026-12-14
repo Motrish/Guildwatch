@@ -29,7 +29,6 @@
       for(let i=0;i<g.twinks.length;i++)g.twinks[i].hidden=!g.open||!twinkMatches[i];
       if(g.toggle){
         g.toggle.setAttribute("aria-expanded",String(g.open));
-        g.toggle.querySelector("span").textContent=g.open?"▾":"▸";
         g.toggle.querySelector("small").textContent=String(found);
         g.toggle.disabled=found===0;
       }
