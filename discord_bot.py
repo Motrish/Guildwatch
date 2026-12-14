@@ -127,7 +127,7 @@ def raid_embed(e,c,role_map,class_map=None,icons=None,spec_icons=None,role_icons
     class_map=class_map or {}; icons=icons or {}; spec_icons=spec_icons or {}
     t=lambda value:translate_ui(value,c.get("language","de"))
     start=time_stamp(e["startTime"],c)
-    url=BASE+"/guild/"+c["guild_id"]+"#"+e["id"]
+    url=BASE+"/guild#"+e["id"]
     embed=discord.Embed(title=plain(e["title"],240) or t("Gildenveranstaltung"),url=url,color=0xc6a568)
     ps=e.get("participants",[]) if e.get("participantsComplete") else []
     signed=[p for p in ps if p.get("status") in raid_signup.ATTENDING]
@@ -307,7 +307,7 @@ class SignupBoard(discord.ui.View):
         try:
             gid,revision,people,old=await asyncio.to_thread(raid_signup.discord_choices,connect,*context)
             if not people:
-                await interaction.followup.send(translate_ui("Keine verifizierten Gildencharaktere.",interaction_language(interaction))+" "+BASE+"/my-characters",ephemeral=True);return
+                await interaction.followup.send(translate_ui("Keine verifizierten Gildencharaktere.",interaction_language(interaction))+" "+BASE+"/settings/my-characters",ephemeral=True);return
             if role is None and old and (int(status) not in raid_signup.ATTENDING or old.get("spec")):
                 result=await asyncio.to_thread(raid_signup.discord_respond,connect,*context,status,revision=revision,limit=app.config["GUILD_STORAGE_LIMIT"])
                 await interaction.followup.send(signup_message(result,interaction_language(interaction)),ephemeral=True);return
@@ -324,7 +324,7 @@ class SignupBoard(discord.ui.View):
         try:
             gid,revision,people,old=await asyncio.to_thread(raid_signup.discord_choices,connect,*context)
             if not people:
-                await interaction.followup.send(translate_ui("Keine verifizierten Gildencharaktere.",interaction_language(interaction))+" "+BASE+"/my-characters",ephemeral=True);return
+                await interaction.followup.send(translate_ui("Keine verifizierten Gildencharaktere.",interaction_language(interaction))+" "+BASE+"/settings/my-characters",ephemeral=True);return
             classes=await asyncio.to_thread(class_map_for,one,{"guild_id":gid})
             view=SignupSelection(interaction.user.id,context,revision,people,old,classes,self.bot.class_icons,self.bot.spec_icons,role_icons=self.bot.role_icons)
             await interaction.followup.send(translate_ui("Wähle Charakter, Specc und Status. Die Rolle wird automatisch gesetzt.",interaction_language(interaction))+(" "+translate_ui("Weitere Charaktere findest du auf der Website.",interaction_language(interaction)) if len(people)>25 else ""),view=view,ephemeral=True)
@@ -391,7 +391,7 @@ class GuildsyncBot(discord.Client):
             with connect() as db:
                 available=link_guild(db,str(interaction.guild_id))
             language=interaction_language(interaction)
-            message=(translate_ui("Verbinde dein Discord-Konto sicher über OAuth2:",language)+" "+BASE+"/account#discord-account" if available else translate_ui("Guildwatch ist auf diesem Discord-Server nicht aktiv.",language))
+            message=(translate_ui("Verbinde dein Discord-Konto sicher über OAuth2:",language)+" "+BASE+"/settings/account#discord-account" if available else translate_ui("Guildwatch ist auf diesem Discord-Server nicht aktiv.",language))
             await interaction.followup.send(message,ephemeral=True,allowed_mentions=MENTIONS)
 
         @self.tree.command(name="guildwatch-trennen",description="Deine Guildwatch-Kontoverknüpfung entfernen")
@@ -559,7 +559,7 @@ class GuildsyncBot(discord.Client):
                 if kind=="event":
                     # Recheck hidden events before publication.
                     if one("SELECT 1 FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,e["id"])):continue
-                    embed=discord.Embed(title=translate_ui("Neues Event:",c.get("language","de"))+" "+plain(e["title"],230),description="<t:"+str(time_stamp(e["startTime"],c))+":F>",color=0xc6a568,url=BASE+"/guild/"+gid)
+                    embed=discord.Embed(title=translate_ui("Neues Event:",c.get("language","de"))+" "+plain(e["title"],230),description="<t:"+str(time_stamp(e["startTime"],c))+":F>",color=0xc6a568,url=BASE+"/guild")
                 else:
                     item=one("SELECT name,quality,icon FROM item_catalog WHERE id=?",(e["itemId"],))
                     if not item:
@@ -602,7 +602,7 @@ class GuildsyncBot(discord.Client):
             current=next((x for x in events(latest) if x["id"]==e["id"] and x.get("revision")==e.get("revision")),None)
             if not current:continue
             t=lambda value:translate_ui(value,c.get("language","de"))
-            embed=discord.Embed(title="⏰ "+t("Raid-Erinnerung:")+" "+plain(e["title"],220),description=f"{t('Beginn')} <t:{start}:R> · <t:{start}:F>\n[{t('Termin in Guildwatch')}]({BASE}/guild/{gid}#{e['id']})",color=0xc6a568)
+            embed=discord.Embed(title="⏰ "+t("Raid-Erinnerung:")+" "+plain(e["title"],220),description=f"{t('Beginn')} <t:{start}:R> · <t:{start}:F>\n[{t('Termin in Guildwatch')}]({BASE}/guild#{e['id']})",color=0xc6a568)
             await channel.send(embed=embed,allowed_mentions=MENTIONS)
             write("INSERT OR IGNORE INTO discord_seen VALUES (?,?,?,?)",(gid,"reminder",channel_id,key))
     @tasks.loop(seconds=30)

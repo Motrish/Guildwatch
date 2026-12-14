@@ -3,7 +3,7 @@ import json
 
 VERSION = 1
 # Stable IDs; new widgets are visible by default unless explicitly hidden.
-REGISTRY = {"shortcuts": "Gildenbereiche", "calendar": "Meine Termine", "characters": "Meine bestätigten Charaktere",
+REGISTRY = {"calendar": "Meine Termine", "characters": "Meine bestätigten Charaktere",
             "gear": "Meine Ausrüstungsänderungen", "professions": "Meine Berufe",
             "raid_activity": "Meine Raid-Anmeldungen", "guild_activity": "Gildenaktivität"}
 WIDGETS = tuple(REGISTRY)

@@ -126,6 +126,7 @@ def finish(db,j,token,status):
 
 def install(bp,connect,write_user):
     @bp.post("/admin/discord/reminders")
+    @bp.post("/settings/admin/discord/reminders")
     def discord_dm_admin():
         if not g.user or not g.user["admin"] or not g.site_id:abort(403)
         enabled=int("enabled" in request.form)
@@ -140,6 +141,7 @@ def install(bp,connect,write_user):
             audit(db,user["id"],"discord.dm.settings",g.site_id)
         return redirect(url_for("portal.control_center",_anchor="discord-dm-admin"),code=303)
     @bp.post("/account/discord/reminders")
+    @bp.post("/settings/account/discord/reminders")
     def discord_dm_account():
         if not g.site_id:abort(404)
         enabled=int("enabled" in request.form)

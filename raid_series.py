@@ -120,7 +120,11 @@ def run(should_continue,logger,connect,limit):
 
 def install(bp,app,connect,manage,write_owner):
     @bp.route("/guild/<gid>/series",methods=["GET","POST"])
-    def raid_series_page(gid):
+    @bp.route("/guild/events/series",methods=["GET","POST"])
+    def raid_series_page(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         obj=manage(gid,"events")
         if g.site_id!=gid or not obj["approved"]:abort(404)
         def page(db,obj,preview=None,draft=None):

@@ -122,7 +122,11 @@ def attach(db,gid,events):
 
 def install(bp,connect,manage,write_owner,read_data,find_event):
     @bp.route("/guild/<gid>/events/plan",methods=["GET","POST"])
-    def raid_plan_page(gid):
+    @bp.route("/guild/events/plan",methods=["GET","POST"])
+    def raid_plan_page(gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         obj=manage(gid,"events")
         if g.site_id!=gid or not obj["approved"] or "signups" in g.disabled:abort(404)
         eid=request.args.get("id","") if request.method=="GET" else request.form.get("id","")

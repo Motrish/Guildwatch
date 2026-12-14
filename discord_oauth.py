@@ -102,6 +102,7 @@ def install(bp, app, connect, rate, write_user, require_login):
         return redirect(url_for("portal.account",_anchor="discord-account"))
 
     @bp.post("/admin/discord")
+    @bp.post("/settings/admin/discord")
     def discord_oauth_settings():
         if not g.user or not g.user["admin"] or not g.site_id:
             abort(403)
@@ -132,6 +133,7 @@ def install(bp, app, connect, rate, write_user, require_login):
         return redirect(url_for("portal.control_center",_anchor="discord-integration"))
 
     @bp.post("/account/discord/link")
+    @bp.post("/settings/account/discord/link")
     def discord_link_account():
         require_login()
         rate("discord-oauth:"+str(g.user["id"]),8,600)
