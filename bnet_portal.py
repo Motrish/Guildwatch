@@ -22,7 +22,8 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
     def setup_allowed():
         token=request.form.get("token","")
         row=one("SELECT value FROM portal_config WHERE name='setup_token'")
-        if not row or not hmac.compare_digest(row[0],auth.digest(token)):abort(403)
+        if not row:abort(403,"Setup-Code fehlt auf dem Server. Erzeuge einen neuen Code und lade die Einrichtung neu.")
+        if not token or not hmac.compare_digest(row[0],auth.digest(token)):abort(403,"Setup-Code ungültig. Prüfe den einmaligen Code vom Docker-Host.")
         return auth.digest(token)
 
     def form_config():
@@ -77,6 +78,8 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
             return display("setup",existing=existing,
                            setup_code_ready=bool(one("SELECT 1 FROM portal_config WHERE name='setup_token'")),
                            setup_https=request.is_secure)
+        if not request.is_secure:
+            abort(400,"HTTPS erforderlich. Reverse Proxy und vertrauenswürdige Weiterleitungsheader prüfen.")
         rate("setup:"+str(request.remote_addr))
         token=setup_allowed()
         payload=dict(mode="setup",token=token,region=region())

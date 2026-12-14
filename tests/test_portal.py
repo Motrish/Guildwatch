@@ -416,15 +416,37 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(page.status_code,200)
         self.assertIn("docker compose exec guildwatch python app.py setup-token",page.text)
         self.assertIn("Noch nicht eingerichtet",page.text)
-        self.assertRegex(page.text,r'<button disabled>[\s\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
+        self.assertIn("Anmeldung blockiert: Erzeuge zuerst",page.text)
+        self.assertRegex(page.text,r'<button type="submit" aria-describedby="setup-blocked" disabled>[\s\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('setup_token','fixture-private-digest')")
         page=self.c.get("/setup",base_url=ORIGIN)
         self.assertNotIn("fixture-private-digest",page.text)
-        self.assertRegex(page.text,r'<button >[\s\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
+        self.assertNotIn('id="setup-blocked"',page.text)
+        self.assertRegex(page.text,r'<button type="submit" >[\s\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
         insecure=self.c.get("/setup",base_url="http://guildsync.motrish.de")
         self.assertIn("HTTPS erforderlich",insecure.text)
-        self.assertRegex(insecure.text,r'<button disabled>[\s\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
+        self.assertIn("Anmeldung blockiert: Guildwatch erkennt keine HTTPS-Verbindung",insecure.text)
+        self.assertRegex(insecure.text,r'<button type="submit" aria-describedby="setup-blocked" disabled>[\s\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
+
+    def test_setup_refuses_insecure_or_invalid_code_before_blizzard(self):
+        with connect() as db:
+            db.execute("DELETE FROM guild_keys")
+            db.execute("DELETE FROM guilds")
+            db.execute("DELETE FROM users")
+            db.execute("INSERT INTO portal_config VALUES ('setup_token',?)",(sha256(b"setup").hexdigest(),))
+        self.addCleanup(self.clear_setup_config)
+        with patch("bnet_portal.credentials") as credentials:
+            for origin,token,expected in (("http://guildsync.motrish.de","setup",400),
+                                          (ORIGIN,"wrong",403)):
+                page=self.c.get("/setup",base_url=origin)
+                csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+                response=self.c.post("/setup",base_url=origin,data=dict(csrf=csrf,token=token))
+                self.assertEqual(response.status_code,expected)
+            credentials.assert_not_called()
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_auth_flow").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM portal_config WHERE name='setup_token'").fetchone()[0],1)
 
     def test_setup_single_guild(self):
         import hashlib

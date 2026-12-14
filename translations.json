@@ -848,5 +848,12 @@
   "2. Einmaligen Setup-Code auf dem Docker-Host erzeugen.": "2. Generate a one-time setup code on the Docker host.",
   "3. Blizzard-Anwendung konfigurieren und Callback-Adresse hinterlegen.": "3. Configure the Blizzard application and register the callback address.",
   "Bei einem abgebrochenen Login kannst du die Einrichtung erneut öffnen. Bereits gespeicherte Blizzard-Zugangsdaten bleiben erhalten; der Setup-Code wird erst bei erfolgreicher Einrichtung verbraucht.": "If login is cancelled, reopen setup. Previously saved Blizzard credentials are retained; the setup code is consumed only upon successful setup.",
-  "Automatischer Gildenabgleich wird für EU und US unterstützt.": "Automatic guild synchronization is supported for EU and US."
+  "Automatischer Gildenabgleich wird für EU und US unterstützt.": "Automatic guild synchronization is supported for EU and US.",
+  "Anmeldung blockiert: Guildwatch erkennt keine HTTPS-Verbindung. Reverse Proxy und GUILDWATCH_TRUST_PROXY prüfen.": "Sign-in blocked: Guildwatch does not detect HTTPS. Check the reverse proxy and GUILDWATCH_TRUST_PROXY.",
+  "Anmeldung blockiert: Erzeuge zuerst den einmaligen Setup-Code auf dem Docker-Host und lade diese Seite neu.": "Sign-in blocked: generate the one-time setup code on the Docker host and reload this page.",
+  "Bitte korrigiere das markierte Feld:": "Please correct the highlighted field:",
+  "Blizzard-Verbindung wird geprüft. Anschließend öffnet sich die Battle.net-Anmeldung.": "Checking the Blizzard connection. Battle.net sign-in will open next.",
+  "HTTPS erforderlich. Reverse Proxy und vertrauenswürdige Weiterleitungsheader prüfen.": "HTTPS required. Check the reverse proxy and trusted forwarding headers.",
+  "Setup-Code fehlt auf dem Server. Erzeuge einen neuen Code und lade die Einrichtung neu.": "No setup code exists on the server. Generate a new code and reload setup.",
+  "Setup-Code ungültig. Prüfe den einmaligen Code vom Docker-Host.": "Invalid setup code. Check the one-time code from the Docker host."
 }
