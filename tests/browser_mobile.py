@@ -308,6 +308,12 @@ try:
         with page.expect_navigation():
             tabs.get_by_role("link",name="Control Center",exact=True).click()
         assert page.url==origin+"/settings/admin"
+        for width in (375,1280):
+            page.set_viewport_size({"width":width,"height":812})
+            save=page.get_by_role("button",name="Änderungen speichern",exact=True)
+            assert save.locator('svg.action-icon[data-action-icon="save"]').is_visible()
+            assert save.locator("svg").get_attribute("aria-hidden")=="true"
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1"),width
         page.locator('[name="theme"]').select_option("violet")
         with page.expect_navigation():
             page.get_by_role("button",name="Änderungen speichern").click()

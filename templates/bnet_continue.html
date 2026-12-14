@@ -1,3 +1,4 @@
+{% from "action_icons.html" import action_icon %}
 <!doctype html>
 <html lang="{{ui_language}}">
 <head>
@@ -14,7 +15,7 @@
     <p class="eyebrow">GUILDWATCH ACCOUNT</p>
     <h1>{{"Weiter zu Battle.net"|ui}}</h1>
     <p>{{"Du wirst zur sicheren Blizzard-Anmeldung weitergeleitet."|ui}}</p>
-    <a class="btn" id="bnet-continue" href="{{authorization_url}}" rel="noreferrer">{{"Weiter zu Battle.net"|ui}}</a>
+    <a class="btn" id="bnet-continue" href="{{authorization_url}}" rel="noreferrer">{{action_icon('login')}}<span class="action-label">{{"Weiter zu Battle.net"|ui}}</span></a>
     <p class="muted">{{"Falls die Weiterleitung nicht startet, nutze den Link."|ui}}</p>
   </section>
 </main>
