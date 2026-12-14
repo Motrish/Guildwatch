@@ -13,6 +13,22 @@ STATUSES=("6","8","2","5","9","remove")
 ROLES=("T","M","R","H")
 VALID_ROLES=ROLES+("D",)
 ATTENDING=(1,3,6,9)
+NOTE_STATUSES=(8,9)
+NOTE_SCHEMA="""CREATE TABLE IF NOT EXISTS raid_signup_notes (
+ guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ event_id TEXT NOT NULL,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ note TEXT NOT NULL CHECK(length(note)<=160),PRIMARY KEY(guild_id,event_id,user_id),
+ FOREIGN KEY(guild_id,event_id,user_id) REFERENCES event_signups(guild_id,event_id,user_id) ON DELETE CASCADE
+);"""
+
+def clean_note(note):
+    if not isinstance(note,str) or len(note)>160 or any(ord(c)<32 or ord(c)==127 for c in note):abort(400,"Anmeldenotiz darf maximal 160 Zeichen enthalten.")
+    return note.strip()
+
+def signup_note(db,gid,eid,uid):
+    row=db.execute("SELECT note FROM raid_signup_notes WHERE guild_id=? AND event_id=? AND user_id=?",(gid,eid,uid)).fetchone()
+    return row[0] if row else ""
+
 
 def load_event(db,gid,eid,uid,revision,manager=False):
     db.row_factory=sqlite3.Row
@@ -58,7 +74,7 @@ def previous(db,gid,eid,uid):
     result["spec"]=canonical_spec(result["spec"],result["role"])
     return result
 
-def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web",manager_actor=None,spec=None):
+def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web",manager_actor=None,spec=None,note=None):
     if status not in STATUSES and not (manager_actor is not None and status=="3"):abort(400)
     obj,data,event=load_event(db,gid,eid,uid,revision,manager=manager_actor is not None)
     if manager_actor is not None and not previous(db,gid,eid,uid):abort(404)
@@ -102,10 +118,20 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
             dps_max=event.get("roleLimits",{}).get("D",0) if role in ("D","M","R") else 0
             dps_used=db.execute("SELECT count(*) FROM event_signups WHERE guild_id=? AND event_id=? AND user_id<>? AND character_key<>? AND role IN ('D','M','R') AND status IN (1,3,6,9)",(*identity,key)).fetchone()[0]
             if (maximum and occupied>=maximum) or (role_max and role_used>=role_max) or (dps_max and dps_used>=dps_max):status="5"
-        db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=? AND character_key=?",(gid,eid,key))
+        if db.execute("SELECT 1 FROM event_signups WHERE guild_id=? AND event_id=? AND character_key=? AND user_id<>?",(gid,eid,key,uid)).fetchone():abort(409,"Charakter bereits angemeldet.")
         db.execute("""INSERT INTO event_signups(guild_id,event_id,user_id,character_key,name,role,status,spec) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(guild_id,event_id,user_id)
             DO UPDATE SET character_key=excluded.character_key,name=excluded.name,role=excluded.role,status=excluded.status,spec=excluded.spec""",
             (*identity,key,claim["name"],role,int(status),spec))
+    # Notes belong to the responding account, never the public snapshot.
+    # Preserve a note on spec-only/manager edits, but clear when status no longer allows it.
+    if status=="remove" or int(status) not in NOTE_STATUSES:
+        db.execute("DELETE FROM raid_signup_notes WHERE guild_id=? AND event_id=? AND user_id=?",identity)
+    elif note is not None and manager_actor is None:
+        value=clean_note(note)
+        if value:
+            db.execute("INSERT INTO raid_signup_notes VALUES (?,?,?,?) ON CONFLICT(guild_id,event_id,user_id) DO UPDATE SET note=excluded.note",(*identity,value))
+        else:
+            db.execute("DELETE FROM raid_signup_notes WHERE guild_id=? AND event_id=? AND user_id=?",identity)
     roster=roster_classes(db,gid)
     event["participants"]=[dict(r) for r in db.execute("""SELECT s.name,s.role,s.status,s.spec,COALESCE(k.class_token,'') AS account_class FROM event_signups s LEFT JOIN bnet_claims b ON b.guild_id=s.guild_id AND b.character_key=s.character_key AND b.user_id=s.user_id LEFT JOIN bnet_character_classes k ON k.user_id=b.user_id AND k.region=b.region AND k.character_id=b.character_id WHERE s.guild_id=? AND s.event_id=? ORDER BY s.name""",(gid,eid))]
     for person in event["participants"]:
@@ -135,9 +161,11 @@ def discord_context(db,server,channel,message,discord_id,expected_revision=None)
 def discord_choices(connect,server,channel,message,discord_id):
     with connect() as db:
         gid,eid,uid,revision=discord_context(db,server,channel,message,discord_id)
-        return gid,revision,choices(db,gid,uid),previous(db,gid,eid,uid)
+        old=previous(db,gid,eid,uid)
+        if old:old["note"]=signup_note(db,gid,eid,uid)
+        return gid,revision,choices(db,gid,uid),old
 
-def discord_respond(connect,server,channel,message,discord_id,status,role=None,key=None,revision=None,limit=16*1024*1024,class_token=None,spec=None):
+def discord_respond(connect,server,channel,message,discord_id,status,role=None,key=None,revision=None,limit=16*1024*1024,class_token=None,spec=None,note=None):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         gid,eid,uid,rev=discord_context(db,server,channel,message,discord_id,revision)
@@ -155,4 +183,4 @@ def discord_respond(connect,server,channel,message,discord_id,status,role=None,k
                 if key is None and len(people)==1:key=people[0]["character_key"]
                 if key is None:abort(409,"Wähle zuerst deinen Charakter über den Specc-Button oder auf der Website.")
             # No default DPS: the shared service derives the role from the chosen spec.
-        return respond(db,gid,eid,uid,rev,key,role,status,limit,source="discord",spec=spec)
+        return respond(db,gid,eid,uid,rev,key,role,status,limit,source="discord",spec=spec,note=note)

@@ -20,6 +20,7 @@ EXPORT = {
     "specializations": ("bnet_character_specs", "region,character_id,main_spec,off_spec,main_slot"),
     "wishlists": ("character_wishlist", "guild_id,region,character_id,spec,item_id,slot,priority,note,source,status,updated"),
     "raid_signups": ("event_signups", "guild_id,event_id,character_key,name,role,status,spec"),
+    "raid_signup_notes": ("raid_signup_notes", "guild_id,event_id,note"),
     "raid_plan_positions": ("raid_plan_positions", "guild_id,event_id,stage,position,spec,role"),
     "dashboard_layout": ("dashboard_layout", "version,payload"),
     "dashboard_calendar": ("dashboard_calendar", "mode"),
@@ -117,7 +118,7 @@ def delete_account(db, user):
     db.execute("DELETE FROM discord_oauth_flows WHERE subject=?", (subject,))
     db.execute("DELETE FROM discord_account_links WHERE subject=?", (subject,))
     # Delete both FK and legacy non-FK account rows, in dependency order.
-    for table in ("event_signups", "members", "personal_feeds", "account_calendars",
+    for table in ("raid_signup_notes", "event_signups", "members", "personal_feeds", "account_calendars",
                   "character_claims", "archived_character_links", "bnet_claims",
                   "bnet_character_specs", "bnet_character_classes", "bnet_characters",
                   "bnet_state", "bnet_main", "bnet_access", "guild_roles",

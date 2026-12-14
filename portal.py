@@ -114,6 +114,7 @@ def install(app, connect):
         db.executescript(discord_oauth.SCHEMA)
         raid_series.migrate(db)
         db.executescript(raid_plan.SCHEMA)
+        db.executescript(raid_signup.NOTE_SCHEMA)
         db.executescript(diagnostics.SCHEMA)
         db.executescript(wishlist.SCHEMA)
         db.executescript(discord_nickname_sync.SCHEMA)
@@ -1430,7 +1431,7 @@ def install(app, connect):
         if gid != g.site_id: abort(404)
         with connect() as db:
             user=write_user(db)
-            result=raid_signup.respond(db,gid,eid,user["id"],request.form.get("revision"),key,role,status,app.config["GUILD_STORAGE_LIMIT"],spec=request.form.get("spec"))
+            result=raid_signup.respond(db,gid,eid,user["id"],request.form.get("revision"),key,role,status,app.config["GUILD_STORAGE_LIMIT"],spec=request.form.get("spec"),note=request.form.get("note"))
         if result=="5" and status!="5":flash("Raid voll: Du stehst auf der Ersatzbank.")
         return redirect(url_for("portal.guild_page",gid=gid,_anchor=eid))
 
@@ -1586,7 +1587,25 @@ def install(app, connect):
                     args = (gid,g.user["id"])
                     choices = raid_signup.choices(db,*args)
                     responses = {r["event_id"]:dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=? AND user_id=?",args)}
-                    for response in responses.values():response["spec"]=canonical_spec(response["spec"],response["role"])
+                    for response in responses.values():
+                        response["spec"]=canonical_spec(response["spec"],response["role"])
+                        response["note"]=raid_signup.signup_note(db,gid,response["event_id"],g.user["id"])
+        # Private notes are rendered only for the event manager or their author.
+        if g.user and "signups" not in g.disabled:
+            with connect() as db:
+                db.row_factory=sqlite3.Row
+                note_rows=db.execute("""SELECT n.event_id,s.name,n.note FROM raid_signup_notes n JOIN event_signups s USING(guild_id,event_id,user_id)
+                    WHERE n.guild_id=? AND s.status IN (8,9) AND (? OR n.user_id=?)""",(gid,int(calendar_manager),g.user["id"])).fetchall()
+            by_event={}
+            for n in note_rows:by_event.setdefault(n["event_id"],{})[n["name"].casefold()]=n["note"]
+            for event in data["events"]:
+                for player in event.get("participants",[]):
+                    note=by_event.get(event["id"],{}).get(player["name"].casefold())
+                    if note:player["privateNote"]=note
+        # Continue with the existing reply eligibility calculation below.
+        if g.user and gid == g.site_id and obj["approved"] and "signups" not in g.disabled:
+            with connect() as db:
+                if signup_access(db,obj,g.user):
                     now = dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
                     for event in data["events"]:
                         event["can_reply"] = event["native"] and not event["hidden"] and (dt.datetime.fromisoformat(event["startTime"])-dt.timedelta(minutes=event.get("signupDeadline",0))).isoformat() > now
