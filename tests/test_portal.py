@@ -1074,6 +1074,20 @@ class PortalTest(unittest.TestCase):
         self.login()
         html = self.c.get(path).text
         self.assertIn("Zuvor ausgerüstet · Alter Ring",html)
+        # Unknown new Forever items must use the signed media endpoint rather
+        # than permanently rendering the legacy icon catalog's question mark.
+        match=re.search(r'data-wow-item="12"[^>]*>\s*<img[^>]+src="(/assets/armory/eu/item/12/[a-f0-9]{64})"',html)
+        self.assertIsNotNone(match)
+        url=match.group(1)
+        with patch("armory_ui.static_data",return_value=None) as media:
+            response=self.c.get(url)
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.mimetype,"image/svg+xml")
+            self.assertEqual(media.call_args.args[3],"/data/wow/media/item/12")
+        with patch("armory_ui.static_data",return_value={"url":"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg"}),patch("armory_ui.serve_image",return_value="fixture-media") as serve:
+            self.assertEqual(self.c.get(url).text,"fixture-media")
+            self.assertEqual(serve.call_args.args[1],"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg")
+        self.assertEqual(self.c.get(url[:-1]+("0" if url[-1]!="0" else "1")).status_code,404)
         self.assertIn("Legendärer Ring",html)
         self.assertEqual(html.count("Armory · Ausrüstungswechsel"),2)
         self.assertNotIn("Seltener Stab",html)
