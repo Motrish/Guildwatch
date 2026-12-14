@@ -416,15 +416,15 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(page.status_code,200)
         self.assertIn("docker compose exec guildwatch python app.py setup-token",page.text)
         self.assertIn("Noch nicht eingerichtet",page.text)
-        self.assertRegex(page.text,r'<button disabled>[\\s\\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
+        self.assertRegex(page.text,r'<button disabled>[\s\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('setup_token','fixture-private-digest')")
         page=self.c.get("/setup",base_url=ORIGIN)
         self.assertNotIn("fixture-private-digest",page.text)
-        self.assertRegex(page.text,r'<button >[\\s\\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
+        self.assertRegex(page.text,r'<button >[\s\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
         insecure=self.c.get("/setup",base_url="http://guildsync.motrish.de")
         self.assertIn("HTTPS erforderlich",insecure.text)
-        self.assertRegex(insecure.text,r'<button disabled>[\\s\\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
+        self.assertRegex(insecure.text,r'<button disabled>[\s\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
 
     def test_setup_single_guild(self):
         import hashlib
