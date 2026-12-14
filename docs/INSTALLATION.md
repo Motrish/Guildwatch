@@ -36,3 +36,7 @@ Verify dashboard, private guild visibility, /admin, and /health after restarting
 ## Acceptance
 
 Record host/Compose versions, exact Git commit, HTTPS and health results, restart, setup-token replay refusal and private-data access tests in #33. Redact tokens and user identities. This guide has not been validated on an independent live host.
+
+### Setup button does not respond
+
+If the setup action is disabled, read the message directly above it. Generate the one-time setup code with `docker compose exec guildwatch python app.py setup-token` and reload the page; do not share that code. If Guildwatch does not detect HTTPS behind a trusted reverse proxy, ensure that the proxy overwrites `X-Forwarded-Proto` with `https` and configure `GUILDWATCH_TRUST_PROXY=1` in the deployment only when direct untrusted access to the backend is prevented. Recreate the web service using the operator-approved deployment procedure if configuration changes are required. Never disable TLS or CSRF checks. Correct highlighted required fields and use the exact public origin without a trailing slash. The Blizzard connection test precedes the OAuth page; if automatic navigation is unavailable, the continuation page has a normal link. A cancelled setup retains the code until successful callback.

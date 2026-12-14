@@ -384,6 +384,54 @@ try:
                     assert page.get_by_role("heading",name="Mock Blizzard login").is_visible()
                     assert not violations,violations
                     context.close()
+            # Fresh setup, not just existing-account login. The fixture server uses
+            # loopback HTTP plus trusted proxy HTTPS semantics; Blizzard is intercepted.
+            from hashlib import sha256
+            fixture.setUp()
+            with connect() as db:
+                db.execute("DELETE FROM guild_keys")
+                db.execute("DELETE FROM guilds")
+                db.execute("DELETE FROM users")
+            origin_https=base.replace("http://","https://",1)
+            with patch.dict(os.environ,BLIZZARD_CLIENT_ID="",BLIZZARD_CLIENT_SECRET="",GUILDWATCH_PUBLIC_ORIGIN=origin_https), patch("bnet_portal.credentials",return_value="fixture-app-token"):
+                context=browser.new_context(extra_http_headers={"X-Forwarded-Proto":"https"})
+                page=context.new_page()
+                page.goto(base+"/setup")
+                button=page.get_by_role("button",name="Mit Battle.net anmelden")
+                assert button.is_disabled()
+                assert page.locator("#setup-blocked").is_visible()
+                assert "Setup-Code" in page.locator("#setup-blocked").inner_text()
+                with connect() as db:
+                    db.execute("INSERT INTO portal_config VALUES ('setup_token',?)",(sha256(b"fixture-setup").hexdigest(),))
+                page.reload()
+                assert button.is_enabled()
+                button.click()
+                assert page.locator("#setup-validation").is_visible()
+                assert "Gildenname" in page.locator("#setup-validation").inner_text()
+                assert page.url==base+"/setup"
+                context.close()
+                for javascript in (True,False):
+                    context=browser.new_context(java_script_enabled=javascript,extra_http_headers={"X-Forwarded-Proto":"https"},viewport={"width":375,"height":812})
+                    page=context.new_page()
+                    violations=[]
+                    page.on("console",lambda msg: violations.append(msg.text) if "form-action" in msg.text else None)
+                    page.route("https://oauth.battle.net/**",lambda route:route.fulfill(status=200,content_type="text/html",body="<h1>Mock Blizzard setup</h1>"))
+                    page.goto(base+"/setup")
+                    for name,value in (("name","Fixture Guild"),("origin",origin_https),("client_id","fixture-client"),("client_secret","fixture-secret"),("token","fixture-setup")):
+                        page.locator('[name="'+name+'"]').fill(value)
+                    for name,value in (("region","EU"),("ruleset","PvE"),("faction","Alliance")):
+                        page.locator('[name="'+name+'"]').select_option(value)
+                    assert page.locator("#setup-form").evaluate("(form)=>form.checkValidity()")
+                    page.get_by_role("button",name="Mit Battle.net anmelden").click()
+                    if not javascript:
+                        page.get_by_role("link",name="Weiter zu Battle.net").click()
+                    page.wait_for_url("https://oauth.battle.net/authorize?**")
+                    assert page.get_by_role("heading",name="Mock Blizzard setup").is_visible()
+                    assert not violations,violations
+                    with connect() as db:
+                        assert db.execute("SELECT count(*) FROM users").fetchone()[0]==0
+                        assert db.execute("SELECT count(*) FROM portal_config WHERE name='setup_token'").fetchone()[0]==1
+                    context.close()
         finally:
             app.wsgi_app=previous_wsgi
         browser.close()
