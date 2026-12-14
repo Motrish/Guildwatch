@@ -8,6 +8,7 @@ Merge policy and required checks: [docs/MERGE_POLICY.md](docs/MERGE_POLICY.md).
 - [Installation and HTTPS](docs/INSTALLATION.md)
 - [Configuration and integrations](docs/CONFIGURATION.md)
 - [Operations, backup and recovery](docs/OPERATIONS.md)
+- [Live QA: non-destructive automated checks](docs/LIVE_QA.md)
 - [Privacy](docs/PRIVACY.md) · [Recurring raids](docs/RAID_SERIES.md)
 
 ## Battle.net setup and migration
