@@ -113,8 +113,8 @@ def install(app, connect):
         db.executescript(DISCORD_SCHEMA)
         db.executescript(discord_oauth.SCHEMA)
         raid_series.migrate(db)
-        db.executescript(raid_plan.SCHEMA)
         db.executescript(raid_signup.GUEST_SCHEMA)
+        db.executescript(raid_plan.SCHEMA)
         db.executescript(diagnostics.SCHEMA)
         db.executescript(wishlist.SCHEMA)
         db.executescript(discord_nickname_sync.SCHEMA)
@@ -1118,7 +1118,7 @@ def install(app, connect):
         if cache is None:cache={};g.profile_names=cache
         gid=obj["id"]
         if gid not in cache:
-            roster=armory_roster(obj) if can_view(obj) and (owner(obj) or roster_visible(obj)) else None
+            roster=armory_roster(obj,refresh=request.endpoint!="portal.raid_plan_page") if can_view(obj) and (owner(obj) or roster_visible(obj)) else None
             cache[gid]={p["name"].casefold():p["name"] for p in roster["characters"]} if roster else {}
         canonical=cache[gid].get(name.casefold())
         return url_for("portal.character_page",gid=gid,name=canonical) if canonical else ""

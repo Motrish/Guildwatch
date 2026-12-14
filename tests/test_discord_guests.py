@@ -49,3 +49,59 @@ class DiscordGuestTests(unittest.TestCase):
             db.execute("INSERT INTO discord_account_links VALUES ('fixture-leader',?,'example',0)",(self.actor,))
         with self.assertRaises(HTTPException):self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration")
         with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],0)
+
+    def test_guest_plan_publish_and_delete(self):
+        import raid_plan
+        from raid_signup import guest_cleanup,guest_export
+        self.assertEqual(self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration"),"6")
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=self.args).status_code,302)
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            event=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"][0]
+            answers=raid_plan.signups(db,"g1",self.eid)
+            guest=next(s for s in answers if s.get("guest"))
+            self.assertNotIn(self.actor,guest["user_id"])
+            form=dict(revision="0",source=raid_plan.signature(event,answers),confirm="1")
+            form["position_"+guest["user_id"]]="1"
+            form["position_1"]="0"
+            raid_plan.save(db,"g1",event,answers,form,"publish")
+            published=raid_plan.published(db,"g1",event)
+            self.assertEqual({p["name"]:p["position"] for p in published},{"Guestfixture":1,"Main":0})
+            self.assertEqual(len(guest_export(db,self.actor,self.server)["signups"]),1)
+            self.assertEqual(guest_export(db,self.other,self.server)["signups"],[])
+        page=self.c.get("/guild/g1/events/plan?id="+self.eid,follow_redirects=True)
+        self.assertEqual(page.status_code,200)
+        self.assertIn("Guestfixture",page.text)
+        self.assertNotIn(self.actor,page.text)
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.assertEqual(guest_cleanup(db,self.actor,self.server)["withdrawn"],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM raid_guest_plan_positions").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],1)
+            event=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"][0]
+            self.assertIsNone(raid_plan.published(db,"g1",event))
+            self.assertNotIn("Guestfixture",json.dumps(event))
+    def test_link_transfer_requires_proven_character(self):
+        import time
+        from raid_signup import guest_cleanup
+        self.assertEqual(self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration"),"6")
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO character_claims VALUES ('g1','guestfixture',1,'Guestfixture')")
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'guestfixture','Guestfixture',?)",(int(time.time()),))
+            db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',100,'SHAMAN')")
+            db.execute("INSERT INTO bnet_claims VALUES ('g1','guestfixture',1,'eu',100)")
+            self.assertEqual(guest_cleanup(db,self.actor,uid=1)["adopted"],1)
+            self.assertEqual(tuple(db.execute("SELECT user_id,name,status,spec FROM event_signups").fetchone()),(1,"Guestfixture",6,"shaman_restoration"))
+            self.assertEqual(db.execute("SELECT count(*) FROM discord_raid_guests").fetchone()[0],0)
+    def test_link_preserves_existing_verified_signup(self):
+        from raid_signup import guest_cleanup
+        self.assertEqual(self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration"),"6")
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=self.args).status_code,302)
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            old=tuple(db.execute("SELECT * FROM event_signups").fetchone())
+            self.assertEqual(guest_cleanup(db,self.actor,uid=1)["withdrawn"],1)
+            self.assertEqual(tuple(db.execute("SELECT * FROM event_signups").fetchone()),old)
+            self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],0)
