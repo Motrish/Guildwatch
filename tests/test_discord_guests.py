@@ -132,3 +132,28 @@ class DiscordGuestTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             a=pool.submit(guest);b=pool.submit(registered)
             self.assertEqual(sorted([a.result(timeout=30),b.result(timeout=30)]),["5","6"])
+
+    def test_verified_owner_can_reclaim_guest_reserved_character(self):
+        import time
+        self.assertEqual(self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration"),"6")
+        with connect() as db:
+            db.execute("INSERT INTO character_claims VALUES ('g1','guestfixture',1,'Guestfixture')")
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'guestfixture','Guestfixture',?)",(int(time.time()),))
+            db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',100,'SHAMAN')")
+            db.execute("INSERT INTO bnet_claims VALUES ('g1','guestfixture',1,'eu',100)")
+        args=dict(self.args,character="guestfixture",spec="shaman_restoration")
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="mage_fire")).status_code,400)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],1)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=args).status_code,302)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],0)
+            self.assertEqual(tuple(db.execute("SELECT user_id,status FROM event_signups").fetchone()),(1,6))
+            self.assertEqual(db.execute("SELECT count(*) FROM discord_raid_guests").fetchone()[0],1)
+        with self.assertRaises(HTTPException):self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration")
+    def test_guest_rejects_wrong_post_and_hidden_event(self):
+        for server,channel,message in ((self.other,self.channel,self.message),(self.server,self.other,self.message),(self.server,self.channel,self.other)):
+            with self.assertRaises(HTTPException):
+                guest_respond(connect,server,channel,message,self.actor,"6",name="Guestfixture",spec="shaman_restoration")
+        with connect() as db:db.execute("INSERT INTO hidden_events VALUES (?,?)",("g1",self.eid))
+        with self.assertRaises(HTTPException):self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration")
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],0)

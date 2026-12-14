@@ -133,7 +133,13 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
             # Existing legacy replies and non-attendance can be preserved without guessing a spec.
             role=role or (old["role"] if same else "D")
         if db.execute("SELECT 1 FROM event_signups WHERE guild_id=? AND event_id=? AND character_key=? AND user_id<>?",(gid,eid,key,uid)).fetchone():abort(409,"Charakter bereits angemeldet.")
-        if db.execute("SELECT 1 FROM discord_guest_signups WHERE guild_id=? AND event_id=? AND character_key=?",(gid,eid,key)).fetchone():abort(409,"Charakter bereits als Gast angemeldet. Gastantwort zuerst zurückziehen.")
+        if db.execute("SELECT 1 FROM discord_guest_signups WHERE guild_id=? AND event_id=? AND character_key=?",(gid,eid,key)).fetchone():
+            if not db.execute("SELECT 1 FROM bnet_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,uid)).fetchone():
+                abort(409,"Charakter bereits als Gast angemeldet. Gastantwort zuerst zurückziehen.")
+            # A proven character owner takes precedence over an unverified reservation.
+            # Cascading FK removes only the displaced guest's positions.
+            db.execute("DELETE FROM discord_guest_signups WHERE guild_id=? AND event_id=? AND character_key=?",(gid,eid,key))
+            audit(db,uid,"event.guest.superseded",gid)
         status=limit_status(db,gid,eid,event,role,status,uid=uid)
         db.execute("""INSERT INTO event_signups(guild_id,event_id,user_id,character_key,name,role,status,spec) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(guild_id,event_id,user_id)
             DO UPDATE SET character_key=excluded.character_key,name=excluded.name,role=excluded.role,status=excluded.status,spec=excluded.spec""",
