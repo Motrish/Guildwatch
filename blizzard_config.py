@@ -1,5 +1,6 @@
 """Shared Blizzard client settings. GUI values are stored in the protected SQLite volume."""
 import json
+from env_compat import setting
 import os
 import sqlite3
 from pathlib import Path
@@ -21,7 +22,7 @@ def settings(db=None):
         if row:
             return json.loads(row[0])
     else:
-        path=Path(os.environ.get("GUILDSYNC_DB","/data/calendar.db"))
+        path=Path(setting("GUILDWATCH_DB","/data/calendar.db"))
         if path.is_file():
             try:
                 with sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=4) as connection:
@@ -39,3 +40,11 @@ def configured():
 
 def save(db, config):
     db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(config),))
+
+
+def public_origin(config, environ=None):
+    """Use configured origin, never a deployment-specific hostname."""
+    origin = (config.get("origin") or setting("GUILDWATCH_PUBLIC_URL", environ=environ)).rstrip("/")
+    if not origin:
+        return ""
+    return validate("origin-check", "origin-check", origin)["origin"]
