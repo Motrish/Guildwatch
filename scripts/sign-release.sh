@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 [[ $# == 3 ]] || { echo "Usage: $0 PRIVATE_PEM Server COMMIT"; exit 2; }
 key=$(realpath "$1"); component=$2; tag=$3
-repo="Motrish/Guildwatch_$component"
+repo="Motrish/Guildwatch"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 case "$component" in
