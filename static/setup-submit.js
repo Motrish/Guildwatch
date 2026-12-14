@@ -18,7 +18,7 @@
         message.textContent = message.dataset.message + " " + (title || field.name) + ". " + field.validationMessage;
         message.hidden = false;
         progress.hidden = true;
-        queueMicrotask(() => { firstInvalid = null; });
+        setTimeout(() => { firstInvalid = null; }, 0);
     }, true);
     form.addEventListener("input", () => { message.hidden = true; });
     form.addEventListener("change", () => { message.hidden = true; });
