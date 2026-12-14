@@ -158,6 +158,7 @@ def raid_embed(e,c,role_map,class_map=None,icons=None,spec_icons=None,role_icons
             name=character_name(player["name"],token,{token:icon} if icon else {},40)
             if spec and spec_key not in spec_icons:name+=" · "+plain(spec["label"],28)
             if not icon and not spec and token:name+=" · "+plain(token,20)
+            if player.get("guest"):name+=" ("+t("Discord-Gast")+")"
             main=player.get("mainContext")
             if main and not c.get("signup_disabled"):
                 main_token=class_token(main.get("classToken"))
@@ -290,6 +291,23 @@ class SignupSelection(discord.ui.View):
         except HTTPException as exc:
             await interaction.followup.send(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True)
 
+class GuestSignupModal(discord.ui.Modal):
+    def __init__(self,actor,context,revision,status,defaults):
+        super().__init__(title="Discord-Gastanmeldung")
+        self.actor,self.context,self.revision,self.status=actor,context,revision,status
+        self.character=discord.ui.TextInput(label="Charaktername (unverifiziert)",max_length=24,default=defaults["name"])
+        self.spec=discord.ui.TextInput(label="Specc-Code, z. B. shaman_restoration",max_length=40,default=defaults["spec"])
+        self.add_item(self.character);self.add_item(self.spec)
+    async def on_submit(self,interaction):
+        if interaction.user.id!=self.actor:
+            await interaction.response.send_message("Nicht erlaubt.",ephemeral=True);return
+        await interaction.response.defer(ephemeral=True)
+        try:
+            result=await asyncio.to_thread(raid_signup.guest_respond,connect,*self.context,self.status,revision=self.revision,name=str(self.character.value),spec=str(self.spec.value),display_name=interaction.user.display_name,limit=app.config["GUILD_STORAGE_LIMIT"])
+            await interaction.followup.send(signup_message(result,interaction_language(interaction)),ephemeral=True)
+        except HTTPException as exc:
+            await interaction.followup.send(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True)
+
 class SignupBoard(discord.ui.View):
     def __init__(self,bot):
         super().__init__(timeout=None);self.bot=bot
@@ -302,8 +320,14 @@ class SignupBoard(discord.ui.View):
             button.callback=click;self.add_item(button)
     async def quick(self,interaction,status,role):
         if not interaction.guild_id or not interaction.message:return
-        await interaction.response.defer(ephemeral=True,thinking=True)
         context=tuple(map(str,(interaction.guild_id,interaction.channel_id,interaction.message.id,interaction.user.id)))
+        try:
+            guest=await asyncio.to_thread(raid_signup.guest_context,connect,*context)
+            if guest is not None:
+                await interaction.response.send_modal(GuestSignupModal(interaction.user.id,context,guest["revision"],status,guest));return
+        except HTTPException as exc:
+            await interaction.response.send_message(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True);return
+        await interaction.response.defer(ephemeral=True,thinking=True)
         try:
             gid,revision,people,old=await asyncio.to_thread(raid_signup.discord_choices,connect,*context)
             if not people:
@@ -319,8 +343,14 @@ class SignupBoard(discord.ui.View):
     @discord.ui.button(label="Specc",emoji="⚙️",style=discord.ButtonStyle.secondary,custom_id="gw:raid:choose",row=1)
     async def choose(self,interaction,button):
         if not interaction.guild_id or not interaction.message:return
-        await interaction.response.defer(ephemeral=True,thinking=True)
         context=tuple(map(str,(interaction.guild_id,interaction.channel_id,interaction.message.id,interaction.user.id)))
+        try:
+            guest=await asyncio.to_thread(raid_signup.guest_context,connect,*context)
+            if guest is not None:
+                await interaction.response.send_message("Wähle einen Statusbutton für die Gastanmeldung.",ephemeral=True);return
+        except HTTPException as exc:
+            await interaction.response.send_message(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True);return
+        await interaction.response.defer(ephemeral=True,thinking=True)
         try:
             gid,revision,people,old=await asyncio.to_thread(raid_signup.discord_choices,connect,*context)
             if not people:
@@ -335,7 +365,10 @@ class SignupBoard(discord.ui.View):
         if not interaction.guild_id or not interaction.message:return
         await interaction.response.defer(ephemeral=True,thinking=True)
         try:
-            result=await asyncio.to_thread(raid_signup.discord_respond,connect,*map(str,(interaction.guild_id,interaction.channel_id,interaction.message.id,interaction.user.id)),"remove")
+            context=tuple(map(str,(interaction.guild_id,interaction.channel_id,interaction.message.id,interaction.user.id)))
+            guest=await asyncio.to_thread(raid_signup.guest_context,connect,*context)
+            handler=raid_signup.guest_respond if guest is not None else raid_signup.discord_respond
+            result=await asyncio.to_thread(handler,connect,*context,"remove")
             await interaction.followup.send(signup_message(result,interaction_language(interaction)),ephemeral=True)
         except HTTPException as exc:
             await interaction.followup.send(translate_ui(exc.description,interaction_language(interaction)),ephemeral=True)

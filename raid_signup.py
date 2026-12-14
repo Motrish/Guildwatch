@@ -3,9 +3,10 @@ import datetime as dt
 import json
 import sqlite3
 import time
+import unicodedata
 from zoneinfo import ZoneInfo
 from flask import abort
-from discord_support import link_member, discord_event_user
+from discord_support import link_member, discord_event_user, link_guild, snowflake
 from security import audit, quota
 from characters import CLASSES, SPECS, SELECTABLE_SPECS, canonical_spec, spec_options
 
@@ -13,14 +14,47 @@ STATUSES=("6","8","2","5","9","remove")
 ROLES=("T","M","R","H")
 VALID_ROLES=ROLES+("D",)
 ATTENDING=(1,3,6,9)
+GUEST_SCHEMA="""
+CREATE TABLE IF NOT EXISTS discord_raid_guests (
+ guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+ server_id TEXT NOT NULL, discord_id TEXT NOT NULL,
+ character_key TEXT NOT NULL, name TEXT NOT NULL, class_token TEXT NOT NULL,
+ spec TEXT NOT NULL, display_name TEXT NOT NULL, updated INTEGER NOT NULL,
+ PRIMARY KEY(guild_id,server_id,discord_id)
+);
+CREATE TABLE IF NOT EXISTS discord_guest_signups (
+ guild_id TEXT NOT NULL,event_id TEXT NOT NULL,server_id TEXT NOT NULL,discord_id TEXT NOT NULL,
+ character_key TEXT NOT NULL,name TEXT NOT NULL,class_token TEXT NOT NULL,
+ spec TEXT NOT NULL,role TEXT NOT NULL,status INTEGER NOT NULL,display_name TEXT NOT NULL,
+ PRIMARY KEY(guild_id,event_id,server_id,discord_id),
+ UNIQUE(guild_id,event_id,character_key),
+ FOREIGN KEY(guild_id,server_id,discord_id) REFERENCES discord_raid_guests(guild_id,server_id,discord_id) ON DELETE CASCADE
+);
+"""
+def guest_name(value,maximum=80):
+    if not isinstance(value,str):abort(400)
+    value=unicodedata.normalize("NFC",value).strip()
+    if not 1<=len(value)<=maximum or any(not c.isprintable() for c in value):abort(400)
+    return value
 
-def load_event(db,gid,eid,uid,revision,manager=False):
+def limit_status(db,gid,eid,event,role,status,uid=None,guest=None):
+    if int(status) not in ATTENDING:return status
+    registered=db.execute("SELECT user_id,role,status FROM event_signups WHERE guild_id=? AND event_id=?",(gid,eid))
+    roles=[r[1] for r in registered if r[0]!=uid and r[2] in ATTENDING]
+    guests=db.execute("SELECT server_id,discord_id,role,status FROM discord_guest_signups WHERE guild_id=? AND event_id=?",(gid,eid))
+    roles.extend(r[2] for r in guests if (r[0],r[1])!=guest and r[3] in ATTENDING)
+    limits=event.get("roleLimits",{})
+    if (event.get("capacity",0) and len(roles)>=event["capacity"]) or (limits.get(role,0) and roles.count(role)>=limits[role]) or (role in ("D","M","R") and limits.get("D",0) and sum(r in ("D","M","R") for r in roles)>=limits["D"]):return "5"
+    return status
+
+
+def load_event(db,gid,eid,uid,revision,manager=False,guest=False):
     db.row_factory=sqlite3.Row
     site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
     obj=db.execute("SELECT * FROM guilds WHERE id=? AND approved=1",(gid,)).fetchone()
     if not site or site[0]!=gid or not obj:abort(404)
     if db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='signups'",(gid,)).fetchone():abort(404)
-    if not manager and not link_member(db,gid,uid):abort(403)
+    if not manager and not guest and not link_member(db,gid,uid):abort(403)
     row=db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"])).fetchone()
     data=json.loads(row[0]) if row else {"events":[]}
     event=next((e for e in data["events"] if e["id"]==eid and eid.startswith("web-") and e.get("source")=="web"),None)
@@ -94,18 +128,18 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
         else:
             # Existing legacy replies and non-attendance can be preserved without guessing a spec.
             role=role or (old["role"] if same else "D")
-        maximum=event.get("capacity",0)
-        if int(status) in ATTENDING:
-            occupied=db.execute("SELECT count(*) FROM event_signups WHERE guild_id=? AND event_id=? AND user_id<>? AND character_key<>? AND status IN (1,3,6,9)",(*identity,key)).fetchone()[0]
-            role_max=event.get("roleLimits",{}).get(role,0)
-            role_used=db.execute("SELECT count(*) FROM event_signups WHERE guild_id=? AND event_id=? AND user_id<>? AND character_key<>? AND role=? AND status IN (1,3,6,9)",(*identity,key,role)).fetchone()[0]
-            dps_max=event.get("roleLimits",{}).get("D",0) if role in ("D","M","R") else 0
-            dps_used=db.execute("SELECT count(*) FROM event_signups WHERE guild_id=? AND event_id=? AND user_id<>? AND character_key<>? AND role IN ('D','M','R') AND status IN (1,3,6,9)",(*identity,key)).fetchone()[0]
-            if (maximum and occupied>=maximum) or (role_max and role_used>=role_max) or (dps_max and dps_used>=dps_max):status="5"
-        db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=? AND character_key=?",(gid,eid,key))
+        if db.execute("SELECT 1 FROM event_signups WHERE guild_id=? AND event_id=? AND character_key=? AND user_id<>?",(gid,eid,key,uid)).fetchone():abort(409,"Charakter bereits angemeldet.")
+        if db.execute("SELECT 1 FROM discord_guest_signups WHERE guild_id=? AND event_id=? AND character_key=?",(gid,eid,key)).fetchone():abort(409,"Charakter bereits als Gast angemeldet. Gastantwort zuerst zurückziehen.")
+        status=limit_status(db,gid,eid,event,role,status,uid=uid)
         db.execute("""INSERT INTO event_signups(guild_id,event_id,user_id,character_key,name,role,status,spec) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(guild_id,event_id,user_id)
             DO UPDATE SET character_key=excluded.character_key,name=excluded.name,role=excluded.role,status=excluded.status,spec=excluded.spec""",
             (*identity,key,claim["name"],role,int(status),spec))
+    refresh_participants(db,obj,data,event,limit)
+    audit(db,manager_actor if manager_actor is not None else uid,"event.roster.adjust" if manager_actor is not None else "event.respond.discord" if source=="discord" else "event.respond",gid)
+    return status
+
+def refresh_participants(db,obj,data,event,limit):
+    gid,eid=obj["id"],event["id"]
     roster=roster_classes(db,gid)
     event["participants"]=[dict(r) for r in db.execute("""SELECT s.name,s.role,s.status,s.spec,COALESCE(k.class_token,'') AS account_class FROM event_signups s LEFT JOIN bnet_claims b ON b.guild_id=s.guild_id AND b.character_key=s.character_key AND b.user_id=s.user_id LEFT JOIN bnet_character_classes k ON k.user_id=b.user_id AND k.region=b.region AND k.character_id=b.character_id WHERE s.guild_id=? AND s.event_id=? ORDER BY s.name""",(gid,eid))]
     for person in event["participants"]:
@@ -114,22 +148,24 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
         if token in CLASSES:person["class"]=token
         person["spec"]=canonical_spec(person["spec"],person["role"])
         if not person["spec"]:person.pop("spec",None)
+    # Only the unverified marker is stored in the shared snapshot, not Discord IDs or usernames.
+    event["participants"].extend(dict(name=r[0],role=r[1],status=r[2],spec=r[3],**{"class":r[4]},guest=True)
+        for r in db.execute("SELECT name,role,status,spec,class_token FROM discord_guest_signups WHERE guild_id=? AND event_id=? ORDER BY name",(gid,eid)))
     data["exportedAt"]=int(time.time())
     db.execute("UPDATE snapshots SET exported=?,payload=? WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(data["exportedAt"],json.dumps(data,ensure_ascii=False),obj["realm"],obj["name"]))
     quota(db,gid,limit)
-    audit(db,manager_actor if manager_actor is not None else uid,"event.roster.adjust" if manager_actor is not None else "event.respond.discord" if source=="discord" else "event.respond",gid)
-    return status
 
-def discord_context(db,server,channel,message,discord_id,expected_revision=None):
+def discord_context(db,server,channel,message,discord_id,expected_revision=None,allow_guest=False):
     db.row_factory=sqlite3.Row
     post=db.execute("""SELECT p.* FROM discord_raid_posts p JOIN discord_config d ON d.guild_id=p.guild_id
         WHERE p.server_id=? AND p.channel_id=? AND p.message_id=? AND d.server_id=p.server_id AND d.raid_channel=p.channel_id AND d.enabled=1""",(server,channel,message)).fetchone()
-    if not post:abort(404)
+    if not post or not snowflake(discord_id,False) or link_guild(db,server)!=post["guild_id"]:abort(404)
     uid=discord_event_user(db,server,discord_id,post["guild_id"])
-    if uid is None:abort(403,"Verbinde dein Discord-Konto in Guildwatch und prüfe deinen Gildenzugang.")
+    if uid is None and (not allow_guest or db.execute("SELECT 1 FROM discord_account_links WHERE discord_id=?",(discord_id,)).fetchone()):
+        abort(403,"Verbinde dein Discord-Konto in Guildwatch und prüfe deinen Gildenzugang.")
     revision,sep,_=post["fingerprint"].partition(":")
     if not sep or not revision.isdecimal() or (expected_revision is not None and str(expected_revision)!=revision):abort(409,"Terminansicht wird aktualisiert.")
-    load_event(db,post["guild_id"],post["event_id"],uid,revision)
+    load_event(db,post["guild_id"],post["event_id"],uid,revision,guest=uid is None)
     return post["guild_id"],post["event_id"],uid,revision
 
 def discord_choices(connect,server,channel,message,discord_id):
@@ -156,3 +192,48 @@ def discord_respond(connect,server,channel,message,discord_id,status,role=None,k
                 if key is None:abort(409,"Wähle zuerst deinen Charakter über den Specc-Button oder auf der Website.")
             # No default DPS: the shared service derives the role from the chosen spec.
         return respond(db,gid,eid,uid,rev,key,role,status,limit,source="discord",spec=spec)
+
+def guest_context(connect,server,channel,message,discord_id):
+    """Read-only modal preparation; authenticated interaction identity, not user input."""
+    with connect() as db:
+        gid,eid,uid,revision=discord_context(db,server,channel,message,discord_id,allow_guest=True)
+        if uid is not None:return None
+        row=db.execute("SELECT name,spec FROM discord_raid_guests WHERE guild_id=? AND server_id=? AND discord_id=?",(gid,server,discord_id)).fetchone()
+        return dict(revision=revision,name=row[0] if row else "",spec=row[1] if row else "")
+
+def guest_respond(connect,server,channel,message,discord_id,status,revision=None,name=None,spec=None,display_name=None,limit=16*1024*1024):
+    """Guest-only mutation. Recheck bound post, actor, deadlines, ownership and capacity in one transaction."""
+    if status not in STATUSES:abort(400)
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        gid,eid,uid,rev=discord_context(db,server,channel,message,discord_id,revision,allow_guest=True)
+        if uid is not None:abort(409,"Nutze deine verifizierte Anmeldung.")
+        obj,data,event=load_event(db,gid,eid,None,rev,guest=True)
+        identity=(gid,server,discord_id)
+        if status=="remove":
+            db.execute("DELETE FROM discord_guest_signups WHERE guild_id=? AND event_id=? AND server_id=? AND discord_id=?",(gid,eid,server,discord_id))
+        else:
+            old=db.execute("SELECT * FROM discord_raid_guests WHERE guild_id=? AND server_id=? AND discord_id=?",identity).fetchone()
+            name=guest_name(name if name is not None else old["name"] if old else "",24)
+            if not all(c.isalpha() for c in name):abort(400,"Ungültiger Charaktername.")
+            key=name.casefold()
+            spec=spec if spec is not None else old["spec"] if old else ""
+            selected=SELECTABLE_SPECS.get(spec)
+            if not selected:abort(400,"Bitte zuerst einen Specc auswählen.")
+            role,token=selected["roles"],selected["class_token"]
+            roster=roster_classes(db,gid)
+            if key in roster and roster[key] and roster[key]!=token:abort(400,"Spezialisierung passt nicht zur Klasse oder Rolle.")
+            # Guests cannot replace a claimed character, even before a verified signup.
+            if db.execute("SELECT 1 FROM character_claims WHERE guild_id=? AND character_key=?",(gid,key)).fetchone():abort(409,"Charakter ist bereits verifiziert.")
+            if db.execute("SELECT 1 FROM event_signups WHERE guild_id=? AND event_id=? AND character_key=?",(gid,eid,key)).fetchone():abort(409,"Charakter bereits angemeldet.")
+            if db.execute("SELECT 1 FROM discord_guest_signups WHERE guild_id=? AND event_id=? AND character_key=? AND NOT (server_id=? AND discord_id=?)",(gid,eid,key,server,discord_id)).fetchone():abort(409,"Charakter bereits angemeldet.")
+            display=guest_name(display_name if display_name is not None else old["display_name"] if old else "Discord",80)
+            if not old and db.execute("SELECT count(*) FROM discord_raid_guests WHERE guild_id=?",(gid,)).fetchone()[0]>=2000:abort(429)
+            status=limit_status(db,gid,eid,event,role,status,guest=(server,discord_id))
+            db.execute("""INSERT INTO discord_raid_guests VALUES (?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(guild_id,server_id,discord_id) DO UPDATE SET character_key=excluded.character_key,name=excluded.name,class_token=excluded.class_token,spec=excluded.spec,display_name=excluded.display_name,updated=excluded.updated""",(*identity,key,name,token,spec,display,int(time.time())))
+            db.execute("""INSERT INTO discord_guest_signups VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(guild_id,event_id,server_id,discord_id) DO UPDATE SET character_key=excluded.character_key,name=excluded.name,class_token=excluded.class_token,spec=excluded.spec,role=excluded.role,status=excluded.status,display_name=excluded.display_name""",(gid,eid,server,discord_id,key,name,token,spec,role,int(status),display))
+        refresh_participants(db,obj,data,event,limit)
+        audit(db,None,"event.respond.discord.guest",gid)
+        return status
