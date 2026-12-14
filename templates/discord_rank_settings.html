@@ -1,3 +1,4 @@
+{% from "action_icons.html" import action_icon %}
 <section class="panel stack" id="discord-ranks">
 <h2>{{"Discord-Gildenränge synchronisieren"|ui}}</h2>
 <p class="muted">{{"Nur ausdrücklich verwaltete Discord-Rollen ohne Serverberechtigungen verwenden. Rang 0 ist der höchste Blizzard-Rang. Trockenlauf zuerst prüfen."|ui}}</p>
@@ -6,7 +7,7 @@
 <label>{{"Rang: Discord-Rollen-ID (eine Zuordnung pro Zeile)"|ui}}<textarea name="mapping" maxlength="4096" rows="5" placeholder="0: 123456789012345678">{{rank_sync.mapping_text}}</textarea></label>
 <label><input type="checkbox" name="enabled" {% if rank_sync.enabled %}checked{% endif %}>{{"Rollenabgleich aktivieren"|ui}}</label>
 <label><input type="checkbox" name="apply" {% if not rank_sync.dry_run %}checked{% endif %}>{{"Änderungen tatsächlich ausführen (sonst Trockenlauf)"|ui}}</label>
-<button>{{"Speichern"|ui}}</button></form>
+<button>{{action_icon('save')}}<span class="action-label">{{"Speichern"|ui}}</span></button></form>
 {% if rank_sync.checked %}<p>{{"Letzter Abgleich"|ui}}: {{rank_sync.checked|stamp}} · {{rank_sync.summary.status}} · +{{rank_sync.summary.add}} / −{{rank_sync.summary.remove}} · {{"Übersprungen"|ui}}: {{rank_sync.summary.skipped}} · {{"Fehler"|ui}}: {{rank_sync.summary.errors}}</p>{% endif %}
 {% else %}<p>{{"Zuerst den Gilden-Discord verbinden."|ui}}</p>{% endif %}
 </section>

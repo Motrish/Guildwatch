@@ -124,6 +124,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         return display("recover")
 
     @bp.post("/admin/blizzard")
+    @bp.post("/settings/admin/blizzard")
     def blizzard_settings():
         if not g.user or not g.user["admin"]:abort(403)
         rate("blizzard-config:"+str(g.user["id"]),8,600)
@@ -141,6 +142,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         return redirect(url_for("portal.control_center"))
 
     @bp.post("/account/battlenet/start")
+    @bp.post("/settings/account/battlenet/start")
     def battlenet_start():
         if not g.user:abort(403)
         r=request.form.get("region","")
@@ -148,6 +150,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         return start(dict(mode="refresh",region=r,session=auth.digest(session["sid"])))
 
     @bp.post("/account/privacy/delete")
+    @bp.post("/settings/account/privacy/delete")
     def privacy_delete():
         if not g.user:abort(403)
         if request.form.get("confirm") != "DELETE":abort(400)
@@ -291,6 +294,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         return redirect(url_for("portal.dashboard"))
 
     @bp.post("/account/battlenet/unlink")
+    @bp.post("/settings/account/battlenet/unlink")
     def battlenet_unlink():
         with connect() as db:
             user=write_user(db)
@@ -302,6 +306,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         return redirect(url_for("portal.my_characters"))
 
     @bp.post("/account/battlenet/main")
+    @bp.post("/settings/account/battlenet/main")
     def battlenet_main():
         gid=request.form.get("guild","")
         key=request.form.get("character","").casefold()

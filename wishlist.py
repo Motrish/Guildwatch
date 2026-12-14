@@ -39,7 +39,11 @@ def catalog(db,q):
 
 def install(bp,connect,write_user):
     @bp.route("/guild/<gid>/wishlist/<path:name>",methods=["GET","POST"])
-    def wishlist_page(gid,name):
+    @bp.route("/guild/wishlist/<path:name>",methods=["GET","POST"])
+    def wishlist_page(name,gid=None):
+        if gid is None:
+            if not g.site_id: abort(404)
+            gid = g.site_id
         if not g.user or g.site_id!=gid or len(name)>200:abort(404)
         with connect() as db:
             db.row_factory=sqlite3.Row

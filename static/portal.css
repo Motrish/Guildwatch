@@ -245,3 +245,17 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 
 /* Theme preview and game colors: preserve original WoW class/quality semantics. */
 [data-theme-preview]{display:grid;gap:8px;min-width:0}[data-theme-preview] input[type=color]{height:44px;padding:4px;max-width:180px}.theme-sample{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px}.theme-sample .btn{pointer-events:none}:root[data-theme=light] :is(.character-link strong,.wow-ref strong,.dashboard-character a,.dashboard-character span[style],.dashboard-stat-row>span[style]){background:#263443;border-radius:4px;padding:1px 5px}:root[data-theme=light] .talent-tree-panel{color:#f4f2fb}:root[data-theme=light] .talent-node{color:#fff}:root[data-theme=light] .talent-active{color:#236237}:root[data-theme=light] .talent-key.learned{color:#236237}:root[data-theme=light] .talent-key.maxed{color:#79500b}:root[data-theme=light] .talent-key.unlearned{color:#fff}
+
+/* Local navigation SVGs share the existing theme and selected/hover color. */
+.guild-tabs a,.mobile-guild-nav nav a{display:inline-flex;align-items:center;gap:7px;min-width:0}
+.mobile-guild-nav nav a{display:flex}
+.nav-icon{display:block;width:18px;height:18px;flex:0 0 18px;pointer-events:none}
+.guild-tabs a>span,.mobile-guild-nav nav a>span{min-width:0;overflow-wrap:anywhere}
+.mobile-guild-nav summary strong{display:inline-flex;align-items:center;gap:6px;min-width:0}
+
+/* Action controls use the same local, theme-colored line icons as navigation. */
+.action-icon{display:inline-block;width:18px;height:18px;flex:0 0 18px;pointer-events:none;vertical-align:middle}
+button:has(>.action-icon),.btn:has(>.action-icon){gap:7px;min-width:0}
+.action-label{min-width:0;overflow-wrap:anywhere}
+.twink-toggle>.action-icon{width:14px;height:14px;flex-basis:14px}
+.twink-toggle[aria-expanded="true"]>.action-icon{transform:rotate(90deg)}

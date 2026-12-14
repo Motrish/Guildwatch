@@ -91,6 +91,7 @@ def safe_member(member,guild,me,roles):
 
 def install(bp,connect,write_user):
     @bp.post("/admin/discord/ranks")
+    @bp.post("/settings/admin/discord/ranks")
     def discord_rank_settings():
         if not g.site_id or not g.user or not g.user["admin"]:abort(403)
         try: mapping=parse_mapping(request.form.get("mapping",""))

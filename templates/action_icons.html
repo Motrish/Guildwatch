@@ -1,0 +1,46 @@
+{# Decorative local SVGs for action controls. Labels remain the accessible names. #}
+{% macro action_icon(key) -%}
+<svg class="action-icon" data-action-icon="{{key}}" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+{% if key=='save' %}<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12l4 4v12a2 2 0 0 1-2 2Z"/><path d="M7 3v6h10V3M7 21v-8h10v8"/>
+{% elif key=='search' %}<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>
+{% elif key=='reset' %}<path d="M3 11a9 9 0 1 1 3 8M3 4v7h7"/>
+{% elif key=='refresh' %}<path d="M20 7a9 9 0 0 0-15-1L3 9m0-6v6h6m-5 8a9 9 0 0 0 15 1l2-3m0 6v-6h-6"/>
+{% elif key=='logout' %}<path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m-1-8h12m-5-5 5 5-5 5"/>
+{% elif key=='login' %}<path d="M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5M3 12h12m-5-5 5 5-5 5"/>
+{% elif key=='plus' %}<path d="M12 5v14M5 12h14"/>
+{% elif key=='trash' %}<path d="M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7"/>
+{% elif key=='unlink' %}<path d="m9 15-2 2a4 4 0 0 1-6-6l3-3a4 4 0 0 1 6 0m5 1 2-2a4 4 0 0 1 6 6l-3 3a4 4 0 0 1-6 0M3 3l18 18"/>
+{% elif key=='link' %}<path d="M10 14a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2m2 4a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2"/>
+{% elif key=='download' %}<path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/>
+{% elif key=='up' %}<path d="M12 20V4m-6 6 6-6 6 6"/>
+{% elif key=='down' %}<path d="M12 4v16m-6-6 6 6 6-6"/>
+{% elif key=='back' %}<path d="M20 12H4m6-6-6 6 6 6"/>
+{% elif key=='next' %}<path d="M4 12h16m-6-6 6 6-6 6"/>
+{% elif key=='check' %}<path d="m4 12 5 5L20 6"/>
+{% elif key=='cross' %}<path d="m6 6 12 12M18 6 6 18"/>
+{% elif key=='clock' %}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+{% elif key=='question' %}<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2c-2 1-2 2-2 3m0 3h.01"/>
+{% elif key=='list' %}<path d="M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1"/>
+{% elif key=='eye' %}<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>
+{% elif key=='eye_off' %}<path d="M3 3l18 18M10 5h2c6 0 10 7 10 7a19 19 0 0 1-3 3M6 6a20 20 0 0 0-4 6s4 7 10 7c2 0 3-.5 4-1"/>
+{% elif key=='expand' %}<path d="m6 8 6-6 6 6m-12 8 6 6 6-6"/>
+{% elif key=='collapse' %}<path d="m6 3 6 6 6-6M6 21l6-6 6 6"/>
+{% elif key=='chevron' %}<path d="m9 5 7 7-7 7"/>
+{% elif key=='key' %}<circle cx="8" cy="8" r="5"/><path d="m12 12 9 9m-4-4 3-3m-6 0 3-3"/>
+{% elif key=='lock' %}<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>
+{% elif key=='settings' %}<circle cx="12" cy="12" r="3"/><path d="m10 3-.7 2.4-2 .9-2.3-1.1-2 3.5L5 10.4v2.2l-2 1.7 2 3.5 2.3-1.1 2 .9L10 20h4l.7-2.4 2-.9 2.3 1.1 2-3.5-2-1.7v-2.2l2-1.7-2-3.5-2.3 1.1-2-.9L14 3z"/>
+{% elif key=='calendar' %}<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 11h18M7 15h2m4 0h2"/>
+{% elif key=='edit' %}<path d="m14 5 5 5M3 21l5-1 13-13-5-5L3 15z"/>
+{% elif key=='publish' %}<path d="M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5"/>
+{% elif key=='stop' %}<rect x="5" y="5" width="14" height="14" rx="2"/>
+{% elif key=='preview' %}<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>
+{% elif key=='repeat' %}<path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16m-14 8-4 4 4 4m14-9v3a2 2 0 0 1-2 2H3"/>
+{% elif key=='users' %}<circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3m1-16a3 3 0 0 1 0 6m5 10v-3a6 6 0 0 0-4-5"/>
+{% elif key=='book' %}<path d="M12 6C9 3 6 3 3 4v15c3-1 6-1 9 2 3-3 6-3 9-2V4c-3-1-6-1-9 2zm0 0v15"/>
+{% elif key=='shield' %}<path d="m12 3 8 3v6c0 4-3 7-8 9-5-2-8-5-8-9V6z"/><path d="m8 12 3 3 5-6"/>
+{% elif key=='home' %}<path d="m3 10 9-7 9 7v10H3zM9 20v-6h6v6"/>
+{% elif key=='diagnostic' %}<path d="M3 12h4l3-7 4 14 3-7h4"/><rect x="2" y="2" width="20" height="20" rx="3"/>
+{% elif key=='plan' %}<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
+{% else %}<path d="M4 12h16m-6-6 6 6-6 6"/>{% endif %}
+</svg>
+{%- endmacro %}

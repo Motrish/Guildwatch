@@ -1,6 +1,7 @@
+{% from "action_icons.html" import action_icon %}
 {% if view=='control' %}<section class="panel stack" id="discord-nicknames"><h2>{{"Discord-Nickname synchronisieren"|ui}}</h2>
 {% if nickname_config.server_id %}<form method="post" class="stack" action="{{url_for('portal.discord_nickname_admin')}}">{{hidden_csrf()}}<input type="hidden" name="server_id" value="{{nickname_config.server_id}}">
-<label><input type="checkbox" name="enabled" {% if nickname_config.enabled %}checked{% endif %}>{{"Nickname-Synchronisation erlauben"|ui}}</label><p class="muted">{{"Jeder Nutzer muss zusätzlich selbst zustimmen. Der Bot benötigt Nicknames verwalten."|ui}}</p><button>{{"Speichern"|ui}}</button></form>{% else %}<p>{{"Zuerst den Gilden-Discord verbinden."|ui}}</p>{% endif %}</section>
+<label><input type="checkbox" name="enabled" {% if nickname_config.enabled %}checked{% endif %}>{{"Nickname-Synchronisation erlauben"|ui}}</label><p class="muted">{{"Jeder Nutzer muss zusätzlich selbst zustimmen. Der Bot benötigt Nicknames verwalten."|ui}}</p><button>{{action_icon('save')}}<span class="action-label">{{"Speichern"|ui}}</span></button></form>{% else %}<p>{{"Zuerst den Gilden-Discord verbinden."|ui}}</p>{% endif %}</section>
 {% elif discord_link and nickname_config.server_id %}<section class="panel stack" id="discord-nickname"><h2>{{"Discord-Nickname synchronisieren"|ui}}</h2>
 {% if not nickname_config.enabled %}<p class="muted">{{"Die Gilde hat die Nickname-Synchronisation nicht aktiviert."|ui}}</p>{% endif %}
 <form method="post" class="stack" action="{{url_for('portal.discord_nickname_account')}}">{{hidden_csrf()}}
@@ -11,4 +12,4 @@
 {% if nickname_preferences.status=='manual' %}<label><input type="checkbox" name="resume">{{"Nach manueller Änderung Synchronisation erneut erlauben"|ui}}</label>{% endif %}
 <p class="muted">{{"Manuelle Nickname-Änderungen pausieren den Abgleich. Deaktivieren stellt keinen früheren Nickname wieder her."|ui}}</p>
 <p>{{"Status"|ui}}: {{ {'pending':'Ausstehend','synced':'Synchronisiert','manual':'Manuell geändert – pausiert','permissions':'Fehlende Discord-Berechtigung','unavailable':'Discord nicht erreichbar','no_main':'Kein aktuell bestätigter Main','disabled':'Deaktiviert'}.get(nickname_preferences.status,'Ausstehend')|ui }}{% if nickname_preferences.checked %} · {{nickname_preferences.checked|stamp}}{% endif %}</p>
-<button>{{"Speichern"|ui}}</button></form></section>{% endif %}
+<button>{{action_icon('save')}}<span class="action-label">{{"Speichern"|ui}}</span></button></form></section>{% endif %}
