@@ -56,6 +56,52 @@ jobs:
           docker compose exec -T guildwatch python -c 'import os; assert os.getuid()!=0'
           test "$(docker inspect "$(docker compose ps -q guildwatch)" --format '{{.HostConfig.ReadonlyRootfs}}')" = true
 
+      - name: PostgreSQL Compose lifecycle and health regression
+        env:
+          GUILDWATCH_BIND_ADDRESS: 127.0.0.1
+          GUILDWATCH_BIND_PORT: '8081'
+        run: |
+          set -euo pipefail
+          compose=(docker compose -p gw-phase2-ci -f compose.yaml -f compose.postgres.yaml -f compose.postgres-app.yaml)
+          tmp=$(mktemp -d)
+          trap '"${compose[@]}" --profile discord down -v; rm -rf "$tmp"' EXIT
+          export GUILDWATCH_POSTGRES_PASSWORD_FILE="$tmp/password"
+          export GUILDWATCH_POSTGRES_URL_FILE="$tmp/url"
+          password=$(python -c 'import secrets; print(secrets.token_hex(16))')
+          echo "::add-mask::$password"
+          printf '%s\n' "$password" > "$GUILDWATCH_POSTGRES_PASSWORD_FILE"
+          printf 'postgresql://guildwatch:%s@postgres/guildwatch\n' "$password" > "$GUILDWATCH_POSTGRES_URL_FILE"
+          chmod 644 "$GUILDWATCH_POSTGRES_PASSWORD_FILE" "$GUILDWATCH_POSTGRES_URL_FILE"
+          "${compose[@]}" --profile discord config --quiet
+          "${compose[@]}" up -d --build guildwatch
+          wait_health() {
+            for i in $(seq 1 30); do
+              if curl --max-time 10 -fsS http://127.0.0.1:8081/health; then return; fi
+              sleep 2
+            done
+            return 1
+          }
+          wait_health
+          "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
+          import psycopg
+          with connect() as db:
+              assert isinstance(db, psycopg.Connection)
+              assert db.execute("SELECT count(*) FROM guildwatch_schema_versions").fetchone()[0] >= 2
+          PYTHON
+          "${compose[@]}" --profile discord run -T --build --no-deps --rm discord-bot python -c 'from discord_bot import configs; assert configs() == []'
+          test "$(docker inspect "$("${compose[@]}" ps -q postgres)" --format '{{json .HostConfig.PortBindings}}')" = '{}'
+          "${compose[@]}" stop postgres
+          test "$(curl --max-time 20 -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/health)" = 503
+          "${compose[@]}" up -d postgres
+          wait_health
+          "${compose[@]}" restart guildwatch
+          wait_health
+          if "${compose[@]}" logs --no-color > "$tmp/logs" && grep -Fq -- "$password" "$tmp/logs"; then
+            echo "Database credential leaked into container logs" >&2
+            exit 1
+          fi
+
   secret-scan:
     runs-on: ubuntu-latest
     permissions:
