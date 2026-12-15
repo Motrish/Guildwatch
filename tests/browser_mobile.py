@@ -126,6 +126,50 @@ try:
                                                        "warm":summarize(warm)},sort_keys=True),flush=True)
 
         web_performance(browser)
+        def tooltip_cache_regression(browser):
+            # Synthetic public tooltip replies; no external API or production data.
+            context=browser.new_context()
+            try:
+                page=context.new_page()
+                counts={}
+                def reply(route):
+                    item=int(route.request.url.split("/")[-2])
+                    counts[item]=counts.get(item,0)+1
+                    route.fulfill(json={"id":item,"name":"Fixture item "+str(item),
+                                        "quality":2,"lines":[{"t":"Fixture detail"}],"notes":[]})
+                page.route("**/assets/wow/item/*/tooltip",reply)
+                page.goto(base+"/guild/g1/recipes")
+                page.evaluate("""() => {
+                    const button=document.createElement('button');
+                    button.id='cache-regression-probe';
+                    button.style.cssText='position:fixed;top:0;left:0;z-index:10000';
+                    document.body.append(button);
+                }""")
+                def open_tip(item):
+                    page.evaluate("""id => {
+                        const button=document.getElementById('cache-regression-probe');
+                        button.dataset.wowItem=String(id);
+                        button.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));
+                    }""",item)
+                    page.wait_for_function("id => document.querySelector('#guildsync-wow-tooltip .wow-tooltip-title')?.textContent === 'Fixture item '+id",arg=item)
+                first=100001
+                open_tip(first)
+                open_tip(first)
+                assert counts[first]==1,counts
+                for item in range(first+1,first+129):
+                    open_tip(item)
+                open_tip(first+128)
+                assert counts[first+128]==1,counts
+                open_tip(first)
+                assert counts[first]==2,counts
+                # Advance wall time without a real five-minute sleep.
+                page.evaluate("() => {const now=Date.now.bind(Date); Date.now=()=>now()+301000}")
+                open_tip(first)
+                assert counts[first]==3,counts
+            finally:
+                context.close()
+        tooltip_cache_regression(browser)
+
         for width in (320,390,768,1280):
             mobile=width<=700
             context=browser.new_context(viewport={"width":width,"height":850},device_scale_factor=1,is_mobile=mobile,has_touch=mobile)
