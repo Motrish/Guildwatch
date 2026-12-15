@@ -447,12 +447,26 @@ def install(app, connect):
         sql="SELECT visible FROM raid_role_visibility WHERE guild_id=%s"
         row=db.execute(sql,(obj["id"],)).fetchone() if db is not None else one(sql,(obj["id"],))
         return bool(row and row["visible"])
+    def read_event_context(db,gid):
+        """Resolve session, guild and policy in the same snapshot as event data."""
+        named_rows(db)
+        user=session_record(db)
+        obj=db.execute("SELECT * FROM guilds WHERE id=%s",(gid,)).fetchone()
+        if not obj:abort(404)
+        privileged=bool(user and (user["admin"] or user["id"]==obj["owner"]))
+        visible=privileged or (obj["approved"] and (obj["visibility"] in ("public","unlisted") or (user and member_of(db,gid,user["id"]))))
+        allowed=visible and rank_permissions.allows(db,gid,user["id"] if user else None,"events_read") is not False
+        return obj,user,privileged,allowed
+
     def snapshot(obj, privileged=False, *, manage_web_events=False, db=None):
         if db is None:
             with connect() as conn:
                 begin_consistent_read(conn)
                 named_rows(conn)
-                return snapshot(obj,privileged,manage_web_events=manage_web_events,db=conn)
+                current,user,privileged,allowed=read_event_context(conn,obj["id"])
+                if not allowed:abort(404)
+                manager=bool(user and has_guild_permission(conn,current,user,"events_roster"))
+                return snapshot(current,privileged,manage_web_events=manage_web_events and manager,db=conn)
         row=snapshot_payload(db,obj["realm"],obj["name"])
         data=json.loads(row[0]) if row else {"events":[],"exportedAt":0}
         hidden={r["event_id"] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=%s",(obj["id"],))}
@@ -744,7 +758,7 @@ def install(app, connect):
                 people = [p for p in character_overview(db,g.user["id"],g.site_id)
                           if p["eligible"] and p["guild_id"] == g.site_id]
             # Do not fetch a roster from Blizzard simply to render dashboard links.
-            link_allowed = can_view(site_guild) and (owner(site_guild) or roster_visible(site_guild))
+            link_allowed = can_view(site_guild) and rank_read(site_guild,"characters_read") and (owner(site_guild) or roster_visible(site_guild))
             for person in people:
                 person["href"] = url_for("portal.character_page",gid=g.site_id,name=person["name"]) if link_allowed else ""
         main = next((p for p in people if p["is_main"]), None)
@@ -1111,6 +1125,12 @@ def install(app, connect):
         if refresh and (worker_mode() != "external" or g.site_id != obj["id"]):
             refresh_roster(connect,obj,app.testing)
         with connect() as db:
+            begin_consistent_read(db)
+            current,user,privileged,visible=read_event_context(db,obj["id"])
+            decision=rank_permissions.allows(db,obj["id"],user["id"] if user else None,"roster_read")
+            legacy=db.execute("SELECT visible FROM roster_visibility WHERE guild_id=%s",(obj["id"],)).fetchone()
+            guild_visible=privileged or (current["approved"] and (current["visibility"] in ("public","unlisted") or (user and member_of(db,obj["id"],user["id"]))))
+            if not guild_visible or not (privileged or (bool(legacy and legacy[0]) if decision is None else decision)):return None
             imported = roster_snapshot(db,obj["id"])
             if not imported:
                 return None
@@ -1123,7 +1143,7 @@ def install(app, connect):
         return bool(approved and (auto_access(db,gid,uid) or db.execute("""SELECT 1 FROM guilds g WHERE g.id=%s AND g.approved=1 AND
         (g.owner=%s OR EXISTS(SELECT 1 FROM members m JOIN guild_keys k ON k.id=m.key_id WHERE m.guild_id=g.id AND m.user_id=%s AND k.guild_id=g.id AND k.kind='viewer' AND k.revoked=0))""",(gid,uid,uid)).fetchone()))
     def profile_href(obj,name):
-        if not obj or not isinstance(name,str) or len(name)>200:return ""
+        if not obj or not isinstance(name,str) or len(name)>200 or not rank_read(obj,"characters_read"):return ""
         cache=getattr(g,"profile_names",None)
         if cache is None:cache={};g.profile_names=cache
         gid=obj["id"]
@@ -1793,12 +1813,21 @@ def install(app, connect):
 
     @bp.get("/api/v1/events")
     def api_events():
-        return jsonify(snapshots=[snapshot(obj,owner(obj)) for obj in rows("SELECT * FROM guilds WHERE approved=1 AND visibility='public' ORDER BY name") if event_access(obj)])
+        with connect() as db:
+            begin_consistent_read(db)
+            named_rows(db)
+            result=[]
+            for gid, in db.execute("SELECT id FROM guilds WHERE approved=1 AND visibility='public' ORDER BY name"):
+                obj,user,privileged,allowed=read_event_context(db,gid)
+                if allowed:result.append(snapshot(obj,privileged,db=db))
+            return jsonify(snapshots=result)
     @bp.get("/api/v1/guilds/<gid>/events")
     def api_guild(gid):
-        obj=guild(gid)
-        if not can_view(obj) or not event_access(obj):abort(404)
-        return jsonify(snapshot(obj,owner(obj)))
+        with connect() as db:
+            begin_consistent_read(db)
+            obj,user,privileged,allowed=read_event_context(db,gid)
+            if not allowed:abort(404)
+            return jsonify(snapshot(obj,privileged,db=db))
 
     def escape_ics(s):
         return str(s).replace("\\","\\\\").replace("\r\n","\\n").replace("\n","\\n").replace("\r","\\n").replace(";","\\;").replace(",","\\,")

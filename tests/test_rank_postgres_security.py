@@ -216,3 +216,25 @@ class RankPostgresSecurityTests(unittest.TestCase):
         values={"perm_%s_%s"%(rank,key):str(value) for (rank,key),value in self.values(2).items()}
         self.assertEqual(self.post(c,"/settings/roles/permissions",revision="0",confirm_migration="1",**values).status_code,409)
         with connect() as db:self.assertEqual(rank_permissions.revision(db,"g1"),0)
+
+    def test_api_authorization_and_projection_share_snapshot(self):
+        self.activate(2)
+        c=self.member_client()
+        path="/api/v1/guilds/g1/events"
+        self.assertEqual(c.get(path).status_code,200)
+        import portal
+        original=portal.snapshot_payload
+        revoked=Event()
+        def revoke_during_projection(*args,**kwargs):
+            if not revoked.is_set():
+                with connect() as other:
+                    rank_permissions.save(other,"g1",1,self.values(0))
+                revoked.set()
+            return original(*args,**kwargs)
+        with patch("portal.snapshot_payload",side_effect=revoke_during_projection):
+            response=c.get(path)
+        self.assertTrue(revoked.is_set())
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json["events"][0]["title"],"Secret raid")
+        self.assertEqual(c.get(path).status_code,404)
+        self.assertFalse(any(s["guildId"]=="g1" for s in c.get("/api/v1/events").json["snapshots"]))
