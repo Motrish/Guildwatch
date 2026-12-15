@@ -18,3 +18,7 @@ All 12,000 expected writes matched the final data. The workload measures synthet
 ## Resource and lock observations
 
 The benchmark reports client process CPU time and peak resident memory (lifetime high-water mark, not per-case or server memory) and samples waiting PostgreSQL locks every 20 ms, restricted to connections identified by the unique benchmark application name. It reports sample count, samples containing waiters, maximum simultaneous waiting connections and maximum observed wait age in milliseconds. Sampling can miss short waits; observed wait age is a lower bound, not cumulative exact lock latency. A native test deliberately blocks a row lock and requires the observer to detect it. Server CPU/RAM, real upstream API latency and target-host performance still require separate measurement. No query text or credentials are recorded.
+
+## Target-host follow-up
+
+The single-guild external worker performs scheduled roster imports. Web reads use the existing bounded-age snapshot and never initiate that scheduled roster import; explicit manual refresh and embedded mode remain available. Native regression tests cover a seven-hour-old snapshot on overview, roster and recipes. Profession-cache SQL restricts both region and roster slugs, rather than transferring unrelated character payloads; a native test observes materialized rows with 100 unrelated fixtures plus expired and other-region rows. These remove avoidable work, not a measured live latency claim. Actual recipe HTML transfer size and target-host latency still require a new report.
