@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import sqlite3
+from database import execute_portable
 import time
 import unicodedata
 import hashlib
@@ -46,20 +47,23 @@ def dialog_context_hash(server,channel,message,discord_id,uid,revision):
     return hashlib.sha256(json.dumps([server,channel,message,discord_id,uid,revision]).encode()).hexdigest()
 
 def issue_dialog(db,gid,eid,server,channel,message,discord_id,uid,revision):
+    if not isinstance(db, sqlite3.Connection):
+        # Serialize issuance for the same guild before replacing or counting tickets.
+        db.execute("SELECT id FROM guilds WHERE id=%s FOR UPDATE", (gid,)).fetchone()
     now=int(time.time())
-    db.execute("DELETE FROM raid_dialog_tickets WHERE expires<=?",(now,))
+    execute_portable(db,"DELETE FROM raid_dialog_tickets WHERE expires<=?",(now,))
     context=dialog_context_hash(server,channel,message,discord_id,uid,revision)
     # Only the newest dialog for the same actor and event can submit.
-    db.execute("DELETE FROM raid_dialog_tickets WHERE guild_id=? AND event_id=? AND context_hash=?",(gid,eid,context))
-    if db.execute("SELECT count(*) FROM raid_dialog_tickets WHERE guild_id=?",(gid,)).fetchone()[0]>=2000:abort(429)
+    execute_portable(db,"DELETE FROM raid_dialog_tickets WHERE guild_id=? AND event_id=? AND context_hash=?",(gid,eid,context))
+    if execute_portable(db,"SELECT count(*) FROM raid_dialog_tickets WHERE guild_id=?",(gid,)).fetchone()[0]>=2000:abort(429)
     token=secrets.token_urlsafe(32)
-    db.execute("INSERT INTO raid_dialog_tickets VALUES (?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),gid,eid,context,now+180))
+    execute_portable(db,"INSERT INTO raid_dialog_tickets VALUES (?,?,?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),gid,eid,context,now+180))
     return token
 
 def consume_dialog(db,gid,eid,server,channel,message,discord_id,uid,revision,ticket):
     if not isinstance(ticket,str) or len(ticket)!=43:abort(409,"Anmeldung wurde geändert. Bitte erneut öffnen.")
     context=dialog_context_hash(server,channel,message,discord_id,uid,revision)
-    result=db.execute("DELETE FROM raid_dialog_tickets WHERE token_hash=? AND guild_id=? AND event_id=? AND context_hash=? AND expires>?",(hashlib.sha256(ticket.encode()).hexdigest(),gid,eid,context,int(time.time())))
+    result=execute_portable(db,"DELETE FROM raid_dialog_tickets WHERE token_hash=? AND guild_id=? AND event_id=? AND context_hash=? AND expires>?",(hashlib.sha256(ticket.encode()).hexdigest(),gid,eid,context,int(time.time())))
     if result.rowcount!=1:abort(409,"Anmeldung wurde geändert. Bitte erneut öffnen.")
 
 def guest_name(value,maximum=80):

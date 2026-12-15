@@ -95,5 +95,35 @@ class NativeSchemaTests(unittest.TestCase):
                         db.execute("DELETE FROM users WHERE id=%s", (uid,))
                         self.assertEqual(db.execute("SELECT count(*) FROM user_languages").fetchone()[0], 0)
                         self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,)])
+                    from raid_signup import issue_dialog, consume_dialog
+                    from security import quota, audit
+                    from werkzeug.exceptions import Conflict, RequestEntityTooLarge
+                    with backend.connect() as db:
+                        db.execute("INSERT INTO guilds(id,realm,name) VALUES ('g','realm','guild')")
+                        db.execute("INSERT INTO snapshots VALUES ('realm','guild',1,%s)", ("ä",))
+                        quota(db, "g", 2)
+                        audit(db, None, "test", "g")
+                        first = issue_dialog(db, "g", "e", "s", "c", "m", "d", None, 1)
+                        second = issue_dialog(db, "g", "e", "s", "c", "m", "d", None, 1)
+                    with self.assertRaises(RequestEntityTooLarge):
+                        with backend.connect() as db:
+                            quota(db, "g", 1)
+                    with self.assertRaises(Conflict):
+                        with backend.connect() as db:
+                            consume_dialog(db, "g", "e", "s", "c", "m", "d", None, 1, first)
+                    with backend.connect() as db:
+                        consume_dialog(db, "g", "e", "s", "c", "m", "d", None, 1, second)
+                    with self.assertRaises(Conflict):
+                        with backend.connect() as db:
+                            consume_dialog(db, "g", "e", "s", "c", "m", "d", None, 1, second)
+                    with backend.connect() as db:
+                        db.execute("INSERT INTO discord_raid_guests VALUES ('g','s','d','key','Name','mage','fire','Guest',1)")
+                        db.execute("INSERT INTO discord_guest_signups VALUES ('g','e','s','d','key','Name','mage','fire','R',6,'Guest')")
+                        db.execute("INSERT INTO raid_plans(guild_id,event_id) VALUES ('g','e')")
+                        db.execute("INSERT INTO raid_guest_plan_positions VALUES ('g','e','draft','s','d',1,'fire','R')")
+                        db.execute("DELETE FROM discord_raid_guests WHERE guild_id='g'")
+                        self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0], 0)
+                        self.assertEqual(db.execute("SELECT count(*) FROM raid_guest_plan_positions").fetchone()[0], 0)
+
             finally:
                 admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
