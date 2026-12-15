@@ -29,6 +29,8 @@ common = load("recovery_status", HERE / "recovery_status.py" if (HERE / "recover
 STATE = "recovery-status.json"
 LOCK = ".scheduled-recovery.lock"
 PUBLIC = "recovery.json"
+MARKER = ".recovery-container.json"
+CONTAINER = re.compile(r"guildwatch-recovery-[a-f0-9]{32}")
 # Sunday 03:00 UTC, between regular six-hour backup windows.
 OFFSET = 3*86400 + 3*3600
 REPORT = re.compile(r"PASS: isolated PostgreSQL database restore utc=[0-9T:Z-]+ archive_bytes=([0-9]+) tables_read=([0-9]+) restore_ms=[0-9]+ database_recovery_ms=[0-9]+")
@@ -118,6 +120,8 @@ def archive_snapshot(directory):
 
 
 def cleanup_container(name):
+    if not CONTAINER.fullmatch(name):
+        raise RecoveryError("cleanup_failed")
     # Only the cryptographically random container name of this invocation.
     # Never enumerate/remove unrelated or previous recovery containers.
     r = subprocess.run(["docker", "container", "inspect", "--format",
@@ -135,8 +139,33 @@ def cleanup_container(name):
         raise RecoveryError("cleanup_failed")
 
 
-def rehearse(helper, file, size):
+def cleanup_pending(directory):
+    try:
+        with backup.private_file(directory / MARKER) as (f, info):
+            if info.st_nlink != 1 or info.st_size > 512:
+                raise RecoveryError("cleanup_failed")
+            raw = f.read(513)
+        data = json.loads(raw)
+        if (len(raw) > 512 or not isinstance(data, dict) or set(data) != {"name"}
+                or not isinstance(data["name"], str) or not CONTAINER.fullmatch(data["name"])):
+            raise RecoveryError("cleanup_failed")
+    except FileNotFoundError:
+        return
+    except (backup.BackupError, OSError, ValueError, RecursionError) as exc:
+        raise RecoveryError("cleanup_failed") from exc
+    try:
+        cleanup_container(data["name"])
+        (directory / MARKER).unlink()
+        backup.sync_directory(directory)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RecoveryError("cleanup_failed") from exc
+
+
+def rehearse(directory, helper, file, size):
     name = "guildwatch-recovery-" + secrets.token_hex(16)
+    # Persist the exact disposable name before Docker creation. After an
+    # uncatchable stop, the next admitted run can clean up just this container.
+    write_json(directory, MARKER, {"name": name}, 0o600)
     env = dict(os.environ, GUILDWATCH_RECOVERY_CONTAINER=name)
     # The helper and its subprocesses inherit only this opened archive FD.
     proc = subprocess.Popen(["bash", str(helper), f"/proc/self/fd/{file.fileno()}"],
@@ -171,7 +200,7 @@ def rehearse(helper, file, size):
             raise RecoveryError("restore_failed")
         return int(match[2])
     finally:
-        cleanup_container(name)
+        cleanup_pending(directory)
 
 
 def run(directory, helper):
@@ -187,6 +216,9 @@ def run(directory, helper):
         row = dict(started=now, finished=now, duration_ms=0, archive_bytes=0, backup_at=0,
                    tables=0, status="failed", error="backup_unavailable")
         try:
+            row["error"] = "cleanup_failed"
+            cleanup_pending(directory)
+            row["error"] = "backup_unavailable"
             with archive_snapshot(directory) as (file, info, success):
                 row["error"] = "archive_invalid"
                 if not 0 < success["finished"] <= now:
@@ -198,8 +230,11 @@ def run(directory, helper):
                     raise RecoveryError("archive_invalid")
                 file.seek(0)
                 row.update(archive_bytes=info.st_size, backup_at=success["finished"], error="restore_failed")
-                row["tables"] = rehearse(helper, file, info.st_size)
-                row.update(status="ok", error="")
+                tables = rehearse(directory, helper, file, info.st_size)
+                final = os.fstat(file.fileno())
+                if (info.st_size, info.st_mtime_ns) != (final.st_size, final.st_mtime_ns):
+                    raise RecoveryError("archive_invalid")
+                row.update(tables=tables, status="ok", error="")
         except (RecoveryError, backup.BackupError, OSError, ValueError, subprocess.SubprocessError) as exc:
             if isinstance(exc, RecoveryError) and str(exc) in common.ERRORS:
                 row["error"] = str(exc)
@@ -238,6 +273,8 @@ def check(directory, destination=None, require_timer=True, preparing=False):
         next_at = ((now-OFFSET)//common.INTERVAL+1)*common.INTERVAL+OFFSET if active else 0
         write_json(destination, PUBLIC, dict(schema=1, checked_at=now, next_at=next_at,
                                            active=active, state=state, invalid=invalid), 0o644)
+    if not require_timer and not preparing and status != "ok":
+        raise RecoveryError(status)
     if status not in ("ok", "running") and not (preparing and status == "timer_inactive" and common.health(state, now, True) == "ok" and not invalid):
         raise RecoveryError(status)
     return {"status": status}

@@ -29,7 +29,8 @@ class InstallerTests(unittest.TestCase):
         self.checkout = self.root / "checkout"
         self.checkout.mkdir()
         (self.checkout / "scripts").mkdir()
-        (self.checkout / "scripts/scheduled-postgres-backup.py").write_text("# fixture\n")
+        for source in installer.HOST_FILES.values():
+            (self.checkout / source).write_text("# fixture\n")
         (self.checkout / "deploy/systemd").mkdir(parents=True)
         for name in installer.UNITS:
             (self.checkout / "deploy/systemd" / name).write_text("# fixture\n")
@@ -54,6 +55,8 @@ class InstallerTests(unittest.TestCase):
         self.after["services"]["guildwatch"]["volumes"].append(self.mount)
         self.mounted = False
         self.backup_valid = False
+        self.recovery_valid = False
+        self.fail_recovery = False
         self.fail_up = False
         self.bad_config = False
         self.calls = []
@@ -111,10 +114,17 @@ class InstallerTests(unittest.TestCase):
         elif args[0] == "/usr/bin/python3":
             if "check" in args:
                 code = 0 if self.backup_valid else 1
+            elif "local-check" in args:
+                code = 0 if self.recovery_valid else 1
         elif args[:3] == ["systemctl", "show", "--property=FragmentPath"]:
             output = str(self.units / args[-1]) + "\n"
         elif args[:3] == ["systemctl", "start", "guildwatch-backup.service"]:
             self.backup_valid = True
+        elif args[:3] == ["systemctl", "start", "guildwatch-recovery.service"]:
+            if self.fail_recovery:
+                code = 1
+            else:
+                self.recovery_valid = True
         elif args[0] != "systemctl":
             raise AssertionError(args)
         if code and check:
@@ -127,6 +137,9 @@ class InstallerTests(unittest.TestCase):
     def test_repeat_install_preserves_configuration_and_skips_dump_and_recreate(self):
         first = self.i.install()
         self.assertTrue(first["initial_backup_created"])
+        self.assertTrue(first["initial_recovery_run"])
+        self.assertTrue(all((self.i.lib / n).is_file() for n in installer.HOST_FILES))
+        self.assertIn(["systemctl", "enable", "--now", *installer.TIMERS], self.calls)
         self.assertTrue(first["web_recreated"])
         env = (self.checkout / ".env").read_bytes()
         self.assertIn(b"# keep this comment\nAPP_SETTING='fixture value'\n", env)
@@ -139,6 +152,8 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse(second["host_files_changed"])
         self.assertFalse(second["compose_environment_changed"])
         self.assertFalse(second["initial_backup_created"])
+        self.assertFalse(second["initial_recovery_run"])
+        self.assertEqual(self.count(["systemctl","start","guildwatch-recovery.service"]), 1)
         self.assertFalse(second["web_recreated"])
         self.assertEqual((self.checkout / ".env").read_bytes(), env)
         self.assertEqual(archive.read_bytes(), b"fixture")
@@ -247,3 +262,12 @@ class InstallerTests(unittest.TestCase):
             else:
                 mount["bind"] = bind
             installer.validate_configs(self.before, candidate, self.private, self.public, "guildwatch")
+
+
+    def test_initial_recovery_failure_preserves_backup_and_prevents_web_change(self):
+        self.fail_recovery = True
+        with self.assertRaises(installer.InstallError):
+            self.i.install()
+        self.assertTrue(self.backup_valid)
+        self.assertEqual((self.checkout / ".env").read_bytes(), self.raw)
+        self.assertEqual(self.count(["systemctl","enable","--now"]), 0)

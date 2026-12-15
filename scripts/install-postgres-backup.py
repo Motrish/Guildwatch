@@ -37,7 +37,7 @@ VERIFY_STATUS = ('import os,backup_status as b; s=b.read_backup_status(); '
                  'assert os.getuid()==10001 and s["integrity"]=="verified" and '
                  'not s["error"] and s["next_scheduled_at"]>0; '
                  'import recovery_status as r; t=r.read_recovery_status(); '
-                 'assert t["health"]=="ok" and t["next_at"]>0 and t["last"]["tables"]>0')
+                 'assert t["health"] in ("ok","running") and t["next_at"]>0 and t["last"]["status"]=="ok" and t["last"]["tables"]>0')
 
 
 class InstallError(Exception):
