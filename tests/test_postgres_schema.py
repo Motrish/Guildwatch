@@ -261,6 +261,35 @@ class NativeSchemaTests(unittest.TestCase):
                     with patch.dict(os.environ,{"GUILDWATCH_DB_BACKEND":"postgresql"}):
                         with self.assertRaises(RuntimeError):
                             settings()
+                    # Exercise production history and catalog readers against real PostgreSQL.
+                    import time
+                    from character_history import record_stats, observations
+                    from armory_v2 import record_equipment, guild_equipment_changes, static_data
+                    from warcraft_logs import config as wcl_config
+                    from database import table_exists
+                    now=int(time.time())
+                    realm="Forever:EU:PvE:Alliance"
+                    with backend.connect() as db:
+                        record_stats(db,"eu","fixture",now,[{"name":"Health","value":100}])
+                        record_stats(db,"eu","fixture",now,[{"name":"Health","value":200}])
+                        self.assertEqual(observations(db,("eu","fixture"),"stats")[0][1][0]["value"],100)
+                        record_equipment(db,"eu","fixture",now-60,[{"id":123,"name":"Old","slot":"Head"}])
+                        record_equipment(db,"eu","fixture",now,[{"id":124,"name":"New","slot":"Head"}])
+                        self.assertEqual(len(observations(db,("eu","fixture"),"gear")),2)
+                        self.assertTrue(table_exists(db,"recipe_game_catalog"))
+                        self.assertFalse(table_exists(db,"missing_catalog_fixture"))
+                        self.assertIsInstance(wcl_config(db),dict)
+                    guild_equipment_changes(backend.connect,realm,[{"name":"Fixture"}])
+                    # Shared minute budget: two concurrent callers, only one reservation.
+                    from unittest.mock import patch as mock
+                    def request_static(key):
+                        return static_data(backend.connect,"eu",key,"/data/fixture",lambda data:data,False,
+                                           budget_prefix="fixture-budget",maximum=1)
+                    with mock("armory_v2.credentials",return_value=None):
+                        race(lambda:request_static("one"),lambda:request_static("two"))
+                    with backend.connect() as db:
+                        self.assertEqual(db.execute("SELECT count(*) FROM armory_section_attempt WHERE slug='@static' AND section IN ('one','two')").fetchone()[0],1)
+
 
 
 
