@@ -334,6 +334,7 @@ class Installer:
         if self.run(["docker", "context", "show"]).stdout.strip() != "default":
             raise InstallError("nondefault_docker_context")
         self.systemctl("show", "--property=Version")
+        self.run(["/usr/bin/python3", "-c", "import sys; assert sys.version_info >= (3, 11)"])
         raw = read_file(self.envfile, optional=True)
         before = json.loads(self.compose("config", "--format", "json").stdout)
         if before.get("name") != self.project:
@@ -375,8 +376,10 @@ class Installer:
         read_file(self.checkout / OVERRIDE)
         ensure_directory(self.private, 0o700)
         ensure_directory(self.public, 0o755)
+        if not (self.private / "backup-status.json").exists() and any(self.private.glob("guildwatch-*.dump")):
+            raise InstallError("unmanaged_backup_collection")
         for p in self.public.iterdir():
-            if p.name != "status.json" and not re.fullmatch(r"\.status-[a-zA-Z0-9_-]{8}", p.name):
+            if p.name != "status.json":
                 raise InstallError("status_directory_not_dedicated")
             read_file(p)
         without_status(before, self.private, self.public, False)
@@ -410,6 +413,9 @@ class Installer:
                                 "check", "--directory", str(self.private)], check=False, timeout=600)
         if local_check.returncode:
             self.systemctl("start", "guildwatch-backup.service", timeout=2500)
+        # Replace any prior observation with the sanitized projection before mounting.
+        self.stage = "initial_monitor"
+        self.systemctl("start", "guildwatch-backup-monitor.service", timeout=650)
         self.stage = "web_configuration"
         old_mode = stat.S_IMODE(self.envfile.stat().st_mode) if raw is not None else 0o600
         env_changed = atomic_write(self.envfile, new_env, 0o600)
