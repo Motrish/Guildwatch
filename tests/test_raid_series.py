@@ -93,3 +93,55 @@ class RaidSeriesTests(unittest.TestCase):
             db.execute("UPDATE users SET admin=0 WHERE id=1")
             db.execute("UPDATE guilds SET owner=NULL WHERE id='g1'")
         self.assertEqual(self.c.post(path,data=dict(csrf=self.csrf,action="stop",series=sid,revision=rev+2,confirm="1")).status_code,404)
+
+    def test_parallel_scheduler_and_reopen_preserve_occurrences(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from hashlib import sha256
+        now=dt.datetime.now(ZoneInfo("Europe/Berlin")).replace(tzinfo=None,second=0,microsecond=0)
+        anchor=(now+dt.timedelta(days=2)).replace(hour=20,minute=30)
+        start=anchor.isoformat(timespec="minutes")
+        template=dict(title="Parallel fixture",eventType="raid",capacity=40,roleLimits={})
+        with connect() as db:
+            db.execute("INSERT INTO raid_series (guild_id,id,seed_id,anchor,weeks,until_date,template,lead_days) VALUES (?,?,?,?,?,?,?,?)",
+                       ("g1","parallel-fixture","web-seed",start,1,"",json.dumps(template),7))
+        barrier=Barrier(2)
+        def worker():
+            barrier.wait(timeout=10)
+            return tick(connect)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results=list(pool.map(lambda _:worker(),range(2)))
+        self.assertEqual(sorted(results),[0,1])
+        eid="web-series-"+sha256(("parallel-fixture:"+anchor.date().isoformat()).encode()).hexdigest()[:32]
+        with connect() as db:
+            data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
+            self.assertEqual([e["id"] for e in data["events"]],[eid])
+            self.assertEqual(db.execute("SELECT count(*) FROM raid_series_occurrences WHERE series_id='parallel-fixture'").fetchone()[0],1)
+            db.execute("INSERT INTO event_signups VALUES ('g1',?,1,'main','Main','T',6,'')",(eid,))
+        # New connections simulate repeated scheduler invocations after a restart.
+        self.assertEqual(tick(connect),0)
+        self.assertEqual(tick(connect),0)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT status FROM event_signups WHERE event_id=?",(eid,)).fetchone()[0],6)
+            data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
+            self.assertEqual([e["id"] for e in data["events"]],[eid])
+
+    def test_missing_ledger_conflict_preserves_existing_event(self):
+        from hashlib import sha256
+        from werkzeug.exceptions import Conflict
+        now=dt.datetime.now(ZoneInfo("Europe/Berlin")).replace(tzinfo=None,second=0,microsecond=0)
+        anchor=(now+dt.timedelta(days=2)).replace(hour=20,minute=30)
+        eid="web-series-"+sha256(("conflict-fixture:"+anchor.date().isoformat()).encode()).hexdigest()[:32]
+        existing=dict(id=eid,source="web",revision=2,title="Existing edited raid",startTime=anchor.isoformat(),participantsComplete=True,participants=[])
+        payload=json.dumps(dict(events=[existing],exportedAt=1))
+        with connect() as db:
+            db.execute("INSERT INTO raid_series (guild_id,id,seed_id,anchor,weeks,until_date,template,lead_days) VALUES (?,?,?,?,?,?,?,?)",
+                       ("g1","conflict-fixture","web-seed",anchor.isoformat(timespec="minutes"),1,"",json.dumps(dict(title="Original")),7))
+            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,?)",(payload,))
+            db.execute("INSERT INTO event_signups VALUES ('g1',?,1,'main','Main','T',6,'')",(eid,))
+        # Never guess whether an untracked deterministic ID belongs to this series.
+        with self.assertRaises(Conflict):tick(connect)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0],payload)
+            self.assertEqual(db.execute("SELECT count(*) FROM raid_series_occurrences WHERE series_id='conflict-fixture'").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT status FROM event_signups WHERE event_id=?",(eid,)).fetchone()[0],6)
