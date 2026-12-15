@@ -623,7 +623,7 @@ class PortalTest(unittest.TestCase):
         with self.c.session_transaction() as session:csrf=session["csrf"]
         created=self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="calendar",label="Outlook",expires_days="30"))
         self.assertEqual(created.status_code,200)
-        token=re.search(r"/calendar/(gsc_[A-Za-z0-9_-]+)\\.ics",created.text).group(1)
+        token=re.search(r"/calendar/(gsc_[A-Za-z0-9_-]+)\.ics",created.text).group(1)
         visitor=app.test_client()
         feed=visitor.get("/calendar/"+token+".ics")
         self.assertEqual(feed.status_code,200)
@@ -635,7 +635,7 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(count,1)
         rotated=self.c.post(f"/guild/g1/keys/{kid}/rotate",data=dict(csrf=csrf,expires_days="7"))
         self.assertEqual(rotated.status_code,200)
-        new=re.search(r"/calendar/(gsc_[A-Za-z0-9_-]+)\\.ics",rotated.text).group(1)
+        new=re.search(r"/calendar/(gsc_[A-Za-z0-9_-]+)\.ics",rotated.text).group(1)
         self.assertNotEqual(token,new)
         self.assertEqual(visitor.get("/calendar/"+token+".ics").status_code,404)
         self.assertEqual(visitor.get("/calendar/"+new+".ics").status_code,200)
