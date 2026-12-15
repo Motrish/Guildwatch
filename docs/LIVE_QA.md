@@ -16,6 +16,8 @@ Authenticated read checks: sign in manually as a disposable test account. Copy o
 
     python scripts/live_qa.py --url https://YOUR-HOST --role member --guild-id YOUR_ID --expect-private --guild-pages --character YOUR_OWN_TEST_CHARACTER
 
+For ordinary single-guild page checks, omit --guild-id and use --guild-pages. The internal ID is still required for explicit private API and public ICS checks. Use --role admin with an administrator session; never relabel a member denial as a success.
+
 Guild pages may refresh server-side caches or make upstream API calls. Only select them when that is acceptable. For the own-character wishlist use a verified owned character. Pages disabled by operator policy may return 403/404; review expected configuration rather than interpreting every HTTP failure as a defect. The optional public ICS check requires a known public/unlisted guild with feeds enabled; private token URLs are never accepted.
 
     python scripts/live_qa.py --url https://YOUR-HOST --guild-id YOUR_ID --public-ics
@@ -27,8 +29,8 @@ Optional initial-load browser checks: install Playwright in a virtual environmen
     python scripts/live_qa.py --url https://YOUR-HOST --role admin --browser --samples 3
 
 Optional local checks (explicit opt-in; no live DB access):
-- --compose-check: run from the actual deployment checkout with Docker access; only compose config --quiet, compose ps -q guildwatch and a formatted docker inspect. No logs, environment dump, exec, restart, build or deployment.
-- --samples 1–5: small sequential latency smoke sample on up to five selected pages; no concurrency, cache flush or performance SLA assertion.
+- --compose-check: run from the actual deployment checkout with Docker access; only compose config --quiet, compose ps -q guildwatch a formatted docker inspect and docker exec id -u under the default configured user. No logs, environment dump, privileged exec, restart, build or deployment. Reports individual hardening flags and numeric effective UID.
+- --samples 1–5: small sequential latency smoke sample on up to five selected pages; when --guild-pages is enabled, prioritize guild overview, roster, recipes, calendar and dashboard. Measures elapsed HTTP time across allowed redirects excluding deliberate request pacing; no concurrency, cache flush or performance SLA assertion. Response size is reported for successful reads, and oversized responses fail explicitly at the unchanged 2 MiB limit.
 - --expected-version 0.9.0-dev.1 and --commit YOUR_SHA: compare health version and record operator-supplied deployed SHA, not a cryptographic attestation.
 - --allow-loopback-http: only explicit anonymous local CI/test use. No insecure TLS override.
 
