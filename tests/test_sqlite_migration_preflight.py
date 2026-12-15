@@ -17,14 +17,14 @@ class SQLiteMigrationPreflightTests(unittest.TestCase):
         with sqlite3.connect(self.source) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute('CREATE TABLE "weird table"(id INTEGER PRIMARY KEY, label TEXT, payload BLOB)')
-            db.execute('INSERT INTO "weird table" VALUES (?,?,?)', (1, "Grüße 世界", b"\\x00\\xff"))
+            db.execute('INSERT INTO "weird table" VALUES (?,?,?)', (1, "Grüße 世界", bytes((0, 255))))
             db.commit()
             expected = inspect(self.source)
             self.assertEqual(backup(self.source, self.dest), expected)
             self.assertEqual(inspect(self.dest), expected)
             with sqlite3.connect(self.dest) as dest:
                 self.assertEqual(dest.execute('SELECT label,payload FROM "weird table"').fetchone(),
-                                 ("Grüße 世界", b"\\x00\\xff"))
+                                 ("Grüße 世界", bytes((0, 255))))
         self.assertEqual(inspect(self.source), expected)
 
     def test_no_overwrite_and_failed_backup_removes_output(self):
