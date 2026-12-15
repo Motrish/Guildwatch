@@ -68,6 +68,10 @@ class Reply:
     blocked_redirect: bool = False
 
 
+class ResponseTooLarge(ValueError):
+    """Bounded response could not be fully inspected."""
+
+
 class Client:
     def __init__(self, base, cookie="", timeout=8, delay=0.25):
         self.base = base
@@ -84,6 +88,7 @@ class Client:
         allowed = set(paths)
         current = paths[0]
         started = time.monotonic()
+        elapsed = 0.0
         for _ in range(4):
             if (self.stopped or self.count >= MAX_REQUESTS
                     or current not in allowed or not current.startswith("/")
@@ -95,6 +100,7 @@ class Client:
             if self.count:
                 time.sleep(self.delay)
             self.count += 1
+            hop_started = time.monotonic()
             headers = {"User-Agent": "Guildwatch-Live-QA/1", "Accept": "*/*",
                        "Accept-Encoding": "identity"}
             if self.cookie:
@@ -109,12 +115,13 @@ class Client:
                 if status == 429:
                     self.stopped = True
                 if status in (301, 302, 303, 307, 308):
+                    elapsed += time.monotonic()-hop_started
                     target = urljoin(url, response.headers.get("Location", ""))
                     dest = relative(target)
                     if (not same_origin(target, self.base) or dest not in allowed
                             or dest == current or urlsplit(target).fragment):
                         return Reply(status, response.headers, b"",
-                                     (time.monotonic()-started)*1000, True)
+                                     elapsed*1000, True)
                     current = dest
                     continue
                 # Bound body and total receive time; urllib socket timeout is per read.
@@ -129,9 +136,9 @@ class Client:
                     chunks.append(chunk)
                     size += len(chunk)
                     if size > LIMIT:
-                        raise ValueError("Response exceeds size limit")
+                        raise ResponseTooLarge("Response exceeds size limit")
                 return Reply(status, response.headers, b"".join(chunks),
-                             (time.monotonic()-started)*1000)
+                             (elapsed+time.monotonic()-hop_started)*1000)
         raise RuntimeError("Redirect limit exceeded")
 
 
@@ -225,6 +232,9 @@ def check(report, client, issues, name, paths, expected=(200,), html=False):
         return None
     try:
         reply = client.get(paths)
+    except ResponseTooLarge:
+        report.add(issues, name, "FAIL", "Response exceeds QA inspection limit", limit_bytes=LIMIT)
+        return None
     except (OSError, URLError, ValueError, RuntimeError) as exc:
         report.add(issues, name, "FAIL", "Transport or response-policy error: " + type(exc).__name__)
         return None
@@ -234,7 +244,7 @@ def check(report, client, issues, name, paths, expected=(200,), html=False):
     report.add(issues, name, "PASS" if ok else "FAIL",
                "Expected HTTP " + "/".join(map(str, expected)) +
                ("; redirect blocked" if reply.blocked_redirect else ""),
-               http_status=reply.status, elapsed_ms=round(reply.elapsed_ms, 2))
+               http_status=reply.status, elapsed_ms=round(reply.elapsed_ms, 2), body_bytes=len(reply.body))
     if ok and html and reply.status == 200:
         parser = Assets(client.base)
         parser.feed(reply.body.decode("utf-8", errors="replace"))
@@ -348,7 +358,7 @@ def run_http(args, base, report, cookie):
         report.add([73], "Public API contract",
                    "PASS" if isinstance(payload,dict) and isinstance(payload.get("snapshots"),list) else "FAIL",
                    "Public snapshot collection shape only; hidden-event content not inferred")
-    guild = "/guild/" + args.guild_id if args.guild_id else ""
+    guild = "/guild/" + args.guild_id if args.guild_id else "/guild"
     if args.expect_private:
         for name, paths in (("Anonymous private guild", (guild,"/guild")),
                             ("Anonymous private roster", (guild+"/roster","/guild/roster")),
@@ -416,12 +426,16 @@ def run_http(args, base, report, cookie):
                    "Use --guild-pages with a guild ID and optional owned character; GET may refresh caches")
     if args.samples and not active.stopped:
         # Sequential smoke timings, not a load test; no performance target asserted.
-        for name, paths in browser_pages[:5]:
+        # Prioritize representative guild pages when explicitly selected,
+        # rather than spending the sample budget on admin/account pages.
+        priority = ("Guild overview", "Roster", "Recipes", "Raid calendar", "Dashboard")
+        pages = sorted(browser_pages, key=lambda p: priority.index(p[0]) if p[0] in priority else len(priority)) if args.guild_pages else browser_pages
+        for name, paths in pages[:5]:
             times = []
             for _ in range(args.samples):
                 try:
                     response = active.get(paths)
-                    if response.status != 200:
+                    if response.status != 200 or response.blocked_redirect:
                         break
                     times.append(response.elapsed_ms)
                 except (OSError, ValueError, RuntimeError):
@@ -429,12 +443,12 @@ def run_http(args, base, report, cookie):
             if times:
                 ordered = sorted(times)
                 p95 = ordered[(95*len(ordered)+99)//100-1]
-                report.add([86], name+" sequential timings", "PASS" if len(times)==args.samples else "FAIL",
-                           "Small sequential sample, no cold-cache or concurrent load claim",
+                report.add([86,176], name+" sequential timings", "PASS" if len(times)==args.samples else "FAIL",
+                           "Small sequential sample, excludes intentional delays; no cold-cache or concurrent load claim",
                            count=len(times), median_ms=round(statistics.median(times),2),
                            p95_ms=round(p95,2))
             else:
-                report.add([86], name+" sequential timings", "FAIL", "No successful timing sample")
+                report.add([86,176], name+" sequential timings", "FAIL", "No successful timing sample")
     return active, browser_pages
 
 
@@ -535,12 +549,20 @@ def local_checks(args, report):
             template="{{json .State.Running}}\n{{json .HostConfig.ReadonlyRootfs}}\n{{json .HostConfig.CapDrop}}\n{{json .HostConfig.SecurityOpt}}\n{{json .Config.User}}"
             fields=[json.loads(line) for line in command("docker","inspect","--format",template,container).splitlines()]
             running,readonly,caps,security,user=fields
-            uid=str(user).split(":")[0]
-            good=(running is True and readonly is True and "ALL" in (caps or [])
-                  and any(x in ("no-new-privileges","no-new-privileges:true","no-new-privileges=true") for x in (security or []))
-                  and uid.isdigit() and int(uid)>0)
+            # Resolve the configured named user in the running container.
+            # Do not pass --user: id must run with Docker's default user.
+            uid=command("docker","exec",container,"id","-u") if running is True else ""
+            configured=str(user).split(":")[0]
+            non_root=bool(configured and uid.isdigit() and int(uid)>0
+                          and (not configured.isdigit() or int(configured)==int(uid)))
+            dropped="ALL" in (caps or [])
+            no_new_privileges=any(x in ("no-new-privileges","no-new-privileges:true","no-new-privileges=true") for x in (security or []))
+            good=(running is True and readonly is True and dropped and no_new_privileges and non_root)
             report.add([33,75,85],"Compose web container hardening","PASS" if good else "FAIL",
-                       "Read-only Docker inspection: running, non-root numeric UID, read-only rootfs, dropped capabilities, no-new-privileges")
+                       "Docker inspection and id -u with configured user; read-only rootfs, dropped capabilities, no-new-privileges",
+                       running=running is True, readonly=readonly is True, cap_drop_all=dropped,
+                       no_new_privileges=no_new_privileges, non_root=non_root,
+                       uid=int(uid) if uid.isdigit() else None)
         except (OSError,subprocess.SubprocessError,ValueError,TypeError) as exc:
             report.add([33,75,85],"Compose web container hardening","FAIL","Inspection failed: "+type(exc).__name__)
     else:
@@ -593,7 +615,7 @@ def parse_args(argv=None):
         p.error("--delay must be between 0.25 and 5")
     if args.guild_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",args.guild_id):
         p.error("Invalid guild ID")
-    if (args.expect_private or args.public_ics or args.guild_pages) and not args.guild_id:
+    if (args.expect_private or args.public_ics) and not args.guild_id:
         p.error("Guild ID required for selected checks")
     if args.expect_private and args.public_ics:
         p.error("Private guild and public ICS expectations are mutually exclusive")
