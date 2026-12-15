@@ -1447,6 +1447,10 @@ def install(app, connect):
         if gid != g.site_id: abort(404)
         with connect() as db:
             user=write_user(db)
+            if request.form.get("action")=="spec":
+                raid_signup.change_spec(db,gid,eid,user["id"],request.form.get("revision"),key,request.form.get("spec"),request.form.get("expected_spec"),request.form.get("expected_status"),app.config["GUILD_STORAGE_LIMIT"])
+                flash("Specc gespeichert.")
+                return redirect(url_for("portal.guild_page",gid=gid,_anchor=eid))
             result=raid_signup.respond(db,gid,eid,user["id"],request.form.get("revision"),key,role,status,app.config["GUILD_STORAGE_LIMIT"],spec=request.form.get("spec"))
         if result=="5" and status!="5":flash("Raid voll: Du stehst auf der Ersatzbank.")
         return redirect(url_for("portal.guild_page",gid=gid,_anchor=eid))

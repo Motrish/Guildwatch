@@ -125,9 +125,18 @@ def previous(db,gid,eid,uid):
     result["spec"]=canonical_spec(result["spec"],result["role"])
     return result
 
-def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web",manager_actor=None,spec=None):
+def change_spec(db,gid,eid,uid,revision,key,spec,expected_spec,expected_status,limit=16*1024*1024):
     raid_write_lock(db)
-    if status not in STATUSES and not (manager_actor is not None and status=="3"):abort(400)
+    load_event(db,gid,eid,uid,revision)
+    old=previous(db,gid,eid,uid)
+    if not old or old["character_key"]!=key or old["spec"]!=expected_spec or str(old["status"])!=expected_status:
+        abort(409,"Anmeldung wurde geändert. Bitte erneut öffnen.")
+    if not spec or spec not in SELECTABLE_SPECS:abort(400)
+    return respond(db,gid,eid,uid,revision,key,None,str(old["status"]),limit,spec=spec,preserve_status=True)
+
+def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web",manager_actor=None,spec=None,preserve_status=False):
+    raid_write_lock(db)
+    if status not in STATUSES and not (manager_actor is not None and status=="3") and not (preserve_status and status in ("1","3")):abort(400)
     obj,data,event=load_event(db,gid,eid,uid,revision,manager=manager_actor is not None)
     if manager_actor is not None and not previous(db,gid,eid,uid):abort(404)
     identity=(gid,eid,uid)
@@ -170,7 +179,9 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
             # Cascading FK removes only the displaced guest's positions.
             execute_portable(db,"DELETE FROM discord_guest_signups WHERE guild_id=? AND event_id=? AND character_key=?",(gid,eid,key))
             audit(db,uid,"event.guest.superseded",gid)
-        status=limit_status(db,gid,eid,event,role,status,uid=uid)
+        resolved=limit_status(db,gid,eid,event,role,status,uid=uid)
+        if preserve_status and resolved!=status:abort(409,"Rollen- oder Teilnehmerlimit erreicht. Bisherige Anmeldung bleibt erhalten.")
+        status=resolved
         execute_portable(db,"""INSERT INTO event_signups(guild_id,event_id,user_id,character_key,name,role,status,spec) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(guild_id,event_id,user_id)
             DO UPDATE SET character_key=excluded.character_key,name=excluded.name,role=excluded.role,status=excluded.status,spec=excluded.spec""",
             (*identity,key,claim["name"],role,int(status),spec))
