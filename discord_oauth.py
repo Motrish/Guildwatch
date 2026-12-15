@@ -132,7 +132,7 @@ def install(bp, app, connect, rate, write_user, require_login):
             db.execute("DELETE FROM discord_link_codes")
             audit(db,user["id"],"discord.oauth.settings")
         flash("Discord-Konfiguration gespeichert. Bei geändertem Bot-Token den Bot-Dienst neu starten.")
-        return redirect(url_for("portal.control_center",_anchor="discord-integration"))
+        return redirect(url_for("portal.admin_section", section="discord",_anchor="discord-integration"))
 
     @bp.post("/account/discord/link")
     @bp.post("/settings/account/discord/link")

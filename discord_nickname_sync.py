@@ -66,7 +66,7 @@ def install(bp,connect,write_user):
             db.execute("""INSERT INTO discord_nickname_config VALUES (%s,%s,%s,0)
               ON CONFLICT(guild_id) DO UPDATE SET server_id=excluded.server_id,enabled=excluded.enabled,cursor=0""",(g.site_id,c["server_id"],enabled))
             audit(db,user["id"],"discord.nickname.settings",g.site_id)
-        return redirect(url_for("portal.control_center",_anchor="discord-nicknames"),code=303)
+        return redirect(url_for("portal.admin_section", section="discord",_anchor="discord-nicknames"),code=303)
     @bp.post("/account/discord/nickname")
     @bp.post("/settings/account/discord/nickname")
     def discord_nickname_account():
