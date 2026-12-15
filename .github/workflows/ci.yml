@@ -173,6 +173,8 @@ jobs:
           from backup_status import read_backup_status, STATUS_PATH
           data = read_backup_status()
           assert data["integrity"] == "verified" and data["archive_bytes"] > 0
+          assert len(data["history"]) == 1 and data["history"][0]["status"] == "ok"
+          assert data["history"][0]["duration_ms"] >= 0 and data["history"][0]["bytes"] == data["archive_bytes"]
           assert os.getuid() == 10001
           assert set(os.listdir(os.path.dirname(STATUS_PATH))) == {"status.json"}
           assert not os.path.exists("/var/run/docker.sock")
@@ -198,7 +200,7 @@ jobs:
             exit 1
           fi
           code=$(curl --max-time 20 -sS -o "$tmp/health" -w '%{http_code}' http://127.0.0.1:8081/health)
-          python -c 'import json, os; from pathlib import Path; data=json.loads((Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"])/"status.json").read_text()); assert data["error"]=="last_attempt_failed" and data["integrity"]=="unknown" and data["last_success_at"]>0'
+          python -c 'import json, os; from pathlib import Path; data=json.loads((Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"])/"status.json").read_text()); assert data["error"]=="last_attempt_failed" and data["integrity"]=="unknown" and data["last_success_at"]>0; assert [row["status"] for row in data["history"]]==["ok","failed"] and data["history"][-1]["error"]=="dump"'
           echo "Health status with PostgreSQL stopped: $code"
           test "$code" = 503
           python -c 'import json,sys; assert json.load(open(sys.argv[1])) == {"status":"unavailable"}' "$tmp/health"

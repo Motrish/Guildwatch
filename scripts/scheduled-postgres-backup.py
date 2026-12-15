@@ -20,6 +20,10 @@ TIMEOUT = 1800
 ARCHIVE = re.compile(r"guildwatch-[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{8}\.dump")
 STATE = "backup-status.json"
 LOCK = ".scheduled-backup.lock"
+HISTORY_LIMIT = 256
+STATE_MAX_BYTES = 128 * 1024
+HISTORY_ERRORS = frozenset({"", "dump", "verify_archive", "retention", "interrupted"})
+HISTORY_KEYS = frozenset({"started", "finished", "duration_ms", "bytes", "status", "error"})
 
 
 class BackupError(Exception):
@@ -71,15 +75,67 @@ def valid_success(value):
     )
 
 
+def valid_history_row(row):
+    if not isinstance(row, dict) or set(row) != HISTORY_KEYS:
+        return False
+    if (any(type(row[k]) is not int for k in ("started", "finished", "bytes"))
+            or not 0 < row["started"] <= 253402300799
+            or not 0 <= row["bytes"] <= 2**63-1
+            or not isinstance(row["status"], str) or not isinstance(row["error"], str)
+            or row["error"] not in HISTORY_ERRORS):
+        return False
+    if row["status"] == "interrupted":
+        return row["finished"] == 0 and row["duration_ms"] is None and row["error"] == "interrupted"
+    if (not row["started"] <= row["finished"] <= 253402300799
+            or type(row["duration_ms"]) is not int or not 0 <= row["duration_ms"] <= RETENTION * 1000):
+        return False
+    if row["status"] == "ok":
+        return row["bytes"] > 0 and row["error"] == ""
+    return row["status"] == "failed" and row["error"] in ("dump", "verify_archive", "retention")
+
+
+def valid_history(data):
+    # Old private metadata has no history. Do not invent past observations.
+    if "history" not in data and "history_since" not in data:
+        return True
+    rows = data.get("history")
+    since = data.get("history_since")
+    return (type(since) is int and 0 < since <= 253402300799
+            and isinstance(rows, list) and len(rows) <= HISTORY_LIMIT
+            and all(valid_history_row(row) for row in rows)
+            and all(a["started"] <= b["started"] for a, b in zip(rows, rows[1:])))
+
+
+def trim_history(data, now):
+    rows = [row for row in data["history"] if row["started"] >= now - RETENTION]
+    if len(rows) > HISTORY_LIMIT:
+        # Mark the coverage gap instead of presenting truncated counts as complete.
+        data["history_since"] = max(data["history_since"], rows[-HISTORY_LIMIT-1]["started"] + 1)
+        rows = rows[-HISTORY_LIMIT:]
+    data["history"] = rows
+
+
+def record_attempt(data, started, finished, duration_ms, size, status, error, now):
+    row = dict(started=started, finished=finished, duration_ms=duration_ms,
+               bytes=size, status=status, error=error)
+    if not valid_history_row(row):
+        raise BackupError("invalid_history")
+    data["history"].append(row)
+    trim_history(data, now)
+
+
 def read_state(directory):
     try:
         with private_file(directory / STATE) as (file, info):
-            if info.st_size > 8192:
+            if info.st_size > STATE_MAX_BYTES:
                 raise BackupError("invalid_state")
-            data = json.load(file)
+            raw = file.read(STATE_MAX_BYTES + 1)
+            if len(raw) > STATE_MAX_BYTES:
+                raise BackupError("invalid_state")
+            data = json.loads(raw)
     except FileNotFoundError:
         return None
-    except (ValueError, UnicodeError) as exc:
+    except (ValueError, UnicodeError, RecursionError) as exc:
         raise BackupError("invalid_state") from exc
     if (
         not isinstance(data, dict) or data.get("schema") != 1
@@ -88,6 +144,7 @@ def read_state(directory):
         or ("last_success" not in data)
         or (data["last_success"] is not None and not valid_success(data["last_success"]))
         or (data["status"] == "ok" and data["last_success"] is None)
+        or not valid_history(data)
     ):
         raise BackupError("invalid_state")
     return data
@@ -159,10 +216,36 @@ def backup(directory, checkout):
     with lock(directory):
         previous = read_state(directory)
         started = int(time.time())
+        monotonic_started = time.monotonic_ns()
+        old = previous or {}
+        if (old.get("attempt_started", 0) > started or old.get("history_since", 0) > started + 1
+                or any(row["started"] > started or row["finished"] > started
+                       for row in old.get("history", []))):
+            raise BackupError("invalid_backup_clock")
         data = {"schema": 1, "status": "running", "attempt_started": started,
-                "last_success": previous["last_success"] if previous else None}
+                "last_success": old.get("last_success"),
+                "history_since": old.get("history_since", started),
+                "history": list(old.get("history", []))}
+        # Only a running attempt already recorded by the history-aware version
+        # can be classified as interrupted. Acquiring the lock proves it ended.
+        if old.get("status") == "running" and "history" in old:
+            prior_started = old["attempt_started"]
+            prior_success = old.get("last_success") or {}
+            record_attempt(data, prior_started, 0, None,
+                           prior_success.get("bytes", 0) if prior_success.get("started") == prior_started else 0,
+                           "interrupted", "interrupted", started)
+        trim_history(data, started)
         write_state(directory, data)
         stage = "dump"
+        size = 0
+        def completed(status, error):
+            ended = max(started, int(time.time()))
+            duration = (time.monotonic_ns() - monotonic_started) // 1_000_000
+            record_attempt(data, started, ended, duration, size, status, error, ended)
+            data["status"] = status
+            if error:
+                data["failure_stage"] = error
+            write_state(directory, data)
         try:
             # The existing helper validates the pg_restore stream before publishing.
             # Do not log stdout (private path) or stderr (potential database data).
@@ -176,7 +259,7 @@ def backup(directory, checkout):
             if (archive.parent != directory or not ARCHIVE.fullmatch(archive.name)
                     or archive.name == (data["last_success"] or {}).get("archive")):
                 raise BackupError("unexpected_archive")
-            size, digest = fingerprint(archive)
+            verified_size, digest = fingerprint(archive)
             with private_file(archive) as (file, info):
                 if info.st_nlink != 1 or info.st_mtime < started - 1:
                     raise BackupError("archive_not_new")
@@ -184,21 +267,21 @@ def backup(directory, checkout):
             finished = int(time.time())
             if finished < started:
                 raise BackupError("clock_moved_backwards")
+            size = verified_size
             data["last_success"] = {"archive": archive.name, "started": started,
                                     "finished": finished, "bytes": size, "sha256": digest}
             # Persist the new valid backup before deleting any old files.
             write_state(directory, data)
             stage = "retention"
             removed = prune(directory, archive.name, finished)
-            data["status"] = "ok"
-            write_state(directory, data)
-            return {"status": "ok", "backup_bytes": size,
-                    "duration_seconds": finished - started, "expired_removed": removed}
         except (OSError, ValueError, BackupError, subprocess.SubprocessError) as exc:
-            data["status"] = "failed"
-            data["failure_stage"] = stage
-            write_state(directory, data)
+            completed("failed", stage)
             raise BackupError(stage + "_failed") from exc
+        # Final state + history are committed together; if this write fails,
+        # propagate the storage failure, do not append a second contradictory row.
+        completed("ok", "")
+        return {"status": "ok", "backup_bytes": size,
+                "duration_seconds": finished - started, "expired_removed": removed}
 
 
 def monitor(directory, data=...):
@@ -303,13 +386,16 @@ def check_and_publish(private, destination):
     success = (data or {}).get("last_success") or {}
     # Construct an explicit projection. Never serialize private state or exception text.
     payload = {
-        "schema": 1, "checked_at": now,
+        "schema": 2, "checked_at": now,
         "last_success_at": success.get("finished", 0),
         "last_started_at": success.get("started", 0),
         "archive_bytes": success.get("bytes", 0),
         "next_scheduled_at": next_regular(now),
         "attempt": (data or {}).get("status", "unknown"),
         "integrity": integrity, "error": reason,
+        "history_since": (data or {}).get("history_since", 0),
+        "history": [row for row in (data or {}).get("history", [])
+                    if row["started"] >= now - RETENTION],
     }
     write_public(destination, payload)
     if reason:
