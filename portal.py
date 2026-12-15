@@ -1057,7 +1057,10 @@ def install(app, connect):
         if not can_view(obj) or not (owner(obj) or roster_visible(obj)):
             return None
         from battlenet import refresh_roster, roster_snapshot
-        if refresh:
+        # The dedicated worker owns scheduled imports for the configured
+        # single guild. Avoid blocking page reads on upstream refreshes.
+        # Legacy/embedded mode and explicit manual imports remain unchanged.
+        if refresh and (worker_mode() != "external" or g.site_id != obj["id"]):
             refresh_roster(connect,obj,app.testing)
         with connect() as db:
             imported = roster_snapshot(db,obj["id"])

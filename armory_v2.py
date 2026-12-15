@@ -547,9 +547,13 @@ def cached_guild_professions(connect, realm, characters):
     if not keys:
         return []
     with connect() as db:
+        # All identities are derived from the same realm. Do not fetch
+        # cached payloads for characters outside the current roster.
+        region = next(iter(keys))[0]
+        slugs = sorted(slug for _,slug in keys)
         profiles = db.execute("""SELECT region,slug,payload FROM armory_sections
-            WHERE section='professions' AND region=%s AND fetched>%s""",
-            (next(iter(keys))[0],int(time.time())-7*86400))
+            WHERE section='professions' AND region=%s AND slug=ANY(%s) AND fetched>%s""",
+            (region,slugs,int(time.time())-7*86400))
         return [
             dict(name=keys[(region,slug)]["name"],classToken=keys[(region,slug)].get("classToken",""),
                  professions=json.loads(payload).get("professions",[]))
