@@ -314,6 +314,20 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn('data-dashboard-widget="professions"',html)
         self.assertNotIn('data-dashboard-widget="guild_activity"',html)
 
+    def test_legendary_dashboard_media_with_legacy_and_forever_realm(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        response=self.c.get("/dashboard")
+        self.assertEqual(response.status_code,200)
+        self.assertIn('data-dashboard-widget="legendary"',response.text)
+        self.assertIn('src="/static/icon-fallback.svg"',response.text)
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+        response=self.c.get("/dashboard")
+        self.assertEqual(response.status_code,200)
+        self.assertIn('/assets/armory/eu/item/266153/',response.text)
+
     def test_dashboard_widget_order(self):
         with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
@@ -366,7 +380,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="wrong")).status_code,400)
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,order=["calendar","unknown","calendar"],hidden=["shortcuts","unknown"],visibility="1",user_id=2)).status_code,303)
         with connect() as db:
-            self.assertEqual(layout.load(db,1),{"order":["calendar","characters","gear","professions","raid_activity","guild_activity"],"hidden":[]})
+            self.assertEqual(layout.load(db,1),{"order":["calendar","characters","gear","professions","raid_activity","guild_activity","legendary"],"hidden":[]})
             self.assertEqual(layout.load(db,2),layout.normalize({}))
             layout.migrate(db)
             self.assertEqual(layout.load(db,1)["hidden"],[])
