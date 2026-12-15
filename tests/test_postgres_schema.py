@@ -124,6 +124,45 @@ class NativeSchemaTests(unittest.TestCase):
                         db.execute("DELETE FROM discord_raid_guests WHERE guild_id='g'")
                         self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0], 0)
                         self.assertEqual(db.execute("SELECT count(*) FROM raid_guest_plan_positions").fetchone()[0], 0)
+                    # Two independent pooled connections race the actual series generator.
+                    import datetime as dt
+                    from concurrent.futures import ThreadPoolExecutor
+                    from threading import Barrier
+                    from raid_series import materialize
+                    from database import named_rows
+                    from raid_signup import issue_dialog, consume_dialog
+                    now = dt.datetime(2030, 1, 1, 12)
+                    with backend.connect() as db:
+                        db.execute("UPDATE snapshots SET payload=%s WHERE realm='realm' AND guild='guild'", (json.dumps({"events": []}),))
+                        db.execute("""INSERT INTO raid_series(guild_id,id,seed_id,anchor,weeks,template)
+                            VALUES ('g','series','seed','2030-01-02T20:00',1,'{}')""")
+                    barrier = Barrier(2)
+                    def generate():
+                        with backend.connect() as db:
+                            named_rows(db)
+                            obj = db.execute("SELECT * FROM guilds WHERE id='g'").fetchone()
+                            barrier.wait(timeout=10)
+                            return materialize(db, obj, now)
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        futures = [pool.submit(generate) for _ in range(2)]
+                        self.assertEqual(sorted(f.result(timeout=20) for f in futures), [0, 1])
+                    with backend.connect() as db:
+                        self.assertEqual(db.execute("SELECT count(*) FROM raid_series_occurrences").fetchone()[0], 1)
+                        self.assertEqual(len(json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"]), 1)
+                        ticket = issue_dialog(db, "g", "e", "s", "c", "m", "d", None, 1)
+                    barrier = Barrier(2)
+                    def consume():
+                        try:
+                            with backend.connect() as db:
+                                barrier.wait(timeout=10)
+                                consume_dialog(db, "g", "e", "s", "c", "m", "d", None, 1, ticket)
+                            return True
+                        except Conflict:
+                            return False
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        futures = [pool.submit(consume) for _ in range(2)]
+                        self.assertEqual(sorted(f.result(timeout=20) for f in futures), [False, True])
+
 
             finally:
                 admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
