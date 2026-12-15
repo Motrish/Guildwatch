@@ -64,7 +64,7 @@ def read_state(directory, now):
             raw = f.read(common.MAX_BYTES+1)
         if len(raw) > common.MAX_BYTES:
             raise RecoveryError("invalid_recovery_state")
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=backup.unique_object)
     except FileNotFoundError:
         return None
     if not common.valid_state(data, now):
@@ -125,16 +125,17 @@ def cleanup_container(name):
     # Only the cryptographically random container name of this invocation.
     # Never enumerate/remove unrelated or previous recovery containers.
     r = subprocess.run(["docker", "container", "inspect", "--format",
-                        '{{index .Config.Labels "org.guildwatch.recovery"}}', name],
+                        '{{.Id}} {{index .Config.Labels "org.guildwatch.recovery"}}', name],
                        capture_output=True, text=True, timeout=30)
     if r.returncode:
         # Distinguish an absent container from an unavailable Docker daemon.
         if "No such" in r.stderr:
             return
         raise RecoveryError("cleanup_failed")
-    if r.stdout.strip() != "disposable":
+    fields = r.stdout.split()
+    if len(fields) != 2 or not re.fullmatch(r"[a-f0-9]{64}", fields[0]) or fields[1] != "disposable":
         raise RecoveryError("cleanup_failed")
-    if subprocess.run(["docker", "rm", "-fv", name], stdout=subprocess.DEVNULL,
+    if subprocess.run(["docker", "rm", "-fv", fields[0]], stdout=subprocess.DEVNULL,
                       stderr=subprocess.DEVNULL, timeout=30).returncode:
         raise RecoveryError("cleanup_failed")
 
@@ -262,8 +263,16 @@ def check(directory, destination=None, require_timer=True, preparing=False):
     invalid = False
     try:
         state = read_state(directory, now)
+        if state and state["running"] and not backup.operation_running(directory, LOCK):
+            # Classify a dead runner immediately, without changing history or
+            # racing a live writer. The next admitted run persists interruption.
+            state = read_state(directory, now)
+            if state and state["running"] and not backup.operation_running(directory, LOCK):
+                record(state, dict(started=state["running"], finished=0, duration_ms=None,
+                                   archive_bytes=0, backup_at=0, tables=0, status="interrupted", error="interrupted"), now)
     except (RecoveryError, backup.BackupError, OSError, ValueError, RecursionError):
         invalid = True
+        state = None
     status = "invalid" if invalid else common.health(state, now, active)
     if destination:
         destination = backup.public_directory(destination, directory)

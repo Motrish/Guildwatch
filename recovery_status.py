@@ -69,6 +69,15 @@ def health(state, now, active):
     return "stale" if now-row["finished"] > MAX_RECOVERY_AGE else "ok"
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate observation key")
+        result[key] = value
+    return result
+
+
 def unavailable(reason="not_configured"):
     return dict(checked_at=0, next_at=0, health=reason, last=None, running=0, since=0, history=[])
 
@@ -79,12 +88,12 @@ def read_recovery_status(now=None):
         fd = os.open(PATH, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as f:
             info = os.fstat(f.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022 or info.st_size > MAX_BYTES:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o022 or info.st_size > MAX_BYTES:
                 return unavailable("invalid")
             raw = f.read(MAX_BYTES+1)
         if len(raw) > MAX_BYTES:
             return unavailable("invalid")
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=unique_object)
     except FileNotFoundError:
         return unavailable()
     except (OSError, ValueError, RecursionError):

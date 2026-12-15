@@ -7,8 +7,34 @@ if [[ -n "${GUILDWATCH_UPDATE_STATE_DIR:-}" && -n "${GUILDSYNC_UPDATE_STATE_DIR:
   echo "Conflicting updater state variables; using GUILDWATCH_UPDATE_STATE_DIR" >&2
 fi
 state="${GUILDWATCH_UPDATE_STATE_DIR:-${GUILDSYNC_UPDATE_STATE_DIR:-/var/lib/guildsync-auto-update}}"
-mkdir -p "$state/backups"
-exec 9>"$state/lock"
+# Refuse unsafe existing state before opening the lock or trusting a key.
+/usr/bin/python3 - "$state" <<'PY'
+import os, stat, sys
+from pathlib import Path
+p=Path(sys.argv[1])
+if not p.is_absolute() or p.resolve()!=p:
+    raise SystemExit("Unsafe updater state path")
+for parent in p.parents:
+    info=parent.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0,os.geteuid())
+            or (info.st_mode & 0o022 and not (info.st_uid==0 and info.st_mode & stat.S_ISVTX))):
+        raise SystemExit("Unsafe updater state ancestor")
+p.mkdir(mode=0o700,exist_ok=True)
+for path in (p,p/"backups"):
+    path.mkdir(mode=0o700,exist_ok=True)
+    info=path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o077:
+        raise SystemExit("Unsafe updater state directory")
+for name in ("lock","failed","update-public.pem"):
+    try:
+        info=(p/name).lstat()
+    except FileNotFoundError:
+        continue
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_nlink!=1
+            or info.st_mode&0o022 or (name!="update-public.pem" and info.st_mode&0o077)):
+        raise SystemExit("Unsafe updater state file")
+PY
+exec 9>>"$state/lock"
 flock -n 9 || exit 0
 log(){ printf '%s %s\n' "$(date -Is)" "$*"; }
 die(){ log "$*"; exit 1; }
@@ -117,7 +143,7 @@ if ! git -c core.hooksPath=/dev/null -c merge.autoStash=false merge --ff-only "$
 if "${compose[@]}" build "${services[@]}" && "${compose[@]}" up -d --no-build --no-deps --force-recreate "${services[@]}" && healthy; then
   rm -f "$state/failed"
   # Retain recent consistent backups; never touch .env or Docker volumes.
-  find "$state/backups" -maxdepth 1 -type f -name 'guildwatch-*.dump' -mtime +14 -delete
+  find "$state/backups" -regextype posix-extended -maxdepth 1 -type f -links 1 -uid "$EUID" -perm 0600 -regex '.*/guildwatch-[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{8}\.dump' -mtime +14 -delete
   log "Deployment successful: $candidate"
 else
   rollback || true
