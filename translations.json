@@ -886,5 +886,9 @@
   "Berechtigungen wurden inzwischen geändert. Bitte neu laden.": "Permissions changed. Reload the page.",
   "Ungültige Berechtigungsmatrix.": "Invalid permission matrix.",
   "Migration ausdrücklich bestätigen.": "Explicitly confirm migration.",
-  "Rangmatrix ist aktiv.": "Rank matrix is active."
+  "Rangmatrix ist aktiv.": "Rank matrix is active.",
+  "Gemischt": "Mixed",
+  "Keine ungespeicherten Änderungen": "No unsaved changes",
+  "Geänderte Berechtigungen:": "Changed permissions:",
+  "Änderungen zurücksetzen": "Reset changes"
 }

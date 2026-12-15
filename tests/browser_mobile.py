@@ -20,8 +20,8 @@ with connect() as db:
     entry=dict(title="Eintrag",character="VeryLongMainCharacterName Example",detail="",timestamp=stamp,itemId=2840,classToken="PALADIN",value=1)
     db.execute("INSERT INTO guild_view_data VALUES ('g1','loot',?,?)",(stamp,json.dumps([entry])))
     roster=[
-        dict(id=42,slug="verylongmaincharactername-example",name="VeryLongMainCharacterName Example",level=60,classToken="PALADIN"),
-        dict(id=43,slug="verylongtwinkcharactername-example",name="VeryLongTwinkCharacterName Example",level=42,classToken="MAGE"),
+        dict(id=42,rank=0,slug="verylongmaincharactername-example",name="VeryLongMainCharacterName Example",level=60,classToken="PALADIN"),
+        dict(id=43,rank=5,slug="verylongtwinkcharactername-example",name="VeryLongTwinkCharacterName Example",level=42,classToken="MAGE"),
     ]
     db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,0,?)",(stamp,json.dumps(roster)))
     for player in roster:
@@ -371,6 +371,60 @@ try:
             page.set_viewport_size({"width":width,"height":812})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         context.close()
+        # Exercise the real rank editor, including first activation, bulk changes,
+        # undo, persisted values and sticky scrolling on both viewport sizes.
+        matrix_context=browser.new_context()
+        browser_login(matrix_context)
+        matrix_page=matrix_context.new_page()
+        assert matrix_page.goto(origin+"/settings/roles").ok
+        matrix=matrix_page.locator("[data-rank-matrix]")
+        cell=matrix.locator('[name="perm_5_events_read"]')
+        status=matrix.locator("[data-matrix-status]")
+        save=matrix.locator("[data-matrix-save]")
+        reset=matrix.locator("[data-matrix-reset]")
+        assert cell.input_value()=="1"
+        assert status.get_attribute("data-count")=="0"
+        assert save.is_disabled()
+        cell.select_option("0")
+        assert cell.get_attribute("data-level")=="0"
+        assert status.get_attribute("data-count")=="1"
+        assert cell.evaluate("(e)=>e.classList.contains('rank-cell-changed')")
+        reset.click()
+        assert cell.input_value()=="1"
+        assert status.get_attribute("data-count")=="0"
+        group=matrix.locator('[data-group-rank="1"][data-rank="5"]')
+        group.select_option("2")
+        assert matrix.locator('[data-cell-group="1"][data-rank="5"]').evaluate_all("(es)=>es.every(e=>e.value==='2' && e.dataset.level==='2')")
+        assert matrix.locator('[data-group-all="1"]').input_value()==""
+        matrix.locator('[data-group-all="1"]').select_option("0")
+        assert matrix.locator('[data-cell-group="1"]').evaluate_all("(es)=>es.every(e=>e.value==='0')")
+        reset.click()
+        for width in (375,1280):
+            matrix_page.set_viewport_size({"width":width,"height":812})
+            assert matrix_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1"),width
+            assert matrix.locator(".rank-matrix-scroll").evaluate("(e)=>getComputedStyle(e).overflowX")=="auto"
+            assert matrix.locator("thead th").first.evaluate("(e)=>getComputedStyle(e).position")=="sticky"
+            assert matrix.locator("tbody th").first.evaluate("(e)=>getComputedStyle(e).position")=="sticky"
+        cell.select_option("0")
+        matrix.locator('[name="confirm_migration"]').check()
+        with matrix_page.expect_navigation():
+            save.click()
+        assert cell.input_value()=="0"
+        assert status.get_attribute("data-count")=="0"
+        assert save.is_disabled()
+        cell.select_option("2")
+        with matrix_page.expect_navigation():
+            save.click()
+        assert cell.input_value()=="2"
+        assert cell.get_attribute("data-level")=="2"
+        assert status.get_attribute("data-count")=="0"
+        matrix_page.reload()
+        assert cell.input_value()=="2"
+        matrix_context.close()
+        # Restore legacy publication for the independent public-landing test.
+        with connect() as db:
+            db.execute("DELETE FROM rank_permissions WHERE guild_id='g1'")
+            db.execute("DELETE FROM rank_permission_revisions WHERE guild_id='g1'")
         # Public landing: explicit opt-in, language, responsive layout and no external assets.
         with connect() as db:
             db.execute("UPDATE guilds SET visibility='public' WHERE id='g1'")
