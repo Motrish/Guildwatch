@@ -168,6 +168,23 @@ jobs:
           python scripts/scheduled-postgres-backup.py check --directory "$scheduled"
           # Only the web container receives the optional sanitized read-only mount.
           docker compose -f compose.yaml -f deploy/compose.backup-status.yaml config --quiet
+          # Validate the installer against actual Compose model/hash output
+          # without installing root services on the CI runner.
+          python - <<'PYTHON'
+          import importlib.util, json, os, subprocess
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location("installer","scripts/install-postgres-backup.py")
+          installer=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(installer)
+          cmd=["docker","compose","--profile","discord"]
+          before=json.loads(subprocess.check_output(cmd+["config","--format","json"]))
+          after=json.loads(subprocess.check_output(cmd+["-f","compose.yaml","-f",installer.OVERRIDE,"config","--format","json"]))
+          installer.validate_configs(before,after,Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"]).parent/"scheduled",
+                                     Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"]),os.environ["COMPOSE_PROJECT_NAME"])
+          cid=subprocess.check_output(cmd+["ps","--status","running","-q","guildwatch"],text=True).strip()
+          labels=json.loads(subprocess.check_output(["docker","inspect",cid]))[0]["Config"]["Labels"]
+          assert subprocess.check_output(cmd+["config","--hash","guildwatch"],text=True).split()==["guildwatch",labels["com.docker.compose.config-hash"]]
+          PYTHON
           docker compose -f compose.yaml -f deploy/compose.backup-status.yaml run -T --rm --no-deps guildwatch python -c '
           import os
           from backup_status import read_backup_status, STATUS_PATH
