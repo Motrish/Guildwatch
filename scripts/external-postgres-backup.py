@@ -38,6 +38,7 @@ recovery = load("scheduled_recovery", HERE / "scheduled-postgres-recovery.py")
 web_backup = shared("backup_status")
 web_recovery = shared("recovery_status")
 public = shared("external_backup_status")
+transport = shared("restic_transport")
 OFFSITE_STATE = "offsite-state.json"
 ALERT_STATE = "backup-alert-state.json"
 OFFSITE_CONFIG = "restic.json"
@@ -144,8 +145,10 @@ def config(directory, name):
         if (set(data) != {"repository", "password", "username", "server_password"}
                 or not isinstance(data["repository"], str) or not data["repository"].startswith("rest:")
                 or not https_url(data["repository"][5:])
-                or not all(secret(data[k]) for k in ("password", "username", "server_password"))):
+                or not all(secret(data[k]) for k in ("password", "username", "server_password"))
+                or ":" in data["username"]):
             raise ExternalError("config_invalid")
+        transport.endpoint(data["repository"][5:])
     elif name == ALERT_CONFIG:
         if (set(data) != {"url", "token"} or not https_url(data["url"])
                 or not urllib.parse.urlsplit(data["url"]).path.strip("/")
@@ -232,7 +235,11 @@ def remote_digest(env, snapshot, expected_size):
 
 
 def transfer(conf, file, size, digest):
-    env = restic_env(conf)
+    with transport.guarded_environment(conf, restic_env(conf)) as env:
+        return transfer_archive(env, file, size, digest)
+
+
+def transfer_archive(env, file, size, digest):
     # Stream exactly the already-open verified archive; never pass a directory,
     # credentials, original filenames or production paths as backup arguments.
     result = subprocess.run([RESTIC,"--no-cache","--json","backup","--stdin",

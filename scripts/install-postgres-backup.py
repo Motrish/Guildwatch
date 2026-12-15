@@ -30,6 +30,7 @@ HOST_FILES = {"scheduled-postgres-backup.py": "scripts/scheduled-postgres-backup
               "recovery_status.py": "recovery_status.py",
               "backup_status.py": "backup_status.py",
               "external_backup_status.py": "external_backup_status.py",
+              "restic_transport.py": "restic_transport.py",
               "external-postgres-backup.py": "scripts/external-postgres-backup.py"}
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]*")
 SAFE_PATH = re.compile(r"/[A-Za-z0-9_./-]+")
@@ -294,7 +295,9 @@ def validate_declared_storage(config, private, public, config_dir, lib):
             if item.get("file"):
                 protected_source(item["file"])
     for name, service in config["services"].items():
-        if service.get("privileged") or service.get("pid") == "host":
+        if (service.get("privileged") or service.get("pid") == "host"
+                or service.get("devices") or service.get("volumes_from")
+                or set(service.get("cap_add", [])) & {"ALL", "SYS_ADMIN", "SYS_PTRACE", "DAC_READ_SEARCH"}):
             raise InstallError("unsafe_container_privileges")
         for mount in service.get("volumes", []):
             target = Path(mount["target"])
@@ -302,7 +305,7 @@ def validate_declared_storage(config, private, public, config_dir, lib):
                 raise InstallError("unsafe_status_mount")
             if mount.get("type") == "bind" and mount.get("target") != TARGET:
                 protected_source(mount["source"])
-                if Path(mount["source"]).resolve() == Path("/var/run/docker.sock").resolve():
+                if overlap(Path(mount["source"]).resolve(), Path("/var/run/docker.sock").resolve()):
                     raise InstallError("unsafe_docker_socket_mount")
         for item in service.get("env_file", []):
             protected_source(item["path"] if isinstance(item, dict) else item)
@@ -375,7 +378,8 @@ class Installer:
             if labels.get("com.docker.compose.project") != self.project or not info["Id"].startswith(cid):
                 raise InstallError("wrong_running_deployment")
             host = info.get("HostConfig", {})
-            if host.get("Privileged") or host.get("PidMode") == "host":
+            if (host.get("Privileged") or host.get("PidMode") == "host" or host.get("Devices")
+                    or set(host.get("CapAdd") or []) & {"ALL", "SYS_ADMIN", "SYS_PTRACE", "DAC_READ_SEARCH"}):
                 raise InstallError("unsafe_container_privileges")
             for mount in info.get("Mounts", []):
                 destination = Path(mount["Destination"])
@@ -386,7 +390,7 @@ class Installer:
                 source = Path(mount["Source"]).resolve() if mount.get("Source") else None
                 if source and any(overlap(source, path) for path in (self.private, self.public, self.config_dir, self.lib)):
                     raise InstallError("backup_directory_exposed")
-                if mount.get("Type") == "bind" and source == Path("/var/run/docker.sock").resolve():
+                if mount.get("Type") == "bind" and source and overlap(source, Path("/var/run/docker.sock").resolve()):
                     raise InstallError("unsafe_docker_socket_mount")
                 if mount.get("Type") == "volume":
                     if not mount.get("Name"):
@@ -503,7 +507,7 @@ class Installer:
                 raise InstallError("custom_systemd_unit_requires_review")
         changed = atomic_write(host_env, new_host_env, 0o600)
         for name, data in scripts.items():
-            changed |= atomic_write(self.lib / name, data, 0o644 if name.endswith("_status.py") else 0o755)
+            changed |= atomic_write(self.lib / name, data, 0o644 if name.endswith("_status.py") or name == "restic_transport.py" else 0o755)
         for name, data in unit_data.items():
             changed |= atomic_write(self.units / name, data, 0o644)
         # Reload even on reruns after a previously interrupted installation.
