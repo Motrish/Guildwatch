@@ -80,6 +80,32 @@ class GuildImportContract:
                                        crafters=[dict(name="Test Mage",classToken="MAGE")])])
         self.assertEqual(search_guild_recipes(profiles,"Arkanitbarren","164"),[])
 
+    def test_profession_cache_fetches_only_current_roster_rows(self):
+        from armory_v2 import cached_guild_professions
+        now=int(time.time())
+        payload=json.dumps(dict(professions=[dict(id=171,name="Alchemie",recipes=["Arkanitbarren"])]))
+        with self.connect() as db:
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',%s,%s)",(now,payload))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','expired','professions',%s,%s)",(now-8*86400,payload))
+            db.execute("INSERT INTO armory_sections VALUES ('us','test-mage','professions',%s,%s)",(now,payload))
+            for i in range(100):
+                db.execute("INSERT INTO armory_sections VALUES ('eu',%s,'professions',%s,%s)",("other-"+str(i),now,payload))
+        materialized=[]
+        @contextmanager
+        def observed():
+            with self.connect() as db:
+                class Connection:
+                    def execute(self, query, args):
+                        rows=db.execute(query,args).fetchall()
+                        materialized.extend(rows)
+                        return rows
+                yield Connection()
+        profiles=cached_guild_professions(observed,self.guild["realm"],[
+            dict(name="Test Mage",classToken="MAGE"),dict(name="Expired",classToken="MAGE")])
+        self.assertEqual([p["name"] for p in profiles],["Test Mage"])
+        self.assertEqual(len(materialized),1)
+        self.assertEqual(materialized[0][:2],("eu","test-mage"))
+
     def test_loot_disabled_mid_batch_skips_equipment_not_professions(self):
         from armory_refresh import refresh_once
         with self.connect() as db:
