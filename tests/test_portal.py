@@ -614,6 +614,7 @@ class PortalTest(unittest.TestCase):
             return client.post("/join",data=dict(csrf=nonce,invite="1",invite_digest=sha256(token.encode()).hexdigest())).status_code
         client,nonce=clients[0]
         self.assertEqual(client.post("/join",data=dict(csrf=nonce,invite="1",invite_digest="0"*64)).status_code,403)
+        self.assertEqual(client.post("/join",data=dict(csrf=nonce,invite="1",invite_digest="ä"*64)).status_code,403)
         with ThreadPoolExecutor(max_workers=2) as pool:
             outcomes=list(pool.map(redeem,clients))
         self.assertEqual(sorted(outcomes),[303,403])
@@ -630,6 +631,29 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(winner.get("/guild/g1",follow_redirects=True).status_code,404)
         self.assertEqual(self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="viewer",expires_days="-1")).status_code,400)
         self.assertEqual(self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="viewer",max_uses="-1")).status_code,400)
+
+    def test_invite_battlenet_login_continuation(self):
+        with connect() as db:
+            db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
+        self.login()
+        with self.c.session_transaction() as session:csrf=session["csrf"]
+        created=self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="viewer",max_uses="5"))
+        self.assertEqual(created.status_code,200)
+        token=re.search(r"/invite/(gsv_[A-Za-z0-9_-]+)",created.text).group(1)
+        guest=app.test_client()
+        self.assertEqual(guest.get("/invite/"+token,base_url=ORIGIN,follow_redirects=True).status_code,200)
+        callback=self.oauth(guest,subject="fixture-invited-new",expected=303)
+        self.assertEqual(urlsplit(callback.location).path,"/invite")
+        preview=guest.get("/invite",base_url=ORIGIN)
+        self.assertIn("Guild A",preview.text)
+        self.assertEqual(guest.get("/guild/g1",base_url=ORIGIN,follow_redirects=True).status_code,404)
+        nonce=re.search(r'name="csrf" value="([^"]+)"',preview.text).group(1)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM members").fetchone()[0],0)
+        self.assertEqual(guest.post("/join",base_url=ORIGIN,data=dict(csrf=nonce,invite="1",invite_digest=sha256(token.encode()).hexdigest())).status_code,303)
+        self.assertEqual(guest.get("/guild/g1",base_url=ORIGIN,follow_redirects=True).status_code,200)
+        self.assertEqual(guest.get("/guild/g2",base_url=ORIGIN,follow_redirects=True).status_code,404)
+        self.assertEqual(guest.post("/guild/g1/keys",base_url=ORIGIN,data=dict(csrf=nonce,kind="calendar")).status_code,404)
 
     def test_modern_calendar_link_rotation(self):
         self.seed_events()
