@@ -1236,6 +1236,27 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(anon.get(path,query_string=dict(recipe_results="1")).status_code,404)
         self.assertEqual(lookup(dict(guild_id="g1",realm=realm),"Arkanitbarren")[0]["crafters"][0]["name"],"Test Mage")
 
+    def test_external_worker_roster_reads_do_not_refresh_upstream(self):
+        self.addCleanup(self.clear_setup_config)
+        self.login()
+        now=int(time.time())
+        realm="Forever:EU:PvE:Alliance"
+        roster=[dict(id=101,name="Test Mage",slug="test-mage",classToken="MAGE",level=60)]
+        cache=dict(professions=[dict(id=171,name="Alchemie",skill=300,maximum=300,recipes=["Arkanitbarren"])])
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(now-7*3600,json.dumps(roster)))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',%s,%s)",(now,json.dumps(cache)))
+        with patch("portal.worker_mode",return_value="external"), patch("battlenet.refresh_roster",side_effect=AssertionError("Page attempted upstream roster refresh")):
+            for path,expected in (("/guild/overview","Guild A"),("/guild/roster","Test Mage"),("/guild/recipes","Arkanitbarren")):
+                page=self.c.get(path)
+                self.assertEqual(page.status_code,200,path)
+                self.assertIn(expected,page.text,path)
+        with patch("portal.worker_mode",return_value="embedded"), patch("battlenet.refresh_roster",return_value="fresh") as refresh:
+            self.assertEqual(self.c.get("/guild/roster").status_code,200)
+            refresh.assert_called()
+
     def test_recipe_product_metadata_and_language(self):
         from recipe_assets import parse_catalog, load_resolver
         from armory_v2 import clean
