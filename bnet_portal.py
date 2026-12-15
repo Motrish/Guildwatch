@@ -160,7 +160,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
             save(db,value)
             audit(db,user["id"],"blizzard.settings")
         flash("Blizzard-Verbindung erfolgreich; Konfiguration gespeichert.")
-        return redirect(url_for("portal.control_center"))
+        return redirect(url_for("portal.admin_section", section="blizzard"))
 
     @bp.post("/account/battlenet/start")
     @bp.post("/settings/account/battlenet/start")
