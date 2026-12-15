@@ -1,4 +1,4 @@
-from database import execute_many, begin_raid_write, table_exists
+from database import execute_many, begin_raid_write, begin_consistent_read, table_exists
 """Join learned Blizzard recipes to Forever's public recipe and product catalog."""
 import json
 import time
@@ -119,6 +119,8 @@ class RecipeResolver:
 
 def load_resolver(connect,language=None):
     with connect() as db:
+        # The catalog and its referenced products must describe the same committed snapshot.
+        begin_consistent_read(db)
         catalog=db.execute("SELECT recipe_id,spell_id,item_id,profession,name,english FROM recipe_game_catalog").fetchall()
         items={i:dict(name=name,english=en,icon=icon,quality=q) for i,name,en,icon,q in db.execute("""SELECT id,name,english,icon,quality FROM item_catalog
             WHERE id IN (SELECT item_id FROM recipe_game_catalog)""")}
