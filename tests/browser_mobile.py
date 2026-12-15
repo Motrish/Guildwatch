@@ -74,6 +74,58 @@ def browser_login(context):
 try:
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
+        # Measure actual loopback HTTP navigation and browser resource transfer,
+        # using the same isolated PostgreSQL fixture as the responsive tests.
+        import math
+        import statistics
+        def web_performance(browser):
+            def measure(page, path):
+                response = page.goto(base+path, wait_until="load")
+                assert response and response.ok, (path, response.status if response else None)
+                assert "no-store" in response.headers.get("cache-control", "").lower(), path
+                metrics = page.evaluate("""() => {
+                    const nav = performance.getEntriesByType('navigation')[0];
+                    const resources = performance.getEntriesByType('resource');
+                    return {
+                        ttfb_ms: nav.responseStart - nav.requestStart,
+                        response_ms: nav.responseEnd - nav.requestStart,
+                        load_ms: nav.loadEventEnd - nav.startTime,
+                        html_transfer_bytes: nav.transferSize,
+                        total_transfer_bytes: nav.transferSize + resources.reduce((s,r)=>s+r.transferSize,0),
+                        css_js_encoded_bytes: resources.filter(r=>['script','link'].includes(r.initiatorType) &&
+                            /\\.(css|js)(\\?|$)/.test(r.name)).reduce((s,r)=>s+r.encodedBodySize,0),
+                        resource_count: resources.length,
+                        cached_resources: resources.filter(r=>r.transferSize===0 && r.decodedBodySize>0).length,
+                        external: resources.filter(r=>/^https?:/.test(r.name) && !r.name.startsWith(location.origin+'/')).map(r=>r.name)
+                    };
+                }""")
+                assert not metrics.pop("external"), path
+                assert metrics["response_ms"] >= 0 and metrics["html_transfer_bytes"] > 0, (path, metrics)
+                return metrics
+
+            def summarize(rows):
+                result = {"samples": len(rows)}
+                for key in rows[0]:
+                    ordered = sorted(row[key] for row in rows)
+                    result[key] = {"p50": round(statistics.median(ordered),3),
+                                   "p95": round(ordered[math.ceil(.95*len(ordered))-1],3)}
+                return result
+
+            for path in ("/guild/g1/overview", "/guild/g1/roster", "/guild/g1/recipes"):
+                cold, warm = [], []
+                for _ in range(5):
+                    context = browser.new_context(viewport={"width":1280,"height":850})
+                    try:
+                        page = context.new_page()
+                        cold.append(measure(page, path))
+                        for _ in range(4):
+                            warm.append(measure(page, path))
+                    finally:
+                        context.close()
+                print("web_performance " + json.dumps({"path":path,"cold":summarize(cold),
+                                                       "warm":summarize(warm)},sort_keys=True),flush=True)
+
+        web_performance(browser)
         for width in (320,390,768,1280):
             mobile=width<=700
             context=browser.new_context(viewport={"width":width,"height":850},device_scale_factor=1,is_mobile=mobile,has_touch=mobile)
