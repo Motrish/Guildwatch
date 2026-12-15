@@ -1021,5 +1021,9 @@
   "Teilweise verifiziert": "Partially verified",
   "Benötigte Materialien": "Required materials",
   "Fortschritt": "Progress",
-  "Keine verifizierten Materialmengen verfügbar.": "No verified material quantities available."
+  "Keine verifizierten Materialmengen verfügbar.": "No verified material quantities available.",
+  "Raidmaterialien": "Raid materials",
+  "Sechs Ritualgefäße": "Six ritual vessels",
+  "Berufe auf Stufe 300": "Professions at skill 300",
+  "Gemeinschaftsaufgabe: Handwerker können die Gefäße für den Charakter herstellen. Materialbedarf laut aktuellem Guide; Mengen können sich ändern. Besitz und Herstellung sind nicht aus Quest-IDs ableitbar.": "Guild effort: crafters can make the vessels for the character. Material quantities follow the current guide and may change. Ownership and crafting cannot be inferred from quest IDs."
 }

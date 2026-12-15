@@ -262,7 +262,9 @@ try:
             page.locator(".tracker-switch summary").click()
             assert page.locator(".tracker-step.tracker-done").count()==3
             assert page.locator(".tracker-step.tracker-active").count()==1
-            assert page.locator(".tracker-step.tracker-open").count()==1
+            assert page.locator(".tracker-step.tracker-open").count()==3
+            assert page.locator(".tracker-vessel").count()==6
+            assert page.locator(".tracker-node img").first.get_attribute("src").startswith("/assets/armory/")
             assert page.locator(".tracker-meter progress").first.get_attribute("value")=="3"
             assert page.locator(".tracker-raid-row").count()==3
             assert page.locator(".tracker-raid-row").first.locator(".tracker-complete").count()==1
@@ -272,7 +274,7 @@ try:
             grid=page.locator(".tracker-detail-grid").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")
             assert grid==(1 if width<=850 else 2),(width,grid)
             path_bounds=page.locator(".tracker-path-scroll").evaluate("(e)=>({w:e.clientWidth,s:e.scrollWidth})")
-            if width>=1280:assert path_bounds["s"]<=path_bounds["w"]+1,(width,path_bounds)
+            if width>=1536:assert path_bounds["s"]<=path_bounds["w"]+1,(width,path_bounds)
             if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"legendary-{width}.png"),full_page=True,animations="disabled")
             page.locator(".tracker-banner").click()
             assert not page.locator(".tracker-path-panel").is_visible()

@@ -1230,7 +1230,7 @@ def install(app, connect):
                        else quest_tracker.legendary(quest_completed,active))
             tracker_raids = quest_tracker.attunement(obj["realm"],quest_completed,active)
         active_quests=grouped_quests(connect,d.get("active_records",[]),app.testing) if tab=="quests" else []
-        completed_quests=grouped_quests(connect,quest_completed["data"].get("records",[]),app.testing) if quest_completed else []
+        completed_quests=grouped_quests(connect,quest_completed["data"].get("records",[]),app.testing) if tab=="quests" and quest_completed else []
         if tab=="specializations":
             from bnet_auth import character_spec_preferences
             with connect() as db:

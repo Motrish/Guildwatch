@@ -17,3 +17,31 @@ Sources checked 2026-12-15:
 - https://www.wowhead.com/forever/quest=94915
 
 Live QA: verify actual Blizzard completed quest coverage and IDs on both factions; inspect desktop/mobile themes; verify account isolation, visibility revocation and worker refresh on real profiles.
+
+
+## Forever catalog re-verification — 2026-12-16
+
+The main Taldramir chain now tracks seven verified quest IDs: 94859, 94862,
+94874, 95073, 95013, 95249, 94915. The two additional quests are linked directly
+from the preceding quest pages (Whispers of Power and The Cloud of Darkness).
+The six Prove Your Work IDs (95256, 95257, 95258, 95310, 95311, 95323) are
+reference links, not required personal quest flags; faction-specific variants
+are not assumed. Alchemy quest IDs 95356 and 95035 are independently verified.
+The six vessel item IDs, their current guide material lists, 25 Undying Leaves,
+and later-stage item/spell IDs are displayed separately. Material quantities
+are provisional guide requirements, not inventory counts. Crafting and loot
+are not falsely marked complete. Original item/spell artwork is resolved
+through the existing signed Blizzard Armory media endpoint and local cache.
+Other classic legendary records (Thunderfury, Sulfuras, Atiesh, Ashbringer)
+are not evidence of live acquisition in Forever; no such tracker is enabled
+until the relevant content and quest chains are confirmed live.
+
+Sources:
+- https://www.wowhead.com/forever/guide/raids/taldramir-the-whispering-wood-legendary-walkthrough (updated 2026-12-13)
+- https://www.wowhead.com/forever/quest=94862
+- https://www.wowhead.com/forever/quest=95073
+- https://www.wowhead.com/forever/quest=95356
+- https://www.wowhead.com/forever/quest=95035
+- https://www.wowhead.com/forever/quests/miscellaneous/legendary
+- https://www.wowhead.com/forever/item=266153
+- https://legacyofwarcraft.com/db/forever/quests/legendary.html

@@ -42,3 +42,16 @@ class QuestTrackerTests(unittest.TestCase):
         payload=dashboard_layout.normalize(dict(legendary_selection=dict(guild="g1",names=["Hero"])))
         self.assertEqual(payload["legendary_selection"],dict(guild="g1",names=["hero"]))
         self.assertIn("legendary",payload["order"])
+
+    def test_verified_legendary_catalog_and_media(self):
+        expected={94859,94862,94874,95073,95013,95249,94915}
+        t=qt.legendary(sample(list(expected)))
+        self.assertEqual({s["id"] for s in t["steps"]},expected)
+        self.assertEqual(t["done"],7)
+        self.assertEqual(t["percent"],100)
+        self.assertFalse(t["finished"])
+        self.assertEqual(len(t["vessels"]),6)
+        self.assertEqual(len({v[1] for v in t["vessels"]}),6)
+        self.assertEqual(t["leaf_requirement"],(266436,"Undying Leaf",25))
+        self.assertEqual(qt.legendary(sample([95256,95356,95035,266153]))["done"],0)
+        self.assertEqual(qt.TALDRAMIR_MEDIA[94874],("spell",1279507))

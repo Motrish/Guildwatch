@@ -25,10 +25,48 @@ HORDE = (
 # Parallel branches are independent. This is a confirmed subset, not the entire legendary.
 TALDRAMIR = (
     ((94859,), "Saturated Power"),
+    ((94862,), "Whispers of Power"),
     ((94874,), "Communing with Dreamers"),
+    ((95073,), "The Cloud of Darkness"),
     ((95013,), "The Book Thief"),
     ((95249,), "Make a Deal"),
     ((94915,), "Undying Leaves"),
+)
+# Verified Forever item/spell IDs. The existing signed Armory media endpoint
+# resolves actual Blizzard artwork, never a guessed icon filename.
+TALDRAMIR_MEDIA = {
+    94859: ("item", 266217), 94862: ("item", 266217),
+    94874: ("spell", 1279507), 95073: ("item", 266151),
+    95013: ("item", 267307), 95249: ("item", 267309),
+    94915: ("item", 266436),
+}
+# These are independent profession tasks, not mandatory personal quest flags.
+# Each tuple: profession, vessel ID/name, known recommendation quest ID,
+# letter item ID, recipe reagents (item ID, name, quantity).
+VESSELS = (
+    ("Alchemy", 266144, "Blessed Moonwell Water", 95256, 268605,
+     ((266138,"Peculiar Fungus",1),(13468,"Black Lotus",12),(13463,"Dreamfoil",32))),
+    ("Blacksmithing", 266145, "Dark Iron Brazier", 95257, 268606,
+     ((266139,"Incendius' Fury",1),(12360,"Arcanite Bar",12),(11371,"Dark Iron Bar",8))),
+    ("Enchanting", 266146, "Wisplight Lantern", 95258, 268607,
+     ((266140,"Scholomance Ritual Candle",1),(20725,"Nexus Crystal",12),(16203,"Greater Eternal Essence",8))),
+    ("Engineering", 266147, "Moongazer's Lens", 95310, 268608,
+     ((266141,"Radiant Power Crystal",1),(16006,"Delicate Arcanite Converter",12),(16000,"Thorium Tube",4),(7191,"Fused Wiring",5))),
+    ("Leatherworking", 266149, "Drums of Glory", 95311, 268609,
+     ((266142,"Smoldering Hide of the Beast",1),(15407,"Cured Rugged Hide",12),(8170,"Rugged Leather",48))),
+    ("Tailoring", 266150, "Shroud of Stars", 95323, 268610,
+     ((266143,"Hexxed Cloth",1),(14342,"Mooncloth",12),(14048,"Bolt of Runecloth",32))),
+)
+# Additional confirmed quest IDs in the independent Alchemy branch.
+CRAFTER_QUESTS = ((95356,"Letter of Recommendation: Alchemy"),(95035,"Where the Water Runs Green"))
+# Future stages have documented item/spell IDs, but no verified completion
+# quest IDs. Never feed these IDs into the quest completion matcher.
+LATER_STAGES = (
+    ("Archimonde's Fall","spell",1282595),
+    ("Bough of the World Tree","item",266152),
+    ("Awaken the Wisps","spell",1296149),
+    ("Nordrassil's Hope","item",271789),
+    ("Taldramir, the Whispering Wood","item",266153),
 )
 LEGENDARY_CLASSES = frozenset(("DRUID", "PRIEST", "SHAMAN"))
 # Curated presentation icons, not evidence that an item has been acquired.
@@ -85,7 +123,14 @@ def attunement(realm, completed=None, active=None):
     return progress(steps, completed, active, terminal=True)
 
 def legendary(completed=None, active=None):
-    return progress(TALDRAMIR, completed, active, provisional=True)
+    result = progress(TALDRAMIR, completed, active, provisional=True)
+    for step in result["steps"]:
+        step["media_kind"], step["media_id"] = TALDRAMIR_MEDIA[step["id"]]
+    result["vessels"] = VESSELS
+    result["crafter_quests"] = CRAFTER_QUESTS
+    result["later_stages"] = LATER_STAGES
+    result["leaf_requirement"] = (266436, "Undying Leaf", 25)
+    return result
 
 def cached(db, realm, names, now=None):
     """Bounded lookup, using realm identity and locale-independent quest IDs."""
