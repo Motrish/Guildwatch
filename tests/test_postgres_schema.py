@@ -162,6 +162,62 @@ class NativeSchemaTests(unittest.TestCase):
                     with ThreadPoolExecutor(max_workers=2) as pool:
                         futures = [pool.submit(consume) for _ in range(2)]
                         self.assertEqual(sorted(f.result(timeout=20) for f in futures), [False, True])
+                    # Actual web signup and Discord guest signup contend for one slot.
+                    from raid_signup import respond, guest_respond, guest_plan_key
+                    import raid_plan
+                    from characters import SELECTABLE_SPECS
+                    spec = next(k for k,v in SELECTABLE_SPECS.items() if v["roles"] == "R")
+                    server, channel, message = "123456789012345671", "123456789012345672", "123456789012345673"
+                    guest1, guest2 = "123456789012345674", "123456789012345675"
+                    event = dict(id="web-race", source="web", revision=1, startTime="2099-01-01T20:00:00",
+                                 capacity=1, roleLimits={}, participants=[])
+                    with backend.connect() as db:
+                        uid = db.execute("INSERT INTO users(username,password,admin) VALUES ('Member','',1) RETURNING id").fetchone()[0]
+                        db.execute("UPDATE guilds SET approved=1 WHERE id='g'")
+                        db.execute("INSERT INTO portal_config VALUES ('site_guild','g')")
+                        db.execute("INSERT INTO character_claims VALUES ('g','member',%s,'Member')", (uid,))
+                        db.execute("INSERT INTO discord_config(guild_id,server_id,raid_channel,enabled) VALUES ('g',%s,%s,1)", (server,channel))
+                        db.execute("INSERT INTO discord_raid_posts VALUES ('g','web-race',%s,%s,%s,'1:fixture')", (server,channel,message))
+                        db.execute("UPDATE snapshots SET payload=%s WHERE realm='realm' AND guild='guild'", (json.dumps({"events":[event]}),))
+                    def race(*jobs):
+                        gate = Barrier(len(jobs))
+                        def run(job):
+                            gate.wait(timeout=10)
+                            try:
+                                return job()
+                            except Conflict:
+                                return "conflict"
+                        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+                            futures = [pool.submit(run, job) for job in jobs]
+                            return [f.result(timeout=20) for f in futures]
+                    def member():
+                        with backend.connect() as db:
+                            return respond(db,"g","web-race",uid,1,"member","R","6")
+                    def guest(actor, name):
+                        return guest_respond(backend.connect,server,channel,message,actor,"6",revision=1,name=name,spec=spec)
+                    self.assertEqual(sorted(race(member,lambda: guest(guest1,"Guest"))), ["5","6"])
+                    with backend.connect() as db:
+                        self.assertEqual(db.execute("SELECT count(*) FROM event_signups WHERE event_id='web-race'").fetchone()[0],1)
+                        self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups WHERE event_id='web-race'").fetchone()[0],1)
+                        payload = json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])
+                        self.assertEqual(sorted(p["status"] for p in payload["events"][0]["participants"]),[5,6])
+
+                    outcomes = race(lambda: guest(guest1,"Guest"),lambda: guest(guest2,"Guest"))
+                    self.assertEqual(outcomes[1],"conflict")
+                    self.assertIn(outcomes[0],("5","6"))
+                    with backend.connect() as db:
+                        answers=raid_plan.signups(db,"g","web-race")
+                        form={"revision":"0","source":raid_plan.signature(event,answers),"confirm":"1",
+                              "position_"+str(uid):"1"}
+                    def publish():
+                        with backend.connect() as db:
+                            raid_plan.save(db,"g",event,answers,form,"publish")
+                        return "published"
+                    self.assertEqual(sorted(race(publish,publish)),["conflict","published"])
+                    with backend.connect() as db:
+                        self.assertEqual(raid_plan.head(db,"g","web-race")["revision"],1)
+                        self.assertEqual(len(raid_plan.positions(db,"g","web-race","published")),1)
+
 
 
             finally:
