@@ -28,6 +28,35 @@
 <p><strong>{{errors.get(b.error,"Backup-Status nicht verfügbar")|ui if b.error else "Kein Fehler gemeldet"|ui}}</strong></p>
 <p class="muted">{{"Regulärer UTC-Termin; Nachholungen und manuelle Sicherungen können abweichen."|ui}} {{"Integritätsprüfung ist kein vollständiger Wiederherstellungstest."|ui}}</p>
 </section>
+
+<section class="panel stack" id="backup-history">
+<h2>{{"Backup-Historie (30 Tage)"|ui}}</h2>
+{% set h=diag.backup_history %}
+{% set history_errors={'dump':'Datenbanksicherung','verify_archive':'Archivprüfung','retention':'Aufbewahrungsbereinigung','interrupted':'Unterbrochen'} %}
+{% if h.since %}
+<p class="muted">{{"Erfasster Zeitraum ab"|ui}} {{timestamp(h.since)}}{% if h.partial %} · {{"Noch keine vollständige 30-Tage-Historie"|ui}}{% endif %}</p>
+{% if b.error == "monitor_stale" %}<p>{{"Historie möglicherweise nicht aktuell"|ui}}</p>{% endif %}
+<div class="dashboard-grid">
+<div><strong>{{h.total}}</strong><div class="muted">{{"Erfasste Versuche"|ui}}</div></div>
+<div><strong>{{h.successes}}</strong><div class="muted">{{"Erfolgreiche Sicherungen"|ui}}</div></div>
+<div><strong>{{h.failures}}</strong><div class="muted">{{"Fehlgeschlagene oder unterbrochene Versuche"|ui}}</div></div>
+<div><strong>{{h.rate}}</strong><div class="muted">{{"Erfolgsquote"|ui}}</div></div>
+<div><strong>{{h.average_duration}}</strong><div class="muted">{{"Durchschnittliche Dauer erfolgreicher Sicherungen"|ui}}</div></div>
+</div>
+<p class="muted">{{"Nur tatsächlich erfasste Backup-Versuche; fehlende Zeitplanläufe und Monitorprüfungen zählen nicht als Versuche."|ui}}</p>
+{% if h.failures %}
+<h3>{{"Fehlerstatistik"|ui}}</h3>
+{% for key,count in h.errors.items() %}{% if count %}<div class="module-row"><div>{{history_errors[key]|ui}}</div><strong>{{count}}</strong></div>{% endif %}{% endfor %}
+{% endif %}
+{% if h.rows %}
+<div class="data-table-wrap" role="region" aria-label="{{'Backup-Verlauf'|ui}}" tabindex="0"><table>
+<thead><tr><th scope="col">{{"Start"|ui}}</th><th scope="col">{{"Dauer"|ui}}</th><th scope="col">{{"Archivgröße"|ui}}</th><th scope="col">{{"Status"|ui}}</th><th scope="col">{{"Fehlerursache"|ui}}</th></tr></thead>
+<tbody>{% for row in h.rows %}<tr><td>{{timestamp(row.started)}}</td><td>{{row.duration_label}}</td><td>{{row.size_label}}</td><td>{{({'ok':'Erfolgreich','failed':'Fehler','interrupted':'Unterbrochen'}[row.status])|ui}}</td><td>{{history_errors[row.error]|ui if row.error else '–'}}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% else %}<p>{{"Keine erfassten Backup-Versuche im Zeitraum"|ui}}</p>{% endif %}
+{% else %}<p>{{"Noch keine Backup-Historie verfügbar"|ui}}</p>{% endif %}
+<p class="muted">{{"Historische Archivgrößen und Ergebnisse belegen nicht, dass die Dateien heute noch vorhanden oder wiederherstellbar sind."|ui}}</p>
+</section>
 {% if diag.external_worker %}
 <section class="panel stack"><h2>{{"Hintergrundaufgaben"|ui}}</h2>
 {% set job_labels={'armory':'Armory','raid-series':'Raidserien','items':'Gegenstände','recipes':'Rezepte','quests':'Quests'} %}
