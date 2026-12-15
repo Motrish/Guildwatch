@@ -572,6 +572,78 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/api/v1/sync/ginvite").status_code,410)
         self.assertEqual(self.c.get("/api/v1/sync/status").status_code,410)
 
+    def test_modern_invitation_lifecycle(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with connect() as db:
+            db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
+            db.execute("INSERT INTO users(id,username,password) VALUES (2,'invite-a','unused'),(3,'invite-b','unused')")
+        self.login()
+        self.c.get("/guild/g1/settings/access")
+        with self.c.session_transaction() as session:csrf=session["csrf"]
+        def create(**fields):
+            response=self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="viewer",**fields))
+            self.assertEqual(response.status_code,200)
+            return re.search(r"/invite/(gsv_[A-Za-z0-9_-]+)",response.text).group(1)
+        token=create(label="One member",expires_days="7",max_uses="1")
+        clients=[]
+        for name in ("invite-a","invite-b"):
+            client=app.test_client()
+            with client.session_transaction() as session:session["sid"]=fixture_session(name)
+            page=client.get("/invite/"+token,follow_redirects=True)
+            self.assertEqual(page.status_code,200)
+            with client.session_transaction() as session:nonce=session["csrf"]
+            clients.append((client,nonce))
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM members").fetchone()[0],0)
+        def redeem(pair):
+            client,nonce=pair
+            return client.post("/join",data=dict(csrf=nonce,invite="1")).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes=list(pool.map(redeem,clients))
+        self.assertEqual(sorted(outcomes),[303,403])
+        winner=clients[outcomes.index(303)][0]
+        with connect() as db:
+            kid,count=db.execute("SELECT id,use_count FROM guild_keys WHERE label='One member'").fetchone()
+            self.assertEqual(count,1)
+            db.execute("UPDATE guild_keys SET expires=%s WHERE id=%s",(int(time.time())-1,kid))
+        self.assertEqual(winner.get("/guild/g1",follow_redirects=True).status_code,200)
+        self.assertEqual(app.test_client().get("/invite/"+token).status_code,404)
+        self.assertEqual(self.c.post(f"/guild/g1/keys/{kid}/close",data=dict(csrf=csrf)).status_code,302)
+        self.assertEqual(winner.get("/guild/g1",follow_redirects=True).status_code,200)
+        self.assertEqual(self.c.post(f"/guild/g1/keys/{kid}/revoke",data=dict(csrf=csrf)).status_code,302)
+        self.assertEqual(winner.get("/guild/g1",follow_redirects=True).status_code,404)
+        self.assertEqual(self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="viewer",expires_days="-1")).status_code,400)
+        self.assertEqual(self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="viewer",max_uses="-1")).status_code,400)
+
+    def test_modern_calendar_link_rotation(self):
+        self.seed_events()
+        self.login()
+        page=self.c.get("/guild/g1/settings/calendar-access")
+        self.assertEqual(page.status_code,200)
+        with self.c.session_transaction() as session:csrf=session["csrf"]
+        created=self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="calendar",label="Outlook",expires_days="30"))
+        self.assertEqual(created.status_code,200)
+        token=re.search(r"/calendar/(gsc_[A-Za-z0-9_-]+)\\.ics",created.text).group(1)
+        visitor=app.test_client()
+        feed=visitor.get("/calendar/"+token+".ics")
+        self.assertEqual(feed.status_code,200)
+        self.assertIn("Test raid",feed.text)
+        self.assertEqual(feed.headers["Cache-Control"],"private, no-store")
+        with connect() as db:
+            kid,used,count=db.execute("SELECT id,used,use_count FROM guild_keys WHERE label='Outlook'").fetchone()
+            self.assertIsNotNone(used)
+            self.assertEqual(count,1)
+        rotated=self.c.post(f"/guild/g1/keys/{kid}/rotate",data=dict(csrf=csrf,expires_days="7"))
+        self.assertEqual(rotated.status_code,200)
+        new=re.search(r"/calendar/(gsc_[A-Za-z0-9_-]+)\\.ics",rotated.text).group(1)
+        self.assertNotEqual(token,new)
+        self.assertEqual(visitor.get("/calendar/"+token+".ics").status_code,404)
+        self.assertEqual(visitor.get("/calendar/"+new+".ics").status_code,200)
+        with connect() as db:
+            db.execute("UPDATE guild_keys SET expires=%s WHERE digest=%s",(int(time.time())-1,sha256(new.encode()).hexdigest()))
+        self.assertEqual(visitor.get("/calendar/"+new+".ics").status_code,404)
+        self.assertEqual(self.c.post(f"/guild/g1/keys/{kid}/rotate",data=dict(csrf=csrf)).status_code,404)
+
     def test_guild_roles(self):
         self.addCleanup(self.clear_setup_config)
         with connect() as db:
