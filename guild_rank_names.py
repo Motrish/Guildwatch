@@ -1,6 +1,7 @@
 """Guild-scoped display names for authoritative numeric roster ranks."""
 import json
 import time
+from database import begin_raid_write
 
 
 def valid_rank(value):
@@ -23,6 +24,7 @@ def known_ranks(db, gid):
 
 def save(db, gid, expected, values):
     """Call inside a PostgreSQL write transaction after authorization."""
+    begin_raid_write(db)
     if revision(db,gid) != expected:
         raise RuntimeError("stale revision")
     if set(values) != set(known_ranks(db,gid)):

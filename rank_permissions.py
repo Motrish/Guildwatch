@@ -1,6 +1,7 @@
 """Rank policy storage and shared authorization."""
 import json
 import time
+from database import begin_raid_write
 from guild_rank_names import known_ranks, valid_rank
 
 GROUPS = (
@@ -41,6 +42,7 @@ def matrix(db,gid):
     return {(r,k):stored.get((r,k),0) if active else initial(db,gid,r,k) for r in ranks(db,gid) for k in KEYS}
 
 def save(db,gid,expected,values):
+    begin_raid_write(db)
     if revision(db,gid)!=expected:raise RuntimeError("stale policy")
     expected_keys={(r,k) for r in ranks(db,gid) for k in KEYS}
     if not expected_keys or set(values)!=expected_keys or any(type(v) is not int or v not in (0,1,2) for v in values.values()):

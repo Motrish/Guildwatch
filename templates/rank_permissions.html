@@ -1,7 +1,7 @@
 <h2>{{"Berechtigungen nach Gildenrang"|ui}}</h2>
 <p class="muted">0 = Kein Zugriff · R = Lesen · W = Lesen und Schreiben</p>
 {% if policy_ranks %}
-<form method="post" action="{{url_for('portal.save_rank_permissions')}}" data-rank-matrix>
+<form method="post" action="{{url_for('portal.save_rank_permissions')}}" data-rank-matrix data-activation-locked="1">
 {{hidden_csrf()}}<input type="hidden" name="revision" value="{{policy_revision}}">
 {% if not policy_revision %}<p class="notice">Die erste Speicherung aktiviert die Rangmatrix. Individuelle Altrollen und nicht ranggebundene Kalenderlinks werden für die konfigurierten Funktionen nicht mehr berücksichtigt. Betroffene bisherige Raidleitungen (bei unveränderter Vorlage): {{migration_losses|length}}. Öffentliche Discord-Beiträge werden gestoppt; persönliche Kalenderlinks bleiben ranggebunden verfügbar.</p><label><input type="checkbox" name="confirm_migration" value="1" required> Migration und mögliche Zugriffsverluste bestätigen</label>{% endif %}
 <div class="rank-matrix-scroll" tabindex="0" role="region" aria-label="{{'Berechtigungen nach Gildenrang'|ui}}"><table class="rank-matrix"><thead><tr><th>Berechtigung</th>{% for r in policy_ranks %}<th>{{rank_names.get(r,'Rang ' ~ r)}}<small> · {{r}}</small></th>{% endfor %}</tr></thead>

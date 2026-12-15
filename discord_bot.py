@@ -15,6 +15,7 @@ from werkzeug.exceptions import HTTPException
 import raid_signup
 from localization import ui as translate_ui
 from discord_support import recipe_question, rank_recipes, stable_key, unlink_discord, link_guild
+from discord_support import recipe_actor_allowed
 from discord_oauth import bot_settings
 import raid_plan
 from raid_main_context import attach_main_context
@@ -438,9 +439,9 @@ class GuildsyncBot(discord.Client):
                 await interaction.response.send_message(translate_ui("Bitte kürzere Suchanfrage verwenden.",interaction_language(interaction)),ephemeral=True);return
             if not self.permit_lookup(interaction.user.id):
                 await interaction.response.send_message(translate_ui("Bitte kurz warten, bevor du erneut suchst.",interaction_language(interaction)),ephemeral=True);return
-            await interaction.response.defer()
-            result=await self.search(c,suche)
-            await interaction.followup.send(result,allowed_mentions=MENTIONS)
+            await interaction.response.defer(ephemeral=True,thinking=True)
+            result=await self.search(c,suche,interaction.user.id)
+            await interaction.followup.send(result,ephemeral=True,allowed_mentions=MENTIONS)
         @self.tree.command(name="guildwatch-verknuepfen",description="Discord mit deinem Guildwatch-Konto verknüpfen")
         @app_commands.guild_only()
         async def link(interaction:discord.Interaction):
@@ -530,13 +531,20 @@ class GuildsyncBot(discord.Client):
         log.info("Guildwatch Discord bot connected as %s (ID %s)",self.user,self.user.id)
     def recipe_config(self,guild_id,channel_id):
         if not guild_id or not channel_id:return None
-        return next((c for c in configs() if active(c) and publication_allowed(c,"recipes_read") and c["server_id"]==str(guild_id) and c["recipe_channel"]==str(channel_id)),None)
+        return next((c for c in configs() if active(c) and c["server_id"]==str(guild_id) and c["recipe_channel"]==str(channel_id)),None)
     def permit_lookup(self,user):
         now=time.monotonic()
         self.cooldowns={k:v for k,v in self.cooldowns.items() if now-v<60}
         if user in self.cooldowns and now-self.cooldowns[user]<8:return False
         self.cooldowns[user]=now;return True
-    async def search(self,c,query):
+    def recipe_actor_allowed(self,c,actor):
+        with connect() as db:
+            begin_consistent_read(db)
+            return recipe_actor_allowed(db,c["guild_id"],c["server_id"],c["recipe_channel"],str(actor))
+
+    async def search(self,c,query,actor=None):
+        if actor is None or not self.recipe_actor_allowed(c,actor):
+            return translate_ui("Discord-Integration oder Gildenzugang nicht verfügbar.",c.get("language","de"))
         now=time.monotonic();gid=c["guild_id"]
         t=lambda value:translate_ui(value,c.get("language","de"))
         self.guild_lookup_budget={k:v for k,v in self.guild_lookup_budget.items() if now-v[0]<60}
@@ -552,15 +560,18 @@ class GuildsyncBot(discord.Client):
                     return t("Rezeptabfrage momentan nicht verfügbar.")
         finally:self.lookup_pending-=1
         latest=current_config(c["guild_id"])
-        if not active(latest) or not publication_allowed(latest,"recipes_read") or latest["server_id"]!=c["server_id"] or latest["recipe_channel"]!=c["recipe_channel"]:return t("Rezeptabfrage wurde deaktiviert.")
-        return answer(matches,await asyncio.to_thread(class_map_for,one,c),self.class_icons,c.get("language","de"))
+        if not active(latest) or not self.recipe_actor_allowed(latest,actor) or latest["server_id"]!=c["server_id"] or latest["recipe_channel"]!=c["recipe_channel"]:return t("Rezeptabfrage wurde deaktiviert.")
+        classes=await asyncio.to_thread(class_map_for,one,c)
+        if not self.recipe_actor_allowed(latest,actor):return t("Discord-Integration oder Gildenzugang nicht verfügbar.")
+        return answer(matches,classes,self.class_icons,c.get("language","de"))
     async def on_message(self,message):
         if not READ_CONTENT or not message.guild or message.author.bot or message.webhook_id:return
         c=self.recipe_config(message.guild.id,message.channel.id)
-        if not c:return
+        if not c or not publication_allowed(c,"recipes_read"):return
         q=recipe_question(message.content)
         if q and self.permit_lookup(message.author.id):
-            result=await self.search(c,q)
+            result=await self.search(c,q,message.author.id)
+            if not publication_allowed(current_config(c["guild_id"]),"recipes_read"):return
             await message.reply(result,mention_author=False,allowed_mentions=MENTIONS)
     async def channel(self,c,field):
         value=c.get(field,"")

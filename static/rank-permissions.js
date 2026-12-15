@@ -25,7 +25,7 @@ for (const form of document.querySelectorAll("[data-rank-matrix]")) {
   status.textContent = changed ? status.dataset.dirty + " " + changed : status.dataset.clean;
   status.dataset.count = String(changed);
   reset.hidden = !changed;
-  save.disabled = activating ? !confirm.checked : !changed;
+  save.disabled = form.dataset.activationLocked === '1' || (activating ? !confirm.checked : !changed);
  };
  form.addEventListener("change", event => {
   if (bulk.includes(event.target) && event.target.value !== "") for (const cell of targets(event.target)) cell.value = event.target.value;

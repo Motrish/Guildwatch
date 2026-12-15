@@ -145,3 +145,20 @@ def discord_event_user(db,server_id,discord_id,gid):
     row=db.execute("""SELECT b.user_id FROM discord_account_links l
         JOIN bnet_identity b ON b.subject=l.subject WHERE l.discord_id=%s""",(discord_id,)).fetchone()
     return row[0] if row and link_member(db,gid,row[0]) else None
+
+
+def recipe_actor_allowed(db, gid, server_id, channel_id, discord_id):
+    """Authorize a recipe response independently of signup module availability."""
+    import rank_permissions
+    if not snowflake(discord_id,False) or link_guild(db,server_id)!=gid:
+        return False
+    if not db.execute("SELECT 1 FROM discord_config WHERE guild_id=%s AND recipe_channel=%s",(gid,channel_id)).fetchone():
+        return False
+    if not rank_permissions.revision(db,gid):
+        return True
+    row=db.execute("""SELECT b.user_id FROM discord_account_links l
+        JOIN bnet_identity b ON b.subject=l.subject WHERE l.discord_id=%s""",(discord_id,)).fetchone()
+    if not row or not link_member(db,gid,row[0]):
+        return False
+    return (rank_permissions.allows(db,gid,row[0],"discord_recipe") is True
+            and rank_permissions.allows(db,gid,row[0],"recipes_read") is True)
