@@ -17,3 +17,5 @@ Active policies resolve fresh official roster entries against Battle.net identit
 ## Delegated module visibility and migration
 
 The module visibility page is separately authorized: R reads flags, W changes them. It never grants access to keys, rank policy or identity settings. Module visibility is a ceiling for non-owner roster, recipe and loot access; enabling a flag does not grant a missing rank permission. Initial migration does not copy legacy raid management or signup grants to whole ranks, and Discord permissions start denied. Owners must explicitly review and enable these grants. Personal ICS checks the specific character against fresh account and roster proofs, not merely a historical claim.
+
+Public, shared-token and character-bound ICS authorization and event projection use the same read transaction. Matrix writes claim the expected revision using a conditional update (or conflict-safe initial insert) before replacing cells; the enclosing transaction commits the revision and values together.

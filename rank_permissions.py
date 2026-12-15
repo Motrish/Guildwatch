@@ -54,9 +54,13 @@ def save(db,gid,expected,values):
     expected_keys={(r,k) for r in ranks(db,gid) for k in KEYS}
     if not expected_keys or set(values)!=expected_keys or any(type(v) is not int or v not in (0,1,2) for v in values.values()):
         raise ValueError("invalid policy")
+    if expected:
+        changed=db.execute("UPDATE rank_permission_revisions SET revision=revision+1 WHERE guild_id=? AND revision=?",(gid,expected))
+    else:
+        changed=db.execute("INSERT INTO rank_permission_revisions VALUES (?,1) ON CONFLICT(guild_id) DO NOTHING",(gid,))
+    if changed.rowcount!=1:raise RuntimeError("stale policy")
     db.execute("DELETE FROM rank_permissions WHERE guild_id=?",(gid,))
     db.executemany("INSERT INTO rank_permissions VALUES (?,?,?,?)",[(gid,r,k,v) for (r,k),v in values.items()])
-    db.execute("INSERT INTO rank_permission_revisions VALUES (?,1) ON CONFLICT(guild_id) DO UPDATE SET revision=revision+1",(gid,))
 
 def verified_candidates(db,gid,uid):
     """Resolve the current rank from official roster and fresh account proof.

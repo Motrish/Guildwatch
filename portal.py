@@ -501,10 +501,13 @@ def install(app, connect):
     def raid_roles_visible(obj):
         row=one("SELECT visible FROM raid_role_visibility WHERE guild_id=?",(obj["id"],))
         return bool(row and row["visible"])
-    def snapshot(obj, privileged=False, *, manage_web_events=False):
-        row=one("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"]))
+    def snapshot(obj, privileged=False, *, manage_web_events=False, db=None):
+        sql="SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE"
+        args=(obj["realm"],obj["name"])
+        row=db.execute(sql,args).fetchone() if db is not None else one(sql,args)
         data=json.loads(row["payload"]) if row else {"events":[],"exportedAt":0}
-        hidden={r["event_id"] for r in rows("SELECT event_id FROM hidden_events WHERE guild_id=?",(obj["id"],))}
+        sql="SELECT event_id FROM hidden_events WHERE guild_id=?"
+        hidden={r["event_id"] for r in (db.execute(sql,(obj["id"],)) if db is not None else rows(sql,(obj["id"],)))}
         now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None)
         events=[]
         roster_roles_visible = privileged or (obj["names"] and raid_roles_visible(obj))
@@ -1812,9 +1815,9 @@ def install(app, connect):
             part+=ch
         lines.append(part)
         return "\r\n".join(lines)
-    def feed(obj, character=None):
-        if not obj["approved"] or not obj["calendar"]: abort(404)
-        data=snapshot(obj,False)
+    def feed(obj, character=None, *, db=None):
+        if not obj or not obj["approved"] or not obj["calendar"]: abort(404)
+        data=snapshot(obj,False,db=db)
         tz=ZoneInfo(obj["timezone"])
         stamp=dt.datetime.fromtimestamp(data["exportedAt"],dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Guildsync//WoW Guild Calendar//DE","CALSCALE:GREGORIAN","X-WR-CALNAME:"+escape_ics(obj["name"])]
@@ -1829,18 +1832,22 @@ def install(app, connect):
         return Response("\r\n".join(fold(line) for line in lines)+"\r\n",mimetype="text/calendar",headers={"Content-Disposition":"inline; filename=guildsync.ics"})
     @bp.get("/guild/<gid>/calendar.ics")
     def public_feed(gid):
-        obj=guild(gid)
-        if obj["visibility"] not in ("public","unlisted"): abort(404)
         with connect() as db:
+            db.execute("BEGIN")
+            db.row_factory=sqlite3.Row
+            obj=db.execute("SELECT * FROM guilds WHERE id=?",(gid,)).fetchone()
+            if not obj or obj["visibility"] not in ("public","unlisted"):abort(404)
             if not rank_permissions.publication_allowed(db,gid,"events_read"):abort(404)
-        return feed(obj)
+            return feed(obj,db=db)
     @bp.get("/calendar/<token>.ics")
     def private_feed(token):
-        k=key_for(token,"calendar")
-        if not k: abort(404)
+        if len(token)>160:abort(404)
         with connect() as db:
-            if not rank_permissions.publication_allowed(db,k["guild_id"],"events_read"):abort(404)
-        return feed(guild(k["guild_id"]))
+            db.execute("BEGIN")
+            db.row_factory=sqlite3.Row
+            obj=db.execute("SELECT g.* FROM guilds g JOIN guild_keys k ON k.guild_id=g.id WHERE k.digest=? AND k.kind='calendar' AND k.revoked=0 AND g.approved=1",(digest(token),)).fetchone()
+            if not obj or not rank_permissions.publication_allowed(db,obj["id"],"events_read"):abort(404)
+            return feed(obj,db=db)
     def personal_allowed(obj,uid):
         if not obj["approved"] or not obj["calendar"] or not obj["names"] or not obj["statuses"]:return False
         with connect() as db:return rank_permissions.allows(db,obj["id"],uid,"events_read") is not False and (obj["visibility"] in ("public","unlisted") or member_of(db,obj["id"],uid))
@@ -1871,13 +1878,18 @@ def install(app, connect):
     @bp.get("/personal-calendar/<token>.ics")
     def personal_feed(token):
         if len(token)>160: abort(404)
-        row=one("SELECT * FROM personal_feeds WHERE digest=?",(digest(token),))
-        if not row: abort(404)
-        obj=guild(row["guild_id"])
-        if not personal_allowed(obj,row["user_id"]): abort(404)
         with connect() as db:
-            if rank_permissions.revision(db,obj["id"]) and not rank_permissions.verified_character(db,obj["id"],row["user_id"],row["character"].casefold()):abort(404)
-        return feed(obj,row["character"])
+            db.execute("BEGIN")
+            db.row_factory=sqlite3.Row
+            row=db.execute("SELECT * FROM personal_feeds WHERE digest=?",(digest(token),)).fetchone()
+            if not row:abort(404)
+            obj=db.execute("SELECT * FROM guilds WHERE id=?",(row["guild_id"],)).fetchone()
+            uid=row["user_id"]
+            if not obj or not all(obj[k] for k in ("approved","calendar","names","statuses")):abort(404)
+            if rank_permissions.allows(db,obj["id"],uid,"events_read") is False:abort(404)
+            if obj["visibility"]=="private" and not member_of(db,obj["id"],uid):abort(404)
+            if rank_permissions.revision(db,obj["id"]) and not rank_permissions.verified_character(db,obj["id"],uid,row["character"].casefold()):abort(404)
+            return feed(obj,row["character"],db=db)
     @bp.post("/account/revoke-calendar")
     @bp.post("/settings/account/revoke-calendar")
     def personal_revoke():
