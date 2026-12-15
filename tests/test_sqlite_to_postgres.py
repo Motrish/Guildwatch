@@ -129,3 +129,50 @@ with connect() as db:
 """], env=rollback_env, cwd=ROOT, timeout=30, check=True)
                 finally:
                     admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+
+@unittest.skipUnless(os.environ.get("GUILDWATCH_TEST_PG_BIN"), "local PostgreSQL binaries required")
+class ArchiveRehearsalTests(unittest.TestCase):
+    def test_isolated_rehearsal(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "offline.db"
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("PG", "GUILDWATCH_", "GUILDSYNC_"))}
+            env.update(GUILDWATCH_DB_BACKEND="sqlite", GUILDWATCH_DB=str(source))
+            # Include nested foreign keys, Unicode and historical payloads.
+            seed = SEED + """
+with connect() as db:
+    db.executemany("INSERT INTO bnet_characters VALUES (42,'eu',?,?,?,1)",
+                   ((i, f'realm-{i}', f'Übung{i}') for i in range(5000)))
+    db.executemany("INSERT INTO bnet_character_classes VALUES (42,'eu',?,'MAGE')",
+                   ((i,) for i in range(5000)))
+    db.executemany("INSERT INTO armory_history VALUES ('eu',?,?,?)",
+                   ((f'realm-{i}', day, json.dumps({'level':60, 'note':'ü'*64},ensure_ascii=False))
+                    for i in range(5000) for day in range(8)))
+"""
+            subprocess.run([sys.executable, "-c", seed], cwd=ROOT, env=env, check=True, timeout=60)
+            original = source.read_bytes()
+            # Ambient app credentials must be ignored, libpq overrides rejected.
+            env.update(GUILDWATCH_DATABASE_URL="postgresql://invalid.invalid/production")
+            command = [sys.executable, "-m", "scripts.rehearse_restore", str(source),
+                       "--pg-bin", os.environ["GUILDWATCH_TEST_PG_BIN"]]
+            blocked = subprocess.run(command, cwd=ROOT, env=dict(env, PGHOSTADDR="192.0.2.1"),
+                                     capture_output=True, timeout=10)
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertNotIn(b"192.0.2.1", blocked.stderr)
+            result = subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True, timeout=180)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(source.read_bytes(), original)
+            report = json.loads(result.stdout)
+            self.assertTrue(report["parity"])
+            self.assertTrue(report["post_import_write_recovered"])
+            self.assertGreaterEqual(report["rows"], 50010)
+            self.assertGreater(report["sequences"], 0)
+            self.assertGreater(report["archive_bytes"], 0)
+            self.assertGreater(report["restore_to_login_ms"], report["pg_restore_ms"])
+            self.assertEqual(report["login_page"]["warm"]["count"], 100)
+            self.assertIsNone(report["production_rpo_seconds"])
+            self.assertIsNone(report["production_rto_seconds"])
+            for secret in ("Müller", "fixture-session", "invalid.invalid", "Übung", str(source)):
+                self.assertNotIn(secret, json.dumps(report, ensure_ascii=False))
+            print("Synthetic PostgreSQL archive rehearsal:", json.dumps(report, sort_keys=True))

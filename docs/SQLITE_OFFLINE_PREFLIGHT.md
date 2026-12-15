@@ -22,3 +22,41 @@ The importer validates integrity and foreign keys in SQLite and writes all Postg
 Before PostgreSQL accepts new writes, stop the new services and start the previous configuration against the preserved SQLite volume. Validate health, a known login, one raid and a feed before reopening. If PostgreSQL has accepted writes, preserve a PostgreSQL backup and use a verified PostgreSQL restore or a deliberate reconciliation of the new writes before switching back. Restoring the old SQLite snapshot would otherwise lose those changes.
 
 The importer rejects additional target relations even if they are empty: only tables defined by the versioned PostgreSQL schema are accepted. CI reports synthetic backup and import/start elapsed time and rehearses reopening a separate SQLite copy. These timings and row-parity checks are not a target-host RPO/RTO guarantee; the representative restore and operator objectives are still required.
+
+## Rehearse the full archive restore without a target DSN (#172, #176)
+
+Use a **trusted, offline SQLite copy** in an isolated Linux staging environment
+with a non-root user, Python dependencies from requirements.txt and
+requirements-postgres.txt, and PostgreSQL 16+ server and client tools from the
+same installation. Remove inherited PG* environment variables. Reserve space
+in /tmp for the private SQLite backup, database cluster with two databases,
+WAL and archive. Use the same PostgreSQL major version as the target host.
+
+```sh
+umask 077
+python -m scripts.rehearse_restore /isolated/backup.db \
+  --pg-bin "$(pg_config --bindir)" > /isolated/restore-result.json
+```
+
+The command creates a new temporary PostgreSQL cluster on a random loopback
+port with a one-time SCRAM password. It checks the server data directory and
+uses no configured application DSN. It verifies a private SQLite backup,
+compares a rolled-back dry run with the committed import, adds a test write
+and runs pg_dump in custom format. It restores into a second empty database
+with pg_restore in a single transaction. It reads back and removes the test
+write from that second database, compares every table including migration
+history and all sequence values and is_called flags, then starts the Flask
+test client against the recovered database with external workers disabled.
+The source stays read-only. The temporary cluster, archive and credentials
+are removed on normal exit or a handled failure. This produces a measurement
+report only. Keep an independent durable backup.
+
+Require exit status zero, parity and post_import_write_recovered both true.
+The time from pg_restore start through verification, application start,
+health check and the first rendered login page is restore_to_login_ms.
+The next 100 login requests measure warm Flask rendering without a reverse
+proxy, network or live OAuth. The report omits row contents and hashes.
+Production RPO and RTO remain null. Record the source write cutoff, last
+recovered commit, service reopening time, operator targets and signoff in
+the actual staging record. Verify live Battle.net, Discord, raid and feed
+flows separately before authorizing any production change.

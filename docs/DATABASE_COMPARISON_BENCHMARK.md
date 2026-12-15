@@ -51,3 +51,25 @@ The fixture exercises database operations without serving HTTP or calling
 external APIs. Release acceptance still needs a representative data copy,
 web and API p95/p99 on the target machine, server resource and lock metrics,
 measured recovery-point and recovery-time results, and operator signoff.
+
+## Synthetic archive recovery on 15 December 2026
+
+The archive rehearsal in tests/test_sqlite_to_postgres.py uses the Guildwatch
+schema with 5,000 synthetic Battle.net characters, 5,000 class records, 40,000
+Armory history entries and ten other application rows. On local PostgreSQL
+16.2, all 50,010 application rows across 78 tables and all three sequences
+matched. A separate write committed after import survived the archive restore.
+
+| Stage | Time (ms) |
+|---|---:|
+| SQLite backup and inventory | 489.64 |
+| Transactional dry run | 1,364.77 |
+| Committed import | 1,281.21 |
+| pg_dump | 140.19 |
+| pg_restore alone | 385.56 |
+| pg_restore through first rendered login, including verification | 1,967.33 |
+| Warm login p50 / p95 / p99, 100 requests | 4.13 / 4.91 / 6.95 |
+
+The final two recovery times overlap. These are isolated synthetic samples.
+See [the offline runbook](SQLITE_OFFLINE_PREFLIGHT.md) to repeat the test
+on the target machine with a representative copy.

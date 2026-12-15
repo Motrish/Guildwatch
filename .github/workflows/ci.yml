@@ -34,6 +34,11 @@ jobs:
       - run: pip install -r requirements.txt
       - run: bash -n scripts/auto-update.sh && bash -n scripts/install-auto-update.sh && bash -n scripts/sign-release.sh
       - run: pip install -r requirements-postgres.txt -r requirements-cache.txt
+      - name: Locate PostgreSQL tools for isolated archive rehearsal
+        run: |
+          pg_bin=$(pg_config --bindir)
+          test -x "$pg_bin/initdb"
+          echo "GUILDWATCH_TEST_PG_BIN=$pg_bin" >> "$GITHUB_ENV"
       - run: python -m unittest discover -s tests -v
         env:
           GUILDWATCH_TEST_CACHE_URL: redis://127.0.0.1:${{ job.services.cache.ports[6379] }}/0
