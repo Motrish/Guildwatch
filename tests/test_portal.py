@@ -103,7 +103,11 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(member.get(edit).status_code,200)
             self.assertEqual(member.post(edit,data=create).status_code,302)
             event=next(e for e in self.c.get("/api/v1/guilds/g1/events").json["events"] if e["title"]=="Matrix raid")
-            self.assertEqual(member.post(edit,data=dict(csrf=member_csrf,action="delete",id=event["id"],revision=event["revision"],confirm="1")).status_code,404)
+            with connect() as db:
+                stored=json.loads(db.execute("SELECT payload FROM snapshots WHERE realm='Forever' AND guild='Guild A'").fetchone()[0])
+                revision=next(e["revision"] for e in stored["events"] if e["id"]==event["id"])
+            self.assertEqual(member.post(edit,data=dict(csrf=member_csrf,action="delete",id=event["id"],revision=revision,confirm="1")).status_code,404)
+            self.assertTrue(any(e["id"]==event["id"] for e in self.c.get("/api/v1/guilds/g1/events").json["events"]))
             self.assertEqual(member.post("/guild/event-visibility",data=dict(csrf=member_csrf,event_id=event["id"],hidden="1")).status_code,404)
             self.assertEqual(member.get("/api/v1/guilds/g2/events").status_code,404)
         with patch("rank_permissions.auto_access",return_value=None):
