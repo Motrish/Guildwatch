@@ -388,6 +388,10 @@ def install(app, connect):
 
     @app.before_request
     def load_user():
+        # Health must reach its own bounded DB probe even when the database
+        # is offline. No session or template data is needed for this endpoint.
+        if request.endpoint == "health":
+            return None
         with connect() as db:
             g.user=session_record(db) if session.get("sid") else None
             langs=execute_portable(db,"SELECT ui_language,wow_language FROM user_languages WHERE user_id=?",(g.user["id"],)).fetchone() if g.user else None

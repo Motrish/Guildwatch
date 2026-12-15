@@ -1,4 +1,7 @@
 import os
+import select
+import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +37,39 @@ class LeaseContract:
             self.assertTrue(claim(db, "armory", now=172))
             self.assertNotIn("token", status(db)[0])
             self.assertEqual(status(db)[0]["last_success"], 152)
+
+    def test_crashed_process_leaves_a_recoverable_lease(self):
+        env = dict(os.environ)
+        if isinstance(self.backend, SQLiteBackend):
+            env.update(GUILDWATCH_DB_BACKEND="sqlite", GUILDWATCH_DB=str(self.backend.path))
+        else:
+            env.update(GUILDWATCH_DB_BACKEND="postgresql", GUILDWATCH_DATABASE_URL=self.dsn)
+        command = """
+from pathlib import Path
+from database import application_backend
+from env_compat import setting
+from worker_jobs import claim
+from threading import Event
+backend = application_backend(Path(setting('GUILDWATCH_DB', '/data/calendar.db')))
+with backend.connect() as db:
+    token = claim(db, 'armory', ttl=30, now=100)
+print(token, flush=True)
+Event().wait()
+"""
+        with subprocess.Popen([sys.executable, "-c", command], env=env, text=True, stdout=subprocess.PIPE) as worker:
+            try:
+                self.assertTrue(select.select([worker.stdout], [], [], 10)[0], "Worker did not reserve the job")
+                abandoned = worker.stdout.readline().strip()
+                self.assertGreater(len(abandoned), 16)
+            finally:
+                worker.kill()
+                worker.wait(timeout=10)
+        with self.backend.connect() as db:
+            self.assertIsNone(claim(db, "armory", now=129))
+            restarted = claim(db, "armory", now=130)
+            self.assertTrue(restarted)
+            self.assertFalse(finish(db, "armory", abandoned, True, now=131))
+            self.assertTrue(finish(db, "armory", restarted, True, now=131))
 
     def test_worker_staleness_and_heartbeat(self):
         with self.backend.connect() as db:
@@ -83,7 +119,20 @@ class PostgreSQLLeaseTests(LeaseContract, unittest.TestCase):
         self.addCleanup(admin.close)
         admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         self.addCleanup(lambda: admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema))))
-        self.backend = PostgreSQLBackend(make_conninfo(dsn, options="-c search_path="+schema))
+        self.dsn = make_conninfo(dsn, options="-c search_path="+schema)
+        self.backend = PostgreSQLBackend(self.dsn)
         self.addCleanup(self.backend.close)
         from postgres_schema import initialize
         initialize(self.backend)
+
+
+class EmbeddedSchedulerGuardTests(unittest.TestCase):
+    def test_external_mode_starts_no_gunicorn_background_threads(self):
+        import runpy
+        from unittest.mock import Mock, patch
+        config = runpy.run_path(str(Path(__file__).resolve().parents[1]/"gunicorn.conf.py"))
+        with patch.dict(os.environ, {"GUILDWATCH_WORKER_MODE":"external"}):
+            thread = Mock(side_effect=AssertionError("Embedded thread started"))
+            config["post_worker_init"].__globals__["Thread"] = thread
+            config["post_worker_init"](Mock())
+            thread.assert_not_called()
