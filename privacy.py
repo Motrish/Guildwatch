@@ -50,6 +50,8 @@ def export_account(db, user):
         """SELECT l.discord_id,l.username,l.linked,p.avatar,p.server_id,p.verified
         FROM discord_account_links l LEFT JOIN discord_oauth_profiles p USING(discord_id)
         WHERE l.subject=?""", (user["subject"],))]
+    from raid_signup import guest_export
+    result["discord_guest_data"]=[guest_export(db,row["discord_id"]) for row in result["discord"]]
     result["sessions"] = [dict(row) for row in db.execute(
         "SELECT expires,verified FROM web_sessions WHERE user_id=?", (uid,))]
     result["security_activity"] = [
@@ -112,6 +114,8 @@ def delete_account(db, user):
     link = db.execute("""SELECT l.discord_id,p.avatar FROM discord_account_links l
         LEFT JOIN discord_oauth_profiles p USING(discord_id) WHERE l.subject=?""", (subject,)).fetchone()
     if link:
+        from raid_signup import guest_cleanup
+        guest_cleanup(db,link["discord_id"])
         db.execute("DELETE FROM discord_link_codes WHERE discord_id=?", (link["discord_id"],))
         db.execute("DELETE FROM discord_oauth_profiles WHERE discord_id=?", (link["discord_id"],))
     db.execute("DELETE FROM discord_oauth_flows WHERE subject=?", (subject,))

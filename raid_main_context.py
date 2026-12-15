@@ -19,7 +19,8 @@ def attach_main_context(db,gid,events):
         answers={s["name"].casefold():s for s in raid_plan.signups(db,gid,e["id"])}
         for p in e.get("participants",[]):
             s=answers.get(p["name"].casefold())
-            if not s or p.get("status")!=s["status"] or p.get("role")!=s["role"] or canonical_spec(p.get("spec",""),p.get("role"))!=canonical_spec(s["spec"],s["role"]):continue
+            if p.get("guest") or not s or p.get("status")!=s["status"] or p.get("role")!=s["role"] or canonical_spec(p.get("spec",""),p.get("role"))!=canonical_spec(s["spec"],s["role"]):continue
+            if s.get("guest"):continue
             uid=s["user_id"]
             if uid not in cached:
                 cached[uid]=character_overview(db,uid,gid) if link_member(db,gid,uid) else []
