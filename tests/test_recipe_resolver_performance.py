@@ -49,3 +49,28 @@ class RecipeResolverPerformanceTests(unittest.TestCase):
         with self.connect() as db:
             db.execute("UPDATE item_catalog SET name='Updated' WHERE id=42")
         self.assertEqual(load_resolver(self.connect,"de").items[42]["name"],"Updated")
+
+    def test_concurrent_catalog_refresh_cannot_mix_recipe_and_product_snapshots(self):
+        refreshed = False
+
+        @contextmanager
+        def interleaved_connect():
+            nonlocal refreshed
+            with self.backend.connect() as db:
+                execute = db.execute
+                def interleave(query, *args, **kwargs):
+                    nonlocal refreshed
+                    result = execute(query, *args, **kwargs)
+                    if query.startswith("SELECT recipe_id,spell_id,item_id") and not refreshed:
+                        with self.backend.connect() as writer:
+                            writer.execute("UPDATE recipe_game_catalog SET item_id=43 WHERE item_id=42")
+                        refreshed = True
+                    return result
+                with patch.object(db, "execute", interleave):
+                    yield db
+
+        previous = load_resolver(interleaved_connect, "de")
+        self.assertTrue(refreshed)
+        self.assertEqual(set(previous.items), {42})
+        current = load_resolver(self.backend.connect, "de")
+        self.assertEqual(set(current.items), {43})
