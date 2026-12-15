@@ -1,3 +1,4 @@
+from database import execute_portable, begin_raid_write, named_rows, database_errors, json_array_select, snapshot_payload
 """Opt-in (guild administrator), conservative Discord rank reconciliation."""
 import json
 import sqlite3
@@ -32,10 +33,10 @@ def parse_mapping(value):
     return result
 
 def settings(db,gid):
-    db.row_factory=sqlite3.Row
-    binding=db.execute("SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
+    named_rows(db)
+    binding=execute_portable(db,"SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
     server=binding[0] if binding else ""
-    row=db.execute("SELECT * FROM discord_rank_sync WHERE guild_id=? AND server_id=?",(gid,server)).fetchone()
+    row=execute_portable(db,"SELECT * FROM discord_rank_sync WHERE guild_id=? AND server_id=?",(gid,server)).fetchone()
     result=dict(row) if row else dict(guild_id=gid,server_id=server,enabled=0,dry_run=1,mapping="{}",cursor=0,checked=0,result="{}")
     result["mapping_text"]="\n".join(f"{k}: {v}" for k,v in sorted(json.loads(result["mapping"]).items(),key=lambda x:int(x[0])))
     result["summary"]=json.loads(result["result"])
@@ -53,16 +54,16 @@ def desired(db,gid,uid,discord_id,now=None):
     now=int(time.time()) if now is None else now
     c=active(db,gid)
     if not c:return None
-    if not db.execute("""SELECT 1 FROM discord_account_links l JOIN bnet_identity b USING(subject)
+    if not execute_portable(db,"""SELECT 1 FROM discord_account_links l JOIN bnet_identity b USING(subject)
                          WHERE b.user_id=? AND l.discord_id=?""",(uid,discord_id)).fetchone():return None
-    row=db.execute("""SELECT g.realm,r.fetched,r.attempted,r.payload FROM guilds g
+    row=execute_portable(db,"""SELECT g.realm,r.fetched,r.attempted,r.payload FROM guilds g
         JOIN bnet_rosters r ON r.guild_id=g.id WHERE g.id=? AND g.approved=1 AND r.enabled=1""",(gid,)).fetchone()
     # Failed or in-flight newer refresh, stale roster or missing account proof:
     # never interpret these as mass departures.
     if not row or not now-21600<=row["fetched"]<=now or row["attempted"]!=row["fetched"]:return None
     parts=row["realm"].split(":")
     if len(parts)!=4 or parts[0]!="Forever" or parts[1] not in ("EU","US"):return None
-    proofs=db.execute("""SELECT character_id,slug FROM bnet_characters WHERE user_id=? AND region=?
+    proofs=execute_portable(db,"""SELECT character_id,slug FROM bnet_characters WHERE user_id=? AND region=?
         AND verified>? AND verified<=?""",(uid,parts[1].lower(),now-43200,now)).fetchall()
     if not proofs:return None
     people=json.loads(row["payload"])
@@ -105,7 +106,7 @@ def install(bp,connect,write_user):
             c=settings(db,g.site_id)
             if not c["server_id"] or request.form.get("server_id")!=c["server_id"]:abort(409)
             if enabled and link_guild(db,c["server_id"])!=g.site_id:abort(409)
-            db.execute("""INSERT INTO discord_rank_sync(guild_id,server_id,enabled,dry_run,mapping) VALUES (?,?,?,?,?)
+            execute_portable(db,"""INSERT INTO discord_rank_sync(guild_id,server_id,enabled,dry_run,mapping) VALUES (?,?,?,?,?)
                 ON CONFLICT(guild_id) DO UPDATE SET server_id=excluded.server_id,enabled=excluded.enabled,
                 dry_run=excluded.dry_run,mapping=excluded.mapping,cursor=0,checked=0,result='{}'""",
                 (g.site_id,c["server_id"],enabled,dry,json.dumps(mapping,sort_keys=True)))
@@ -114,7 +115,7 @@ def install(bp,connect,write_user):
 
 async def run(bot,connect):
     with connect() as db:
-        gids=[r[0] for r in db.execute("SELECT guild_id FROM discord_rank_sync WHERE enabled=1")]
+        gids=[r[0] for r in execute_portable(db,"SELECT guild_id FROM discord_rank_sync WHERE enabled=1")]
     for gid in gids:
         await reconcile(bot,connect,gid)
 
@@ -122,10 +123,10 @@ async def reconcile(bot,connect,gid):
     with connect() as db:
         c=active(db,gid)
         if not c:return
-        targets=[tuple(row) for row in db.execute("""SELECT b.user_id,l.discord_id FROM discord_account_links l
+        targets=[tuple(row) for row in execute_portable(db,"""SELECT b.user_id,l.discord_id FROM discord_account_links l
             JOIN bnet_identity b USING(subject) WHERE b.user_id>? ORDER BY b.user_id LIMIT ?""",(c["cursor"],BATCH))]
         if not targets:
-            db.execute("UPDATE discord_rank_sync SET cursor=0 WHERE guild_id=?",(gid,))
+            execute_portable(db,"UPDATE discord_rank_sync SET cursor=0 WHERE guild_id=?",(gid,))
             return
     summary=dict(checked=0,add=0,remove=0,skipped=0,errors=0)
     guild=bot.get_guild(int(c["server_id"]))
@@ -160,7 +161,7 @@ async def reconcile(bot,connect,gid):
                                 else:await member.add_roles(roles[rid],reason="Guildwatch managed rank role",atomic=True)
                                 with connect() as db:
                                     # Never attach an audit entry to a deleted/reused identity.
-                                    if db.execute("SELECT 1 FROM bnet_identity b JOIN discord_account_links l USING(subject) WHERE b.user_id=? AND l.discord_id=?",(uid,did)).fetchone():
+                                    if execute_portable(db,"SELECT 1 FROM bnet_identity b JOIN discord_account_links l USING(subject) WHERE b.user_id=? AND l.discord_id=?",(uid,did)).fetchone():
                                         audit(db,uid,"discord.rank."+action,gid)
                             summary[action]+=1
                 except discord.NotFound:
@@ -171,8 +172,8 @@ async def reconcile(bot,connect,gid):
         status="unavailable"
     summary["status"]=status
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
+        begin_raid_write(db)
         latest=active(db,gid)
         if latest and fingerprint(latest)==fingerprint(c):
-            db.execute("UPDATE discord_rank_sync SET cursor=?,checked=?,result=? WHERE guild_id=?",
+            execute_portable(db,"UPDATE discord_rank_sync SET cursor=?,checked=?,result=? WHERE guild_id=?",
                 (targets[-1][0],int(time.time()),json.dumps(summary),gid))

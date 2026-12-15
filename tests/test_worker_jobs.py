@@ -6,7 +6,7 @@ from threading import Barrier
 from pathlib import Path
 
 from database import SQLiteBackend, PostgreSQLBackend
-from worker_jobs import SCHEMA, initialize_sqlite, claim, renew, finish, status
+from worker_jobs import SCHEMA, initialize_sqlite, claim, renew, finish, status, health
 
 
 class LeaseContract:
@@ -34,6 +34,17 @@ class LeaseContract:
             self.assertTrue(claim(db, "armory", now=172))
             self.assertNotIn("token", status(db)[0])
             self.assertEqual(status(db)[0]["last_success"], 152)
+
+    def test_worker_staleness_and_heartbeat(self):
+        with self.backend.connect() as db:
+            def armory(stamp):
+                return next(job for job in health(db, stamp) if job["name"] == "armory")
+            self.assertEqual(armory(100)["state"], "pending")
+            token = claim(db, "armory", ttl=30, now=100)
+            self.assertEqual(armory(105)["state"], "running")
+            self.assertEqual(armory(221)["state"], "stale")
+            self.assertTrue(finish(db, "armory", token, True, now=120))
+            self.assertEqual(armory(130), {"name":"armory", "state":"ok", "last_success":120})
 
     def test_backoff_survives_new_connection(self):
         with self.backend.connect() as db:
@@ -74,5 +85,5 @@ class PostgreSQLLeaseTests(LeaseContract, unittest.TestCase):
         self.addCleanup(lambda: admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema))))
         self.backend = PostgreSQLBackend(make_conninfo(dsn, options="-c search_path="+schema))
         self.addCleanup(self.backend.close)
-        with self.backend.connect() as db:
-            db.execute(SCHEMA)
+        from postgres_schema import initialize
+        initialize(self.backend)

@@ -20,6 +20,8 @@ class GuildImportTest(unittest.TestCase):
         self.roster=dict(guild=dict(id=12),members=[dict(character=self.member,rank=2)])
         with self.connect() as db:
             db.executescript("CREATE TABLE guilds(id TEXT PRIMARY KEY,realm TEXT,name TEXT,approved INTEGER,owner INTEGER); CREATE TABLE portal_config(name TEXT PRIMARY KEY,value TEXT); CREATE TABLE character_claims(guild_id TEXT,character_key TEXT,user_id INTEGER,name TEXT);")
+            from blizzard_config import save
+            save(db,dict(client="fixture-client",secret="fixture-value",origin="https://example.invalid"))
             db.executescript(SCHEMA)
             from bnet_auth import SCHEMA as AUTH_SCHEMA
             db.executescript(AUTH_SCHEMA)
@@ -32,7 +34,7 @@ class GuildImportTest(unittest.TestCase):
             with db:yield db
         finally:db.close()
     def refresh(self,*responses,force=False):
-        with patch("battlenet.configured",return_value=True),patch("battlenet.credentials",return_value="test"),patch("battlenet.read_json",side_effect=responses) as reader:
+        with patch("battlenet.credentials",return_value="test"),patch("battlenet.read_json",side_effect=responses) as reader:
             status=refresh_roster(self.connect,self.guild,force=force)
             return status,reader.call_count
     def test_slug_suggestion(self):
@@ -72,7 +74,7 @@ class GuildImportTest(unittest.TestCase):
             db.executescript(ARMORY_SCHEMA+GEAR_SCHEMA)
             db.execute("CREATE TABLE disabled_modules (guild_id TEXT,module TEXT)")
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g')")
-        with patch("armory_refresh.configured",return_value=True), patch("battlenet.configured",return_value=True), patch("battlenet.credentials",return_value="test"), patch("battlenet.read_json",side_effect=[self.meta,self.roster]) as roster_reader, patch("armory_v2.configured",return_value=True), patch("armory_v2.credentials",return_value="test"), patch("armory_v2.read_json",return_value=professions) as profession_reader, patch("armory_refresh.equipment") as gear_reader:
+        with  patch("battlenet.credentials",return_value="test"), patch("battlenet.read_json",side_effect=[self.meta,self.roster]) as roster_reader, patch("armory_v2.credentials",return_value="test"), patch("armory_v2.read_json",return_value=professions) as profession_reader, patch("armory_refresh.equipment") as gear_reader:
             refresh_once(self.connect)
             refresh_once(self.connect)
             self.assertEqual(roster_reader.call_count,2)
@@ -101,7 +103,7 @@ class GuildImportTest(unittest.TestCase):
         def disable_loot(*args, **kwargs):
             with self.connect() as db:
                 db.execute("INSERT INTO disabled_modules VALUES ('g','loot')")
-        with patch("armory_refresh.configured",return_value=True), patch("battlenet.configured",return_value=True), patch("battlenet.credentials",return_value="test"), patch("battlenet.read_json",side_effect=[self.meta,self.roster]), patch("armory_refresh.section_data",side_effect=disable_loot) as professions, patch("armory_refresh.equipment") as gear, patch("recipe_assets.refresh_recipe_products"):
+        with  patch("battlenet.credentials",return_value="test"), patch("battlenet.read_json",side_effect=[self.meta,self.roster]), patch("armory_refresh.section_data",side_effect=disable_loot) as professions, patch("armory_refresh.equipment") as gear, patch("recipe_assets.refresh_recipe_products"):
             refresh_once(self.connect)
             professions.assert_called_once()
             gear.assert_not_called()
@@ -113,7 +115,7 @@ class GuildImportTest(unittest.TestCase):
         self.refresh(self.meta,self.roster)
         with self.connect() as db:
             db.execute("UPDATE bnet_rosters SET attempted=0 WHERE guild_id='g'")
-            db.execute("DELETE FROM portal_config")
+            db.execute("DELETE FROM portal_config WHERE name<>\'blizzard_settings\'")
             old=roster_snapshot(db,"g")
         self.assertEqual(self.refresh(dict(self.meta,id=99),self.roster,force=True),("invalid",2))
         with self.connect() as db:self.assertEqual(roster_snapshot(db,"g"),old)

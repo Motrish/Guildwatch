@@ -1,22 +1,15 @@
-# Phase 4: dedicated background worker (draft, #173)
+# Dedicated background worker (#173)
 
-Default remains embedded. The isolated SQLite test deployment can enable the
-external worker with the optional compose.worker.yaml overlay. Do not deploy
-this draft to production. PostgreSQL application activation is still gated by
-#171; the lease table needs a registered versioned PostgreSQL migration.
+Guildwatch uses the existing embedded scheduler unless the deployment selects `GUILDWATCH_WORKER_MODE=external`. To run a dedicated worker with SQLite, combine `compose.yaml` and `compose.worker.yaml`. For PostgreSQL, combine the worker overlays with the three application Compose files.
 
-The worker reserves named periodic jobs in the database with an atomic
-conditional UPSERT. Lease credentials fence renewals/completion and are never
-exposed by status(). Expired leases may be taken over, failures back off
-20/40/80/160/300 seconds, and a separate heartbeat renews active work. SIGTERM
-stops new work and allows the current call to finish. Network calls are outside
-database transactions. Existing API budgets, cooldowns and idempotent raid
-series materialization remain necessary: a lease cannot undo network work
-already in progress after expiry.
+```sh
+docker compose -p guildwatch-pg-dev \
+  -f compose.yaml -f compose.postgres.yaml -f compose.postgres-app.yaml \
+  -f compose.worker.yaml -f compose.postgres-worker.yaml up -d --build
+```
 
-Jobs: raid series, Armory, item/recipe/quest catalog refresh. Gunicorn does not
-start embedded Armory/raid-series threads when external mode is selected.
-Outstanding: migrate remaining on-demand catalog refreshes and future Logs
-imports, wire diagnostic status and staleness to the UI, native schema version,
-application integration/Compose failure and recovery tests, dual-engine
-acceptance, and operator approval before production cutover.
+This mode schedules raid series, Armory and the global item, recipe and quest catalog refreshes. The web service and Discord bot read the current catalog data while the worker is down. Character reads and manual imports still use the existing permission checks and API budgets. Warcraft Logs configuration is available for verification. Periodic report imports are tracked separately and have no existing task to move.
+
+Workers coordinate through durable database leases. Each execution has a token, retries back off up to five minutes, and a heartbeat renews active work. A worker that loses its lease cannot renew it or record completion. A restarted worker can claim expired work. Raid series materialization and catalog writes retain their existing deduplication and API cooldowns. SIGTERM stops scheduling and lets the active call finish. The worker uses one CPU, 512 MiB of memory and the configured database pool limit.
+
+Administrators can see pending, running, overdue and retrying jobs under System Diagnostics. The job timestamps record successful processing by the worker. Use the existing Armory, Discord and Warcraft Logs diagnostics to inspect individual upstream connections.

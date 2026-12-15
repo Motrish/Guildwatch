@@ -5,6 +5,7 @@ requires the versioned schema migration from phase 2; no implicit DDL on claim.
 """
 import secrets
 import sqlite3
+from database import table_exists
 
 JOBS = frozenset(("armory", "raid-series", "items", "recipes", "quests"))
 SCHEMA = """CREATE TABLE IF NOT EXISTS worker_jobs (
@@ -92,3 +93,22 @@ def status(db):
                       "last_success","heartbeat"), row))
             for row in db.execute("""SELECT name,lease_until,next_run,failures,
                 last_started,last_success,heartbeat FROM worker_jobs ORDER BY name""")]
+
+
+def health(db, now):
+    recorded = {job["name"]: job for job in status(db)} if table_exists(db, "worker_jobs") else {}
+    result = []
+    for name in sorted(JOBS):
+        job = recorded.get(name)
+        if job is None:
+            result.append(dict(name=name, state="pending", last_success=0))
+            continue
+        state = "ok"
+        if job["lease_until"] > now:
+            state = "running"
+        elif now > max(job["lease_until"], job["next_run"]) + 90:
+            state = "stale"
+        elif job["failures"]:
+            state = "retry"
+        result.append(dict(name=name, state=state, last_success=job["last_success"]))
+    return result
