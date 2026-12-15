@@ -38,6 +38,10 @@ jobs:
       - run: pip install playwright
       - run: python -m playwright install --with-deps chromium
       - run: python tests/browser_mobile.py
+      - name: Responsive Chromium regressions on PostgreSQL
+        run: python tests/postgres_application.py --browser
+        env:
+          GUILDWATCH_TEST_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
       - run: docker build -t guildsync:test .
       - name: Hardened container smoke test
         env:

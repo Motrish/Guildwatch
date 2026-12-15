@@ -34,7 +34,7 @@ def refresh_once(connect):
         reserved = execute_portable(db,"""
             INSERT INTO portal_config VALUES ('armory_refresh_tick', ?)
             ON CONFLICT(name) DO UPDATE SET value=excluded.value
-            WHERE CAST(portal_config.value AS INTEGER)<=?
+            WHERE CAST(portal_config.value AS BIGINT)<=?
         """, (now, now - INTERVAL)).rowcount
         if not reserved:
             return
