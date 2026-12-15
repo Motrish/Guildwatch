@@ -112,6 +112,37 @@ def refresh_once(connect):
                     f,a=states.get(key,(0,0))
                     if now-f>=21600 and now-a>=900:eligible.append((a,f,char["name"]))
         if eligible:section_data(connect,realm,sorted(eligible)[0][2],"statistics",background=True)
+    # One selected legendary profile per tick, within the shared Armory budget.
+    # Cache only; permissions are rechecked by the HTTP view before display.
+    from quest_tracker import selected_names, LEGENDARY_CLASSES
+    import json
+    from localization import region_locale, locale_key
+    selected = set()
+    with connect() as db:
+        for payload, in db.execute("SELECT payload FROM dashboard_layout WHERE version=1"):
+            try:
+                preference = json.loads(payload).get("legendary_selection",{})
+                if preference.get("guild")==gid:
+                    selected.update(selected_names(preference.get("names")))
+            except (ValueError,TypeError,AttributeError):
+                continue
+        enabled = db.execute("SELECT 1 FROM bnet_rosters WHERE guild_id=%s AND enabled=1 AND fetched=%s",(gid,snapshot["exportedAt"])).fetchone()
+        eligible = []
+        if enabled and selected:
+            for char in snapshot["characters"]:
+                if char["name"].casefold() not in selected or char.get("classToken") not in LEGENDARY_CLASSES:
+                    continue
+                key = identity(realm,char["name"])
+                if not key:continue
+                region,slug = key
+                section = locale_key("quests/completed",region,region_locale(region))
+                f = db.execute("SELECT fetched FROM armory_sections WHERE region=%s AND slug=%s AND section=%s",(region,slug,section)).fetchone()
+                a = db.execute("SELECT attempted FROM armory_section_attempt WHERE region=%s AND slug=%s AND section=%s",(region,slug,section)).fetchone()
+                fetched,attempted = f[0] if f else 0,a[0] if a else 0
+                if now-fetched>=21600 and now-attempted>=900:
+                    eligible.append((attempted,fetched,char["name"]))
+    if eligible:
+        section_data(connect,realm,min(eligible)[2],"quests/completed",background=True)
     from recipe_assets import refresh_recipe_products
     refresh_recipe_products(connect)
 
