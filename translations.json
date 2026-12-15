@@ -891,5 +891,7 @@
   "Keine ungespeicherten Änderungen": "No unsaved changes",
   "Geänderte Berechtigungen:": "Changed permissions:",
   "Änderungen zurücksetzen": "Reset changes",
-  "Diese Freigaben gelten zusätzlich zur Rangmatrix. Gildenschlüssel und Rollen bleiben separat geschützt.": "These visibility settings apply in addition to the rank matrix. Guild keys and roles remain separately protected."
+  "Diese Freigaben gelten zusätzlich zur Rangmatrix. Gildenschlüssel und Rollen bleiben separat geschützt.": "These visibility settings apply in addition to the rank matrix. Guild keys and roles remain separately protected.",
+  "Main-Charakter": "Main character",
+  "Alt": "Alt"
 }

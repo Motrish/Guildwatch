@@ -307,6 +307,8 @@ button:has(>.action-icon),.btn:has(>.action-icon){gap:var(--gw-space-2);min-widt
 .account-languages>h2{grid-column:1/-1;margin-bottom:0}
 @media(max-width:700px){.compact-page-heading{align-items:flex-start;margin:var(--gw-space-3) 0}.calendar-toolbar .actions{width:100%}.event-management .inline{flex:1 1 140px}.event-management .inline button{width:100%}.account-languages{grid-template-columns:minmax(0,1fr)}}
 
+.raid-main-context{font-size:.82em;font-weight:400;color:var(--muted)}
+
 .rank-name-row{display:grid;grid-template-columns: minmax(5rem,8rem) minmax(0,1fr);align-items:center;gap:.75rem;max-width:36rem}
 
 .rank-matrix-scroll{overflow:auto;max-height:70vh}.rank-matrix{border-collapse:separate;border-spacing:0;min-width:100%}.rank-matrix th,.rank-matrix td{padding:.35rem;white-space:nowrap}.rank-matrix select{min-width:3rem;padding:.3rem}.rank-matrix thead th{position:sticky;top:0;z-index:2;background:var(--panel,#182437)}.rank-matrix tr th:first-child{position:sticky;left:0;z-index:1;background:var(--panel,#182437)}.rank-matrix thead tr th:first-child{z-index:3}.rank-matrix-category{font-weight:bold}
