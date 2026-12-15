@@ -5,7 +5,7 @@ VERSION = 1
 # Stable IDs; new widgets are visible by default unless explicitly hidden.
 REGISTRY = {"calendar": "Meine Termine", "characters": "Meine bestätigten Charaktere",
             "gear": "Meine Ausrüstungsänderungen", "professions": "Meine Berufe",
-            "raid_activity": "Meine Raid-Anmeldungen", "guild_activity": "Gildenaktivität"}
+            "raid_activity": "Meine Raid-Anmeldungen", "guild_activity": "Gildenaktivität", "legendary": "Legendary-Fortschritt"}
 WIDGETS = tuple(REGISTRY)
 
 def available(**enabled):
@@ -19,8 +19,13 @@ def normalize(payload):
             return []
         return list(dict.fromkeys(v for v in values if isinstance(v, str) and v in WIDGETS))
     order = ids(payload.get("order"))
-    return {"order": order + [v for v in WIDGETS if v not in order],
-            "hidden": ids(payload.get("hidden"))}
+    result = {"order": order + [v for v in WIDGETS if v not in order],
+              "hidden": ids(payload.get("hidden"))}
+    selection = payload.get("legendary_selection")
+    if isinstance(selection, dict) and isinstance(selection.get("guild"), str) and len(selection["guild"]) <= 200:
+        from quest_tracker import selected_names
+        result["legendary_selection"] = dict(guild=selection["guild"], names=selected_names(selection.get("names")))
+    return result
 
 def reorder_available(order, submitted, available):
     # Reorder only editable slots; unavailable widgets retain their positions.

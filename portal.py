@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from security import audit, quota
 import raid_signup
 import dashboard_layout
+import quest_tracker
 from bnet_auth import auto_access, character_overview
 from bnet_portal import install_routes
 from blizzard_config import settings as blizzard_config, configured_for
@@ -434,14 +435,19 @@ def install(app, connect):
     def raid_roles_visible(obj):
         row=one("SELECT visible FROM raid_role_visibility WHERE guild_id=%s",(obj["id"],))
         return bool(row and row["visible"])
-    def snapshot(obj, privileged=False, *, manage_web_events=False):
-        with connect() as db:
-            row=snapshot_payload(db,obj["realm"],obj["name"])
+    def snapshot(obj, privileged=False, *, manage_web_events=False, read_db=None):
+        if read_db is None:
+            with connect() as db:
+                row=snapshot_payload(db,obj["realm"],obj["name"])
+            hidden={r["event_id"] for r in rows("SELECT event_id FROM hidden_events WHERE guild_id=%s",(obj["id"],))}
+        else:
+            row=snapshot_payload(read_db,obj["realm"],obj["name"])
+            hidden={r[0] for r in read_db.execute("SELECT event_id FROM hidden_events WHERE guild_id=%s",(obj["id"],))}
         data=json.loads(row[0]) if row else {"events":[],"exportedAt":0}
-        hidden={r["event_id"] for r in rows("SELECT event_id FROM hidden_events WHERE guild_id=%s",(obj["id"],))}
         now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None)
         events=[]
-        roster_roles_visible = privileged or (obj["names"] and raid_roles_visible(obj))
+        role_visibility=read_db.execute("SELECT visible FROM raid_role_visibility WHERE guild_id=%s",(obj["id"],)).fetchone() if read_db is not None else None
+        roster_roles_visible = privileged or (obj["names"] and (bool(role_visibility and role_visibility[0]) if read_db is not None else raid_roles_visible(obj)))
         if request.endpoint=="portal.guild_page" and (privileged or manage_web_events or (obj["names"] and obj["statuses"] and roster_roles_visible)):
             with connect() as db:
                 begin_consistent_read(db)
@@ -657,6 +663,58 @@ def install(app, connect):
             if len(calendar["events"]) == 5: break
         return calendar
 
+    def legendary_dashboard_allowed(obj):
+        if not obj or not g.user or not can_view(obj) or not (owner(obj) or roster_visible(obj)):
+            return False
+        visibility = one("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(obj["id"],))
+        return owner(obj) or bool(visibility and "quests" in json.loads(visibility["public_sections"]))
+
+    def legendary_candidates(obj):
+        if not legendary_dashboard_allowed(obj):
+            return []
+        from battlenet import roster_snapshot
+        with connect() as db:
+            roster = roster_snapshot(db,obj["id"])
+        # The watchlist does not need main/twink relationships. Ignore malformed
+        # cached rows rather than making the entire dashboard unavailable.
+        characters = (roster or {}).get("characters",[])
+        if not isinstance(characters,list):
+            return []
+        return sorted((p for p in characters if isinstance(p,dict)
+                       and isinstance(p.get("name"),str) and 0<len(p["name"])<=200
+                       and isinstance(p.get("classToken"),str) and p.get("classToken") in quest_tracker.LEGENDARY_CLASSES),
+                      key=lambda p:p["name"].casefold())
+
+    @bp.post("/dashboard/legendary")
+    def dashboard_legendary():
+        require_login()
+        obj = guild(g.site_id) if g.site_id else None
+        if not legendary_dashboard_allowed(obj):abort(404)
+        names = request.form.getlist("character")
+        if len(names)>quest_tracker.MAX_SELECTED:abort(400)
+        candidates = {p["name"].casefold() for p in legendary_candidates(obj)}
+        selected = quest_tracker.selected_names(names)
+        if len(selected)!=len(names) or not set(selected)<=candidates:abort(400)
+        with connect() as db:
+            user = write_user(db)
+            layout = dashboard_layout.load(db,user["id"])
+            layout["legendary_selection"] = dict(guild=obj["id"],names=selected)
+            dashboard_layout.save(db,user["id"],layout)
+        return redirect(url_for("portal.dashboard"),code=303)
+
+    def legendary_dashboard(obj,layout):
+        candidates = legendary_candidates(obj)
+        selection = layout.get("legendary_selection",{})
+        names = set(selection.get("names",[])) if selection.get("guild")==obj["id"] else set()
+        people = [p for p in candidates if p["name"].casefold() in names]
+        with connect() as db:
+            cache = quest_tracker.cached(db,obj["realm"],[p["name"] for p in people])
+        return dict(realm=obj["realm"],candidates=candidates,selected=names,people=[
+            dict(name=p["name"],classToken=p["classToken"],
+                 progress=quest_tracker.legendary(cache.get(p["name"])),
+                 href=url_for("portal.character_page",gid=obj["id"],name=p["name"],tab="legendary"))
+            for p in people])
+
     def dashboard_widgets():
         obj = guild(g.site_id) if g.site_id else None
         view = bool(obj and can_view(obj))
@@ -666,7 +724,7 @@ def install(app, connect):
             calendar=calendar, characters=bool(obj and obj["approved"]),
             gear=bool(roster and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
             professions=bool(roster), raid_activity=bool(calendar and "signups" not in g.disabled),
-            guild_activity=view)
+            guild_activity=view, legendary=legendary_dashboard_allowed(obj))
         return available, []
 
     def dashboard_statistics(obj, people, visible):
@@ -738,7 +796,8 @@ def install(app, connect):
                                upcoming=upcoming_events() if "calendar" in visible else None,
                                guilds=gs,member_guilds=member_guilds,
                                main_character=main if "characters" in visible else None,dashboard_characters=people,
-                               dashboard_stats=dashboard_statistics(site_guild,people,visible) if site_guild else {},can_join=can_join)
+                               dashboard_stats=dashboard_statistics(site_guild,people,visible) if site_guild else {},can_join=can_join,
+                               legendary_dashboard=legendary_dashboard(site_guild,layout) if site_guild and "legendary" in visible else None)
     @bp.post("/guilds")
     def create_guild():
         require_login()
@@ -1144,6 +1203,8 @@ def install(app, connect):
         tab=request.args.get("tab","gear")
         if tab=="quests/completed" and "quests" in permitted:return redirect(url_for("portal.character_page",gid=gid,name=person["name"],tab="quests"))
         tabs=[("gear","Übersicht")]+[(k,v) for k,v in SECTIONS.items() if k in permitted and k not in ("character-media","quests/completed")]
+        if "quests" in permitted:
+            tabs.extend((("attunement","Attunement"),("legendary","Legendary-Tracker")))
         if privileged or own:tabs.append(("history","Verlauf"))
         if tab not in dict(tabs):abort(404)
         gear=equipment(connect,obj["realm"],person["name"],person.get("classToken",""),testing=app.testing) if tab=="gear" and "gear" in permitted else dict(items=[],url="",message="Ausrüstung nicht freigegeben.",stamp=0)
@@ -1167,9 +1228,20 @@ def install(app, connect):
                 merged_profs=[p for p in merged_profs if p["recipes"]]
             else:character_professions=merged_profs
         else:merged_profs=[];character_professions=[]
-        quest_completed=section_data(connect,obj["realm"],person["name"],"quests/completed",app.testing) if tab=="quests" else None
+        quest_completed=section_data(connect,obj["realm"],person["name"],"quests/completed",app.testing) if tab in ("quests","attunement","legendary") else None
+        tracker = None
+        tracker_raids = None
+        tracker_switch = []
+        if tab in ("attunement","legendary"):
+            # Profile access is already checked. Other characters are offered only
+            # if the same quest visibility setting allows their tracker pages.
+            tracker_switch = sorted((p["name"] for p in roster["characters"] if privileged or (visibility and "quests" in json.loads(visibility["public_sections"])) or p["name"]==person["name"]),key=str.casefold)
+            active = section_data(connect,obj["realm"],person["name"],"quests",app.testing)
+            tracker = (quest_tracker.attunement(obj["realm"],quest_completed,active) if tab=="attunement"
+                       else quest_tracker.legendary(quest_completed,active))
+            tracker_raids = quest_tracker.attunement(obj["realm"],quest_completed,active)
         active_quests=grouped_quests(connect,d.get("active_records",[]),app.testing) if tab=="quests" else []
-        completed_quests=grouped_quests(connect,quest_completed["data"].get("records",[]),app.testing) if quest_completed else []
+        completed_quests=grouped_quests(connect,quest_completed["data"].get("records",[]),app.testing) if tab=="quests" and quest_completed else []
         if tab=="specializations":
             from bnet_auth import character_spec_preferences
             with connect() as db:
@@ -1182,7 +1254,7 @@ def install(app, connect):
         if tab=="history":
             from character_history import compare
             gear_history,stats_history=compare(connect,obj["realm"],person["name"])
-        return render_template("portal.html",view="character",compact_stats=compact_stats,reputation_groups=reputations,merged_profs=merged_profs,character_professions=character_professions,quest_completed=quest_completed,active_quests=active_quests,completed_quests=completed_quests,armory_tab=tab,armory_tabs=tabs,armory_detail=detail,armory_media=media,gear_history=gear_history,stats_history=stats_history,gear_layout=equipment_layout(gear["items"]),guild=obj,person=person,group=group,character_loot=sorted(loot_rows,key=lambda v:-v["timestamp"])[:30],gear=gear,own_claim=own,manage=privileged)
+        return render_template("portal.html",view="character",quest_tracker=tracker,tracker_raids=tracker_raids,tracker_switch=tracker_switch,compact_stats=compact_stats,reputation_groups=reputations,merged_profs=merged_profs,character_professions=character_professions,quest_completed=quest_completed,active_quests=active_quests,completed_quests=completed_quests,armory_tab=tab,armory_tabs=tabs,armory_detail=detail,armory_media=media,gear_history=gear_history,stats_history=stats_history,gear_layout=equipment_layout(gear["items"]),guild=obj,person=person,group=group,character_loot=sorted(loot_rows,key=lambda v:-v["timestamp"])[:30],gear=gear,own_claim=own,manage=privileged)
     @bp.get("/guild/<gid>/roles")
     @bp.get("/settings/roles")
     def roles(gid=None):
@@ -1684,6 +1756,8 @@ def install(app, connect):
             old=db.execute("SELECT label FROM guild_keys WHERE guild_id=%s AND id=%s AND kind='calendar' AND revoked=0",(gid,kid)).fetchone()
             if not old:abort(404)
             expiry=access_expiry("calendar",now)
+            if db.execute("""SELECT count(*) FROM guild_keys WHERE guild_id=%s AND id<>%s AND revoked=0 AND closed=0
+                AND (expires IS NULL OR expires>%s) AND (max_uses IS NULL OR use_count<max_uses)""",(gid,kid,now)).fetchone()[0]>=100:abort(429,"Zu viele aktive Schlüssel.")
             db.execute("UPDATE guild_keys SET revoked=1 WHERE guild_id=%s AND id=%s",(gid,kid))
             db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created,expires) VALUES (%s,%s,'calendar',%s,%s,%s)",(gid,digest(token),old[0],now,expiry))
         return render_template("portal.html",view="key",guild=obj,token=token,kind="calendar")
@@ -1717,14 +1791,20 @@ def install(app, connect):
         if not k:
             session.pop("pending_invite",None)
             abort(404)
-        return render_template("portal.html",view="invite",invite_name=k["name"])
+        return render_template("portal.html",view="invite",invite_name=k["name"],invite_digest=k["digest"])
 
     @bp.post("/join")
     def join():
         require_login()
         rate("join:"+str(g.user["id"]),20,900)
-        value=session.get("pending_invite") if request.form.get("invite")=="1" else digest(request.form.get("key","")[:161])
-        if not isinstance(value,str) or not re.fullmatch(r"[a-f0-9]{64}",value):abort(403)
+        if request.form.get("invite")=="1":
+            value=session.get("pending_invite")
+            if not isinstance(value,str) or not hmac.compare_digest(value,request.form.get("invite_digest","")):abort(403)
+        else:
+            token=request.form.get("key","")
+            if not 0<len(token)<=160:abort(403)
+            value=digest(token)
+        if not re.fullmatch(r"[a-f0-9]{64}",value):abort(403)
         with connect() as db:
             current=write_user(db)
             now=int(time.time())
@@ -1783,9 +1863,9 @@ def install(app, connect):
             part+=ch
         lines.append(part)
         return "\r\n".join(lines)
-    def feed(obj, character=None):
+    def feed(obj, character=None, *, read_db=None):
         if not obj["approved"] or not obj["calendar"]: abort(404)
-        data=snapshot(obj,False)
+        data=snapshot(obj,False,read_db=read_db)
         tz=ZoneInfo(obj["timezone"])
         stamp=dt.datetime.fromtimestamp(data["exportedAt"],dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Guildsync//WoW Guild Calendar//DE","CALSCALE:GREGORIAN","X-WR-CALNAME:"+escape_ics(obj["name"])]
@@ -1806,17 +1886,20 @@ def install(app, connect):
     @bp.get("/calendar/<token>.ics")
     def private_feed(token):
         rate("guild-calendar-ip:"+str(request.remote_addr),120,60)
-        k=key_for(token,"calendar")
-        if not k:abort(404)
-        response=feed(guild(k["guild_id"]))
+        if not 0<len(token)<=160:abort(404)
         with connect() as db:
+            # Serialize authorization and event projection with visibility and token writers.
             begin_raid_write(db)
+            named_rows(db)
             now=int(time.time())
-            updated=db.execute("""UPDATE guild_keys k SET used=%s,use_count=use_count+1
-                FROM guilds gu WHERE k.id=%s AND k.guild_id=gu.id AND k.kind='calendar' AND k.revoked=0
-                AND k.closed=0 AND (k.expires IS NULL OR k.expires>%s) AND gu.approved=1 AND gu.calendar=1""",
-                (now,k["id"],now)).rowcount
-            if not updated:abort(404)
+            key=db.execute("""SELECT k.id,k.guild_id FROM guild_keys k JOIN guilds gu ON k.guild_id=gu.id
+                WHERE k.digest=%s AND k.kind='calendar' AND k.revoked=0 AND k.closed=0
+                AND (k.expires IS NULL OR k.expires>%s) AND gu.approved=1 AND gu.calendar=1""",
+                (digest(token),now)).fetchone()
+            if not key:abort(404)
+            obj=db.execute("SELECT * FROM guilds WHERE id=%s",(key["guild_id"],)).fetchone()
+            response=feed(obj,read_db=db)
+            db.execute("UPDATE guild_keys SET used=%s,use_count=use_count+1 WHERE id=%s",(now,key["id"]))
         return response
     def personal_allowed(obj,uid):
         if not obj["approved"] or not obj["calendar"] or not obj["names"] or not obj["statuses"]:return False

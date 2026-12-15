@@ -314,6 +314,20 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn('data-dashboard-widget="professions"',html)
         self.assertNotIn('data-dashboard-widget="guild_activity"',html)
 
+    def test_legendary_dashboard_media_with_legacy_and_forever_realm(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        response=self.c.get("/dashboard")
+        self.assertEqual(response.status_code,200)
+        self.assertIn('data-dashboard-widget="legendary"',response.text)
+        self.assertIn('src="/static/icon-fallback.svg"',response.text)
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+        response=self.c.get("/dashboard")
+        self.assertEqual(response.status_code,200)
+        self.assertIn('/assets/armory/eu/item/266153/',response.text)
+
     def test_dashboard_widget_order(self):
         with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
@@ -366,7 +380,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="wrong")).status_code,400)
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,order=["calendar","unknown","calendar"],hidden=["shortcuts","unknown"],visibility="1",user_id=2)).status_code,303)
         with connect() as db:
-            self.assertEqual(layout.load(db,1),{"order":["calendar","characters","gear","professions","raid_activity","guild_activity"],"hidden":[]})
+            self.assertEqual(layout.load(db,1),{"order":["calendar","characters","gear","professions","raid_activity","guild_activity","legendary"],"hidden":[]})
             self.assertEqual(layout.load(db,2),layout.normalize({}))
             layout.migrate(db)
             self.assertEqual(layout.load(db,1)["hidden"],[])
@@ -597,7 +611,9 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM members").fetchone()[0],0)
         def redeem(pair):
             client,nonce=pair
-            return client.post("/join",data=dict(csrf=nonce,invite="1")).status_code
+            return client.post("/join",data=dict(csrf=nonce,invite="1",invite_digest=sha256(token.encode()).hexdigest())).status_code
+        client,nonce=clients[0]
+        self.assertEqual(client.post("/join",data=dict(csrf=nonce,invite="1",invite_digest="0"*64)).status_code,403)
         with ThreadPoolExecutor(max_workers=2) as pool:
             outcomes=list(pool.map(redeem,clients))
         self.assertEqual(sorted(outcomes),[303,403])
@@ -633,6 +649,11 @@ class PortalTest(unittest.TestCase):
             kid,used,count=db.execute("SELECT id,used,use_count FROM guild_keys WHERE label='Outlook'").fetchone()
             self.assertIsNotNone(used)
             self.assertEqual(count,1)
+        with connect() as db:
+            db.execute("INSERT INTO hidden_events VALUES ('g1','1') ON CONFLICT DO NOTHING")
+        self.assertNotIn("Test raid",visitor.get("/calendar/"+token+".ics").text)
+        with connect() as db:
+            db.execute("DELETE FROM hidden_events WHERE guild_id='g1'")
         rotated=self.c.post(f"/guild/g1/keys/{kid}/rotate",data=dict(csrf=csrf,expires_days="7"))
         self.assertEqual(rotated.status_code,200)
         new=re.search(r"/calendar/(gsc_[A-Za-z0-9_-]+)\.ics",rotated.text).group(1)

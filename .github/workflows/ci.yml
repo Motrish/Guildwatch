@@ -61,7 +61,16 @@ jobs:
       - name: Responsive Chromium regressions on PostgreSQL
         run: python tests/postgres_application.py --browser
         env:
+          GUILDWATCH_VISUAL_ARTIFACTS: ${{ runner.temp }}/guildwatch-visual
           GUILDWATCH_TEST_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
+      - name: Upload tracker visual screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: quest-tracker-visual
+          path: ${{ runner.temp }}/guildwatch-visual
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Fresh Compose installation, backup and outage recovery
         env:
           COMPOSE_PROJECT_NAME: gw-postgres-ci
