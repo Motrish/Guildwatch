@@ -163,7 +163,26 @@ jobs:
           touch -d '31 days ago' "$old"
           python scripts/scheduled-postgres-backup.py run --checkout "$PWD" --directory "$scheduled"
           test ! -e "$old"
+          export GUILDWATCH_BACKUP_STATUS_DIRECTORY="$tmp/status"
+          install -d -m 0755 "$GUILDWATCH_BACKUP_STATUS_DIRECTORY"
           python scripts/scheduled-postgres-backup.py check --directory "$scheduled"
+          # Only the web container receives the optional sanitized read-only mount.
+          docker compose -f compose.yaml -f deploy/compose.backup-status.yaml config --quiet
+          docker compose -f compose.yaml -f deploy/compose.backup-status.yaml run -T --rm --no-deps guildwatch python -c '
+          import os
+          from backup_status import read_backup_status, STATUS_PATH
+          data = read_backup_status()
+          assert data["integrity"] == "verified" and data["archive_bytes"] > 0
+          assert os.getuid() == 10001
+          assert set(os.listdir(os.path.dirname(STATUS_PATH))) == {"status.json"}
+          assert not os.path.exists("/var/run/docker.sock")
+          try:
+              with open(STATUS_PATH, "a"): pass
+          except OSError:
+              pass
+          else:
+              raise AssertionError("status file writable")
+          '
           # Preserve an expired archive when the next backup fails.
           cp "$archive" "$old"
           chmod 600 "$old"
@@ -179,6 +198,7 @@ jobs:
             exit 1
           fi
           code=$(curl --max-time 20 -sS -o "$tmp/health" -w '%{http_code}' http://127.0.0.1:8081/health)
+          python -c 'import json, os; from pathlib import Path; data=json.loads((Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"])/"status.json").read_text()); assert data["error"]=="last_attempt_failed" and data["integrity"]=="unknown" and data["last_success_at"]>0'
           echo "Health status with PostgreSQL stopped: $code"
           test "$code" = 503
           python -c 'import json,sys; assert json.load(open(sys.argv[1])) == {"status":"unavailable"}' "$tmp/health"

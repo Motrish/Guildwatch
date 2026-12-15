@@ -32,7 +32,10 @@ def read_backup_status(now=None):
             info = os.fstat(file.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022 or info.st_size > MAX_BYTES:
                 return unavailable("invalid_status")
-            data = json.loads(file.read(MAX_BYTES + 1))
+            raw = file.read(MAX_BYTES + 1)
+            if len(raw) > MAX_BYTES:
+                return unavailable("invalid_status")
+            data = json.loads(raw)
     except FileNotFoundError:
         return unavailable()
     except (OSError, ValueError, RecursionError):

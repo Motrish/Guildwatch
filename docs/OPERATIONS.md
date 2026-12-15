@@ -63,6 +63,28 @@ Keep the private status file with the scheduled archives. If it is invalid, the 
 
 The signed updater's separate pre-update backups retain their existing policy and are not pruned by these timers. Database-only backups do not include .env, asset volumes, proxy configuration or the verification key. Test complete recovery and off-host retrieval before accepting RPO/RTO (#48/#176).
 
+### Optional backup status in system diagnostics
+
+The host monitor can publish only a bounded, allowlisted JSON observation in a dedicated directory. The web service reads it using a read-only bind mount; it has no backup archive access, Docker socket, systemd access, host credentials or write privilege. No new HTTP route or permission is introduced. Platform administrators see the card on the existing system diagnostics page. With no export configured, the card explicitly says so.
+
+After reviewing and deploying the corresponding commit, create a **dedicated empty** root-owned directory outside the backup directory and checkout (do not reuse a directory containing anything else):
+
+    install -d -o root -g root -m 0755 /var/lib/guildwatch-backup-status
+
+Add this line to the existing root-only /etc/guildwatch/backup.env (do not overwrite existing settings):
+
+    GUILDWATCH_BACKUP_STATUS_DIRECTORY=/var/lib/guildwatch-backup-status
+
+Reinstall the reviewed scheduled-postgres-backup.py into /usr/local/lib/guildwatch-backup/ using the installation instructions above. Run the monitor service once. Check its journal and the sanitized status file (mode 0644; archive names, paths, hashes and secrets are never exported).
+
+Enable the optional Compose override consistently for deployment, the updater and manual Compose operations. If no other COMPOSE_FILE configuration is used, add the following to the checkout's existing .env without overwriting other settings:
+
+    COMPOSE_FILE=compose.yaml:deploy/compose.backup-status.yaml
+
+If COMPOSE_FILE is already customized, append the override to the existing list using the host's Compose path separator; do not replace existing settings. Keep the same Compose project name and existing volumes. For a non-default host directory, also set GUILDWATCH_BACKUP_STATUS_DIRECTORY in the Compose environment to exactly the same absolute path. The optional bind mount is web-only and refuses to create a missing source directory. Verify the resulting configuration locally (it may contain secrets; do not share raw output). Recreate the web service through the normal approved deployment procedure to apply the mount. Do not mount the private archive directory, the private status file or any other host directory.
+
+The card displays the latest successful backup timestamp and size, last monitor observation, attempt state, and integrity outcome. The next displayed time is the next regular six-hour UTC boundary only when the host reports that guildwatch-backup.timer is active; a persistent catch-up or manual invocation may occur earlier. A stale observation (older than 20 minutes) or malformed/missing status cannot show current verified integrity. On backup failure the previous successful timestamp and size remain historical, while integrity is unknown unless currently verified. A SHA-256 observation is not a recovery test. The status bridge is optional and is not an external alarm delivery mechanism. Disable the override to remove the mount; the private backups and timers remain unaffected.
+
 ## Recovery rehearsal
 
 Use an isolated host, a new project name, the original application version and a trusted archive. Block outbound integrations before starting application processes. Set `archive` to the absolute path of the copied dump. Start only PostgreSQL so the destination database remains empty. Never point these commands at an existing installation.
