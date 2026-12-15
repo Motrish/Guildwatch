@@ -14,3 +14,7 @@ Local measurements on 15 December 2026 used PostgreSQL 16.2, Python 3.12.16 and 
 | 5,000 | 2.998 | 1.991 | 1.937 | 1.967 | 0 | 0 |
 
 All 12,000 expected writes matched the final data. The workload measures synthetic database transactions. Measure end-to-end response times and recovery on the intended host separately.
+
+## Resource and lock observations
+
+The benchmark reports client process CPU time and peak resident memory (lifetime high-water mark, not per-case or server memory) and samples waiting PostgreSQL locks every 20 ms, restricted to connections identified by the unique benchmark application name. It reports sample count, samples containing waiters, maximum simultaneous waiting connections and maximum observed wait age in milliseconds. Sampling can miss short waits; observed wait age is a lower bound, not cumulative exact lock latency. A native test deliberately blocks a row lock and requires the observer to detect it. Server CPU/RAM, real upstream API latency and target-host performance still require separate measurement. No query text or credentials are recorded.
