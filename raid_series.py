@@ -115,7 +115,7 @@ def tick(connect,limit=16*1024*1024):
 def run(should_continue,logger,connect,limit):
     while should_continue():
         try:tick(connect,limit)
-        except Exception:logger.exception("Raid series generation failed")
+        except Exception as exc:logger.warning("Raid series generation failed (%s)",type(exc).__name__)
         for _ in range(60):
             if not should_continue():return
             time.sleep(1)

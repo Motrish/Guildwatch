@@ -19,3 +19,7 @@ The web process and bot apply the same transactional schema migrations before op
 CI runs the existing SQLite suite and the application suites on PostgreSQL, including Battle.net fixture login, Discord guest signups, privacy, public and personal feeds, role checks and raid planning. Native tests cover repeated bootstrap, schema upgrade and concurrent signup, publish and raid-series operations.
 
 The health endpoint bypasses account loading and independently probes the configured backend. Database connectivity or pool exhaustion returns a non-cacheable HTTP 503 without rendering database-dependent templates. CI includes a real PostgreSQL outage/restart test, persists a probe through the restart, checks for unintended SQLite creation, runs native roster/Armory background fixture tests and exercises the responsive Chromium suite on both engines. These added checks require successful CI before release.
+
+## Query-plan and logging checks
+
+The native PostgreSQL query-plan test creates a fresh isolated schema, seeds 5,000 synthetic rows per access pattern and runs ANALYZE and EXPLAIN (FORMAT JSON) without disabling sequential scans. It checks index use and returned row counts for the ASCII-folded snapshot lookup, per-event signup query, session lookup and Armory section lookup. CI prints the selected index names; no production latency estimate is inferred. Background raid/Discord failure logs use exception categories instead of raw database/API error details. Full throughput and production-resource evaluation remain part of #175/#176.
