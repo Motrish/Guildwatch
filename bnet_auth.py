@@ -195,6 +195,10 @@ def character_overview(db,uid,site_id=None):
                 is_main=bool(eligible and mains.get(gid)==key)))
         result.extend(matches or [dict(name=name,region=region,classToken=token,guild_id=None,guild_name="",rank=None,
             character_key="",member=False,known=known,eligible=False,is_main=False)])
+    from guild_rank_names import names as configured_rank_names
+    rank_labels={gid:configured_rank_names(db,gid) for gid,*_ in guilds}
+    for p in result:
+        p['rank_name']=rank_labels.get(p['guild_id'],{}).get(p['rank'],"")
     by_name={(region,name):cid for region,cid,slug,name,verified,token in accounts}
     for p in result:
         cid=by_name[(p["region"],p["name"])]

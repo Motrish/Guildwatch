@@ -32,6 +32,7 @@ import wishlist
 import discord_nickname_sync
 import discord_rank_sync
 import discord_dm_reminders
+import guild_rank_names
 
 REGIONS=("EU","US","KR","TW","CN")
 RULESETS=("PvE","PvP","RP-PvE","RP-PvP","Hardcore")
@@ -95,6 +96,7 @@ def install(app, connect):
         CREATE TABLE IF NOT EXISTS personal_feeds (digest TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, character TEXT NOT NULL, created INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS attempts (bucket TEXT PRIMARY KEY, start INTEGER NOT NULL, count INTEGER NOT NULL);
         """)
+        db.executescript(guild_rank_names.SCHEMA)
         dashboard_layout.migrate(db)
         from armory import SCHEMA as ARMORY_SCHEMA
         db.executescript(ARMORY_SCHEMA)
@@ -1104,6 +1106,9 @@ def install(app, connect):
             if not imported:
                 return None
             characters = apply_main_links(db,obj["id"],[dict(p,main="") for p in imported["characters"]])
+            rank_names=guild_rank_names.names(db,obj["id"])
+            for person in characters:
+                person["rank_name"]=rank_names.get(person.get("rank"),"")
         return dict(exportedAt=imported["exportedAt"],characters=characters,
                     groups=group_characters(characters),source="Blizzard")
 
@@ -1216,8 +1221,34 @@ def install(app, connect):
                 WHERE u.admin=0 AND u.id IS NOT ? AND instr(lower(u.username),lower(?))>0
                 ORDER BY u.username COLLATE NOCASE""",(gid,obj["owner"],query))
             members=[u for u in candidates if member_of(db,gid,u["id"])][(page-1)*50:page*50+1]
+            rank_names=guild_rank_names.names(db,gid)
+            rank_numbers=guild_rank_names.known_ranks(db,gid)
+            rank_revision=guild_rank_names.revision(db,gid)
         return render_template("portal.html", view="roles", guild=obj, role_options=guild_roles,
-                               role_members=members[:50], q=query, page=page, has_next=len(members)>50)
+                               role_members=members[:50], q=query, page=page, has_next=len(members)>50,
+                               rank_names=rank_names, rank_numbers=rank_numbers, rank_revision=rank_revision)
+
+    @bp.post("/settings/roles/rank-names")
+    def save_rank_names():
+        gid=current_guild_id(None)
+        with connect() as db:
+            obj=write_owner(db,gid,"rank.names.update")
+            if not obj["approved"] or gid!=g.site_id:abort(404)
+            raw=request.form.get("revision","")
+            if not re.fullmatch(r"[0-9]{1,18}",raw):abort(400)
+            values={}
+            for key in request.form:
+                if not key.startswith("rank_"):continue
+                if not re.fullmatch(r"rank_(0|[1-9][0-9]{0,2})",key) or len(request.form.getlist(key))!=1:abort(400)
+                values[int(key[5:])]=request.form[key]
+            try:
+                guild_rank_names.save(db,gid,int(raw),values)
+            except RuntimeError:
+                abort(409,"Gildenränge wurden inzwischen geändert. Bitte neu laden.")
+            except ValueError:
+                abort(400,"Ungültige Rangzuordnung oder veraltete Rangliste.")
+        flash("Gildenränge gespeichert.")
+        return redirect(url_for("portal.roles",gid=gid),code=303)
 
     @bp.post("/guild/<gid>/roles/<int:uid>")
     @bp.post("/settings/roles/<int:uid>")
