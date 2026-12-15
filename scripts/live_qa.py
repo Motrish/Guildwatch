@@ -405,7 +405,7 @@ def run_http(args, base, report, cookie):
                   ("Recipes", (guild+"/recipes","/guild/recipes"), [38]),
                   ("Loot", (guild+"/modules/loot","/guild/modules/loot"), [70])]
         if args.role in ("admin","raidlead"):
-            routes.append(("Raid series", (guild+"/series","/guild/events/series"), [64]))
+            routes.append(("Raid series", ("/guild/events/series",guild+"/series") if args.guild_id else ("/guild/events/series",), [64]))
         if args.character:
             name = quote(args.character, safe="")
             char = guild+"/character/"+name
