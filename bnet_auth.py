@@ -1,3 +1,4 @@
+from database import execute_portable
 """Battle.net browser identity, recovery and verified guild membership."""
 import hashlib
 import json
@@ -112,7 +113,7 @@ def matched_roster(db,gid,region,people,now=None):
 
 def auto_access(db,gid,uid):
     now=int(time.time())
-    return db.execute("""SELECT a.rank FROM bnet_access a JOIN bnet_rosters r ON r.guild_id=a.guild_id
+    return execute_portable(db,"""SELECT a.rank FROM bnet_access a JOIN bnet_rosters r ON r.guild_id=a.guild_id
         WHERE a.guild_id=? AND a.user_id=? AND a.expires>? AND r.enabled=1 AND r.fetched>?""",
         (gid,uid,now,now-43200)).fetchone()
 
@@ -147,7 +148,7 @@ def sync_characters(db,uid,region,people,site_id=None):
 
 def character_spec_preferences(db,uid,region,cid,token=""):
     from characters import SELECTABLE_SPECS
-    row=db.execute("SELECT main_spec,off_spec,main_slot FROM bnet_character_specs WHERE user_id=? AND region=? AND character_id=?",(uid,region,cid)).fetchone()
+    row=execute_portable(db,"SELECT main_spec,off_spec,main_slot FROM bnet_character_specs WHERE user_id=? AND region=? AND character_id=?",(uid,region,cid)).fetchone()
     main,off,slot=tuple(row) if row else ("","",0)
     def valid(spec):
         return spec if SELECTABLE_SPECS.get(spec,{}).get("class_token")==token else ""

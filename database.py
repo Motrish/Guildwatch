@@ -110,3 +110,62 @@ def execute_portable(db, sql, params=()):
     if "%" in sql or sql.count("?") != len(params):
         raise ValueError("Invalid portable SQL parameter markers")
     return db.execute(sql.replace("?", "%s"), params)
+
+class NamedRow(tuple):
+    """Preserve positional iteration and named access used by sqlite3.Row callers."""
+    def __new__(cls, values, names):
+        row = super().__new__(cls, values)
+        row._names = names
+        return row
+
+    def keys(self):
+        return list(self._names)
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            try:
+                key = self._names.index(key)
+            except ValueError:
+                raise IndexError(key) from None
+        return super().__getitem__(key)
+
+
+def named_rows(db):
+    if isinstance(db, sqlite3.Connection):
+        db.row_factory = sqlite3.Row
+    else:
+        def factory(cursor):
+            names = tuple(c.name for c in cursor.description) if cursor.description else ()
+            return lambda values: NamedRow(values, names)
+        db.row_factory = factory
+
+
+def raid_write_lock(db):
+    """Conservative shared transaction lock for ported raid/identity writers.
+    Do not hold across network I/O. SQLite callers retain BEGIN IMMEDIATE.
+    """
+    if not isinstance(db, sqlite3.Connection):
+        db.execute("SELECT pg_advisory_xact_lock(173021702)")
+
+
+def begin_raid_write(db):
+    if isinstance(db, sqlite3.Connection):
+        db.execute("BEGIN IMMEDIATE")
+    else:
+        raid_write_lock(db)
+
+
+def snapshot_payload(db, realm, guild):
+    if isinstance(db, sqlite3.Connection):
+        return db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE", (realm, guild)).fetchone()
+    return db.execute("""SELECT payload FROM snapshots WHERE
+        translate(realm,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')=translate(%s,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')
+        AND translate(guild,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')=translate(%s,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')""", (realm, guild)).fetchone()
+
+
+def update_snapshot(db, exported, payload, realm, guild):
+    if isinstance(db, sqlite3.Connection):
+        return db.execute("UPDATE snapshots SET exported=?,payload=? WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE", (exported,payload,realm,guild))
+    return db.execute("""UPDATE snapshots SET exported=%s,payload=%s WHERE
+        translate(realm,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')=translate(%s,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')
+        AND translate(guild,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')=translate(%s,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')""", (exported,payload,realm,guild))
