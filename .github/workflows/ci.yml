@@ -188,10 +188,11 @@ jobs:
           # Assert the actual override still refuses a nonexistent source,
           # even on Compose versions which omit false in normalized JSON.
           missing="$tmp/missing-status"
-          if GUILDWATCH_BACKUP_STATUS_DIRECTORY="$missing" docker compose -f compose.yaml -f deploy/compose.backup-status.yaml run -T --rm --no-deps --no-build --pull never guildwatch true; then
+          if GUILDWATCH_BACKUP_STATUS_DIRECTORY="$missing" docker compose -f compose.yaml -f deploy/compose.backup-status.yaml run -T --rm --no-deps --pull never guildwatch true >"$tmp/missing-mount.log" 2>&1; then
             echo "Missing status mount unexpectedly succeeded" >&2
             exit 1
           fi
+          grep -Ei "bind source path does not exist|invalid mount config.*bind" "$tmp/missing-mount.log"
           test ! -e "$missing"
           docker compose -f compose.yaml -f deploy/compose.backup-status.yaml run -T --rm --no-deps guildwatch python -c '
           import os
