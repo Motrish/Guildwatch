@@ -17,7 +17,11 @@ import privacy
 
 def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, site_preferences, save_preferences, session_record, write_user):
     def config(db=None):
-        value=settings(db)
+        if db is None:
+            with connect() as connection:
+                value=settings(connection)
+        else:
+            value=settings(db)
         if not value["origin"]:
             value["origin"]=app.config.get("BNET_ORIGIN","")
         return value

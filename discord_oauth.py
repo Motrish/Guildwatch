@@ -103,7 +103,8 @@ def consume_flow(db,state,sid,subject,expected_fingerprint,now):
 def install(bp, app, connect, rate, write_user, require_login):
     def origin():
         from blizzard_config import settings
-        value=settings()["origin"] or app.config.get("BNET_ORIGIN")
+        with connect() as db:
+            value=settings(db)["origin"] or app.config.get("BNET_ORIGIN")
         if not value or not value.startswith("https://") or request.host_url.rstrip("/")!=value:
             abort(400,"Discord benötigt die konfigurierte öffentliche HTTPS-Adresse.")
         return value

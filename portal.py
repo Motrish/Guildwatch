@@ -1,4 +1,4 @@
-from database import execute_portable, named_rows, begin_raid_write, snapshot_payload
+from database import execute_portable, named_rows, begin_raid_write, snapshot_payload, update_snapshot, integrity_errors
 """Guildwatch portal. All read and write permissions are enforced server-side."""
 import datetime as dt
 import calendar
@@ -67,85 +67,89 @@ def install(app, connect):
     app.jinja_env.globals.update(raid_specs=SPECS,raid_roles=RAID_ROLES,selectable_specs=SELECTABLE_SPECS,canonical_spec=canonical_spec,web_raid_groups=web_raid_groups,role_emoji_ids=ROLE_EMOJI_IDS)
     bp = Blueprint("portal", __name__)
     with connect() as db:
-        db.executescript("""
-        CREATE TABLE IF NOT EXISTS portal_config (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, password TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS guilds (id TEXT PRIMARY KEY, realm TEXT NOT NULL COLLATE NOCASE, name TEXT NOT NULL COLLATE NOCASE, owner INTEGER REFERENCES users(id), approved INTEGER NOT NULL DEFAULT 0, visibility TEXT NOT NULL DEFAULT 'private', timezone TEXT NOT NULL DEFAULT 'Europe/Berlin', description INTEGER NOT NULL DEFAULT 1, names INTEGER NOT NULL DEFAULT 0, counts INTEGER NOT NULL DEFAULT 1, classes INTEGER NOT NULL DEFAULT 0, statuses INTEGER NOT NULL DEFAULT 0, levels INTEGER NOT NULL DEFAULT 0, history INTEGER NOT NULL DEFAULT 0, calendar INTEGER NOT NULL DEFAULT 0, UNIQUE(realm,name));
-        CREATE TABLE IF NOT EXISTS guild_keys (id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL REFERENCES guilds(id), digest TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER, revoked INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS dashboard_calendar (
-            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-            mode TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS disabled_modules (
-            guild_id TEXT NOT NULL, module TEXT NOT NULL, PRIMARY KEY(guild_id,module));
-        CREATE TABLE IF NOT EXISTS guild_roles (
-            guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            role TEXT NOT NULL CHECK(role IN ('officer','raid_leader')),
-            PRIMARY KEY(guild_id,user_id));
-        CREATE TABLE IF NOT EXISTS event_signups (
-            guild_id TEXT NOT NULL, event_id TEXT NOT NULL, user_id INTEGER NOT NULL,
-            character_key TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, status INTEGER NOT NULL, spec TEXT NOT NULL DEFAULT '',
-            PRIMARY KEY(guild_id,event_id,user_id), UNIQUE(guild_id,event_id,character_key));
-        CREATE TABLE IF NOT EXISTS members (guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, key_id INTEGER NOT NULL, PRIMARY KEY(guild_id,user_id));
-        CREATE TABLE IF NOT EXISTS hidden_events (guild_id TEXT NOT NULL, event_id TEXT NOT NULL, PRIMARY KEY(guild_id,event_id));
-        CREATE TABLE IF NOT EXISTS raid_role_visibility (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), visible INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS guild_view_data (guild_id TEXT NOT NULL REFERENCES guilds(id), module TEXT NOT NULL, exported INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(guild_id,module));
-        CREATE TABLE IF NOT EXISTS guild_view_visibility (guild_id TEXT NOT NULL REFERENCES guilds(id), module TEXT NOT NULL, visible INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(guild_id,module));
-        CREATE TABLE IF NOT EXISTS roster_visibility (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), visible INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS recipe_visibility (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), visible INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS personal_feeds (digest TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, character TEXT NOT NULL, created INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS attempts (bucket TEXT PRIMARY KEY, start INTEGER NOT NULL, count INTEGER NOT NULL);
-        """)
-        dashboard_layout.migrate(db)
-        from armory import SCHEMA as ARMORY_SCHEMA
-        db.executescript(ARMORY_SCHEMA)
-        from armory_v2 import SCHEMA as ARMORY_V2_SCHEMA
-        db.executescript(ARMORY_V2_SCHEMA)
-        from armory_ui import SCHEMA as ARMORY_UI_SCHEMA
-        db.executescript(ARMORY_UI_SCHEMA)
-        db.execute("DELETE FROM armory_sections WHERE section IN ('achievements','collections/mounts','collections/pets','collections/toys')")
-        from battlenet import SCHEMA as BNET_SCHEMA
-        db.executescript(BNET_SCHEMA)
-        db.executescript(BNET_AUTH_SCHEMA)
-        initialize_assets(db)
-        db.execute("BEGIN IMMEDIATE")
-        if "spec" not in {r[1] for r in db.execute("PRAGMA table_info(event_signups)")}:db.execute("ALTER TABLE event_signups ADD COLUMN spec TEXT NOT NULL DEFAULT ''")
-        db.commit()
-        db.executescript(DISCORD_SCHEMA)
-        db.executescript(discord_oauth.SCHEMA)
-        raid_series.migrate(db)
-        db.executescript(raid_signup.GUEST_SCHEMA)
-        db.executescript(raid_plan.SCHEMA)
-        db.executescript(diagnostics.SCHEMA)
-        db.executescript(wishlist.SCHEMA)
-        db.executescript(discord_nickname_sync.SCHEMA)
-        db.executescript(discord_rank_sync.SCHEMA)
-        db.executescript(discord_dm_reminders.SCHEMA)
-        db.execute("DELETE FROM discord_link_codes")
-        db.executescript(SECURITY_SCHEMA)
-        db.executescript("""
-        CREATE TABLE IF NOT EXISTS character_claims (guild_id TEXT NOT NULL REFERENCES guilds(id),character_key TEXT NOT NULL,user_id INTEGER NOT NULL REFERENCES users(id),name TEXT NOT NULL,PRIMARY KEY(guild_id,character_key));
-        CREATE TABLE IF NOT EXISTS account_calendars (digest TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),mode TEXT NOT NULL,created INTEGER NOT NULL);
-        """)
-        # Archive unmatched manual links before removing them from active access.
-        db.execute("""CREATE TABLE IF NOT EXISTS archived_character_links (
-            guild_id TEXT NOT NULL, character_key TEXT NOT NULL, user_id INTEGER NOT NULL,
-            name TEXT NOT NULL, PRIMARY KEY(guild_id, character_key,user_id))""")
-        db.execute("""INSERT OR IGNORE INTO archived_character_links
-            SELECT c.guild_id,c.character_key,c.user_id,c.name FROM character_claims c
-            WHERE NOT EXISTS (SELECT 1 FROM bnet_claims b WHERE b.guild_id=c.guild_id
-            AND b.character_key=c.character_key AND b.user_id=c.user_id)""")
-        db.execute("""DELETE FROM character_claims AS c WHERE NOT EXISTS (
-            SELECT 1 FROM bnet_claims b WHERE b.guild_id=c.guild_id
-            AND b.character_key=c.character_key AND b.user_id=c.user_id)""")
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ginvite_visibility'").fetchone():
-            db.execute("INSERT OR IGNORE INTO roster_visibility SELECT guild_id,visible FROM ginvite_visibility")
-        migrate_auth(db)
-        db.executescript(LANGUAGE_SCHEMA)
-        db.execute("INSERT OR IGNORE INTO portal_config VALUES ('session_secret',?)",(secrets.token_hex(32),))
-        for realm,name in db.execute("SELECT realm,guild FROM snapshots").fetchall():
-            db.execute("INSERT OR IGNORE INTO guilds(id,realm,name) VALUES (?,?,?)",(secrets.token_urlsafe(15),realm,name))
-        app.secret_key = db.execute("SELECT value FROM portal_config WHERE name='session_secret'").fetchone()[0]
+        if isinstance(db,sqlite3.Connection):
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS portal_config (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, password TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS guilds (id TEXT PRIMARY KEY, realm TEXT NOT NULL COLLATE NOCASE, name TEXT NOT NULL COLLATE NOCASE, owner INTEGER REFERENCES users(id), approved INTEGER NOT NULL DEFAULT 0, visibility TEXT NOT NULL DEFAULT 'private', timezone TEXT NOT NULL DEFAULT 'Europe/Berlin', description INTEGER NOT NULL DEFAULT 1, names INTEGER NOT NULL DEFAULT 0, counts INTEGER NOT NULL DEFAULT 1, classes INTEGER NOT NULL DEFAULT 0, statuses INTEGER NOT NULL DEFAULT 0, levels INTEGER NOT NULL DEFAULT 0, history INTEGER NOT NULL DEFAULT 0, calendar INTEGER NOT NULL DEFAULT 0, UNIQUE(realm,name));
+            CREATE TABLE IF NOT EXISTS guild_keys (id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL REFERENCES guilds(id), digest TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER, revoked INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS dashboard_calendar (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                mode TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS disabled_modules (
+                guild_id TEXT NOT NULL, module TEXT NOT NULL, PRIMARY KEY(guild_id,module));
+            CREATE TABLE IF NOT EXISTS guild_roles (
+                guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK(role IN ('officer','raid_leader')),
+                PRIMARY KEY(guild_id,user_id));
+            CREATE TABLE IF NOT EXISTS event_signups (
+                guild_id TEXT NOT NULL, event_id TEXT NOT NULL, user_id INTEGER NOT NULL,
+                character_key TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, status INTEGER NOT NULL, spec TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY(guild_id,event_id,user_id), UNIQUE(guild_id,event_id,character_key));
+            CREATE TABLE IF NOT EXISTS members (guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, key_id INTEGER NOT NULL, PRIMARY KEY(guild_id,user_id));
+            CREATE TABLE IF NOT EXISTS hidden_events (guild_id TEXT NOT NULL, event_id TEXT NOT NULL, PRIMARY KEY(guild_id,event_id));
+            CREATE TABLE IF NOT EXISTS raid_role_visibility (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), visible INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS guild_view_data (guild_id TEXT NOT NULL REFERENCES guilds(id), module TEXT NOT NULL, exported INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(guild_id,module));
+            CREATE TABLE IF NOT EXISTS guild_view_visibility (guild_id TEXT NOT NULL REFERENCES guilds(id), module TEXT NOT NULL, visible INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(guild_id,module));
+            CREATE TABLE IF NOT EXISTS roster_visibility (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), visible INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS recipe_visibility (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), visible INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS personal_feeds (digest TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, character TEXT NOT NULL, created INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS attempts (bucket TEXT PRIMARY KEY, start INTEGER NOT NULL, count INTEGER NOT NULL);
+            """)
+            dashboard_layout.migrate(db)
+            from armory import SCHEMA as ARMORY_SCHEMA
+            db.executescript(ARMORY_SCHEMA)
+            from armory_v2 import SCHEMA as ARMORY_V2_SCHEMA
+            db.executescript(ARMORY_V2_SCHEMA)
+            from armory_ui import SCHEMA as ARMORY_UI_SCHEMA
+            db.executescript(ARMORY_UI_SCHEMA)
+            db.execute("DELETE FROM armory_sections WHERE section IN ('achievements','collections/mounts','collections/pets','collections/toys')")
+            from battlenet import SCHEMA as BNET_SCHEMA
+            db.executescript(BNET_SCHEMA)
+            db.executescript(BNET_AUTH_SCHEMA)
+            initialize_assets(db)
+            db.execute("BEGIN IMMEDIATE")
+            if "spec" not in {r[1] for r in db.execute("PRAGMA table_info(event_signups)")}:db.execute("ALTER TABLE event_signups ADD COLUMN spec TEXT NOT NULL DEFAULT ''")
+            db.commit()
+            db.executescript(DISCORD_SCHEMA)
+            db.executescript(discord_oauth.SCHEMA)
+            raid_series.migrate(db)
+            db.executescript(raid_signup.GUEST_SCHEMA)
+            db.executescript(raid_plan.SCHEMA)
+            db.executescript(diagnostics.SCHEMA)
+            db.executescript(wishlist.SCHEMA)
+            db.executescript(discord_nickname_sync.SCHEMA)
+            db.executescript(discord_rank_sync.SCHEMA)
+            db.executescript(discord_dm_reminders.SCHEMA)
+            db.execute("DELETE FROM discord_link_codes")
+            db.executescript(SECURITY_SCHEMA)
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS character_claims (guild_id TEXT NOT NULL REFERENCES guilds(id),character_key TEXT NOT NULL,user_id INTEGER NOT NULL REFERENCES users(id),name TEXT NOT NULL,PRIMARY KEY(guild_id,character_key));
+            CREATE TABLE IF NOT EXISTS account_calendars (digest TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),mode TEXT NOT NULL,created INTEGER NOT NULL);
+            """)
+            # Archive unmatched manual links before removing them from active access.
+            db.execute("""CREATE TABLE IF NOT EXISTS archived_character_links (
+                guild_id TEXT NOT NULL, character_key TEXT NOT NULL, user_id INTEGER NOT NULL,
+                name TEXT NOT NULL, PRIMARY KEY(guild_id, character_key,user_id))""")
+            db.execute("""INSERT OR IGNORE INTO archived_character_links
+                SELECT c.guild_id,c.character_key,c.user_id,c.name FROM character_claims c
+                WHERE NOT EXISTS (SELECT 1 FROM bnet_claims b WHERE b.guild_id=c.guild_id
+                AND b.character_key=c.character_key AND b.user_id=c.user_id)""")
+            db.execute("""DELETE FROM character_claims AS c WHERE NOT EXISTS (
+                SELECT 1 FROM bnet_claims b WHERE b.guild_id=c.guild_id
+                AND b.character_key=c.character_key AND b.user_id=c.user_id)""")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ginvite_visibility'").fetchone():
+                db.execute("INSERT OR IGNORE INTO roster_visibility SELECT guild_id,visible FROM ginvite_visibility")
+            migrate_auth(db)
+            db.executescript(LANGUAGE_SCHEMA)
+            db.execute("INSERT OR IGNORE INTO portal_config VALUES ('session_secret',?)",(secrets.token_hex(32),))
+            for realm,name in db.execute("SELECT realm,guild FROM snapshots").fetchall():
+                db.execute("INSERT OR IGNORE INTO guilds(id,realm,name) VALUES (?,?,?)",(secrets.token_urlsafe(15),realm,name))
+            app.secret_key = db.execute("SELECT value FROM portal_config WHERE name='session_secret'").fetchone()[0]
+        else:
+            from postgres_schema import bootstrap_portal
+            app.secret_key = bootstrap_portal(db)
     from local_assets import install_local_assets
     install_local_assets(app,connect)
     from armory_ui import install_ui_assets
@@ -347,8 +351,8 @@ def install(app, connect):
                 elif logo:
                     execute_portable(db,"INSERT INTO "+logo_table(db)+" VALUES ('site_logo',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(logo,))
             return redirect(url_for("portal.control_center", saved=1))
-        cfg=blizzard_config()
         with connect() as db:
+            cfg=blizzard_config(db)
             dc=discord_oauth.config(db)
             wcl=warcraft_logs.public_config(warcraft_logs.config(db))
             nickname_config=discord_nickname_sync.config(db,g.site_id)
@@ -811,7 +815,7 @@ def install(app, connect):
                 current=write_user(db)
                 execute_portable(db,"INSERT INTO guilds(id,realm,name,owner,approved) VALUES (?,?,?,?,?)",(gid,realm,name,current["id"],int(current["admin"])))
                 audit(db,current["id"],"guild.create",gid)
-        except sqlite3.IntegrityError:
+        except integrity_errors():
             abort(409,"Gilde existiert bereits. Bitte Plattformadministrator kontaktieren.")
         return redirect(url_for("portal.settings",gid=gid))
     @bp.post("/guild/<gid>/approve")
@@ -970,7 +974,7 @@ def install(app, connect):
                         execute_portable(db,"INSERT INTO discord_config(guild_id,server_id) VALUES (?,?)",(gid,server_id))
                     elif old[0]!=server_id:
                         execute_portable(db,"UPDATE discord_config SET server_id=?,enabled=0,news_channel='',raid_channel='',recipe_channel='',event_news=0,loot_news=0,participant_names=0 WHERE guild_id=?",(server_id,gid))
-            except sqlite3.IntegrityError:abort(409,"Discord-Server ist bereits einer anderen Gilde zugeordnet.")
+            except integrity_errors():abort(409,"Discord-Server ist bereits einer anderen Gilde zugeordnet.")
         else:
             channels=[request.form.get(k,"").strip() for k in ("news_channel","raid_channel","recipe_channel")]
             if not all(snowflake(k) for k in channels):abort(400,"Ungültige Discord-Kanal-ID.")
@@ -1421,8 +1425,9 @@ def install(app, connect):
 
     def save_events(db, obj, data):
         data["exportedAt"] = int(time.time())
-        execute_portable(db,"INSERT INTO snapshots VALUES (?,?,?,?) ON CONFLICT(realm,guild) DO UPDATE SET exported=excluded.exported,payload=excluded.payload",
-                   (obj["realm"], obj["name"], data["exportedAt"], json.dumps(data, ensure_ascii=False)))
+        payload=json.dumps(data, ensure_ascii=False)
+        if update_snapshot(db,data["exportedAt"],payload,obj["realm"],obj["name"]).rowcount==0:
+            execute_portable(db,"INSERT INTO snapshots VALUES (?,?,?,?)",(obj["realm"],obj["name"],data["exportedAt"],payload))
         quota(db, obj["id"], app.config["GUILD_STORAGE_LIMIT"])
 
     def signup_access(db,obj,user):

@@ -10,3 +10,24 @@ def initialize(backend):
         statements = tuple(s.strip() for s in (root / filename).read_text(encoding="utf-8").split(";") if s.strip())
         migrations.append((version, statements))
     apply_postgres_migrations(backend, migrations)
+
+
+def bootstrap_portal(db):
+    """Initialize runtime configuration after native schema migrations.
+
+    Caller owns the transaction. Never execute SQLite legacy migrations here.
+    Stable configuration survives repeated starts and concurrent initializers.
+    """
+    import secrets
+    from database import raid_write_lock
+    raid_write_lock(db)
+    versions = {r[0] for r in db.execute("SELECT version FROM guildwatch_schema_versions")}
+    if versions != {1, 2}:
+        raise RuntimeError("PostgreSQL portal schema not initialized")
+    db.execute("INSERT INTO portal_config VALUES ('session_secret',%s) ON CONFLICT(name) DO NOTHING", (secrets.token_hex(32),))
+    # A fresh native database already uses the Battle.net identity model.
+    db.execute("INSERT INTO portal_config VALUES ('bnet_auth_migrated','1') ON CONFLICT(name) DO NOTHING")
+    for realm, name in db.execute("SELECT realm,guild FROM snapshots").fetchall():
+        db.execute("""INSERT INTO guilds(id,realm,name) VALUES (%s,%s,%s)
+            ON CONFLICT DO NOTHING""", (secrets.token_urlsafe(15),realm,name))
+    return db.execute("SELECT value FROM portal_config WHERE name='session_secret'").fetchone()[0]

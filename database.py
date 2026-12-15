@@ -189,3 +189,12 @@ def consume_bnet_flow(db, binding, state, now):
     if execute_portable(db, "DELETE FROM bnet_auth_flow WHERE binding=? AND state=? AND expires>?", (binding,state,now)).rowcount != 1:
         return None
     return flow
+
+
+def integrity_errors():
+    """Catch integrity violations only, not connectivity or SQL errors."""
+    try:
+        from psycopg import IntegrityError
+    except ImportError:
+        return (sqlite3.IntegrityError,)
+    return (sqlite3.IntegrityError, IntegrityError)
