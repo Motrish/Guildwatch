@@ -569,6 +569,56 @@ def local_checks(args, report):
         report.add([33,75,85],"Compose inspection","SKIP","Optional local Docker inspection not selected")
 
 
+
+def service_checks(args, report):
+    if not args.service_check:
+        return
+    def command(*argv):
+        return subprocess.run(argv,cwd=ROOT,capture_output=True,text=True,timeout=15,check=True).stdout.strip()
+
+    template = (
+        "{{json .State.Status}}\n"
+        "{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}}\n"
+        "{{json .State.ExitCode}}\n{{json .RestartCount}}\n{{json .HostConfig.PortBindings}}"
+    )
+    for service in ("postgres", "guildwatch", "worker", "discord-bot"):
+        issues = [33, 75, 176] if service != "discord-bot" else [41, 71, 176]
+        optional = service == "discord-bot" and not args.expect_discord
+        name = "Compose " + service + " service"
+        try:
+            container = command("docker","compose","--profile","discord","ps","--all","-q",service)
+            if not container:
+                report.add(issues,name,"SKIP" if optional else "FAIL",
+                           "Optional service not created" if optional else "Required service absent")
+                continue
+            if not re.fullmatch(r"[0-9a-f]{12,64}",container):
+                raise ValueError("Expected exactly one container")
+            state, health, exit_code, restarts, ports = [
+                json.loads(line) for line in command("docker","inspect","--format",template,container).splitlines()
+            ]
+            if (state not in ("created","running","paused","restarting","removing","exited","dead")
+                    or health not in (None,"starting","healthy","unhealthy")
+                    or type(exit_code) is not int or exit_code < 0
+                    or type(restarts) is not int or restarts < 0
+                    or (ports is not None and not isinstance(ports,dict))):
+                raise ValueError("Unexpected container state")
+            published = bool(ports and any(ports.values()))
+            metrics = {"state":state,"health":health,"exit_code":exit_code,"restart_count":restarts}
+            if service == "postgres":
+                metrics["published_ports"] = published
+                ok = state == "running" and health == "healthy" and not published
+                detail = "Database process running, healthcheck healthy, no published host ports"
+            else:
+                ok = state == "running" and health not in ("starting","unhealthy")
+                detail = "Process state only; integration readiness and worker job success require separate evidence"
+            if optional and state in ("created","exited"):
+                report.add(issues,name,"SKIP","Optional bot not running; use --expect-discord if required",**metrics)
+            else:
+                report.add(issues,name,"PASS" if ok else "FAIL",detail,**metrics)
+        except (OSError,subprocess.SubprocessError,ValueError,TypeError) as exc:
+            report.add(issues,name,"FAIL","Inspection failed: "+type(exc).__name__)
+
+
 MANUAL = [
     ([33,83,84],"Fresh-host setup, one-time token and independent installation/recovery"),
     ([34,35,37,79],"Real OAuth login/logout/recovery, membership and rank transitions, legacy-key revocation and role matrix"),
@@ -603,10 +653,14 @@ def parse_args(argv=None):
     p.add_argument("--samples",type=int,choices=range(0,6),default=0,help="Optional sequential timings, maximum five samples")
     p.add_argument("--delay",type=float,default=0.25,help="HTTP delay 0.25–5 seconds")
     p.add_argument("--compose-check",action="store_true",help="Inspect current checkout's Compose web service; no changes")
+    p.add_argument("--service-check",action="store_true",help="Inspect Compose database, web, worker and optional bot service states")
+    p.add_argument("--expect-discord",action="store_true",help="Require the optional Discord service to be running with --service-check")
     p.add_argument("--expected-version")
     p.add_argument("--commit",help="Operator-supplied deployed commit SHA, not remotely attested")
     p.add_argument("--output",type=Path,default=Path("guildwatch-qa-"+dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")))
     args=p.parse_args(argv)
+    if args.expect_discord and not args.service_check:
+        p.error("--expect-discord requires --service-check")
     try:
         args.url=origin(args.url,args.allow_loopback_http)
     except ValueError as exc:
@@ -648,6 +702,7 @@ def main(argv=None):
     client,pages=run_http(args,args.url,report,cookie)
     browser_checks(args,args.url,report,client,pages)
     local_checks(args,report)
+    service_checks(args,report)
     for issues,detail in MANUAL:
         report.add(issues,"Remaining acceptance","MANUAL",detail)
     report.write(args.output)
