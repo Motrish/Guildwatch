@@ -256,3 +256,12 @@ def json_array_select(db):
     if isinstance(db, sqlite3.Connection):
         return "SELECT value FROM json_each(?)"
     return "SELECT value FROM jsonb_array_elements_text(CAST(? AS jsonb)) AS elements(value)"
+
+def database_unavailable_errors():
+    """Connectivity/pool failures; do not hide integrity or SQL programming errors."""
+    try:
+        from psycopg import OperationalError
+        from psycopg_pool import PoolTimeout
+    except ImportError:
+        return (sqlite3.OperationalError,)
+    return (sqlite3.OperationalError, OperationalError, PoolTimeout)

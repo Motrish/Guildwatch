@@ -388,8 +388,9 @@ def install(app, connect):
 
     @app.before_request
     def load_user():
-        if request.endpoint == "static":
-            return
+        # Health performs its own bounded probe; static files require no DB.
+        if request.endpoint in ("health", "static"):
+            return None
         with connect() as db:
             g.user=session_record(db) if session.get("sid") else None
             langs=execute_portable(db,"SELECT ui_language,wow_language FROM user_languages WHERE user_id=?",(g.user["id"],)).fetchone() if g.user else None
