@@ -23,6 +23,34 @@ Keep encrypted off-host copies. Protect .env, Compose settings, proxy configurat
 
 ## Scheduled PostgreSQL backups (systemd)
 
+### Automatic installation (recommended)
+
+On the Docker host, after the reviewed and approved application version including the backup-history reader is deployed, run as root from its trusted checkout:
+
+    cd /docker/Guildwatch
+    docker compose ls
+    python3 scripts/install-postgres-backup.py --project guildwatch --apply
+
+Replace the example project name with the actual existing Compose project. The explicit --apply authorizes installing/updating the host script, units and configuration, taking an initial verified backup if needed, and recreating **only** the web container with the already-running image if the status mount is absent. It never pulls, builds, fetches or signs an image, deploys another revision, stops/recreates the database, deletes volumes or restores data. Use the normal approved deployment process first if the running image lacks history support. Existing scheduled archive retention still applies on a newly required successful backup.
+
+The installer requires a local default Docker context, root-owned non-writable checkout/ancestors and canonical absolute paths without spaces or shell metacharacters, /usr/bin/python3 3.11+, systemd and working Compose. It validates the existing live web configuration hash and image identity, exact project/working directory and healthy PostgreSQL, then compares the actual before/after Compose models allowing only the dedicated web-only read-only mount. Shell-only overrides, remote Docker contexts, changed running configuration, unsupported multiline/duplicate dotenv syntax, customized systemd units/drop-ins and conflicting existing backup settings fail closed. Resolve the cause locally; do not bypass the checks. Existing .env contents/comments are preserved except the managed Compose file list and appended settings; the file is private (0600). Existing unit definitions that differ from the shipped version require separate operator review. The managed host wrapper is updated atomically.
+
+The installer takes both its own exclusive lock and the existing signed updater's lock. Use --updater-state-directory with the actual updater state directory if customized (default /var/lib/guildsync-auto-update); do not run manual deployments simultaneously. Optional --backup-directory and --status-directory must match any existing backup.env configuration, be distinct dedicated directories outside the checkout and updater state, and not overlap other installation paths. An existing archive collection without scheduled status or unexpected files in the status directory requires operator review; it is not automatically adopted. It creates private directories with mode 0700, the dedicated sanitized export directory with 0755, and checks existing permissions rather than recursively changing ownership. The default private/public paths are the same as the manual procedure below.
+
+On success the JSON summary identifies whether host files, Compose environment, initial backup or web recreation were necessary. Healthy reruns skip a new dump and web recreation, but revalidate the configuration, reload systemd, ensure both timers are enabled/active, refresh the monitor, and verify status inside the unprivileged web container. A persistent timer may independently run a due backup. No additional web access to Docker or host archives is granted.
+
+On failure the exit code is nonzero and the stage/reason is redacted. If a changed Compose environment leads to a failed web recreation, the installer restores the prior .env and attempts to recreate the prior web configuration using the same local image. Review service health; rollback is best-effort, not a transaction across systemd and Docker. Previously created backups and host files are retained. A crash or failed timer/monitor verification can leave a partial installation; inspect systemd and Compose locally before retrying. In particular, if the active web configuration hash differs from the checkout after an interrupted recreation, resolve it with the approved deployment procedure. No automatic external alert delivery or off-host backup is installed.
+
+Verify after installation:
+
+    systemctl list-timers --all 'guildwatch-backup*'
+    journalctl -u guildwatch-backup.service -u guildwatch-backup-monitor.service -n 50 --no-pager
+    docker compose ps
+
+Open platform administration → system diagnostics to verify the current backup and history. Actual target-host installation and recovery acceptance remain required.
+
+### Manual installation
+
 Run the backup on the Docker host, not inside the application container. The host needs Python 3.11+, systemd, Bash, GNU coreutils and working Docker Compose. Use the actual deployment project name (confirm with `docker compose ls`) and a trusted root-controlled checkout. The timer deliberately uses a separate directory for scheduled backups; never point it at the signed updater's pre-update backups or an unrelated archive collection.
 
 As root, from the reviewed Guildwatch checkout:

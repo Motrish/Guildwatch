@@ -7,3 +7,6 @@ Optional host monitor exports a strictly allowlisted status observation via a de
 
 
 The Backup history (30 days) section shows recorded attempt counts, success/failure counts and rate, average successful duration, failure-stage counts and newest-first per-attempt start, elapsed time, verified archive size and outcome. History starts when the updated wrapper records its first attempt; legacy status has no fabricated history. An interrupted run is recorded on the next admitted invocation. Bounded rolling 30-day window, maximum 256 records, incomplete coverage and stale export are labeled. No new permission, endpoint or mount. See [Operations](OPERATIONS.md#backup-history-rolling-30-days).
+
+
+Use the [idempotent host installer](OPERATIONS.md#automatic-installation-recommended) to enable the scheduled backups and read-only status/history bridge on an existing reviewed deployment. The installer does not grant the web container additional privileges or deploy new code.
