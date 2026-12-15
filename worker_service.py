@@ -52,11 +52,13 @@ def run_job(connect, name, callback, interval, ttl=90):
     finally:
         done.set()
         thread.join()
+    completed = False
     if not lost.is_set():
         with connect() as db:
-            if not finish(db, name, token, success, interval):
+            completed = finish(db, name, token, success, interval)
+            if not completed:
                 log.warning("Lease expired before completion for %s", name)
-    return success and not lost.is_set()
+    return success and completed
 
 
 def main():
