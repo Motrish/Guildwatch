@@ -308,8 +308,12 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
             db.execute("INSERT INTO web_sessions VALUES (%s,%s,%s,%s,%s)",(auth.digest(sid),uid,int(time.time())+43200,1,auth.digest(subject)))
             audit(db,uid,"login.battlenet")
         messages=session.get("_flashes",[])
+        pending_invite=session.get("pending_invite") if mode=="login" else None
         session.clear();session["sid"]=sid;session.permanent=True
         if messages:session["_flashes"]=messages
+        if pending_invite:
+            session["pending_invite"]=pending_invite
+            return redirect(url_for("portal.invite_preview"),code=303)
         return redirect(url_for("portal.dashboard"))
 
     @bp.post("/account/battlenet/unlink")
