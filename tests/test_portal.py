@@ -105,7 +105,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
             db.execute("INSERT INTO users VALUES (2,'helper','unused',0)")
-            db.execute("INSERT INTO bnet_identity VALUES ('helper-proof',2)")
+            db.execute("INSERT INTO bnet_identity VALUES ('fixture-helper',2)")
             roster=[dict(id=101,slug="helper",name="Helper",rank=5)]
             db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,now,0,json.dumps(roster)))
             db.execute("INSERT INTO bnet_characters VALUES (2,'eu',101,'helper','Helper',?)",(now,))
@@ -122,7 +122,9 @@ class PortalTest(unittest.TestCase):
         with member.session_transaction() as session:session["sid"]=fixture_session("helper")
         url="/settings/guild/modules"
         page=member.get(url)
-        self.assertEqual(page.status_code,200)
+        self.assertEqual(page.status_code,200,page.text)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT subject FROM bnet_identity WHERE user_id=2").fetchone()[0],"fixture-helper")
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
         self.assertEqual(member.get("/settings/guild").status_code,404)
         self.assertEqual(member.get("/settings/roles").status_code,404)
