@@ -846,7 +846,8 @@ def install(app, connect):
         return redirect(url_for("portal.settings",gid=gid))
     def module_visible(obj,module):
         row=one("SELECT visible FROM guild_view_visibility WHERE guild_id=? AND module=?",(obj["id"],module))
-        return rank_read(obj,"loot_read",bool(row and row["visible"])) if module=="loot" else bool(row and row["visible"])
+        visible=bool(row and row["visible"])
+        return visible and rank_read(obj,"loot_read",visible) if module=="loot" else visible
     def current_guild_id(gid):
         if gid is None:
             if not g.site_id: abort(404)
@@ -857,7 +858,7 @@ def install(app, connect):
     def single_guild_urls(endpoint, values):
         if endpoint in {"portal."+name for name in (
             "guild_overview","guild_page","module_page","recipe_page","character_page",
-            "roles","roster_page","month_page","settings","approve","discord_settings","module_settings","recipe_settings","assign_role","blizzard_roster_settings","roster_settings","respond","native_event","create_key","revoke","event_visibility","personal_create","raid_plan_page","raid_series_page","wishlist_page"
+            "roles","roster_page","month_page","settings","module_preferences","approve","discord_settings","module_settings","recipe_settings","assign_role","blizzard_roster_settings","roster_settings","respond","native_event","create_key","revoke","event_visibility","personal_create","raid_plan_page","raid_series_page","wishlist_page"
         )} and g.get("site_id") and values.get("gid") == g.site_id:
             values.pop("gid")
 
@@ -865,6 +866,19 @@ def install(app, connect):
     def settings_index():
         require_login()
         return redirect(url_for("portal.account"))
+
+    @bp.get("/settings/guild/modules")
+    @bp.get("/guild/<gid>/module-settings")
+    def module_preferences(gid=None):
+        gid=current_guild_id(gid)
+        obj=guild(gid)
+        with connect() as db:
+            if not owner(obj) and rank_permissions.allows(db,gid,g.user["id"] if g.user else None,"guild_visibility") is not True:abort(404)
+            flags={}
+            for key,sql in (("roster","SELECT visible FROM roster_visibility WHERE guild_id=?"),("recipes","SELECT visible FROM recipe_visibility WHERE guild_id=?"),("loot","SELECT visible FROM guild_view_visibility WHERE guild_id=? AND module='loot'")):
+                row=db.execute(sql,(gid,)).fetchone()
+                flags[key]=bool(row and row[0])
+        return render_template("portal.html",view="module-preferences",guild=obj,module_flags=flags,module_write=can_manage(obj,"guild_visibility"))
 
     def settings_nav():
         if not g.user: return []
@@ -876,6 +890,8 @@ def install(app, connect):
                 tabs.append(("settings","Gilde",url_for("portal.settings",gid=g.site_id)))
                 if obj["approved"]:
                     tabs.append(("roles","Rollen",url_for("portal.roles",gid=g.site_id)))
+            if owner(obj) or rank_read(obj,"guild_visibility",False):
+                tabs.append(("module-preferences","Modulfreigaben",url_for("portal.module_preferences",gid=g.site_id)))
             if g.user["admin"]:
                 tabs.append(("control","Control Center",url_for("portal.control_center")))
         return tabs
@@ -1003,19 +1019,17 @@ def install(app, connect):
     @bp.post("/guild/<gid>/module-visibility")
     @bp.post("/settings/guild/module-visibility")
     def module_settings(gid=None):
-        if gid is None:
-            if not g.site_id: abort(404)
-            gid = g.site_id
-        manage(gid)
+        gid=current_guild_id(gid)
         with connect() as db:
-            write_owner(db,gid,"module.settings")
+            write_owner(db,gid,"module.settings",permission="guild_visibility")
             if "loot" in disabled_modules(db,gid): abort(404)
             db.execute("INSERT INTO guild_view_visibility VALUES (?,'loot',?) ON CONFLICT(guild_id,module) DO UPDATE SET visible=excluded.visible",
                        (gid,int("loot" in request.form)))
-        return redirect(url_for("portal.settings",gid=gid))
+        return redirect(url_for("portal.settings" if owner(guild(gid)) else "portal.module_preferences",gid=gid))
     def recipes_visible(obj):
         row=one("SELECT visible FROM recipe_visibility WHERE guild_id=?",(obj["id"],))
-        return rank_read(obj,"recipes_read",bool(row and row["visible"]))
+        visible=bool(row and row["visible"])
+        return visible and rank_read(obj,"recipes_read",visible)
     @bp.get("/guild/<gid>/recipes")
     @bp.get("/guild/recipes")
     def recipe_page(gid=None):
@@ -1092,17 +1106,15 @@ def install(app, connect):
     @bp.post("/guild/<gid>/recipe-visibility")
     @bp.post("/settings/guild/recipe-visibility")
     def recipe_settings(gid=None):
-        if gid is None:
-            if not g.site_id: abort(404)
-            gid = g.site_id
-        manage(gid)
+        gid=current_guild_id(gid)
         with connect() as db:
-            write_owner(db,gid,"recipe.settings")
+            write_owner(db,gid,"recipe.settings",permission="guild_visibility")
             db.execute("INSERT INTO recipe_visibility VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("visible" in request.form)))
-        return redirect(url_for("portal.settings",gid=gid))
+        return redirect(url_for("portal.settings" if owner(guild(gid)) else "portal.module_preferences",gid=gid))
     def roster_visible(obj):
         row=one("SELECT visible FROM roster_visibility WHERE guild_id=?",(obj["id"],))
-        return rank_read(obj,"roster_read",bool(row and row["visible"]))
+        visible=bool(row and row["visible"])
+        return visible and rank_read(obj,"roster_read",visible)
     def apply_main_links(db,gid,characters):
         links=db.execute("""SELECT c.character_key,m.character_key AS main_key FROM bnet_claims c
             JOIN bnet_main m ON m.guild_id=c.guild_id AND m.user_id=c.user_id
@@ -1338,7 +1350,7 @@ def install(app, connect):
               WHERE c.user_id=? AND g.approved=1 AND g.calendar=1 AND g.names=1 AND g.statuses=1
               ORDER BY g.id,c.character_key""",(uid,)):
                 if not member_of(db,row["guild_id"],uid) or rank_permissions.allows(db,row["guild_id"],uid,"events_read") is False:continue
-                if rank_permissions.revision(db,row["guild_id"]) and not db.execute("SELECT 1 FROM bnet_claims WHERE guild_id=? AND user_id=? AND character_key=?",(row["guild_id"],uid,row["character_key"])).fetchone():continue
+                if rank_permissions.revision(db,row["guild_id"]) and not rank_permissions.verified_character(db,row["guild_id"],uid,row["character_key"]):continue
                 if row["guild_id"] not in groups:groups[row["guild_id"]]=(row,set())
                 groups[row["guild_id"]][1].add(row["character_key"])
             for gid,(obj,keys) in groups.items():
@@ -1471,14 +1483,11 @@ def install(app, connect):
     @bp.post("/guild/<gid>/roster-visibility")
     @bp.post("/settings/guild/roster-visibility")
     def roster_settings(gid=None):
-        if gid is None:
-            if not g.site_id: abort(404)
-            gid = g.site_id
-        manage(gid)
+        gid=current_guild_id(gid)
         with connect() as db:
-            write_owner(db,gid,"roster.settings")
+            write_owner(db,gid,"roster.settings",permission="guild_visibility")
             db.execute("INSERT INTO roster_visibility VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("visible" in request.form)))
-        return redirect(url_for("portal.settings",gid=gid))
+        return redirect(url_for("portal.settings" if owner(guild(gid)) else "portal.module_preferences",gid=gid))
     def read_data(db, obj):
         row = db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",
                          (obj["realm"], obj["name"])).fetchone()
@@ -1854,7 +1863,7 @@ def install(app, connect):
             obj=db.execute("SELECT * FROM guilds WHERE id=?",(gid,)).fetchone()
             if not obj or not obj["approved"] or not obj["calendar"] or not obj["names"] or not obj["statuses"]:abort(404)
             if rank_permissions.allows(db,gid,current["id"],"events_read") is False:abort(404)
-            if rank_permissions.revision(db,gid) and not db.execute("SELECT 1 FROM bnet_claims WHERE guild_id=? AND user_id=? AND character_key=?",(gid,current["id"],character.casefold())).fetchone():abort(404)
+            if rank_permissions.revision(db,gid) and not rank_permissions.verified_character(db,gid,current["id"],character.casefold()):abort(404)
             if obj["visibility"]=="private" and not member_of(db,gid,current["id"]):abort(404)
             if db.execute("SELECT count(*) FROM personal_feeds WHERE user_id=?",(current["id"],)).fetchone()[0]>=100:abort(429)
             db.execute("INSERT INTO personal_feeds VALUES (?,?,?,?,?)",(digest(token),gid,g.user["id"],character,int(time.time())))
@@ -1867,7 +1876,7 @@ def install(app, connect):
         obj=guild(row["guild_id"])
         if not personal_allowed(obj,row["user_id"]): abort(404)
         with connect() as db:
-            if rank_permissions.revision(db,obj["id"]) and not db.execute("SELECT 1 FROM bnet_claims WHERE guild_id=? AND user_id=? AND character_key=?",(obj["id"],row["user_id"],row["character"].casefold())).fetchone():abort(404)
+            if rank_permissions.revision(db,obj["id"]) and not rank_permissions.verified_character(db,obj["id"],row["user_id"],row["character"].casefold()):abort(404)
         return feed(obj,row["character"])
     @bp.post("/account/revoke-calendar")
     @bp.post("/settings/account/revoke-calendar")

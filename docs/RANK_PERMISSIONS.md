@@ -13,3 +13,7 @@ Draft limitations: legacy migration parity is not automatic, delegated module vi
 ## Authoritative ranks
 
 Active policies resolve fresh official roster entries against Battle.net identity, account character ID, region, realm slug and verified character claims. Cached legacy minimum-rank access is not used. For multiple verified guild characters, every current rank must permit the action; choosing a different main cannot elevate permissions. An invalid selected main fails closed until corrected. This conservative intersection policy may reduce privileges for officers with lower-ranked alts; owner and platform administrator authority remains separate.
+
+## Delegated module visibility and migration
+
+The module visibility page is separately authorized: R reads flags, W changes them. It never grants access to keys, rank policy or identity settings. Module visibility is a ceiling for non-owner roster, recipe and loot access; enabling a flag does not grant a missing rank permission. Initial migration does not copy legacy raid management or signup grants to whole ranks, and Discord permissions start denied. Owners must explicitly review and enable these grants. Personal ICS checks the specific character against fresh account and roster proofs, not merely a historical claim.

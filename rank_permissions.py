@@ -34,11 +34,10 @@ def ranks(db,gid):
 
 def initial(db,gid,rank,key):
     if key in EVENT_WRITES:
-        row=db.execute("SELECT value FROM portal_config WHERE name='site_preferences'").fetchone()
-        return 2 if row and rank in json.loads(row[0]).get("calendar_ranks",[]) else 0
+        return 0  # Individual legacy grants cannot safely be promoted to rank-wide grants.
     if key=="events_read":return 1
-    if key=="events_signup":return 2
-    if key in ("discord_recipe","discord_reminders"):return 1
+    if key=="events_signup":return 0
+    if key in ("discord_recipe","discord_reminders"):return 0
     table={"roster_read":"roster_visibility","characters_read":"roster_visibility","recipes_read":"recipe_visibility","loot_read":"guild_view_visibility"}.get(key)
     if not table:return 0
     sql="SELECT visible FROM "+table+" WHERE guild_id=?"+(" AND module='loot'" if key=="loot_read" else "")
@@ -59,7 +58,7 @@ def save(db,gid,expected,values):
     db.executemany("INSERT INTO rank_permissions VALUES (?,?,?,?)",[(gid,r,k,v) for (r,k),v in values.items()])
     db.execute("INSERT INTO rank_permission_revisions VALUES (?,1) ON CONFLICT(guild_id) DO UPDATE SET revision=revision+1",(gid,))
 
-def authoritative_rank(db,gid,uid):
+def verified_candidates(db,gid,uid):
     """Resolve the current rank from official roster and fresh account proof.
 
     A single verified guild character needs no explicit main. With multiple
@@ -100,7 +99,14 @@ def authoritative_rank(db,gid,uid):
     # Main selection is self-service. Never let switching to an officer
     # alt increase effective rights beyond the other verified characters.
     if main and not any(key==main[0] for key,_ in candidates):return None
-    return tuple(sorted({rank for _,rank in candidates}))
+    return tuple(candidates)
+
+def authoritative_rank(db,gid,uid):
+    candidates=verified_candidates(db,gid,uid)
+    return tuple(sorted({rank for _,rank in candidates})) if candidates else None
+
+def verified_character(db,gid,uid,key):
+    return any(name==key for name,_ in (verified_candidates(db,gid,uid) or ()))
 
 def allows(db,gid,uid,key,minimum=1):
     """None means legacy policy; otherwise explicit decision."""

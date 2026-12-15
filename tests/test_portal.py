@@ -97,6 +97,60 @@ class PortalTest(unittest.TestCase):
             self.assertFalse(policy.allows(db,"g1",2,"events_read"))
             self.assertTrue(policy.allows(db,"g1",1,"events_create",2))
 
+    def test_rank_module_delegation_and_ics_revocation(self):
+        from rank_permissions import KEYS, save
+        from hashlib import sha256
+        now=int(time.time())
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO users VALUES (2,'helper','unused',0)")
+            db.execute("INSERT INTO bnet_identity VALUES ('helper-proof',2)")
+            roster=[dict(id=101,slug="helper",name="Helper",rank=5)]
+            db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,now,0,json.dumps(roster)))
+            db.execute("INSERT INTO bnet_characters VALUES (2,'eu',101,'helper','Helper',?)",(now,))
+            db.execute("INSERT INTO character_claims VALUES ('g1','helper',2,'Helper')")
+            db.execute("INSERT INTO bnet_claims VALUES ('g1','helper',2,'eu',101)")
+            db.execute("INSERT INTO bnet_access VALUES ('g1',2,?,5)",(now+43200,))
+            values={(5,k):0 for k in KEYS}
+            values[5,"events_read"]=1
+            values[5,"guild_visibility"]=1
+            save(db,"g1",0,values)
+            token="fixture-personal"
+            db.execute("INSERT INTO personal_feeds VALUES (?,?,?,?,?)",(sha256(token.encode()).hexdigest(),"g1",2,"Helper",now))
+        member=app.test_client()
+        with member.session_transaction() as session:session["sid"]=fixture_session("helper")
+        url="/settings/guild/modules"
+        page=member.get(url)
+        self.assertEqual(page.status_code,200)
+        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+        self.assertEqual(member.get("/settings/guild").status_code,404)
+        self.assertEqual(member.get("/settings/roles").status_code,404)
+        self.assertEqual(member.post("/settings/guild/roster-visibility",data=dict(csrf=csrf,visible="1")).status_code,404)
+        with connect() as db:
+            db.execute("UPDATE rank_permissions SET level=2 WHERE guild_id='g1' AND permission='guild_visibility'")
+        self.assertEqual(member.post("/settings/guild/roster-visibility",data=dict(csrf=csrf,visible="1")).status_code,302)
+        self.assertEqual(member.post("/settings/guild/recipe-visibility",data=dict(csrf=csrf,visible="1")).status_code,302)
+        self.assertEqual(member.post("/settings/guild/module-visibility",data=dict(csrf=csrf,loot="1")).status_code,302)
+        self.assertEqual(member.post("/guild/g2/roster-visibility",data=dict(csrf=csrf,visible="1")).status_code,404)
+        self.assertEqual(member.get("/settings/guild").status_code,404)
+        feed="/personal-calendar/"+token+".ics"
+        self.assertEqual(app.test_client().get(feed).status_code,200)
+        with connect() as db:
+            db.execute("UPDATE rank_permissions SET level=0 WHERE guild_id='g1' AND permission='events_read'")
+        self.assertEqual(app.test_client().get(feed).status_code,404)
+        with connect() as db:
+            db.execute("UPDATE rank_permissions SET level=1 WHERE guild_id='g1' AND permission='events_read'")
+            db.execute("UPDATE bnet_characters SET verified=? WHERE user_id=2",(now-43201,))
+        self.assertEqual(app.test_client().get(feed).status_code,404)
+        with connect() as db:
+            db.execute("UPDATE bnet_characters SET verified=? WHERE user_id=2",(now,))
+            db.execute("DELETE FROM bnet_claims WHERE user_id=2")
+        self.assertEqual(app.test_client().get(feed).status_code,404)
+        with connect() as db:
+            db.execute("DELETE FROM personal_feeds WHERE user_id=2")
+        self.assertEqual(app.test_client().get(feed).status_code,404)
+
     def test_rank_matrix_http_authorization(self):
         from rank_permissions import KEYS
         with connect() as db:

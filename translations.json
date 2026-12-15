@@ -281,7 +281,7 @@
   "Teilnehmer, Status und Raidrollen in Discord anzeigen": "Show participants, statuses and raid roles in Discord",
   "Rezeptfrage-Kanal-ID": "Recipe question channel ID",
   "Discord-Einstellungen speichern": "Save Discord settings",
-  "Modulfreigaben": "Module permissions",
+  "Modulfreigaben": "Module visibility",
   "anzeigen": "show",
   "Löschen": "Delete",
   "Einzelne Events": "Individual events",
@@ -890,5 +890,6 @@
   "Gemischt": "Mixed",
   "Keine ungespeicherten Änderungen": "No unsaved changes",
   "Geänderte Berechtigungen:": "Changed permissions:",
-  "Änderungen zurücksetzen": "Reset changes"
+  "Änderungen zurücksetzen": "Reset changes",
+  "Diese Freigaben gelten zusätzlich zur Rangmatrix. Gildenschlüssel und Rollen bleiben separat geschützt.": "These visibility settings apply in addition to the rank matrix. Guild keys and roles remain separately protected."
 }
