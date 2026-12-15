@@ -111,7 +111,7 @@ def install(bp,connect,write_user):
                 dry_run=excluded.dry_run,mapping=excluded.mapping,cursor=0,checked=0,result='{}'""",
                 (g.site_id,c["server_id"],enabled,dry,json.dumps(mapping,sort_keys=True)))
             audit(db,user["id"],"discord.rank.settings",g.site_id)
-        return redirect(url_for("portal.control_center",_anchor="discord-ranks"),code=303)
+        return redirect(url_for("portal.admin_section", section="discord",_anchor="discord-ranks"),code=303)
 
 async def run(bot,connect):
     with connect() as db:
