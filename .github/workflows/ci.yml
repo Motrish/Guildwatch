@@ -138,6 +138,17 @@ jobs:
           restore_finished=$(date +%s%3N)
           printf 'postgres_recovery_fixture backup_ms=%s restore_and_verify_ms=%s archive_bytes=%s tables_verified=%s backup_start_age_ms=%s\n' \
             "$((backup_finished-backup_started))" "$((restore_finished-restore_started))" "$(stat -c %s "$archive")" "$(wc -l < "$tmp/gw_restore.parity")" "$((restore_finished-backup_started))"
+          # Exercise the operator recovery helper in a different networkless cluster.
+          bash -n scripts/rehearse-postgres-restore.sh
+          recovery=$(bash scripts/rehearse-postgres-restore.sh "$archive")
+          printf '%s\n' "$recovery"
+          grep -Fq "tables_read=$(wc -l < "$tmp/gw_restore.parity") " <<< "$recovery"
+          printf 'not a PostgreSQL archive\n' > "$tmp/invalid.dump"
+          if bash scripts/rehearse-postgres-restore.sh "$tmp/invalid.dump"; then
+            echo "Invalid archive unexpectedly restored" >&2
+            exit 1
+          fi
+          test -z "$(docker ps -aq --filter label=org.guildwatch.recovery=disposable)"
           "${compose[@]}" stop postgres
           code=$(curl --max-time 20 -sS -o "$tmp/health" -w '%{http_code}' http://127.0.0.1:8081/health)
           echo "Health status with PostgreSQL stopped: $code"
