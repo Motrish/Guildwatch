@@ -330,8 +330,15 @@ def public_directory(path, private):
         raise BackupError("unsafe_status_directory")
     # Dedicated metadata directory only. Never expose an existing collection of files.
     for entry in path.iterdir():
-        if entry.name != PUBLIC_STATE and not entry.name.startswith(".status-"):
+        if entry.name not in (PUBLIC_STATE, "recovery.json") and not re.fullmatch(r"\.(?:status|recovery)-[A-Za-z0-9_-]{8}", entry.name):
             raise BackupError("status_directory_not_dedicated")
+        try:
+            file_info = entry.lstat()
+        except FileNotFoundError:
+            continue  # Concurrent atomic publisher may have renamed its temp file.
+        if (not stat.S_ISREG(file_info.st_mode) or file_info.st_uid != os.geteuid()
+                or file_info.st_nlink != 1 or file_info.st_mode & 0o022):
+            raise BackupError("unsafe_status_directory")
     return path
 
 

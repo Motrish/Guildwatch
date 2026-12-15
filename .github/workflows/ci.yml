@@ -35,7 +35,8 @@ jobs:
       - run: for file in scripts/*.sh; do bash -n "$file" || exit 1; done
       - name: Verify systemd backup unit syntax and schedules
         run: |
-          systemd-analyze verify deploy/systemd/guildwatch-backup{,-monitor}.{service,timer}
+          systemd-analyze verify deploy/systemd/guildwatch-{backup,recovery}{,-monitor}.{service,timer}
+          systemd-analyze calendar --iterations=4 'Sun *-*-* 03:00:00 UTC'
           systemd-analyze calendar --iterations=4 '*-*-* 00,06,12,18:00:00 UTC'
           systemd-analyze calendar --iterations=4 '*-*-* *:00,15,30,45:00 UTC'
       - name: Run all tests in an isolated PostgreSQL schema
@@ -166,6 +167,15 @@ jobs:
           export GUILDWATCH_BACKUP_STATUS_DIRECTORY="$tmp/status"
           install -d -m 0755 "$GUILDWATCH_BACKUP_STATUS_DIRECTORY"
           python scripts/scheduled-postgres-backup.py check --directory "$scheduled"
+          # Real weekly recovery runner opens the scheduled archive by FD,
+          # with no access to the deployment volumes or network.
+          pg_before=$("${compose[@]}" ps -q postgres)
+          python scripts/scheduled-postgres-recovery.py run --directory "$scheduled"
+          python scripts/scheduled-postgres-recovery.py local-check --directory "$scheduled"
+          python scripts/scheduled-postgres-recovery.py prepare-status --directory "$scheduled" --status-directory "$GUILDWATCH_BACKUP_STATUS_DIRECTORY"
+          test "$("${compose[@]}" ps -q postgres)" = "$pg_before"
+          test -z "$(docker ps -aq --filter label=org.guildwatch.recovery=disposable)"
+          test ! -e "$scheduled/.recovery-container.json"
           # Only the web container receives the optional sanitized read-only mount.
           docker compose -f compose.yaml -f deploy/compose.backup-status.yaml config --quiet
           # Validate the installer against actual Compose model/hash output
@@ -202,7 +212,18 @@ jobs:
           assert len(data["history"]) == 1 and data["history"][0]["status"] == "ok"
           assert data["history"][0]["duration_ms"] >= 0 and data["history"][0]["bytes"] == data["archive_bytes"]
           assert os.getuid() == 10001
-          assert set(os.listdir(os.path.dirname(STATUS_PATH))) == {"status.json"}
+          assert set(os.listdir(os.path.dirname(STATUS_PATH))) == {"status.json","recovery.json"}
+          from recovery_status import read_recovery_status, PATH
+          r = read_recovery_status()
+          assert r["health"] == "timer_inactive" and r["last"]["status"] == "ok"
+          assert r["last"]["tables"] > 0 and len(r["history"]) == 1
+          assert r["last"]["archive_bytes"] == data["archive_bytes"]
+          try:
+              with open(PATH, "a"): pass
+          except OSError:
+              pass
+          else:
+              raise AssertionError("recovery status writable")
           assert not os.path.exists("/var/run/docker.sock")
           try:
               with open(STATUS_PATH, "a"): pass
@@ -211,6 +232,21 @@ jobs:
           else:
               raise AssertionError("status file writable")
           '
+          # Real runner refuses a changed archive before Docker restore.
+          scheduled_archive=$(find "$scheduled" -maxdepth 1 -name 'guildwatch-*.dump' -type f)
+          cp -p "$scheduled_archive" "$tmp/recovery-original.dump"
+          printf 'tampered fixture' >> "$scheduled_archive"
+          if python scripts/scheduled-postgres-recovery.py run --directory "$scheduled"; then
+            echo "Tampered archive unexpectedly restored" >&2
+            exit 1
+          fi
+          if python scripts/scheduled-postgres-recovery.py check --directory "$scheduled"; then
+            echo "Failed recovery unexpectedly healthy" >&2
+            exit 1
+          fi
+          python -c 'import json,os; from pathlib import Path; s=json.loads((Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"])/"recovery.json").read_text())["state"]; assert [r["status"] for r in s["history"]]==["ok","failed"] and s["last"]["error"]=="archive_invalid"'
+          mv "$tmp/recovery-original.dump" "$scheduled_archive"
+          test -z "$(docker ps -aq --filter label=org.guildwatch.recovery=disposable)"
           # Preserve an expired archive when the next backup fails.
           cp "$archive" "$old"
           chmod 600 "$old"

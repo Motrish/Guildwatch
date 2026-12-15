@@ -18,18 +18,26 @@ import time
 OVERRIDE = "deploy/compose.backup-status.yaml"
 TARGET = "/run/guildwatch-backup-status"
 UNITS = ("guildwatch-backup.service", "guildwatch-backup.timer",
-         "guildwatch-backup-monitor.service", "guildwatch-backup-monitor.timer")
-TIMERS = ("guildwatch-backup.timer", "guildwatch-backup-monitor.timer")
+         "guildwatch-backup-monitor.service", "guildwatch-backup-monitor.timer",
+         "guildwatch-recovery.service", "guildwatch-recovery.timer",
+         "guildwatch-recovery-monitor.service", "guildwatch-recovery-monitor.timer")
+TIMERS = tuple(name for name in UNITS if name.endswith(".timer"))
+HOST_FILES = {"scheduled-postgres-backup.py": "scripts/scheduled-postgres-backup.py",
+              "scheduled-postgres-recovery.py": "scripts/scheduled-postgres-recovery.py",
+              "rehearse-postgres-restore.sh": "scripts/rehearse-postgres-restore.sh",
+              "recovery_status.py": "recovery_status.py"}
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]*")
 SAFE_PATH = re.compile(r"/[A-Za-z0-9_./-]+")
 MAX_CONFIG = 1024 * 1024
 HEALTH = ('import json,urllib.request; assert json.load(urllib.request.urlopen('
           '"http://127.0.0.1:8080/health",timeout=3))["status"]=="ok"')
 SUPPORT = ('import backup_status as b; assert b.HISTORY_LIMIT>=256 and '
-           'callable(b.summarize_history)')
+           'callable(b.summarize_history); import recovery_status as r; assert callable(r.read_recovery_status)')
 VERIFY_STATUS = ('import os,backup_status as b; s=b.read_backup_status(); '
                  'assert os.getuid()==10001 and s["integrity"]=="verified" and '
-                 'not s["error"] and s["next_scheduled_at"]>0')
+                 'not s["error"] and s["next_scheduled_at"]>0; '
+                 'import recovery_status as r; t=r.read_recovery_status(); '
+                 'assert t["health"] in ("ok","running") and t["next_at"]>0 and t["last"]["status"]=="ok" and t["last"]["tables"]>0')
 
 
 class InstallError(Exception):
@@ -389,7 +397,7 @@ class Installer:
                        "COMPOSE_PROJECT_NAME": self.project}
         new_host_env = host_environment(old_host_env, host_values)
         # Read and validate all installation sources before replacing anything.
-        script = read_file(self.checkout / "scripts/scheduled-postgres-backup.py")
+        scripts = {name: read_file(self.checkout / path) for name, path in HOST_FILES.items()}
         unit_data = {name: read_file(self.checkout / "deploy/systemd" / name) for name in UNITS}
         read_file(self.checkout / OVERRIDE)
         ensure_directory(self.private, 0o700)
@@ -397,7 +405,7 @@ class Installer:
         if not (self.private / "backup-status.json").exists() and any(self.private.glob("guildwatch-*.dump")):
             raise InstallError("unmanaged_backup_collection")
         for p in self.public.iterdir():
-            if p.name != "status.json":
+            if p.name not in ("status.json", "recovery.json"):
                 raise InstallError("status_directory_not_dedicated")
             read_file(p)
         without_status(before, self.private, self.public, False)
@@ -417,14 +425,15 @@ class Installer:
         # /etc/systemd/system already exists; don't alter unrelated permissions.
         if not self.units.is_dir():
             raise InstallError("systemd_unit_directory_missing")
-        for p in (host_env, self.lib / "scheduled-postgres-backup.py", *(self.units / n for n in UNITS)):
+        for p in (host_env, *(self.lib / n for n in HOST_FILES), *(self.units / n for n in UNITS)):
             read_file(p, optional=True)
         for name, data in unit_data.items():
             existing = read_file(self.units / name, optional=True)
             if existing is not None and existing != data:
                 raise InstallError("custom_systemd_unit_requires_review")
         changed = atomic_write(host_env, new_host_env, 0o600)
-        changed |= atomic_write(self.lib / "scheduled-postgres-backup.py", script, 0o755)
+        for name, data in scripts.items():
+            changed |= atomic_write(self.lib / name, data, 0o644 if name == "recovery_status.py" else 0o755)
         for name, data in unit_data.items():
             changed |= atomic_write(self.units / name, data, 0o644)
         # Reload even on reruns after a previously interrupted installation.
@@ -443,6 +452,13 @@ class Installer:
         # Replace any prior observation with the sanitized projection before mounting.
         self.stage = "initial_monitor"
         self.systemctl("start", "guildwatch-backup-monitor.service", timeout=650)
+        self.stage = "initial_recovery"
+        recovery_check = self.run(["/usr/bin/python3", str(self.lib / "scheduled-postgres-recovery.py"),
+                                   "local-check", "--directory", str(self.private)], check=False, timeout=60)
+        if recovery_check.returncode:
+            self.systemctl("start", "guildwatch-recovery.service", timeout=2500)
+        self.run(["/usr/bin/python3", str(self.lib / "scheduled-postgres-recovery.py"),
+                  "prepare-status", "--directory", str(self.private), "--status-directory", str(self.public)])
         self.stage = "web_configuration"
         old_mode = stat.S_IMODE(self.envfile.stat().st_mode) if raw is not None else 0o600
         env_changed = atomic_write(self.envfile, new_env, 0o600)
@@ -470,6 +486,7 @@ class Installer:
         self.stage = "timer_activation"
         self.systemctl("enable", "--now", *TIMERS)
         self.systemctl("start", "guildwatch-backup-monitor.service", timeout=650)
+        self.systemctl("start", "guildwatch-recovery-monitor.service", timeout=90)
         for timer in TIMERS:
             self.systemctl("is-active", "--quiet", timer)
             self.systemctl("is-enabled", "--quiet", timer)
@@ -477,7 +494,7 @@ class Installer:
         self.compose("exec", "-T", "guildwatch", "python", "-c", VERIFY_STATUS)
         return {"status": "ok", "host_files_changed": bool(changed),
                 "compose_environment_changed": env_changed, "initial_backup_created": bool(local_check.returncode),
-                "web_recreated": not mounted}
+                "web_recreated": not mounted, "initial_recovery_run": bool(recovery_check.returncode)}
 
 
 def main(argv=None):

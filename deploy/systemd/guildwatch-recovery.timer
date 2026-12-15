@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly isolated Guildwatch PostgreSQL recovery rehearsal
+
+[Timer]
+OnCalendar=Sun *-*-* 03:00:00 UTC
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

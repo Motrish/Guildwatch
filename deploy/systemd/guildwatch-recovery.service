@@ -1,0 +1,14 @@
+[Unit]
+Description=Guildwatch isolated PostgreSQL recovery rehearsal
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+NoNewPrivileges=true
+EnvironmentFile=/etc/guildwatch/backup.env
+ExecStart=/usr/bin/python3 /usr/local/lib/guildwatch-backup/scheduled-postgres-recovery.py run --directory ${GUILDWATCH_BACKUP_DIRECTORY}
+TimeoutStartSec=40min
+TimeoutStopSec=90s
