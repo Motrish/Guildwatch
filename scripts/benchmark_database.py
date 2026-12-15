@@ -54,7 +54,7 @@ def isolated(dsn):
             def connect():
                 with psycopg.connect(scoped, connect_timeout=5) as db:
                     yield db
-            yield connect, "%s", str(admin.info.server_version)
+            yield connect, str(admin.info.server_version)
         finally:
             admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
 
@@ -62,22 +62,21 @@ def isolated(dsn):
 def run(members=500, operations=100, events=100, dsn=None):
     if not 1<=members<=5000 or not 1<=operations<=10000 or not 1<=events<=500:
         raise ValueError("Synthetic workload out of range")
-    with isolated(dsn) as (connect,p,version):
+    with isolated(dsn) as (connect,version):
         with connect() as db:
             db.execute("CREATE TABLE bench_signup(event_id BIGINT,user_id BIGINT,status BIGINT,revision BIGINT,PRIMARY KEY(event_id,user_id))")
             db.execute("CREATE TABLE bench_cache(user_id BIGINT PRIMARY KEY,payload TEXT NOT NULL,revision BIGINT NOT NULL)")
             db.execute("CREATE TABLE bench_history(user_id BIGINT,stamp BIGINT,payload TEXT,PRIMARY KEY(user_id,stamp))")
             cursor = db.cursor()
-            cursor.executemany(f"INSERT INTO bench_signup VALUES ({p},{p},6,0)",
+            cursor.executemany("INSERT INTO bench_signup VALUES (%s,%s,6,0)",
                                ((e,u) for e in range(events) for u in range(min(members,40))))
-            cursor.executemany(f"INSERT INTO bench_cache VALUES ({p},{p},0)",
+            cursor.executemany("INSERT INTO bench_cache VALUES (%s,%s,0)",
                                ((u,"x"*2048) for u in range(members)))
-            cursor.executemany(f"INSERT INTO bench_history VALUES ({p},{p},{p})",
+            cursor.executemany("INSERT INTO bench_history VALUES (%s,%s,%s)",
                                ((u,s,"x"*512) for u in range(members) for s in range(8)))
             db.commit()
-            query = f"SELECT * FROM bench_signup WHERE event_id={p}"
-            plan_prefix = "EXPLAIN "
-            plan = [list(row) for row in db.execute(plan_prefix+query,(0,))]
+            query = "SELECT * FROM bench_signup WHERE event_id=%s"
+            plan = [list(row) for row in db.execute("EXPLAIN "+query,(0,))]
             db.commit()
         start_barrier = Barrier(4)
         def workload(kind):
@@ -91,13 +90,13 @@ def run(members=500, operations=100, events=100, dsn=None):
                     try:
                         if kind=="read":
                             db.execute(query,(i%events,)).fetchall()
-                            db.execute(f"SELECT payload FROM bench_cache WHERE user_id={p}",(i%members,)).fetchone()
-                            db.execute(f"SELECT payload FROM bench_history WHERE user_id={p} ORDER BY stamp DESC LIMIT 8",(i%members,)).fetchall()
+                            db.execute("SELECT payload FROM bench_cache WHERE user_id=%s",(i%members,)).fetchone()
+                            db.execute("SELECT payload FROM bench_history WHERE user_id=%s ORDER BY stamp DESC LIMIT 8",(i%members,)).fetchall()
                         else:
                             if kind=="worker":
-                                db.execute(f"UPDATE bench_cache SET revision=revision+1 WHERE user_id={p}",(i%members,))
+                                db.execute("UPDATE bench_cache SET revision=revision+1 WHERE user_id=%s",(i%members,))
                             else:
-                                db.execute(f"UPDATE bench_signup SET revision=revision+1,status={p} WHERE event_id={p} AND user_id={p}",
+                                db.execute("UPDATE bench_signup SET revision=revision+1,status=%s WHERE event_id=%s AND user_id=%s",
                                            (5+i%2,i%events,i%min(members,40)))
                         db.commit()
                         samples.append((time.perf_counter()-start)*1000)
