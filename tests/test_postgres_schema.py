@@ -258,7 +258,6 @@ class NativeSchemaTests(unittest.TestCase):
                     with backend.connect() as db:
                         self.assertEqual(settings(db),cfg)
                     from unittest.mock import patch
-                    import os
                     with patch.dict(os.environ,{"GUILDWATCH_DB_BACKEND":"postgresql"}):
                         with self.assertRaises(RuntimeError):
                             settings()
