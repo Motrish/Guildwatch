@@ -77,3 +77,14 @@ on the target machine with a representative copy.
 ## CI release acceptance matrix
 
 The integrated workflow now repeats all twelve synthetic cases with 1,000 operations per client on every candidate run. It records individual acknowledged logical row revisions, verifies the persisted revisions per key, and rejects offsetting lost and extra writes instead of relying only on aggregate totals. The report is emitted in the CI log. This is separate from application/target-host performance and operator-defined recovery objectives. Previous measurements above are retained as historical samples, not replaced by unexecuted CI results.
+
+## Recovery probe with resource measurements
+
+A second local 16.2 rehearsal with the same seed measured 2,136.89 ms from
+pg_restore start to the first login page. The 100 warm login requests had
+p50/p95/p99 of 4.24/6.66/9.42 ms. The public events API (one synthetic raid)
+measured 2.275/4.02/6.91 ms. During the two probes the Flask process consumed
+1,049.5 ms of CPU and reported 98,240 KiB peak RSS. The PostgreSQL backend
+consumed 170 ms of CPU and ended at 16,204 KiB RSS. The controlled lock
+test observed a blocker after 0.317 ms and verified the waiting read after
+release. This sample excludes network time and live provider requests.

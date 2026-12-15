@@ -110,11 +110,11 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 | Phase | Issue | Abhängigkeiten | Status |
 |---|---|---|---|
 | 1 Datenbankschicht | #170 | Baseline #81/#86 parallel | In `main` über #177. |
-| 2 PostgreSQL/Compose und SQL-Portierung | #171 | #170 | In `main` über #178, CI #649; produktive Umschaltung weiterhin gesperrt. |
+| 2 PostgreSQL/Compose und SQL-Portierung | #171 | #170 | In `main` über #178, Push-CI #659. Produktive Umschaltung weiterhin gesperrt. |
 | 3 Migration und Rollback | #172 | #171; #48/#107 | #181 mit Postgres-Import, Datenparität, Fehler-Injektion und isoliertem Restore. |
 | 4 Worker | #173 | #171 | #182 mit Leases, PostgreSQL-Compose und Staleness-Diagnose. |
 | 5 Redis/Valkey optional | #174 | #171/#173/#175 | #185. Der Cache bleibt nach der Latenzmessung deaktiviert. |
 | 6 SQL/Frontend | #175 | #170; #86 | #183 begrenzt Katalogabfragen und lädt versionierte Assets. Vergleichsmessungen liegen vor. |
-| 7 Lasttests/Betriebsfreigabe | #176 | #170–#173/#175; #174 optional | #184 kombiniert die Änderungen zur Abnahme. Lokale Lastmessung über 100/500/1.000/5.000 Charaktere. Zielhost-Messung, RPO/RTO und Betreiberfreigabe stehen aus. |
+| 7 Lasttests/Betriebsfreigabe | #176 | #170–#173/#175; #174 optional | #184 kombiniert die Änderungen zur Abnahme. Lastmessung mit 100 bis 5.000 Charakteren und [Wiederherstellungsprobe](docs/SQLITE_OFFLINE_PREFLIGHT.md) mit 50.010 synthetischen Datensätzen. Zielhost-Messung, RPO/RTO und Betreiberfreigabe stehen aus. |
 
 SQLite bleibt der Standard. Die Betreiberfreigabe für den produktiven Wechsel setzt die Abnahme auf dem Zielhost mit einer repräsentativen Kopie voraus. [Datenbankarchitektur](docs/DATABASE_MIGRATION.md)

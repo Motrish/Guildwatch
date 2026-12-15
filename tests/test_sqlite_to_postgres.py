@@ -171,6 +171,10 @@ with connect() as db:
             self.assertGreater(report["archive_bytes"], 0)
             self.assertGreater(report["restore_to_login_ms"], report["pg_restore_ms"])
             self.assertEqual(report["login_page"]["warm"]["count"], 100)
+            self.assertEqual(report["events_api"]["warm"]["count"], 100)
+            self.assertGreaterEqual(report["controlled_lock_observed_ms"], 0)
+            for metric in ("backend_final_rss_kib", "app_peak_rss_kib", "app_cpu_ms", "backend_cpu_ms"):
+                self.assertGreater(report["request_resources"][metric], 0)
             self.assertIsNone(report["production_rpo_seconds"])
             self.assertIsNone(report["production_rto_seconds"])
             for secret in ("Müller", "fixture-session", "invalid.invalid", "Übung", str(source)):

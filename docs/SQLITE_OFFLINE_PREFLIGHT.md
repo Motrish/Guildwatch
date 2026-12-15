@@ -60,3 +60,14 @@ Production RPO and RTO remain null. Record the source write cutoff, last
 recovered commit, service reopening time, operator targets and signoff in
 the actual staging record. Verify live Battle.net, Discord, raid and feed
 flows separately before authorizing any production change.
+
+The rehearsal also reads the public events API 101 times. Its first request
+and 100 warm requests use the recovered visibility settings. A private guild
+can yield an empty public listing. The timing excludes JSON validation.
+The Linux resource sample covers the app and one PostgreSQL backend during
+the login and events probes. App memory is peak RSS since startup and backend
+memory is sampled at the end. Neither figure measures the entire server.
+Before backup, two connections contend for the disposable marker. The probe
+checks pg_blocking_pids, records the observed wait from pg_locks.waitstart,
+releases the owner and verifies the other connection reads the right value.
+This deliberately induced lock wait is separate from workload latency.

@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import resource
 import secrets
 import signal
 import socket
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -98,6 +100,42 @@ def inventory(dsn):
         return tables, sequences, db.info.server_version
 
 
+def check_write_lock(dsn, name):
+    """Observe a real row-lock wait on the disposable marker, then release it."""
+    query = "SELECT value FROM portal_config WHERE name=%s FOR UPDATE"
+    with psycopg.connect(dsn) as owner, psycopg.connect(dsn) as other:
+        expected = owner.execute(query, (name,)).fetchone()
+        other.execute("SET LOCAL lock_timeout='10s'")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(other.execute, query, (name,))
+            try:
+                deadline = time.monotonic() + 5
+                while True:
+                    row = owner.execute("""
+                        SELECT extract(epoch FROM clock_timestamp()-waitstart)*1000
+                        FROM pg_locks WHERE pid=%s AND NOT granted AND waitstart IS NOT NULL
+                        AND %s=ANY(pg_blocking_pids(pid))
+                    """, (other.info.backend_pid, owner.info.backend_pid)).fetchone()
+                    if row:
+                        break
+                    if time.monotonic() >= deadline or result.done():
+                        raise RuntimeError("Expected blocked transaction")
+                    time.sleep(.01)
+            finally:
+                owner.rollback()
+            if result.result().fetchone() != expected or not expected:
+                raise RuntimeError("Lock recovery failed")
+            return round(float(row[0]), 3)
+
+
+def backend_usage(pid):
+    # Linux process statistics for the single, local PostgreSQL connection.
+    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    cpu_ms = (int(fields[11]) + int(fields[12])) * 1000 / os.sysconf("SC_CLK_TCK")
+    rss_kib = int(fields[21]) * os.sysconf("SC_PAGE_SIZE") // 1024
+    return cpu_ms, rss_kib
+
+
 def probe():
     """Run in a fresh process with external jobs disabled. Never follow redirects."""
     from app import app, connect
@@ -107,18 +145,35 @@ def probe():
     with connect() as db:
         if not isinstance(db, psycopg.Connection) or db.info.dbname != "gw_recovered":
             raise RuntimeError("Unexpected application database")
+        pid = db.info.backend_pid
     if client.get("/health").get_json()["status"] != "ok":
         raise RuntimeError("Health check failed")
-    samples = []
-    for index in range(101):
-        start = time.monotonic()
-        response = client.get("/login")
-        if response.status_code != 200 or not response.get_data():
-            raise RuntimeError("Login page unavailable")
-        samples.append(elapsed(start))
-        if index == 0:
-            ready = time.monotonic()
-    print(json.dumps({"first_ms": samples[0], "warm": summarize(samples[1:]), "ready": ready}))
+    cpu = time.process_time()
+    db_cpu, _ = backend_usage(pid)
+    measurements = {}
+    for key, route in (("login_page", "/login"), ("events_api", "/api/v1/events")):
+        samples = []
+        for index in range(101):
+            start = time.monotonic()
+            response = client.get(route)
+            if response.status_code != 200 or not response.get_data():
+                raise RuntimeError("Application route unavailable")
+            samples.append(elapsed(start))
+            if index == 0 and key == "login_page":
+                measurements["ready"] = time.monotonic()
+            if key == "events_api" and not isinstance(response.get_json()["snapshots"], list):
+                raise RuntimeError("Invalid events response")
+        measurements[key] = {"first_ms": samples[0], "warm": summarize(samples[1:])}
+    with connect() as db:
+        if db.info.backend_pid != pid:
+            raise RuntimeError("Database connection changed during measurement")
+    end_cpu, rss = backend_usage(pid)
+    measurements["request_resources"] = {
+        "backend_cpu_ms": round(end_cpu - db_cpu, 2), "backend_final_rss_kib": rss,
+        "app_cpu_ms": round((time.process_time()-cpu)*1000, 2),
+        "app_peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+    }
+    print(json.dumps(measurements))
 
 
 def rehearse(source, binaries):
@@ -149,6 +204,7 @@ def rehearse(source, binaries):
             marker = secrets.token_hex(16)
             with psycopg.connect(target) as db:
                 db.execute("INSERT INTO portal_config(name,value) VALUES (%s,%s)", ("restore_" + marker, marker))
+            report["controlled_lock_observed_ms"] = check_write_lock(target, "restore_" + marker)
             start = time.monotonic()
             command("pg_dump", "--format=custom", "--file", archive, "--dbname", target)
             report["pg_dump_ms"] = elapsed(start)
@@ -166,11 +222,12 @@ def rehearse(source, binaries):
             report.update(tables=len(expected), rows=sum(t["rows"] for t in expected.values()),
                           sequences=len(before[1]), postgres_version=before[2], parity=True)
             env = {"PATH": os.defpath, "GUILDWATCH_DB_BACKEND": "postgresql",
-                   "GUILDWATCH_DATABASE_URL": recovered, "GUILDWATCH_WORKER_MODE": "external"}
+                   "GUILDWATCH_DATABASE_URL": recovered, "GUILDWATCH_DB_POOL_SIZE": "1",
+                   "GUILDWATCH_WORKER_MODE": "external"}
             result = subprocess.run([sys.executable, "-c", "from scripts.rehearse_restore import probe; probe()"],
                                     cwd=ROOT, env=env, capture_output=True, check=True, timeout=120)
-            report["login_page"] = json.loads(result.stdout)
-            report["restore_to_login_ms"] = round((report["login_page"].pop("ready") - start) * 1000, 2)
+            report.update(json.loads(result.stdout))
+            report["restore_to_login_ms"] = round((report.pop("ready") - start) * 1000, 2)
     return report
 
 
