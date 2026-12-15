@@ -862,6 +862,8 @@
   "Blizzard-API nicht erreichbar. DNS, Internetzugang und TLS auf dem Server prüfen.": "Blizzard API unreachable. Check server DNS, internet access and TLS.",
   "Blizzard-Verbindungstest fehlgeschlagen. Ungültige API-Antwort.": "Blizzard connection test failed. Invalid API response.",
   "Zurück zur Einrichtung": "Back to setup",
+  "Hinweise": "Notes",
+  "Hilfe": "Help",
   "Discord-Gast": "Discord guest",
   "Charakter bereits angemeldet.": "Character already signed up.",
   "Charakter ist bereits verifiziert.": "Character is already verified.",
