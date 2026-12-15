@@ -30,6 +30,18 @@ class BackupError(Exception):
     pass
 
 
+def trusted_ancestors(path):
+    # A writable non-sticky ancestor permits replacing a private directory
+    # after validation. The ordinary root-owned sticky /tmp is safe for an
+    # owned child; other writable or foreign-owned ancestors are rejected.
+    for parent in path.parents:
+        info = parent.lstat()
+        sticky_root = (info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX))
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.geteuid())
+                or (info.st_mode & 0o022 and not sticky_root)):
+            raise BackupError("directory_not_private")
+
+
 def private_directory(path):
     path = Path(path)
     if not path.is_absolute():
@@ -37,6 +49,7 @@ def private_directory(path):
     # Reject symlink aliases, including parent components.
     if path.resolve() != path:
         raise BackupError("directory_must_not_be_symlink")
+    trusted_ancestors(path)
     info = path.stat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise BackupError("directory_not_private")
@@ -48,7 +61,7 @@ def private_file(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as file:
         info = os.fstat(file.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1:
             raise BackupError("file_not_private")
         yield file, info
 
@@ -68,9 +81,10 @@ def valid_success(value):
     return (
         isinstance(value, dict)
         and isinstance(value.get("archive"), str) and ARCHIVE.fullmatch(value["archive"])
+        and set(value) == {"archive", "started", "finished", "bytes", "sha256"}
         and type(value.get("started")) is int and type(value.get("finished")) is int
-        and 0 < value["started"] <= value["finished"]
-        and type(value.get("bytes")) is int and value["bytes"] > 0
+        and 0 < value["started"] <= value["finished"] <= 253402300799
+        and type(value.get("bytes")) is int and 0 < value["bytes"] <= 2**63-1
         and isinstance(value.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}", value["sha256"])
     )
 
@@ -138,7 +152,7 @@ def read_state(directory):
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise BackupError("invalid_state") from exc
     if (
-        not isinstance(data, dict) or data.get("schema") != 1
+        not isinstance(data, dict) or type(data.get("schema")) is not int or data.get("schema") != 1
         or data.get("status") not in ("ok", "running", "failed")
         or type(data.get("attempt_started")) is not int or data["attempt_started"] <= 0
         or ("last_success" not in data)
@@ -284,6 +298,26 @@ def backup(directory, checkout):
                 "duration_seconds": finished - started, "expired_removed": removed}
 
 
+def operation_running(directory, name):
+    """Probe the exact operation lock without creating a lock or changing state."""
+    try:
+        fd = os.open(directory / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return False
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            raise BackupError("file_not_private")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
 def monitor(directory, data=...):
     if data is ...:
         data = read_state(directory)
@@ -298,6 +332,13 @@ def monitor(directory, data=...):
         raise BackupError("invalid_backup_clock")
     if data["status"] == "running" and now - data["attempt_started"] > TIMEOUT:
         raise BackupError("backup_attempt_overdue")
+    if data["status"] == "running" and not operation_running(directory, LOCK):
+        # Re-read after probing: a normal completion may have committed between
+        # reading metadata and observing an unlocked lock.
+        latest = read_state(directory)
+        if latest and latest["status"] != "running":
+            return monitor(directory, latest)
+        raise BackupError("last_attempt_failed")
     if age > MAX_AGE:
         raise BackupError("backup_stale")
     size, digest = fingerprint(directory / success["archive"])
@@ -380,6 +421,13 @@ def check_and_publish(private, destination):
         directory = private_directory(private)
         data = read_state(directory)
         result = monitor(directory, data)
+        # A concurrent completion can change the private observation; publish
+        # only a single consistent verified snapshot, otherwise retry next poll.
+        if read_state(directory) != data:
+            data = read_state(directory)
+            result = monitor(directory, data)
+            if read_state(directory) != data:
+                raise BackupError("status_unavailable")
         integrity = "verified"
     except (BackupError, OSError, ValueError, RuntimeError) as exc:
         reason = str(exc) if isinstance(exc, BackupError) else (
@@ -391,6 +439,11 @@ def check_and_publish(private, destination):
             integrity = "failed"
     now = int(time.time())
     success = (data or {}).get("last_success") or {}
+    if success and success["finished"] > now:
+        success = {}
+    since = (data or {}).get("history_since", 0)
+    if since > now + 1:
+        since = 0
     # Construct an explicit projection. Never serialize private state or exception text.
     payload = {
         "schema": 2, "checked_at": now,
@@ -400,9 +453,9 @@ def check_and_publish(private, destination):
         "next_scheduled_at": next_regular(now),
         "attempt": (data or {}).get("status", "unknown"),
         "integrity": integrity, "error": reason,
-        "history_since": (data or {}).get("history_since", 0),
+        "history_since": since,
         "history": [row for row in (data or {}).get("history", [])
-                    if row["started"] >= now - RETENTION],
+                    if since and now - RETENTION <= row["started"] <= now and row["finished"] <= now],
     }
     write_public(destination, payload)
     if reason:

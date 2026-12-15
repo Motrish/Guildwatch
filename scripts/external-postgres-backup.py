@@ -164,7 +164,7 @@ def config_or_invalid(directory, name):
 
 
 def identity(conf):
-    return hashlib.sha256(json.dumps([conf["repository"], conf["username"]]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(conf, sort_keys=True).encode()).hexdigest()
 
 
 def read_offsite(directory, now):
@@ -285,7 +285,7 @@ def run_offsite(directory, conf):
                 ended=int(time.time())
                 if ended<now:
                     raise ExternalError("state_invalid")
-                state.update(status="ok",error="",success=dict(verified_at=ended,backup_at=source["finished"],
+                state.update(status="ok",error="",success=dict(verified_at=ended,backup_at=source["started"],
                              archive_bytes=info.st_size,duration_ms=(time.monotonic_ns()-start)//1000000,
                              sha256=digest,snapshot=snapshot))
         except (ExternalError,recovery.RecoveryError,backup.BackupError,OSError,ValueError,subprocess.SubprocessError) as exc:
@@ -330,7 +330,17 @@ def offsite_observation(directory, conf, invalid, now):
         if s:
             data.update(**{k:s[k] for k in ("verified_at","backup_at","archive_bytes","duration_ms")})
         if state["status"]=="running":
-            data["offsite"]="running" if now-state["attempt_at"]<=2*TIMEOUT+120 else "overdue"
+            if now-state["attempt_at"]>2*TIMEOUT+120:
+                data["offsite"]="overdue"
+            elif not backup.operation_running(directory,".offsite.lock"):
+                latest=read_offsite(directory,now)
+                if latest != state:
+                    # Observe the new state next poll; never invent completion.
+                    data["offsite"]="not_run"
+                else:
+                    data.update(offsite="failed",offsite_error="interrupted")
+            else:
+                data["offsite"]="running"
         elif state["status"]=="failed":
             data["offsite"]="failed"
         else:
@@ -360,9 +370,9 @@ def send(conf, component, failed):
 
 
 def read_alerts(directory, now, conf):
-    # Bind delivery state to destination, not credentials. A changed destination
-    # gets its own initial alarm, and cannot inherit an old success indication.
-    ident=hashlib.sha256(conf["url"].encode()).hexdigest()
+    # Bind delivery evidence to the exact destination and credentials. A
+    # changed configuration must not inherit an old success indication.
+    ident=hashlib.sha256(json.dumps(conf, sort_keys=True).encode()).hexdigest()
     data=private_json(directory / ALERT_STATE)
     if data is None:
         return dict(schema=1,identity=ident,delivered={},last_at=0,failed=False)
@@ -437,7 +447,11 @@ def monitor(directory, destination, config_dir, notify=True):
     destination=backup.public_directory(destination,directory)
     conf, invalid=config_or_invalid(config_dir,OFFSITE_CONFIG)
     alerts, bad_alerts=config_or_invalid(config_dir,ALERT_CONFIG)
-    data=offsite_observation(directory,conf,invalid,now)
+    try:
+        data=offsite_observation(directory,conf,invalid,now)
+    except (ExternalError,backup.BackupError,OSError,ValueError,RecursionError):
+        data=public.blank()
+        data.update(offsite="invalid",offsite_error="state_invalid")
     if bad_alerts:
         data["alerts"]="invalid_config"
     elif alerts:
