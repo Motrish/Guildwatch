@@ -1,30 +1,22 @@
-# Phase 3: Offline migration preflight (Issue #172)
+# Offline SQLite to PostgreSQL migration (#172)
 
-This draft implements only the source-side preflight and consistent backup.
-No target connection, data import or cutover is enabled.
+Rehearse with an isolated copy and a dedicated, empty PostgreSQL database. The importer requires the current SQLite schema. If an older copy needs upgrading, boot the matching Guildwatch release with that copy in a disposable environment. Keep the original backup for recovery. Use the same release for the target application and database schema.
 
-## Isolated verification
-
-Use a disposable source copy and a private output directory. Stop all writers
-(web, bot, worker and updater) before a final cutover backup. The SQLite backup
-API captures a consistent committed snapshot, including WAL; a read-only
-preflight does not certify that writers are stopped.
+1. Select the maintenance window and record when writes stop. Pause the host updater and acquire its state-directory lock before creating `migration-in-progress` in that directory. Stop the web service, Discord bot, worker and any external writers. Confirm all writers have stopped before taking the final backup.
+2. Save the existing Compose configuration and secrets privately. Create the SQLite backup with the SQLite backup API. Keep the existing database volume and its backup. Copy any filesystem data required by Guildwatch separately.
+3. Provision a dedicated PostgreSQL database with no application processes connected. Keep the DSN in a private file. The dry run runs the complete import and checksum verification inside a rolled-back transaction. Inspect the result, then repeat against the same empty database with `--apply`.
 
 ```sh
-python scripts/sqlite_migration_preflight.py /isolated/calendar.db
-python scripts/sqlite_migration_preflight.py /isolated/calendar.db --backup /isolated/backup.db
-python scripts/sqlite_migration_preflight.py /isolated/backup.db
+python -m scripts.sqlite_migration_preflight /isolated/calendar.db --backup /isolated/backup.db
+python -m scripts.sqlite_to_postgres /isolated/backup.db --dsn-file /isolated/postgres-url
+python -m scripts.sqlite_to_postgres /isolated/backup.db --dsn-file /isolated/postgres-url --apply
 ```
 
-Compare table names, column order, row counts, typed row hashes and SQLite
-sequence metadata. Output contains no raw row values, but backup and manifest
-remain sensitive; store in a restricted directory. A failed integrity or FK
-check aborts and does not leave a new backup. Existing targets are never
-overwritten. The manifest includes duplicate rows, NULLs, Unicode and BLOBs.
+The importer validates integrity and foreign keys in SQLite and writes all PostgreSQL rows in dependency order. Counts and order-independent typed checksums must match before commit. The importer keeps IDs, JSON text, Unicode, binary logos and timestamps, and advances PostgreSQL identity sequences. It rejects a populated target and rejects unmapped legacy tables containing data. Any failure rolls back the import and PostgreSQL DDL. Keep checksum reports private alongside the SQLite backup.
 
-Remaining: explicit PostgreSQL table/column mapping (including binary logo),
-target-empty verification, import transaction and sequence reset, canonical
-cross-engine parity, fault injection and isolated restore including real
-application workflows, measured RPO/RTO, cutover and rollback runbook.
-After new PostgreSQL writes, restoring an old SQLite snapshot is not a
-lossless rollback. No production migration without operator approval.
+4. Record backup and restore times. Start the new backend in a restricted environment. Check existing Battle.net sessions, login and refresh, Discord configuration and signup flows, raid data, diagnostics and public and private feeds. Take a verified PostgreSQL backup before admitting new writes.
+5. Record the last confirmed committed write in the source and the timestamp at which the restored service is available. Compare the observed recovery-point and recovery-time results with the operator's agreed targets before reopening. Keep the updater paused until its deployment and PostgreSQL backup flow have been approved.
+
+## Rollback
+
+Before PostgreSQL accepts new writes, stop the new services and start the previous configuration against the preserved SQLite volume. Validate health, a known login, one raid and a feed before reopening. If PostgreSQL has accepted writes, preserve a PostgreSQL backup and use a verified PostgreSQL restore or a deliberate reconciliation of the new writes before switching back. Restoring the old SQLite snapshot would otherwise lose those changes.

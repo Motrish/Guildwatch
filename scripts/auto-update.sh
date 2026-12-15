@@ -10,6 +10,7 @@ state="${GUILDWATCH_UPDATE_STATE_DIR:-${GUILDSYNC_UPDATE_STATE_DIR:-/var/lib/gui
 mkdir -p "$state/backups"
 exec 9>"$state/lock"
 flock -n 9 || exit 0
+[[ ! -e "$state/migration-in-progress" ]] || exit 0
 log(){ printf '%s %s\n' "$(date -Is)" "$*"; }
 die(){ log "$*"; exit 1; }
 [[ "$(git branch --show-current)" == main ]] || die "Expected main branch."

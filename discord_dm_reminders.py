@@ -1,3 +1,4 @@
+from database import execute_portable, begin_raid_write, named_rows, database_errors, json_array_select, snapshot_payload
 """Opt-in personal raid DMs; durable at-most-once reservation per start time."""
 import datetime as dt
 import json
@@ -39,33 +40,36 @@ BATCH=10
 ATTENDING=(3,6,9)
 
 def config(db,gid):
-    db.row_factory=sqlite3.Row
-    server=db.execute("SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
+    named_rows(db)
+    server=execute_portable(db,"SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
     server=server[0] if server else ""
-    row=db.execute("SELECT * FROM discord_dm_config WHERE guild_id=? AND server_id=?",(gid,server)).fetchone()
+    row=execute_portable(db,"SELECT * FROM discord_dm_config WHERE guild_id=? AND server_id=?",(gid,server)).fetchone()
     return dict(row) if row else dict(guild_id=gid,server_id=server,enabled=0)
 
 def active(db,gid):
     c=config(db,gid)
-    return c if c["enabled"] and link_guild(db,c["server_id"])==gid and not db.execute(
+    return c if c["enabled"] and link_guild(db,c["server_id"])==gid and not execute_portable(db,
         "SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='signups'",(gid,)).fetchone() else None
 
 def preferences(db,gid,uid):
     c=config(db,gid)
-    row=db.execute("""SELECT p.* FROM discord_dm_preferences p JOIN bnet_identity b
+    row=execute_portable(db,"""SELECT p.* FROM discord_dm_preferences p JOIN bnet_identity b
        ON b.user_id=p.user_id AND b.subject=p.subject JOIN discord_account_links l ON l.subject=p.subject
        WHERE p.guild_id=? AND p.user_id=? AND p.server_id=?""",(gid,uid,c["server_id"])).fetchone()
     p=dict(row) if row else dict(enabled=0,minutes=30)
-    last=db.execute("""SELECT status,stamp FROM discord_dm_jobs WHERE guild_id=? AND user_id=? AND server_id=?
+    last=execute_portable(db,"""SELECT status,stamp FROM discord_dm_jobs WHERE guild_id=? AND user_id=? AND server_id=?
         ORDER BY stamp DESC LIMIT 1""",(gid,uid,c["server_id"])).fetchone()
     p["last"]=dict(last) if last else None
     return p
 
 def event_map(db,gid):
-    row=db.execute("""SELECT s.payload,g.timezone FROM guilds g JOIN snapshots s
-       ON s.realm=g.realm COLLATE NOCASE AND s.guild=g.name COLLATE NOCASE WHERE g.id=? AND g.approved=1""",(gid,)).fetchone()
-    if not row:return {}
-    hidden={x[0] for x in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=?",(gid,))}
+    named_rows(db)
+    guild=execute_portable(db,"SELECT realm,name,timezone FROM guilds WHERE id=? AND approved=1",(gid,)).fetchone()
+    if not guild:return {}
+    snapshot=snapshot_payload(db,guild["realm"],guild["name"])
+    if not snapshot:return {}
+    row={"payload":snapshot[0],"timezone":guild["timezone"]}
+    hidden={x[0] for x in execute_portable(db,"SELECT event_id FROM hidden_events WHERE guild_id=?",(gid,))}
     result={}
     zone=ZoneInfo(row["timezone"])
     for e in json.loads(row["payload"]).get("events",[]):
@@ -85,16 +89,16 @@ def current(db,gid,uid,did,eid,server,start,now,events=None):
     if not p["enabled"] or not link or link["discord_id"]!=did or not link_member(db,gid,uid):return None
     e=(event_map(db,gid) if events is None else events).get(eid)
     if not e or e[0]!=start or not start-p["minutes"]*60<=now<start:return None
-    row=db.execute("SELECT status FROM event_signups WHERE guild_id=? AND event_id=? AND user_id=?",(gid,eid,uid)).fetchone()
+    row=execute_portable(db,"SELECT status FROM event_signups WHERE guild_id=? AND event_id=? AND user_id=?",(gid,eid,uid)).fetchone()
     if not row or row[0] not in ATTENDING:return None
-    lang=db.execute("SELECT ui_language FROM user_languages WHERE user_id=?",(uid,)).fetchone()
+    lang=execute_portable(db,"SELECT ui_language FROM user_languages WHERE user_id=?",(uid,)).fetchone()
     return dict(gid=gid,uid=uid,did=did,eid=eid,server=server,start=start,title=e[1],language=lang[0] if lang else "de")
 
 def candidates(db,gid,now):
     c=active(db,gid)
     if not c:return []
     events=event_map(db,gid)
-    rows=db.execute("""SELECT p.user_id,l.discord_id,s.event_id FROM discord_dm_preferences p
+    rows=execute_portable(db,"""SELECT p.user_id,l.discord_id,s.event_id FROM discord_dm_preferences p
       JOIN bnet_identity b ON b.user_id=p.user_id AND b.subject=p.subject
       JOIN discord_account_links l ON l.subject=p.subject
       JOIN event_signups s ON s.guild_id=p.guild_id AND s.user_id=p.user_id
@@ -103,7 +107,7 @@ def candidates(db,gid,now):
     for uid,did,eid in rows:
         if eid not in events:continue
         start=events[eid][0]
-        if db.execute("""SELECT 1 FROM discord_dm_jobs WHERE guild_id=? AND user_id=? AND event_id=?
+        if execute_portable(db,"""SELECT 1 FROM discord_dm_jobs WHERE guild_id=? AND user_id=? AND event_id=?
           AND start_epoch=? AND server_id=?""",(gid,uid,eid,start,c["server_id"])).fetchone():continue
         job=current(db,gid,uid,did,eid,c["server_id"],start,now,events)
         if job:result.append(job)
@@ -113,15 +117,15 @@ def refresh_job(db,j,now):
     return current(db,j["gid"],j["uid"],j["did"],j["eid"],j["server"],j["start"],now)
 
 def reserve(db,j,now):
-    db.execute("BEGIN IMMEDIATE")
+    begin_raid_write(db)
     if not refresh_job(db,j,now):return None
     token=secrets.token_hex(16)
-    changed=db.execute("""INSERT OR IGNORE INTO discord_dm_jobs VALUES (?,?,?,?,?,?,'reserved',?)""",
+    changed=execute_portable(db,"""INSERT INTO discord_dm_jobs VALUES (?,?,?,?,?,?,'reserved',?) ON CONFLICT(guild_id,user_id,event_id,start_epoch,server_id) DO NOTHING""",
         (j["gid"],j["uid"],j["eid"],j["start"],j["server"],token,now)).rowcount
     return token if changed else None
 
 def finish(db,j,token,status):
-    db.execute("UPDATE discord_dm_jobs SET status=?,stamp=? WHERE reservation=? AND status='reserved'",
+    execute_portable(db,"UPDATE discord_dm_jobs SET status=?,stamp=? WHERE reservation=? AND status='reserved'",
                (status,int(time.time()),token))
 
 def install(bp,connect,write_user):
@@ -136,7 +140,7 @@ def install(bp,connect,write_user):
             c=config(db,g.site_id)
             if not c["server_id"] or request.form.get("server_id")!=c["server_id"]:abort(409)
             if enabled and link_guild(db,c["server_id"])!=g.site_id:abort(409)
-            db.execute("""INSERT INTO discord_dm_config VALUES (?,?,?) ON CONFLICT(guild_id)
+            execute_portable(db,"""INSERT INTO discord_dm_config VALUES (?,?,?) ON CONFLICT(guild_id)
               DO UPDATE SET server_id=excluded.server_id,enabled=excluded.enabled""",(g.site_id,c["server_id"],enabled))
             audit(db,user["id"],"discord.dm.settings",g.site_id)
         return redirect(url_for("portal.control_center",_anchor="discord-dm-admin"),code=303)
@@ -154,7 +158,7 @@ def install(bp,connect,write_user):
             c=config(db,g.site_id)
             if not account_link(db,user["id"]) or not c["server_id"] or request.form.get("server_id")!=c["server_id"]:abort(409)
             if enabled and (not active(db,g.site_id) or not link_member(db,g.site_id,user["id"])):abort(403)
-            db.execute("""INSERT INTO discord_dm_preferences VALUES (?,?,?,?,?,?) ON CONFLICT(guild_id,user_id)
+            execute_portable(db,"""INSERT INTO discord_dm_preferences VALUES (?,?,?,?,?,?) ON CONFLICT(guild_id,user_id)
               DO UPDATE SET subject=excluded.subject,server_id=excluded.server_id,enabled=excluded.enabled,minutes=excluded.minutes""",
               (g.site_id,user["id"],user["subject"],c["server_id"],enabled,minutes))
             audit(db,user["id"],"discord.dm.preference",g.site_id)
@@ -163,9 +167,9 @@ def install(bp,connect,write_user):
 async def run(bot,connect,base):
     now=int(time.time())
     with connect() as db:
-        db.execute("DELETE FROM discord_dm_jobs WHERE start_epoch<?",(now-30*86400,))
-        db.execute("UPDATE discord_dm_jobs SET status='uncertain' WHERE status='reserved' AND stamp<?",(now-600,))
-        gids=[r[0] for r in db.execute("SELECT guild_id FROM discord_dm_config WHERE enabled=1")]
+        execute_portable(db,"DELETE FROM discord_dm_jobs WHERE start_epoch<?",(now-30*86400,))
+        execute_portable(db,"UPDATE discord_dm_jobs SET status='uncertain' WHERE status='reserved' AND stamp<?",(now-600,))
+        gids=[r[0] for r in execute_portable(db,"SELECT guild_id FROM discord_dm_config WHERE enabled=1")]
     for gid in gids:
         with connect() as db:jobs=candidates(db,gid,int(time.time()))
         for j in jobs:

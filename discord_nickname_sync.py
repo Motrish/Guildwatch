@@ -1,3 +1,4 @@
+from database import execute_portable, begin_raid_write, named_rows, database_errors, json_array_select, snapshot_payload
 """Optional guild/account nickname sync. Manual changes pause automation."""
 import sqlite3
 import time
@@ -25,10 +26,10 @@ CREATE TABLE IF NOT EXISTS discord_nickname_preferences (
 BATCH=10
 
 def config(db,gid):
-    db.row_factory=sqlite3.Row
-    server=db.execute("SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
+    named_rows(db)
+    server=execute_portable(db,"SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
     server=server[0] if server else ""
-    row=db.execute("SELECT * FROM discord_nickname_config WHERE guild_id=? AND server_id=?",(gid,server)).fetchone()
+    row=execute_portable(db,"SELECT * FROM discord_nickname_config WHERE guild_id=? AND server_id=?",(gid,server)).fetchone()
     return dict(row) if row else dict(guild_id=gid,server_id=server,enabled=0,cursor=0)
 
 def active(db,gid):
@@ -37,7 +38,7 @@ def active(db,gid):
 
 def preferences(db,gid,uid):
     c=config(db,gid)
-    row=db.execute("""SELECT p.* FROM discord_nickname_preferences p JOIN bnet_identity b
+    row=execute_portable(db,"""SELECT p.* FROM discord_nickname_preferences p JOIN bnet_identity b
       ON b.user_id=p.user_id AND b.subject=p.subject JOIN discord_account_links l ON l.subject=p.subject
       WHERE p.guild_id=? AND p.user_id=? AND p.server_id=?""",(gid,uid,c["server_id"])).fetchone()
     return dict(row) if row else dict(enabled=0,include_rank=0,last_nick=None,status="disabled",checked=0,generation=0)
@@ -58,7 +59,7 @@ def desired(db,gid,uid,did,server):
     p=preferences(db,gid,uid)
     link=account_link(db,uid)
     if not link or link["discord_id"]!=did or not p["enabled"] or p["status"]=="manual":return None
-    roster=db.execute("SELECT fetched,attempted FROM bnet_rosters WHERE guild_id=? AND enabled=1",(gid,)).fetchone()
+    roster=execute_portable(db,"SELECT fetched,attempted FROM bnet_rosters WHERE guild_id=? AND enabled=1",(gid,)).fetchone()
     now=int(time.time())
     main=None
     if roster and now-21600<=roster["fetched"]<=now and roster["fetched"]==roster["attempted"]:
@@ -77,7 +78,7 @@ def install(bp,connect,write_user):
             c=config(db,g.site_id)
             if not c["server_id"] or request.form.get("server_id")!=c["server_id"]:abort(409)
             if enabled and link_guild(db,c["server_id"])!=g.site_id:abort(409)
-            db.execute("""INSERT INTO discord_nickname_config VALUES (?,?,?,0)
+            execute_portable(db,"""INSERT INTO discord_nickname_config VALUES (?,?,?,0)
               ON CONFLICT(guild_id) DO UPDATE SET server_id=excluded.server_id,enabled=excluded.enabled,cursor=0""",(g.site_id,c["server_id"],enabled))
             audit(db,user["id"],"discord.nickname.settings",g.site_id)
         return redirect(url_for("portal.control_center",_anchor="discord-nicknames"),code=303)
@@ -94,7 +95,7 @@ def install(bp,connect,write_user):
             reset=enabled and (not old["enabled"] or "resume" in request.form)
             if enabled and (not active(db,g.site_id) or (reset and "consent" not in request.form)):abort(400)
             status="pending" if reset else old["status"] if enabled else "disabled"
-            db.execute("""INSERT INTO discord_nickname_preferences
+            execute_portable(db,"""INSERT INTO discord_nickname_preferences
               (guild_id,user_id,subject,server_id,enabled,include_rank,last_nick,status,generation)
               VALUES (?,?,?,?,?,?,?,?,?)
               ON CONFLICT(guild_id,user_id) DO UPDATE SET subject=excluded.subject,server_id=excluded.server_id,
@@ -107,7 +108,7 @@ def install(bp,connect,write_user):
 
 async def run(bot,connect):
     with connect() as db:
-        gids=[r[0] for r in db.execute("SELECT guild_id FROM discord_nickname_config WHERE enabled=1")]
+        gids=[r[0] for r in execute_portable(db,"SELECT guild_id FROM discord_nickname_config WHERE enabled=1")]
     for gid in gids:await reconcile(bot,connect,gid)
 
 async def reconcile(bot,connect,gid):
@@ -115,11 +116,11 @@ async def reconcile(bot,connect,gid):
         c=active(db,gid)
         if not c:return
         server=c["server_id"]
-        targets=[tuple(row) for row in db.execute("""SELECT p.user_id,l.discord_id FROM discord_nickname_preferences p
+        targets=[tuple(row) for row in execute_portable(db,"""SELECT p.user_id,l.discord_id FROM discord_nickname_preferences p
           JOIN discord_account_links l USING(subject) WHERE p.guild_id=? AND p.server_id=? AND p.enabled=1
           AND p.status<>'manual' AND p.user_id>? ORDER BY p.user_id LIMIT ?""",(gid,server,c["cursor"],BATCH))]
         if not targets:
-            db.execute("UPDATE discord_nickname_config SET cursor=0 WHERE guild_id=?",(gid,))
+            execute_portable(db,"UPDATE discord_nickname_config SET cursor=0 WHERE guild_id=?",(gid,))
             return
     guild=bot.get_guild(int(server))
     me=None
@@ -150,9 +151,9 @@ async def reconcile(bot,connect,gid):
             except discord.Forbidden:status="permissions"
             except discord.HTTPException:status="unavailable"
         with connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+            begin_raid_write(db)
             if desired(db,gid,uid,did,server)==job:
-                db.execute("""UPDATE discord_nickname_preferences SET status=?,checked=?,
+                execute_portable(db,"""UPDATE discord_nickname_preferences SET status=?,checked=?,
                   last_nick=CASE WHEN ?='synced' THEN ? ELSE last_nick END
                   WHERE guild_id=? AND user_id=? AND generation=?""",
                   (status,int(time.time()),status,nick,gid,uid,p["generation"]))
@@ -160,4 +161,4 @@ async def reconcile(bot,connect,gid):
     with connect() as db:
         latest=active(db,gid)
         if latest and latest["server_id"]==server:
-            db.execute("UPDATE discord_nickname_config SET cursor=? WHERE guild_id=?",(targets[-1][0],gid))
+            execute_portable(db,"UPDATE discord_nickname_config SET cursor=? WHERE guild_id=?",(targets[-1][0],gid))

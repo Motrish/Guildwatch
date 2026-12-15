@@ -3,6 +3,7 @@ import hashlib
 from raid_signup import guest_plan_key
 import json
 import sqlite3
+from database import execute_portable, named_rows, raid_write_lock, begin_raid_write, snapshot_payload, update_snapshot
 import time
 from flask import abort, g, redirect, render_template, request, url_for
 from characters import SELECTABLE_SPECS, canonical_spec
@@ -37,9 +38,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS raid_plan_slot ON raid_plan_positions(guild_id
 ELIGIBLE=(*ATTENDING,5)
 
 def signups(db,gid,eid):
-    db.row_factory=sqlite3.Row
-    result=[dict(r) for r in db.execute("SELECT user_id,character_key,name,role,status,spec FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY user_id",(gid,eid))]
-    for row in db.execute("SELECT server_id,discord_id,character_key,name,role,status,spec,class_token FROM discord_guest_signups WHERE guild_id=? AND event_id=? ORDER BY server_id,discord_id",(gid,eid)):
+    named_rows(db)
+    result=[dict(r) for r in execute_portable(db,"SELECT user_id,character_key,name,role,status,spec FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY user_id",(gid,eid))]
+    for row in execute_portable(db,"SELECT server_id,discord_id,character_key,name,role,status,spec,class_token FROM discord_guest_signups WHERE guild_id=? AND event_id=? ORDER BY server_id,discord_id",(gid,eid)):
         s=dict(row)
         s["user_id"]=guest_plan_key(gid,eid,s.pop("server_id"),s.pop("discord_id"))
         s["guest"]=True
@@ -52,13 +53,13 @@ def signature(event,answers):
     return hashlib.sha256(json.dumps(identity,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
 
 def head(db,gid,eid):
-    db.row_factory=sqlite3.Row
-    r=db.execute("SELECT * FROM raid_plans WHERE guild_id=? AND event_id=?",(gid,eid)).fetchone()
+    named_rows(db)
+    r=execute_portable(db,"SELECT * FROM raid_plans WHERE guild_id=? AND event_id=?",(gid,eid)).fetchone()
     return dict(r) if r else dict(revision=0,draft_source="",published_source="",published_at=0)
 
 def positions(db,gid,eid,stage):
-    result=[dict(r) for r in db.execute("SELECT user_id,position,spec,role FROM raid_plan_positions WHERE guild_id=? AND event_id=? AND stage=? ORDER BY position=0,position,user_id",(gid,eid,stage))]
-    for row in db.execute("SELECT server_id,discord_id,position,spec,role FROM raid_guest_plan_positions WHERE guild_id=? AND event_id=? AND stage=?",(gid,eid,stage)):
+    result=[dict(r) for r in execute_portable(db,"SELECT user_id,position,spec,role FROM raid_plan_positions WHERE guild_id=? AND event_id=? AND stage=? ORDER BY position=0,position,user_id",(gid,eid,stage))]
+    for row in execute_portable(db,"SELECT server_id,discord_id,position,spec,role FROM raid_guest_plan_positions WHERE guild_id=? AND event_id=? AND stage=?",(gid,eid,stage)):
         p=dict(row);p["user_id"]=guest_plan_key(gid,eid,p.pop("server_id"),p.pop("discord_id"));result.append(p)
     return sorted(result,key=lambda p:(p["position"]==0,p["position"],str(p["user_id"])))
 
@@ -98,29 +99,32 @@ def validate(db,gid,event,answers,form):
     return plan
 
 def save(db,gid,event,answers,form,action):
+    raid_write_lock(db)
+    if not isinstance(db, sqlite3.Connection):
+        answers=signups(db,gid,event["id"])
     eid=event["id"];h=head(db,gid,eid);source=signature(event,answers)
     if form.get("revision")!=str(h["revision"]) or form.get("source")!=source:abort(409,"Anmeldung oder Aufstellung wurde geändert. Bitte erneut öffnen.")
     plan=validate(db,gid,event,answers,form) if action!="unpublish" else []
     if action=="publish" and form.get("confirm")!="1":abort(400)
-    db.execute("INSERT OR IGNORE INTO raid_plans(guild_id,event_id) VALUES (?,?)",(gid,eid))
+    execute_portable(db,"INSERT INTO raid_plans(guild_id,event_id) VALUES (?,?) ON CONFLICT(guild_id,event_id) DO NOTHING",(gid,eid))
     if action=="unpublish":
-        db.execute("DELETE FROM raid_plan_positions WHERE guild_id=? AND event_id=? AND stage='published'",(gid,eid))
-        db.execute("DELETE FROM raid_guest_plan_positions WHERE guild_id=? AND event_id=? AND stage='published'",(gid,eid))
-        db.execute("UPDATE raid_plans SET revision=revision+1,published_source='',published_at=0 WHERE guild_id=? AND event_id=?",(gid,eid))
+        execute_portable(db,"DELETE FROM raid_plan_positions WHERE guild_id=? AND event_id=? AND stage='published'",(gid,eid))
+        execute_portable(db,"DELETE FROM raid_guest_plan_positions WHERE guild_id=? AND event_id=? AND stage='published'",(gid,eid))
+        execute_portable(db,"UPDATE raid_plans SET revision=revision+1,published_source='',published_at=0 WHERE guild_id=? AND event_id=?",(gid,eid))
         return
     stages=("draft","published") if action=="publish" else ("draft",)
     for stage in stages:
-        db.execute("DELETE FROM raid_plan_positions WHERE guild_id=? AND event_id=? AND stage=?",(gid,eid,stage))
-        db.execute("DELETE FROM raid_guest_plan_positions WHERE guild_id=? AND event_id=? AND stage=?",(gid,eid,stage))
-        guests={guest_plan_key(gid,eid,r[0],r[1]):(r[0],r[1]) for r in db.execute("SELECT server_id,discord_id FROM discord_guest_signups WHERE guild_id=? AND event_id=?",(gid,eid))}
+        execute_portable(db,"DELETE FROM raid_plan_positions WHERE guild_id=? AND event_id=? AND stage=?",(gid,eid,stage))
+        execute_portable(db,"DELETE FROM raid_guest_plan_positions WHERE guild_id=? AND event_id=? AND stage=?",(gid,eid,stage))
+        guests={guest_plan_key(gid,eid,r[0],r[1]):(r[0],r[1]) for r in execute_portable(db,"SELECT server_id,discord_id FROM discord_guest_signups WHERE guild_id=? AND event_id=?",(gid,eid))}
         for p in plan:
             if p["user_id"] in guests:
-                db.execute("INSERT INTO raid_guest_plan_positions VALUES (?,?,?,?,?,?,?,?)",(gid,eid,stage,*guests[p["user_id"]],p["position"],p["spec"],p["role"]))
+                execute_portable(db,"INSERT INTO raid_guest_plan_positions VALUES (?,?,?,?,?,?,?,?)",(gid,eid,stage,*guests[p["user_id"]],p["position"],p["spec"],p["role"]))
             else:
-                db.execute("INSERT INTO raid_plan_positions VALUES (?,?,?,?,?,?,?)",(gid,eid,stage,p["user_id"],p["position"],p["spec"],p["role"]))
-    db.execute("UPDATE raid_plans SET revision=revision+1,draft_source=? WHERE guild_id=? AND event_id=?",(source,gid,eid))
+                execute_portable(db,"INSERT INTO raid_plan_positions VALUES (?,?,?,?,?,?,?)",(gid,eid,stage,p["user_id"],p["position"],p["spec"],p["role"]))
+    execute_portable(db,"UPDATE raid_plans SET revision=revision+1,draft_source=? WHERE guild_id=? AND event_id=?",(source,gid,eid))
     if action=="publish":
-        db.execute("UPDATE raid_plans SET published_source=?,published_at=? WHERE guild_id=? AND event_id=?",(source,int(time.time()),gid,eid))
+        execute_portable(db,"UPDATE raid_plans SET published_source=?,published_at=? WHERE guild_id=? AND event_id=?",(source,int(time.time()),gid,eid))
 
 def published(db,gid,event):
     """Return no plan if the underlying signup/metadata version changed."""
@@ -138,9 +142,9 @@ def published(db,gid,event):
 
 def attach(db,gid,events):
     """Attach published plans to internal event objects only; callers filter visibility."""
-    db.row_factory=sqlite3.Row
-    if db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='signups'",(gid,)).fetchone():return
-    ids={r[0] for r in db.execute("SELECT event_id FROM raid_plans WHERE guild_id=? AND published_source<>''",(gid,))}
+    named_rows(db)
+    if execute_portable(db,"SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='signups'",(gid,)).fetchone():return
+    ids={r[0] for r in execute_portable(db,"SELECT event_id FROM raid_plans WHERE guild_id=? AND published_source<>''",(gid,))}
     for e in events:
         if e["id"] in ids and e.get("source")=="web":
             plan=published(db,gid,e)
@@ -160,9 +164,10 @@ def install(bp,connect,manage,write_owner,read_data,find_event):
             if request.method=="POST":
                 action=request.form.get("action")
                 if action not in ("save","publish","unpublish"):abort(400)
+                raid_write_lock(db)
                 obj=write_owner(db,gid,"event.plan."+action,permission="events")
-                if not obj["approved"] or db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='signups'",(gid,)).fetchone():abort(404)
-            else:db.execute("BEGIN")
+                if not obj["approved"] or execute_portable(db,"SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='signups'",(gid,)).fetchone():abort(404)
+            elif isinstance(db, sqlite3.Connection):execute_portable(db,"BEGIN")
             event=find_event(read_data(db,obj),eid)
             if not event:abort(404)
             answers=signups(db,gid,eid)
