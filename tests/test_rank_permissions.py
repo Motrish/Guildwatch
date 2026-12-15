@@ -35,3 +35,12 @@ class RankPermissionTest(unittest.TestCase):
         self.assertIsNone(policy.allows(self.db,"b",2,"events_read"))
         with self.assertRaises(RuntimeError):policy.save(self.db,"a",0,values)
         with self.assertRaises(ValueError):policy.save(self.db,"a",1,{})
+
+    def test_publication_stops_after_activation(self):
+        self.assertTrue(policy.publication_allowed(self.db,"a","events_read"))
+        values={(r,k):2 for r in (0,5) for k in policy.KEYS}
+        policy.save(self.db,"a",0,values)
+        self.assertFalse(policy.publication_allowed(self.db,"a","events_read"))
+        self.assertFalse(policy.publication_allowed(self.db,"a","loot_read"))
+        self.assertFalse(policy.publication_allowed(self.db,"a","recipes_read"))
+        self.assertTrue(policy.publication_allowed(self.db,"b","events_read"))

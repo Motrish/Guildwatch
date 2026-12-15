@@ -83,6 +83,8 @@ def current(db,gid,uid,did,eid,server,start,now,events=None):
     p=preferences(db,gid,uid)
     link=account_link(db,uid)
     if not p["enabled"] or not link or link["discord_id"]!=did or not link_member(db,gid,uid):return None
+    from rank_permissions import allows
+    if allows(db,gid,uid,"events_read") is False or allows(db,gid,uid,"discord_reminders") is False:return None
     e=(event_map(db,gid) if events is None else events).get(eid)
     if not e or e[0]!=start or not start-p["minutes"]*60<=now<start:return None
     row=db.execute("SELECT status FROM event_signups WHERE guild_id=? AND event_id=? AND user_id=?",(gid,eid,uid)).fetchone()

@@ -283,7 +283,7 @@
 </section>
 <section class="panel">
 {% include "rank_permissions.html" %}
-<h1>{{ "Gildenrollen"|ui }}</h1>
+{% if not policy_revision %}<h1>{{ "Gildenrollen"|ui }}</h1>
 <p class="muted">{{"Gildenleitung und Plattformadministration vergeben Rollen. Ein aktiver Lesezugang ist Voraussetzung."|ui}}</p>
 <dl>{% for key,info in role_options.items() %}<dt><strong>{{ (info[0])|ui }}</strong></dt><dd class="muted">{{ (info[1])|ui }}</dd>{% endfor %}</dl>
 <form class="inline" method="get"><label>{{ "Mitglied suchen"|ui }}<input name="q" value="{{q}}" maxlength="100"></label><button class="secondary">{{action_icon('search')}}<span class="action-label">{{ "Suchen"|ui }}</span></button></form>
@@ -299,6 +299,7 @@
 {% if page>1 %}<a class="btn secondary" href="{{url_for('portal.roles',gid=guild.id,q=q,page=page-1)}}">{{action_icon('back')}}<span class="action-label">{{ "Zurück"|ui }}</span></a>{% endif %}
 {% if has_next %}<a class="btn secondary" href="{{url_for('portal.roles',gid=guild.id,q=q,page=page+1)}}">{{action_icon('next')}}<span class="action-label">{{ "Weiter"|ui }}</span></a>{% endif %}
 </nav>{% endif %}
+{% endif %}
 </section>
 {% elif view=='my-characters' %}
 <section class="panel my-character-panel">

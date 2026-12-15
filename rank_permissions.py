@@ -8,6 +8,8 @@ GROUPS = (
     ("Mitglieder & Charaktere", (("roster_read","Mitglieder sehen"),("characters_read","Charakterprofile sehen"))),
     ("Berufe & Rezepte", (("recipes_read","Berufe und Rezepte sehen"),)),
     ("Raid & Loot", (("loot_read","Loot sehen"),)),
+    ("Discord", (("discord_recipe","Discord-Rezeptabfrage"),("discord_reminders","Persönliche Raid-Erinnerungen"))),
+    ("Gildenverwaltung", (("guild_visibility","Modulfreigaben verwalten"),)),
 )
 KEYS = frozenset(k for _, items in GROUPS for k,_ in items)
 EVENT_WRITES = frozenset(("events_create","events_edit","events_delete","events_visibility","events_roster","events_plan","events_series"))
@@ -36,6 +38,7 @@ def initial(db,gid,rank,key):
         return 2 if row and rank in json.loads(row[0]).get("calendar_ranks",[]) else 0
     if key=="events_read":return 1
     if key=="events_signup":return 2
+    if key in ("discord_recipe","discord_reminders"):return 1
     table={"roster_read":"roster_visibility","characters_read":"roster_visibility","recipes_read":"recipe_visibility","loot_read":"guild_view_visibility"}.get(key)
     if not table:return 0
     sql="SELECT visible FROM "+table+" WHERE guild_id=?"+(" AND module='loot'" if key=="loot_read" else "")
@@ -68,3 +71,17 @@ def allows(db,gid,uid,key,minimum=1):
     if not access or not valid_rank(access[0]):return False
     value=db.execute("SELECT level FROM rank_permissions WHERE guild_id=? AND rank=? AND permission=?",(gid,access[0],key)).fetchone()
     return bool(value and value[0]>=minimum)
+
+def publication_allowed(db,gid,key):
+    """Unbound audiences cannot be evaluated per user. Fail closed after activation."""
+    return key in ("events_read","loot_read","recipes_read") and not revision(db,gid)
+
+def migration_losses(db,gid,values):
+    """Report legacy individual raid delegates not covered by the proposed matrix."""
+    losses=[]
+    for uid, in db.execute("SELECT user_id FROM guild_roles WHERE guild_id=? AND role='raid_leader'",(gid,)):
+        access=auto_access(db,gid,uid)
+        rank=access[0] if access else None
+        if values.get((rank,"events_read"),0)<1 or any(values.get((rank,k),0)<2 for k in EVENT_WRITES):
+            losses.append(uid)
+    return losses

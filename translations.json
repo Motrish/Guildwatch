@@ -873,5 +873,7 @@
   "Berechtigungen nach Gildenrang": "Permissions by guild rank",
   "Berechtigungen gespeichert.": "Permissions saved.",
   "Berechtigungen wurden inzwischen geändert. Bitte neu laden.": "Permissions changed. Reload the page.",
-  "Ungültige Berechtigungsmatrix.": "Invalid permission matrix."
+  "Ungültige Berechtigungsmatrix.": "Invalid permission matrix.",
+  "Migration ausdrücklich bestätigen.": "Explicitly confirm migration.",
+  "Rangmatrix ist aktiv.": "Rank matrix is active."
 }

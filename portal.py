@@ -189,6 +189,8 @@ def install(app, connect):
             decision=rank_permissions.allows(db,obj["id"],user["id"],permission,2)
             if decision is not None:return decision
             permission="events"
+        elif permission=="guild_visibility":
+            return rank_permissions.allows(db,obj["id"],user["id"],permission,2) is True
         required_role = delegated_roles.get(permission)
         if not required_role or not obj["approved"]:
             return False
@@ -1243,10 +1245,11 @@ def install(app, connect):
             policy_ranks=rank_permissions.ranks(db,gid)
             policy=rank_permissions.matrix(db,gid)
             policy_revision=rank_permissions.revision(db,gid)
+            migration_losses=rank_permissions.migration_losses(db,gid,policy) if not policy_revision else []
         return render_template("portal.html", view="roles", guild=obj, role_options=guild_roles,
                                role_members=members[:50], q=query, page=page, has_next=len(members)>50,
                                rank_names=rank_names, rank_numbers=rank_numbers, rank_revision=rank_revision,
-                               policy_ranks=policy_ranks, policy=policy, policy_revision=policy_revision, permission_groups=rank_permissions.GROUPS)
+                               policy_ranks=policy_ranks, policy=policy, policy_revision=policy_revision, permission_groups=rank_permissions.GROUPS, migration_losses=migration_losses)
 
     @bp.post("/settings/roles/permissions")
     def save_rank_permissions():
@@ -1262,6 +1265,7 @@ def install(app, connect):
                 match=re.fullmatch(r"perm_(0|[1-9][0-9]{0,2})_([a-z_]+)",key)
                 if not match or len(request.form.getlist(key))!=1 or request.form[key] not in ("0","1","2"):abort(400)
                 values[int(match[1]),match[2]]=int(request.form[key])
+            if not rank_permissions.revision(db,gid) and request.form.get("confirm_migration")!="1":abort(400,"Migration ausdrücklich bestätigen.")
             try:rank_permissions.save(db,gid,int(raw),values)
             except RuntimeError:abort(409,"Berechtigungen wurden inzwischen geändert. Bitte neu laden.")
             except ValueError:abort(400,"Ungültige Berechtigungsmatrix.")
@@ -1303,6 +1307,7 @@ def install(app, connect):
             obj = write_owner(db, gid, "role.assign."+role+"."+str(uid))
             site = db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
             target = db.execute("SELECT admin FROM users WHERE id=?", (uid,)).fetchone()
+            if rank_permissions.revision(db,gid):abort(409,"Rangmatrix ist aktiv.")
             if not site or site[0] != gid or not obj["approved"] or not target or target["admin"] or obj["owner"] == uid:
                 abort(404)
             if not member_of(db, gid, uid):
@@ -1713,6 +1718,7 @@ def install(app, connect):
         with connect() as db:
             current=write_owner(db,gid,"key.create")
             if not current["approved"]:abort(403)
+            if kind=="calendar" and rank_permissions.revision(db,gid):abort(409,"Rangmatrix ist aktiv.")
             if db.execute("SELECT count(*) FROM guild_keys WHERE guild_id=? AND revoked=0",(gid,)).fetchone()[0]>=100:abort(429,"Zu viele aktive Schlüssel.")
             db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES (?,?,?,?,?)",(gid,digest(token),kind,label,int(time.time())))
         return render_template("portal.html",view="key",guild=obj,token=token,kind=kind)
@@ -1802,14 +1808,14 @@ def install(app, connect):
         obj=guild(gid)
         if obj["visibility"] not in ("public","unlisted"): abort(404)
         with connect() as db:
-            if rank_permissions.revision(db,gid):abort(404)
+            if not rank_permissions.publication_allowed(db,gid,"events_read"):abort(404)
         return feed(obj)
     @bp.get("/calendar/<token>.ics")
     def private_feed(token):
         k=key_for(token,"calendar")
         if not k: abort(404)
         with connect() as db:
-            if rank_permissions.revision(db,k["guild_id"]):abort(404)
+            if not rank_permissions.publication_allowed(db,k["guild_id"],"events_read"):abort(404)
         return feed(guild(k["guild_id"]))
     def personal_allowed(obj,uid):
         if not obj["approved"] or not obj["calendar"] or not obj["names"] or not obj["statuses"]:return False
