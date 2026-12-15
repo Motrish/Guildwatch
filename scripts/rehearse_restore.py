@@ -182,7 +182,7 @@ def rehearse(source, binaries):
         raise ValueError("Remove inherited PostgreSQL settings before running")
     report = {"started_utc": datetime.now(timezone.utc).isoformat(), "scope": "local_rehearsal",
               "production_rpo_seconds": None, "production_rto_seconds": None}
-    with tempfile.TemporaryDirectory(prefix="gw-restore-", dir="/tmp") as tmp:
+    with tempfile.TemporaryDirectory(prefix="gw-restore-") as tmp:
         directory = Path(tmp)
         offline = directory / "offline.db"
         archive = directory / "backup.dump"

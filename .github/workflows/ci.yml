@@ -76,6 +76,30 @@ jobs:
           if docker compose logs --no-color guildwatch | grep -q 'Control server error'; then exit 1; fi
           docker compose exec -T guildwatch python -c 'import os; assert os.getuid()!=0'
           test "$(docker inspect "$(docker compose ps -q guildwatch)" --format '{{.HostConfig.ReadonlyRootfs}}')" = true
+          # Exercise the disconnected staging image against this disposable
+          # Compose volume and an independent closed backup, never a live host.
+          before=$(docker compose ps -q guildwatch)
+          scratch=$(mktemp -d)
+          bash scripts/staging-restore.sh --compose "$PWD" > "$scratch/volume.json"
+          test "$(docker compose ps -q guildwatch)" = "$before"
+          curl -fsS http://127.0.0.1:8080/health
+          GUILDWATCH_DB="$scratch/fixture.db" PYTHONPATH=tests python -c 'from test_sqlite_to_postgres import SEED; exec(SEED)'
+          sha256sum "$scratch/fixture.db" > "$scratch/before"
+          bash scripts/staging-restore.sh --backup "$scratch/fixture.db" > "$scratch/backup.json"
+          sha256sum --check "$scratch/before"
+          python - "$scratch" "$(git rev-parse HEAD)" <<'PYTHON'
+          import json, sys
+          from pathlib import Path
+          for kind in ("volume", "backup"):
+              report = json.loads((Path(sys.argv[1]) / (kind + ".json")).read_text())
+              assert report["scope"] == "docker_rehearsal"
+              assert report["source_kind"] == kind and report["candidate"] == sys.argv[2]
+              assert report["parity"] and report["post_import_write_recovered"]
+              assert report["postgres_version"] // 10000 == 17
+              assert report["rows"] >= (10 if kind == "backup" else 1)
+              assert report["production_rpo_seconds"] is None and report["production_rto_seconds"] is None
+              print("Isolated Docker restore", kind, report["tables"], report["rows"], report["postgres_version"])
+          PYTHON
       - name: PostgreSQL Compose lifecycle and health regression
         env:
           GUILDWATCH_BIND_ADDRESS: 127.0.0.1

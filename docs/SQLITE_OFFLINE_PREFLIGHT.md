@@ -23,6 +23,49 @@ Before PostgreSQL accepts new writes, stop the new services and start the previo
 
 The importer rejects additional target relations even if they are empty: only tables defined by the versioned PostgreSQL schema are accepted. CI reports synthetic backup and import/start elapsed time and rehearses reopening a separate SQLite copy. These timings and row-parity checks are not a target-host RPO/RTO guarantee; the representative restore and operator objectives are still required.
 
+## Docker rehearsal on the target host
+
+Use a separate checkout on the Linux Docker host. Leave the running installation
+on its current branch. The example uses its existing /docker/Guildwatch directory.
+Run the commands as a user with local Docker access. The image build downloads
+packages. The rehearsal itself runs with networking disabled, no host ports,
+no application credentials from the environment, two CPUs and a 2 GiB limit.
+Keep enough free Docker storage for the input, two databases, WAL and the
+archive. The script runs only committed code from the candidate's HEAD.
+
+```bash
+git clone --single-branch --branch feature/postgres-phase7-benchmark \
+  https://github.com/Motrish/Guildwatch.git /docker/Guildwatch-staging
+cd /docker/Guildwatch-staging
+git rev-parse HEAD
+umask 077
+bash scripts/staging-restore.sh --compose /docker/Guildwatch
+```
+
+Check the revision against the reviewed PR before running. For another Compose
+project name, set COMPOSE_PROJECT_NAME to the name used when it was started.
+The script checks the running web container's database settings and mounts
+only its named /data volume read-only. SQLite's backup API takes a snapshot
+including committed WAL data. A read lock can briefly delay writes. Schedule
+the test outside peak hours. No service is stopped, restarted or upgraded.
+If the volume uses a custom path or the read-only snapshot fails, use a
+standalone SQLite backup from the existing backup process.
+
+```bash
+bash scripts/staging-restore.sh --backup /isolated/backup.db
+```
+
+Use a closed backup produced with the SQLite backup API. Never copy just the
+main file of an active WAL database. The backup mode streams the file through
+stdin to the isolated container after the build. Both paths use PostgreSQL 17,
+a private temporary volume removed with the container and the archive checks
+below. No durable backup is created. The built image contains committed code
+only. A zero exit status and a complete JSON report with the expected candidate,
+source_kind, parity and post_import_write_recovered confirm the rehearsal.
+Record the report privately. For example, append `> "$(mktemp ./restore-XXXXXXXX.json)"`
+to a command and check its exit status before using the report. Keep live QA
+and recovery targets separate. A failed rehearsal must never trigger cutover.
+
 ## Rehearse the full archive restore without a target DSN (#172, #176)
 
 Use a **trusted, offline SQLite copy** in an isolated Linux staging environment
