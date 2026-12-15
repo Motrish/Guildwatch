@@ -21,6 +21,48 @@ From the checkout, use a private directory outside the repository. The helper us
 
 Keep encrypted off-host copies. Protect .env, Compose settings, proxy configuration and the updater verification key separately. Dumps contain user data and secrets. Schedule regular backups in addition to pre-update backups.
 
+## Scheduled PostgreSQL backups (systemd)
+
+Run the backup on the Docker host, not inside the application container. The host needs Python 3.11+, systemd, Bash, GNU coreutils and working Docker Compose. Use the actual deployment project name (confirm with `docker compose ls`) and a trusted root-controlled checkout. The timer deliberately uses a separate directory for scheduled backups; never point it at the signed updater's pre-update backups or an unrelated archive collection.
+
+As root, from the reviewed Guildwatch checkout:
+
+    install -d -m 0700 /var/backups/guildwatch/scheduled /etc/guildwatch
+    install -d -m 0755 /usr/local/lib/guildwatch-backup
+    install -o root -g root -m 0755 scripts/scheduled-postgres-backup.py /usr/local/lib/guildwatch-backup/
+    install -o root -g root -m 0644 deploy/systemd/guildwatch-backup{,-monitor}.{service,timer} /etc/systemd/system/
+
+Create `/etc/guildwatch/backup.env` as root with mode 0600. Example for a deployment at /docker/Guildwatch with Compose project guildwatch:
+
+    GUILDWATCH_BACKUP_CHECKOUT=/docker/Guildwatch
+    GUILDWATCH_BACKUP_DIRECTORY=/var/backups/guildwatch/scheduled
+    COMPOSE_PROJECT_NAME=guildwatch
+
+Use absolute, canonical paths (no symlink aliases). The backup directory must already exist, be owned by the service user, have no group/other access and be outside the checkout. The config must contain no database credentials; the existing Compose helper uses the database container's local access. Verify the deployment project and paths before enabling the timer. Root has Docker privileges; neither unit grants them to the application. Do not let an untrusted user modify the checkout or service files.
+
+    chmod 600 /etc/guildwatch/backup.env
+    systemctl daemon-reload
+    systemctl start guildwatch-backup.service
+    systemctl start guildwatch-backup-monitor.service
+    systemctl enable --now guildwatch-backup.timer guildwatch-backup-monitor.timer
+    systemctl list-timers --all 'guildwatch-backup*'
+
+Backups run at 00:00, 06:00, 12:00 and 18:00 UTC. Persistent timers catch up after host downtime (one missed invocation, not every missed backup). A manual first backup is mandatory. The scheduler calls the existing custom-format pg_dump/pg_restore validation helper; it hashes and synchronizes the resulting private archive, atomically records successful backup metadata, and only then removes matching regular, private scheduled archives older than exactly 30 days by modification time. It never follows symlinks, traverses subdirectories or deletes the latest archive or hardlinked files. A process lock rejects overlapping scheduled runs. Failed backups preserve previous valid backups and skip retention. A failed cleanup is also reported as a failure. Interrupted temporary files may need a separate operator review; they are not automatically deleted by retention.
+
+The independent monitor runs every 15 minutes. It fails on missing/failed/overdue attempts, a missing or altered latest archive, invalid metadata or permissions, and a backup older than seven hours from its start. The seven-hour alert threshold allows one hour of operational grace; the scheduled interval is six hours, not a proven six-hour RPO. A check reads the latest archive to verify its SHA-256, so account for I/O on large installations. Neither the status file nor the checksum protects against a privileged attacker who can rewrite both. Copy archives and protected configuration to encrypted off-host storage under a separate retention policy. Local backups alone do not protect against host loss.
+
+    systemctl status guildwatch-backup.service guildwatch-backup-monitor.service
+    journalctl -u guildwatch-backup.service -u guildwatch-backup-monitor.service -n 50 --no-pager
+    python3 /usr/local/lib/guildwatch-backup/scheduled-postgres-backup.py check --directory /var/backups/guildwatch/scheduled
+
+The check emits a small JSON result and exits nonzero on failure, suitable for an existing external monitoring agent. The units enter a failed state on error and write redacted output to the journal. Configure external alert delivery or an operator-specific systemd OnFailure hook independently; there is no built-in mail, Discord or Prometheus endpoint and no automatic external notification. Monitor the timers themselves externally, too: a stopped host or disabled timer cannot report its own outage.
+
+Keep the private status file with the scheduled archives. If it is invalid, the wrapper fails closed rather than pruning any files. Investigate locally before moving it aside and running a new backup. Never share raw archives or the private metadata file. Review the systemd units and reinstall the script and unit files from a trusted updated checkout when changing backup automation; reload systemd afterwards. To disable scheduling without deleting any backups:
+
+    systemctl disable --now guildwatch-backup.timer guildwatch-backup-monitor.timer
+
+The signed updater's separate pre-update backups retain their existing policy and are not pruned by these timers. Database-only backups do not include .env, asset volumes, proxy configuration or the verification key. Test complete recovery and off-host retrieval before accepting RPO/RTO (#48/#176).
+
 ## Recovery rehearsal
 
 Use an isolated host, a new project name, the original application version and a trusted archive. Block outbound integrations before starting application processes. Set `archive` to the absolute path of the copied dump. Start only PostgreSQL so the destination database remains empty. Never point these commands at an existing installation.
