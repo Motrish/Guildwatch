@@ -49,13 +49,19 @@
         if(version===revision)results.removeAttribute("aria-busy");
       }
     }
-    function schedule(delay=160){
+    function schedule(delay=160,target=url()){
       clearTimeout(timer);
       if(controller)controller.abort();
-      const version=++revision,target=url();
+      const version=++revision;
       results.setAttribute("aria-busy","true");
       timer=setTimeout(()=>refresh(target,version),delay);
     }
+    layout.addEventListener("click",event=>{
+      const link=event.target.closest("[data-recipe-page]");
+      if(!link||!results.contains(link)||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+      event.preventDefault();
+      schedule(0,new URL(link.href,location.href));
+    });
     form.addEventListener("input",event=>{if(!event.isComposing&&event.target.matches("input[type=search]"))schedule();});
     form.addEventListener("compositionend",event=>{if(event.target.matches("input[type=search]"))schedule();});
     form.addEventListener("change",event=>{if(event.target.matches("select"))schedule(0);});

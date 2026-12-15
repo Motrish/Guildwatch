@@ -1198,6 +1198,42 @@ class PortalTest(unittest.TestCase):
         with connect() as db:db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=1")
         self.assertNotIn("Test Mage",self.c.get("/dashboard").text)
 
+    def test_guild_recipe_pagination_bounds_large_crafter_lists(self):
+        self.addCleanup(self.clear_setup_config)
+        self.login()
+        now=int(time.time())
+        realm="Forever:EU:PvE:Alliance"
+        suffixes=[chr(97+i//26)+chr(97+i%26) for i in range(100)]
+        roster=[dict(id=1000+i,name="Fixture Crafter "+suffix.title(),slug="fixture-crafter-"+suffix,classToken="MAGE",level=60) for i,suffix in enumerate(suffixes)]
+        cache=dict(professions=[dict(id=171,name="Alchemie",skill=300,maximum=300,recipes=["Fixture Recipe %03d"%i for i in range(35)])])
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now,now,json.dumps(roster)))
+            execute_many(db,"INSERT INTO armory_sections VALUES ('eu',%s,'professions',%s,%s)",
+                         [(p["slug"],now,json.dumps(cache)) for p in roster])
+        path="/guild/recipes"
+        query=dict(profession="171",q="Fixture Recipe")
+        for page,count in ((1,15),(2,15),(3,5),(999,5),(-1,15)):
+            params=dict(query,page=page)
+            full=self.c.get(path,query_string=params)
+            self.assertEqual(full.status_code,200)
+            self.assertLess(len(full.data),2*1024*1024)
+            self.assertEqual(full.text.count('class="module-row profession-recipe"'),count)
+            fragment=self.c.get(path,query_string=dict(params,recipe_results="1"))
+            self.assertEqual(fragment.status_code,200)
+            self.assertIn(fragment.text.strip(),full.text)
+            self.assertIn("Fixture Crafter Dv",fragment.text)
+        first=self.c.get(path,query_string=query).text
+        second=self.c.get(path,query_string=dict(query,page=2)).text
+        self.assertIn('data-recipe-page="next"',first)
+        self.assertIn('data-recipe-page="previous"',second)
+        self.assertIn("Fixture Recipe 000",first)
+        self.assertNotIn("Fixture Recipe 000",second)
+        self.assertIn("Fixture Recipe 015",second)
+        self.assertIn("Fixture Recipe 034",self.c.get(path,query_string=dict(q="Fixture Recipe 034")).text)
+        self.assertEqual(app.test_client().get(path,query_string=dict(page=2,recipe_results="1")).status_code,404)
+
     def test_native_recipe_page_and_discord_use_blizzard_cache(self):
         from discord_bot import lookup
         self.addCleanup(self.clear_setup_config)
