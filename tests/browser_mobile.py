@@ -216,6 +216,8 @@ try:
             visit("/dashboard")
             assert page.locator(".profile-avatar img").get_attribute("src").startswith("/assets/local/")
             visit("/guild/g1/settings")
+            for section in ("access","members","professions","discord","loot","events"):
+                visit("/guild/g1/settings/"+section)
             visit("/guild/g1/roster")
             visit("/my-characters")
             forms=page.locator(".character-spec-form")
@@ -317,7 +319,7 @@ try:
                     assert svg.get_attribute("aria-hidden")=="true"
                     assert svg.get_attribute("focusable")=="false"
                 assert group.locator('a[aria-current="page"] svg.nav-icon').count()==1
-            for path in ("/settings/account","/settings/my-characters","/settings/guild","/settings/roles","/settings/admin/appearance"):
+            for path in ("/settings/account","/settings/my-characters","/settings/guild","/settings/guild/access","/settings/guild/members","/settings/guild/professions","/settings/guild/discord","/settings/guild/loot","/settings/guild/events","/settings/roles","/settings/admin/appearance"):
                 assert tabs.locator('a[href="'+path+'"]').is_visible(),(width,path)
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1"),width
         with page.expect_navigation():

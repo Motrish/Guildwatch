@@ -879,5 +879,7 @@
   "Specc speichern": "Save spec",
   "Portal & Design": "Portal & appearance",
   "Warcraft Logs": "Warcraft Logs",
-  "Discord-Katalog nicht verfügbar. Bot-Konfiguration in den Discord-Einstellungen prüfen.": "Discord catalog unavailable. Check bot configuration in Discord settings."
+  "Discord-Katalog nicht verfügbar. Bot-Konfiguration in den Discord-Einstellungen prüfen.": "Discord catalog unavailable. Check bot configuration in Discord settings.",
+  "Mitglieder & Armory": "Members & Armory",
+  "Gilden-Discord": "Guild Discord"
 }

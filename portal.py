@@ -863,7 +863,7 @@ def install(app, connect):
     def single_guild_urls(endpoint, values):
         if endpoint in {"portal."+name for name in (
             "guild_overview","guild_page","module_page","recipe_page","character_page",
-            "roles","roster_page","month_page","settings","approve","discord_settings","module_settings","recipe_settings","assign_role","blizzard_roster_settings","roster_settings","respond","native_event","create_key","revoke","event_visibility","personal_create","raid_plan_page","raid_series_page","wishlist_page"
+            "roles","roster_page","month_page","settings","guild_settings_section","approve","discord_settings","module_settings","recipe_settings","assign_role","blizzard_roster_settings","roster_settings","respond","native_event","create_key","revoke","event_visibility","personal_create","raid_plan_page","raid_series_page","wishlist_page"
         )} and g.get("site_id") and values.get("gid") == g.site_id:
             values.pop("gid")
 
@@ -872,17 +872,21 @@ def install(app, connect):
         require_login()
         return redirect(url_for("portal.account"))
 
-    def settings_nav():
+    guild_settings_sections = {"access":"Keys und Zugänge","members":"Mitglieder & Armory","professions":"Rezepte & Berufe","discord":"Gilden-Discord","loot":"Raid & Loot","events":"Einzelne Events"}
+
+    def settings_nav(obj=None):
         if not g.user: return []
         tabs = [("account","Account",url_for("portal.account")),
                 ("my-characters","Meine Charaktere",url_for("portal.my_characters"))]
-        if g.site_id:
-            obj = guild(g.site_id)
+        if g.site_id or obj is not None:
+            obj = guild(g.site_id) if g.site_id else obj
             if owner(obj):
-                tabs.append(("settings","Gilde",url_for("portal.settings",gid=g.site_id)))
+                tabs.append(("settings","Gilde",url_for("portal.settings",gid=obj["id"])))
+                tabs.extend(("guild-"+key,title,url_for("portal.guild_settings_section",gid=obj["id"],section=key))
+                            for key,title in guild_settings_sections.items() if key not in g.disabled)
                 if obj["approved"]:
-                    tabs.append(("roles","Rollen",url_for("portal.roles",gid=g.site_id)))
-            if g.user["admin"]:
+                    tabs.append(("roles","Rollen",url_for("portal.roles",gid=obj["id"])))
+            if g.site_id and g.user["admin"]:
                 tabs.extend(("admin-"+key, title, url_for("portal.admin_section",section=key)) for key,title in admin_sections.items())
                 tabs.extend([("diagnostics","Systemdiagnose",url_for("portal.system_diagnostics")),
                              ("security-audit","Sicherheitsprotokoll",url_for("portal.security_audit"))])
@@ -1007,7 +1011,7 @@ def install(app, connect):
                 if not current["approved"]:abort(403)
                 if not execute_portable(db,"UPDATE discord_config SET news_channel=?,raid_channel=?,recipe_channel=?,enabled=?,event_news=?,loot_news=?,participant_names=? WHERE guild_id=?",(*channels,*flags,gid)).rowcount:abort(400,"Discord-Server zuerst durch Plattformadministrator zuordnen.")
         flash("Discord-Einstellungen gespeichert.")
-        return redirect(url_for("portal.settings",gid=gid))
+        return redirect(url_for("portal.guild_settings_section",gid=gid,section="discord"))
     @bp.post("/guild/<gid>/module-visibility")
     @bp.post("/settings/guild/module-visibility")
     def module_settings(gid=None):
@@ -1020,7 +1024,7 @@ def install(app, connect):
             if "loot" in disabled_modules(db,gid): abort(404)
             execute_portable(db,"INSERT INTO guild_view_visibility VALUES (?,'loot',?) ON CONFLICT(guild_id,module) DO UPDATE SET visible=excluded.visible",
                        (gid,int("loot" in request.form)))
-        return redirect(url_for("portal.settings",gid=gid))
+        return redirect(url_for("portal.guild_settings_section",gid=gid,section="loot"))
     def recipes_visible(obj):
         row=one("SELECT visible FROM recipe_visibility WHERE guild_id=?",(obj["id"],))
         return bool(row and row["visible"])
@@ -1107,7 +1111,7 @@ def install(app, connect):
         with connect() as db:
             write_owner(db,gid,"recipe.settings")
             execute_portable(db,"INSERT INTO recipe_visibility VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("visible" in request.form)))
-        return redirect(url_for("portal.settings",gid=gid))
+        return redirect(url_for("portal.guild_settings_section",gid=gid,section="professions"))
     def roster_visible(obj):
         row=one("SELECT visible FROM roster_visibility WHERE guild_id=?",(obj["id"],))
         return bool(row and row["visible"])
@@ -1342,7 +1346,7 @@ def install(app, connect):
                       "changed":"Gildeneinstellungen wurden zwischenzeitlich geändert.","unsupported":"Region wird derzeit nicht unterstützt."}
             flash(messages.get(result,"Armory-Einstellungen gespeichert."))
         else:flash("Armory-Import deaktiviert.")
-        return redirect(url_for("portal.settings",gid=gid))
+        return redirect(url_for("portal.guild_settings_section",gid=gid,section="members"))
     @bp.get("/my-characters")
     @bp.get("/settings/my-characters")
     def my_characters():
@@ -1428,7 +1432,7 @@ def install(app, connect):
         with connect() as db:
             write_owner(db,gid,"roster.settings")
             execute_portable(db,"INSERT INTO roster_visibility VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("visible" in request.form)))
-        return redirect(url_for("portal.settings",gid=gid))
+        return redirect(url_for("portal.guild_settings_section",gid=gid,section="members"))
     def read_data(db, obj):
         row = snapshot_payload(db,obj["realm"],obj["name"])
         return json.loads(row[0]) if row else dict(schemaVersion=1, realm=obj["realm"], guild=obj["name"], exportedAt=0, events=[])
@@ -1642,6 +1646,15 @@ def install(app, connect):
     @bp.route("/guild/<gid>/settings",methods=["GET","POST"])
     @bp.route("/settings/guild",methods=["GET","POST"])
     def settings(gid=None):
+        return render_guild_settings(gid, "general")
+
+    @bp.get("/guild/<gid>/settings/<section>")
+    @bp.get("/settings/guild/<section>")
+    def guild_settings_section(section,gid=None):
+        if section not in guild_settings_sections or section in g.disabled: abort(404)
+        return render_guild_settings(gid,section)
+
+    def render_guild_settings(gid,section):
         gid = current_guild_id(gid)
         obj=manage(gid)
         if request.method=="POST":
@@ -1665,8 +1678,8 @@ def install(app, connect):
         with connect() as db:
             dc=discord_oauth.config(db)
             bound=execute_portable(db,"SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
-        discord_catalog=discord_oauth.catalog(dc,bound[0] if bound else "") if dc["token"] and "discord" not in g.disabled else dict(servers=[],channels=[],error=True)
-        return render_template("portal.html",view="settings",discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured_for(connect),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True),roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),loot_visible=module_visible(obj,"loot"),keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? AND kind<>'upload' ORDER BY id DESC",(gid,)))
+        discord_catalog=discord_oauth.catalog(dc,bound[0] if bound else "") if section=="discord" and dc["token"] and "discord" not in g.disabled else dict(servers=[],channels=[],error=True)
+        return render_template("portal.html",view="settings",guild_section=section,guild_section_title=guild_settings_sections.get(section,"Gilde"),discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured_for(connect),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True) if section=="events" else {},roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),loot_visible=module_visible(obj,"loot"),keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? AND kind<>'upload' ORDER BY id DESC",(gid,)))
     @bp.post("/guild/<gid>/keys")
     @bp.post("/settings/guild/keys")
     def create_key(gid=None):
@@ -1698,7 +1711,7 @@ def install(app, connect):
             execute_portable(db,"""DELETE FROM guild_roles WHERE guild_id=? AND user_id IN
                        (SELECT user_id FROM members WHERE guild_id=? AND key_id=?)""", (gid,gid,kid))
             execute_portable(db,"UPDATE guild_keys SET revoked=1 WHERE guild_id=? AND id=?",(gid,kid))
-        return redirect(url_for("portal.settings",gid=gid))
+        return redirect(url_for("portal.guild_settings_section",gid=gid,section="access"))
     @bp.post("/join")
     def join():
         require_login()
@@ -1731,7 +1744,7 @@ def install(app, connect):
             else:
                 execute_portable(db,"DELETE FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,eid))
         destination = "portal.guild_page" if request.form.get("from_calendar") == "1" or not full_access else "portal.settings"
-        return redirect(url_for(destination,gid=gid))
+        return redirect(url_for("portal.guild_settings_section",gid=gid,section="events") if destination=="portal.settings" else url_for(destination,gid=gid))
 
     @bp.get("/api/v1/events")
     def api_events():

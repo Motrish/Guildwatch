@@ -807,6 +807,29 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(self.c.get("/settings/admin/"+section).status_code,403)
         self.assertNotIn('href="/settings/admin/appearance"',self.c.get("/settings/account").text)
 
+    def test_guild_settings_sections(self):
+        with connect() as db:
+            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        markers={"access":'name="kind"',"members":'name="slug"',"professions":'name="visible"',"discord":'id="discord"',"loot":'name="loot"',"events":"Einzelne Events"}
+        for section,marker in markers.items():
+            path="/settings/guild/"+section
+            page=self.c.get(path)
+            self.assertEqual(page.status_code,200,path)
+            self.assertIn(marker,page.text)
+            self.assertNotIn('name="timezone"',page.text)
+            self.assertEqual(app.test_client().get(path).status_code,404)
+        self.assertEqual(self.c.get("/settings/guild/unknown").status_code,404)
+        general=self.c.get("/settings/guild").text
+        self.assertIn('name="timezone"',general)
+        self.assertNotIn('name="slug"',general)
+        self.assertNotIn('name="kind"',general)
+        with connect() as db:
+            execute_portable(db, "UPDATE users SET admin=0 WHERE id=1")
+            execute_portable(db, "UPDATE guilds SET owner=2 WHERE id='g1'")
+        for section in markers:
+            self.assertEqual(self.c.get("/settings/guild/"+section).status_code,404)
+
     def test_control_center(self):
         import io
         from PIL import Image
