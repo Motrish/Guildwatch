@@ -57,6 +57,7 @@ class InstallerTests(unittest.TestCase):
         self.backup_valid = False
         self.recovery_valid = False
         self.fail_recovery = False
+        self.fail_external = False
         self.fail_up = False
         self.bad_config = False
         self.calls = []
@@ -125,6 +126,8 @@ class InstallerTests(unittest.TestCase):
                 code = 1
             else:
                 self.recovery_valid = True
+        elif args[:3] == ["systemctl", "start", "guildwatch-backup-alerts.service"]:
+            code = int(self.fail_external)
         elif args[0] != "systemctl":
             raise AssertionError(args)
         if code and check:
@@ -271,3 +274,19 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(self.backup_valid)
         self.assertEqual((self.checkout / ".env").read_bytes(), self.raw)
         self.assertEqual(self.count(["systemctl","enable","--now"]), 0)
+
+
+    def test_optional_external_failure_does_not_break_local_installation(self):
+        self.fail_external = True
+        result=self.i.install()
+        self.assertEqual(result["status"],"ok")
+        self.assertFalse(result["external_monitor_healthy"])
+        self.assertTrue(self.backup_valid)
+        self.assertTrue(self.recovery_valid)
+        self.assertIn(["systemctl","enable","--now",*installer.TIMERS],self.calls)
+
+    def test_reject_config_directory_mount(self):
+        self.before["services"]["guildwatch"]["volumes"].append(
+            {"type":"bind","source":str(self.i.config_dir),"target":"/config","read_only":True})
+        with self.assertRaisesRegex(installer.InstallError,"backup_configuration_exposed"):
+            self.i.install()

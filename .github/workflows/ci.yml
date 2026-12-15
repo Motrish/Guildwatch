@@ -33,9 +33,16 @@ jobs:
           python-version: '3.13'
       - run: pip install -r requirements.txt -r requirements-cache.txt
       - run: for file in scripts/*.sh; do bash -n "$file" || exit 1; done
+      - name: Install distribution restic for encrypted repository regression
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends restic
+          restic version
       - name: Verify systemd backup unit syntax and schedules
         run: |
-          systemd-analyze verify deploy/systemd/guildwatch-{backup,recovery}{,-monitor}.{service,timer}
+          systemd-analyze verify deploy/systemd/guildwatch-{backup,recovery}{,-monitor}.{service,timer} deploy/systemd/guildwatch-{offsite,backup-alerts}.{service,timer}
+          systemd-analyze calendar --iterations=4 '*-*-* 01,07,13,19:00:00 UTC'
+          systemd-analyze calendar --iterations=4 '*-*-* *:05,20,35,50:00 UTC'
           systemd-analyze calendar --iterations=4 'Sun *-*-* 03:00:00 UTC'
           systemd-analyze calendar --iterations=4 '*-*-* 00,06,12,18:00:00 UTC'
           systemd-analyze calendar --iterations=4 '*-*-* *:00,15,30,45:00 UTC'
@@ -176,6 +183,23 @@ jobs:
           test "$("${compose[@]}" ps -q postgres)" = "$pg_before"
           test -z "$(docker ps -aq --filter label=org.guildwatch.recovery=disposable)"
           test ! -e "$scheduled/.recovery-container.json"
+          # Optional external services are disabled without private configuration.
+          install -d -m 0700 "$tmp/external-config"
+          python scripts/external-postgres-backup.py prepare-status --directory "$scheduled" --status-directory "$GUILDWATCH_BACKUP_STATUS_DIRECTORY" --config-directory "$tmp/external-config"
+          # Exercise real restic on the actual PostgreSQL archive with a disposable local repository.
+          SCHEDULED="$scheduled" RESTIC_FIXTURE_REPO="$tmp/restic-fixture" python - <<'PYTHON'
+          import importlib.util, os, subprocess
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location("external","scripts/external-postgres-backup.py")
+          module=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(module)
+          conf=dict(repository=os.environ["RESTIC_FIXTURE_REPO"],username="fixture",password="fixture-only",server_password="fixture-only")
+          subprocess.run([module.RESTIC,"init"],env=module.restic_env(conf),check=True,stdout=subprocess.DEVNULL)
+          directory=Path(os.environ["SCHEDULED"])
+          assert module.run_offsite(directory,conf)["status"]=="ok"
+          state=module.read_offsite(directory,int(module.time.time()))
+          assert state["success"]["sha256"]==module.backup.read_state(directory)["last_success"]["sha256"]
+          PYTHON
           # Only the web container receives the optional sanitized read-only mount.
           docker compose -f compose.yaml -f deploy/compose.backup-status.yaml config --quiet
           # Validate the installer against actual Compose model/hash output
@@ -212,7 +236,7 @@ jobs:
           assert len(data["history"]) == 1 and data["history"][0]["status"] == "ok"
           assert data["history"][0]["duration_ms"] >= 0 and data["history"][0]["bytes"] == data["archive_bytes"]
           assert os.getuid() == 10001
-          assert set(os.listdir(os.path.dirname(STATUS_PATH))) == {"status.json","recovery.json"}
+          assert set(os.listdir(os.path.dirname(STATUS_PATH))) == {"status.json","recovery.json","external.json"}
           from recovery_status import read_recovery_status, PATH
           r = read_recovery_status()
           assert r["health"] == "timer_inactive" and r["last"]["status"] == "ok"
@@ -224,6 +248,15 @@ jobs:
               pass
           else:
               raise AssertionError("recovery status writable")
+          from external_backup_status import read_external_status, PATH as EXTERNAL_PATH
+          e=read_external_status()
+          assert e["observation"]=="current" and e["offsite"]=="disabled" and e["alerts"]=="disabled"
+          try:
+              with open(EXTERNAL_PATH, "a"): pass
+          except OSError:
+              pass
+          else:
+              raise AssertionError("external status writable")
           assert not os.path.exists("/var/run/docker.sock")
           try:
               with open(STATUS_PATH, "a"): pass
