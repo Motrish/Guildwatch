@@ -1799,7 +1799,8 @@ def install(app, connect):
         rate("join:"+str(g.user["id"]),20,900)
         if request.form.get("invite")=="1":
             value=session.get("pending_invite")
-            if not isinstance(value,str) or not hmac.compare_digest(value,request.form.get("invite_digest","")):abort(403)
+            submitted=request.form.get("invite_digest","")
+            if not isinstance(value,str) or not re.fullmatch(r"[a-f0-9]{64}",submitted) or not hmac.compare_digest(value,submitted):abort(403)
         else:
             token=request.form.get("key","")
             if not 0<len(token)<=160:abort(403)
