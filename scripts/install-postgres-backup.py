@@ -221,9 +221,15 @@ def compose_env(raw, files, checkout, project, public):
 
 
 def expected_mount(mount, public):
+    # Older Compose JSON serializers omit false boolean fields. The source
+    # directory is independently created and validated before the mount is used.
+    # Reject an explicitly enabled create_host_path and all extra bind options.
+    bind = mount.get("bind", {})
     return (mount.get("type") == "bind" and mount.get("source") == str(public)
             and mount.get("target") == TARGET and mount.get("read_only") is True
-            and mount.get("bind", {}).get("create_host_path") is False)
+            and isinstance(bind, dict)
+            and set(bind) <= {"create_host_path"}
+            and bind.get("create_host_path", False) is False)
 
 
 def without_status(config, private, public, required):

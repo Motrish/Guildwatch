@@ -194,6 +194,8 @@ class InstallerTests(unittest.TestCase):
     def test_compose_mount_safety(self):
         for mutation in (
             lambda c: c["services"]["guildwatch"]["volumes"][-1].update(read_only=False),
+            lambda c: c["services"]["guildwatch"]["volumes"][-1].update(bind={"create_host_path":True}),
+            lambda c: c["services"]["guildwatch"]["volumes"][-1].update(bind={"propagation":"rshared"}),
             lambda c: c["services"]["guildwatch"]["volumes"][-1].update(source=str(self.private)),
             lambda c: c["services"]["postgres"]["volumes"].append(copy.deepcopy(self.mount)),
             lambda c: c["services"]["guildwatch"]["volumes"].append(
@@ -234,3 +236,14 @@ class InstallerTests(unittest.TestCase):
             self.i.install()
         self.assertEqual(unit.read_text(), "# local customization\n")
         self.assertEqual((self.checkout / ".env").read_bytes(), self.raw)
+
+
+    def test_normalized_compose_false_boolean_may_be_omitted(self):
+        for bind in ({}, {"create_host_path": False}, None):
+            candidate = copy.deepcopy(self.after)
+            mount = candidate["services"]["guildwatch"]["volumes"][-1]
+            if bind is None:
+                mount.pop("bind")
+            else:
+                mount["bind"] = bind
+            installer.validate_configs(self.before, candidate, self.private, self.public, "guildwatch")
