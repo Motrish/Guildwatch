@@ -90,14 +90,15 @@ jobs:
               assert db.execute("SELECT count(*) FROM guildwatch_schema_versions").fetchone()[0] >= 2
           PYTHON
           "${compose[@]}" --profile discord run -T --build --no-deps --rm discord-bot python -c 'from discord_bot import configs; assert configs() == []'
-          test "$(docker inspect "$("${compose[@]}" ps -q postgres)" --format '{{json .HostConfig.PortBindings}}')" = '{}'
+          test "$(docker inspect "$("${compose[@]}" ps -q postgres)" --format '{{len .HostConfig.PortBindings}}')" = 0
           "${compose[@]}" stop postgres
           test "$(curl --max-time 20 -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/health)" = 503
           "${compose[@]}" up -d postgres
           wait_health
           "${compose[@]}" restart guildwatch
           wait_health
-          if "${compose[@]}" logs --no-color > "$tmp/logs" && grep -Fq -- "$password" "$tmp/logs"; then
+          "${compose[@]}" logs --no-color > "$tmp/logs"
+          if grep -Fq -- "$password" "$tmp/logs"; then
             echo "Database credential leaked into container logs" >&2
             exit 1
           fi
