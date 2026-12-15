@@ -38,4 +38,4 @@ def save(db, gid, expected, values):
             db.execute("INSERT INTO guild_rank_names VALUES (%s,%s,%s) ON CONFLICT(guild_id,rank) DO UPDATE SET name=excluded.name",(gid,rank,name))
         else:
             db.execute("DELETE FROM guild_rank_names WHERE guild_id=%s AND rank=%s",(gid,rank))
-    db.execute("INSERT INTO guild_rank_name_revisions VALUES (%s,1) ON CONFLICT(guild_id) DO UPDATE SET revision=revision+1",(gid,))
+    db.execute("INSERT INTO guild_rank_name_revisions VALUES (%s,1) ON CONFLICT(guild_id) DO UPDATE SET revision=guild_rank_name_revisions.revision+1",(gid,))
