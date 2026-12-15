@@ -109,12 +109,12 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 
 | Phase | Issue | Abhängigkeiten | Status |
 |---|---|---|---|
-| 1 Datenbankschicht | #170 | Baseline #81/#86 parallel | In Entwicklung |
-| 2 PostgreSQL/Compose und SQL-Portierung | #171 | #170 | Offen |
-| 3 Migration und Rollback | #172 | #171; #48/#107 koordinieren | Offen |
-| 4 Worker | #173 | #171 | Offen |
-| 5 Redis/Valkey optional | #174 | #171/#173/#175 | Offen |
-| 6 SQL/Frontend | #175 | #170; #86 | Offen |
-| 7 Lasttests/Betriebsfreigabe | #176 | #170–#173/#175; #174 optional | Offen |
+| 1 Datenbankschicht | #170 | Baseline #81/#86 parallel | In `main` über #177. |
+| 2 PostgreSQL/Compose und SQL-Portierung | #171 | #170 | #178 mit produktionsnahen Startpfaden, Schema-Upgrade und Regressionen auf beiden Datenbanken. |
+| 3 Migration und Rollback | #172 | #171; #48/#107 | #181 mit Postgres-Import, Datenparität, Fehler-Injektion und isoliertem Restore. |
+| 4 Worker | #173 | #171 | #182 mit Leases, PostgreSQL-Compose und Staleness-Diagnose. |
+| 5 Redis/Valkey optional | #174 | #171/#173/#175 | #185. Der Cache bleibt nach der Latenzmessung deaktiviert. |
+| 6 SQL/Frontend | #175 | #170; #86 | #183 begrenzt Katalogabfragen und lädt versionierte Assets. Vergleichsmessungen liegen vor. |
+| 7 Lasttests/Betriebsfreigabe | #176 | #170–#173/#175; #174 optional | #184 kombiniert die Änderungen zur Abnahme. Lokale Lastmessung über 100/500/1.000/5.000 Charaktere. Zielhost-Messung, RPO/RTO und Betreiberfreigabe stehen aus. |
 
-SQLite bleibt Standard, PostgreSQL erst nach Schema-/Transaktionsparität und Betreiberfreigabe aktivieren. Kein automatischer Cutover. Redis ist niemals Source of Truth. Details: [Datenbankarchitektur](docs/DATABASE_MIGRATION.md). Die obige historische Statusübersicht bleibt eine datierte Momentaufnahme.
+SQLite bleibt der Standard. Die Betreiberfreigabe für den produktiven Wechsel setzt die Abnahme auf dem Zielhost mit einer repräsentativen Kopie voraus. [Datenbankarchitektur](docs/DATABASE_MIGRATION.md)

@@ -1,0 +1,14 @@
+# Add to the web/bot PostgreSQL overlays and compose.worker.yaml.
+services:
+  worker:
+    environment:
+      GUILDWATCH_DB_BACKEND: postgresql
+      GUILDWATCH_DATABASE_URL_FILE: /run/secrets/postgres_url
+      GUILDWATCH_DB_POOL_SIZE: ${GUILDWATCH_DB_POOL_SIZE:-4}
+    networks: [web, database]
+    secrets: [postgres_url]
+    depends_on:
+      guildwatch:
+        condition: service_started
+      postgres:
+        condition: service_healthy

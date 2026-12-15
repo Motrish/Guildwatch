@@ -8,6 +8,12 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     services:
+      cache:
+        image: valkey/valkey:8.1.13
+        ports: ["6379/tcp"]
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
       postgres:
         image: postgres:17
         env:
@@ -27,8 +33,13 @@ jobs:
           python-version: '3.13'
       - run: pip install -r requirements.txt
       - run: bash -n scripts/auto-update.sh && bash -n scripts/install-auto-update.sh && bash -n scripts/sign-release.sh
-      - run: pip install -r requirements-postgres.txt
+      - run: pip install -r requirements-postgres.txt -r requirements-cache.txt
       - run: python -m unittest discover -s tests -v
+        env:
+          GUILDWATCH_TEST_CACHE_URL: redis://127.0.0.1:${{ job.services.cache.ports[6379] }}/0
+          GUILDWATCH_TEST_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
+      - name: Run application regressions on PostgreSQL
+        run: python tests/postgres_application.py
         env:
           GUILDWATCH_TEST_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
       - run: pip install playwright
@@ -51,6 +62,36 @@ jobs:
           if docker compose logs --no-color guildwatch | grep -q 'Control server error'; then exit 1; fi
           docker compose exec -T guildwatch python -c 'import os; assert os.getuid()!=0'
           test "$(docker inspect "$(docker compose ps -q guildwatch)" --format '{{.HostConfig.ReadonlyRootfs}}')" = true
+      - name: PostgreSQL Compose smoke test
+        env:
+          GUILDWATCH_BIND_ADDRESS: 127.0.0.1
+          GUILDWATCH_BIND_PORT: '8081'
+        run: |
+          set -euo pipefail
+          compose=(docker compose -p gw-postgres-ci -f compose.yaml -f compose.postgres.yaml
+                   -f compose.postgres-app.yaml -f compose.worker.yaml -f compose.postgres-worker.yaml)
+          tmp=$(mktemp -d)
+          trap '"${compose[@]}" --profile discord down -v; rm -rf "$tmp"' EXIT
+          export GUILDWATCH_POSTGRES_PASSWORD_FILE="$tmp/password"
+          export GUILDWATCH_POSTGRES_URL_FILE="$tmp/url"
+          password=$(python -c 'import secrets; print(secrets.token_hex(16))')
+          printf '%s\n' "$password" > "$GUILDWATCH_POSTGRES_PASSWORD_FILE"
+          printf 'postgresql://guildwatch:%s@postgres/guildwatch\n' "$password" > "$GUILDWATCH_POSTGRES_URL_FILE"
+          chmod 644 "$GUILDWATCH_POSTGRES_PASSWORD_FILE" "$GUILDWATCH_POSTGRES_URL_FILE"
+          "${compose[@]}" --profile discord config --quiet
+          "${compose[@]}" up -d --build guildwatch
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8081/health; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8081/health
+          "${compose[@]}" --profile discord run --build --no-deps --rm discord-bot python -c 'from discord_bot import configs; assert configs() == []'
+          "${compose[@]}" run --build --no-deps --rm -T worker python - <<'PYTHON'
+          from app import connect
+          from worker_jobs import claim
+          with connect() as db:
+              assert claim(db, "armory")
+          PYTHON
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -97,6 +138,7 @@ jobs:
       - run: python -m pip install pip-audit
       - run: python -m pip_audit -r requirements.txt --strict
       - run: python -m pip_audit -r requirements-postgres.txt --strict
+      - run: python -m pip_audit -r requirements-cache.txt --strict
 
   merge-gate:
     name: guildwatch-merge-gate

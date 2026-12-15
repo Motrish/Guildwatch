@@ -1,3 +1,5 @@
+from database import execute_portable, execute_many, begin_raid_write, named_rows, raid_write_lock, table_exists, json_array_select, database_errors
+from blizzard_config import configured_for, settings_for
 """Bounded, opt-in Forever profile sections. No arbitrary upstream links are followed."""
 import json, time, os, re, math, sqlite3
 from functools import lru_cache
@@ -166,69 +168,68 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
     cache_section=locale_key(section,region,locale) if section!="character-media" else section
     args=(region,slug,cache_section)
     with connect() as db:
-        row=db.execute("SELECT fetched,payload FROM armory_sections WHERE region=? AND slug=? AND section=?",args).fetchone()
+        row=execute_portable(db,"SELECT fetched,payload FROM armory_sections WHERE region=? AND slug=? AND section=?",args).fetchone()
     if row and now-row[0]<21600:
         cached=json.loads(row[1])
         current=(section!="character-media" or ((cached.get("render") or cached.get("avatar")) and "fallbacks" in cached)) and (section!="quests" or "active_records" in cached) and (section!="quests/completed" or "records" in cached) and (section!="pvp-summary" or "rank" in cached) and (section!="specializations" or cached.get("layout_version")==3)
         if current or testing:return dict(stamp=row[0],data=cached)
-    if testing or not configured():
+    if testing or not configured_for(connect):
         if section=="professions" and cache_section!=section:
             with connect() as db:
-                fallback=db.execute("SELECT fetched,payload FROM armory_sections WHERE region=? AND slug=? AND section=?",(region,slug,section)).fetchone()
+                fallback=execute_portable(db,"SELECT fetched,payload FROM armory_sections WHERE region=? AND slug=? AND section=?",(region,slug,section)).fetchone()
             if fallback and now-fallback[0]<7*86400:return dict(stamp=fallback[0],data=json.loads(fallback[1]),fallback_locale=True)
         return None
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
+        begin_raid_write(db)
         budget="armory-budget:"+str(now//60)
-        count=db.execute("SELECT value FROM portal_config WHERE name=?",(budget,)).fetchone()
-        attempt=db.execute("SELECT attempted FROM armory_section_attempt WHERE region=? AND slug=? AND section=?",args).fetchone()
+        count=execute_portable(db,"SELECT value FROM portal_config WHERE name=?",(budget,)).fetchone()
+        attempt=execute_portable(db,"SELECT attempted FROM armory_section_attempt WHERE region=? AND slug=? AND section=?",args).fetchone()
         limit = 8 if background else 12
         allowed=(not count or int(count[0])<limit) and (not attempt or now-attempt[0]>=900)
         if allowed:
-            db.execute("DELETE FROM portal_config WHERE name LIKE 'armory-budget:%' AND name<>?",(budget,))
-            db.execute("INSERT INTO portal_config VALUES (?, '1') ON CONFLICT(name) DO UPDATE SET value=CAST(value AS INTEGER)+1",(budget,))
-            db.execute("INSERT INTO armory_section_attempt VALUES (?,?,?,?) ON CONFLICT(region,slug,section) DO UPDATE SET attempted=excluded.attempted",(*args,now))
-            db.execute("DELETE FROM armory_section_attempt WHERE attempted<?",(now-7*86400,))
-            db.execute("DELETE FROM armory_section_attempt WHERE rowid IN (SELECT rowid FROM armory_section_attempt ORDER BY attempted DESC LIMIT -1 OFFSET 20000)")
+            execute_portable(db,"DELETE FROM portal_config WHERE name LIKE ? AND name<>?",("armory-budget:%",budget,))
+            execute_portable(db,"INSERT INTO portal_config VALUES (?, '1') ON CONFLICT(name) DO UPDATE SET value=CAST(CAST(portal_config.value AS BIGINT)+1 AS TEXT)",(budget,))
+            execute_portable(db,"INSERT INTO armory_section_attempt VALUES (?,?,?,?) ON CONFLICT(region,slug,section) DO UPDATE SET attempted=excluded.attempted",(*args,now))
+            execute_portable(db,"DELETE FROM armory_section_attempt WHERE attempted<?",(now-7*86400,))
+            execute_portable(db,"DELETE FROM armory_section_attempt WHERE (region,slug,section) IN (SELECT region,slug,section FROM armory_section_attempt ORDER BY attempted DESC,region,slug,section LIMIT 2147483647 OFFSET 20000)")
     if allowed:
         try:
-            token=credentials()
+            token=credentials(settings_for(connect))
             if token:
                 url=f"https://{region}.api.blizzard.com/profile/wow/character/{quote(slug,safe='')}/{section}?"+urlencode({"namespace":"profile-forever-"+region,"locale":locale if section!="character-media" else ("de_DE" if region=="eu" else "en_US")})
                 data=clean(section,read_json(Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"})),slug,region)
                 payload=json.dumps(data,ensure_ascii=False,allow_nan=False)
                 if len(payload.encode())>256*1024:raise ValueError("Section too large")
                 with connect() as db:
-                    db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?) ON CONFLICT(region,slug,section) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(*args,now,payload))
+                    execute_portable(db,"INSERT INTO armory_sections VALUES (?,?,?,?,?) ON CONFLICT(region,slug,section) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(*args,now,payload))
                     if section=="statistics" and locale==region_locale(region):
                         character_history.record_stats(db,region,slug,now,data.get("rows",[]))
-                    db.execute("DELETE FROM armory_sections WHERE fetched<?",(now-7*86400,))
-                    db.execute("""DELETE FROM armory_sections WHERE rowid IN (
-                        SELECT rowid FROM armory_sections WHERE (section='professions' OR section LIKE 'professions:%')=?
-                        ORDER BY fetched DESC LIMIT -1 OFFSET 5000)""", (section=="professions",))
+                    execute_portable(db,"DELETE FROM armory_sections WHERE fetched<?",(now-7*86400,))
+                    execute_portable(db,"""DELETE FROM armory_sections WHERE (region,slug,section) IN (SELECT region,slug,section FROM armory_sections WHERE (section='professions' OR section LIKE ?)=?
+                        ORDER BY fetched DESC,region,slug,section LIMIT 2147483647 OFFSET 5000)""", ("professions:%",section=="professions"))
                 return dict(stamp=now,data=data)
         except (OSError,ValueError,TypeError,KeyError,OverflowError) as exc:log.warning("Armory section %s failed (%s, HTTP %s)",section,type(exc).__name__,exc.code if isinstance(exc,HTTPError) else "-")
     if row and now-row[0]<7*86400:return dict(stamp=row[0],data=json.loads(row[1]))
     if section=="professions" and cache_section!=section:
         with connect() as db:
-            fallback=db.execute("SELECT fetched,payload FROM armory_sections WHERE region=? AND slug=? AND section=?",(region,slug,section)).fetchone()
+            fallback=execute_portable(db,"SELECT fetched,payload FROM armory_sections WHERE region=? AND slug=? AND section=?",(region,slug,section)).fetchone()
         if fallback and now-fallback[0]<7*86400:return dict(stamp=fallback[0],data=json.loads(fallback[1]),fallback_locale=True)
     return None
 def record_equipment(db,region,slug,stamp,items):
     """Keep distinct successful equipment states so same-day changes stay visible."""
+    raid_write_lock(db)
     payload = json.dumps([
         dict(slot=i.get("slot",""),slotType=i.get("slotType",""),id=i["id"],
              name=i["name"],quality=i.get("quality",1),level=i.get("level",0))
         for i in items
     ],ensure_ascii=False)
-    previous = db.execute("""SELECT payload FROM armory_gear_samples
+    previous = execute_portable(db,"""SELECT payload FROM armory_gear_samples
         WHERE region=? AND slug=? ORDER BY fetched DESC LIMIT 1""",(region,slug)).fetchone()
     if not previous or payload != previous[0]:
-        db.execute("INSERT OR IGNORE INTO armory_gear_samples VALUES (?,?,?,?)",(region,slug,stamp,payload))
+        execute_portable(db,"INSERT INTO armory_gear_samples VALUES (?,?,?,?) ON CONFLICT(region,slug,fetched) DO NOTHING",(region,slug,stamp,payload))
     days,maximum,_=character_history.limits()
-    db.execute("DELETE FROM armory_gear_samples WHERE fetched<?",(int(time.time())-days*86400,))
-    db.execute("""DELETE FROM armory_gear_samples WHERE rowid IN
-        (SELECT rowid FROM armory_gear_samples ORDER BY fetched DESC,rowid DESC LIMIT -1 OFFSET ?)""",(maximum,))
+    execute_portable(db,"DELETE FROM armory_gear_samples WHERE fetched<?",(int(time.time())-days*86400,))
+    execute_portable(db,"""DELETE FROM armory_gear_samples WHERE (region,slug,fetched) IN (SELECT region,slug,fetched FROM armory_gear_samples ORDER BY fetched DESC,region,slug,fetched LIMIT 2147483647 OFFSET ?)""",(maximum,))
 
 
 def guild_equipment_changes(connect,realm,roster):
@@ -241,8 +242,8 @@ def guild_equipment_changes(connect,realm,roster):
     region = identity(realm,next(iter(people.values()))["name"])[0]
     since = int(time.time())-90*86400
     with connect() as db:
-        records = db.execute("""
-            WITH members(slug) AS (SELECT value FROM json_each(?))
+        records = execute_portable(db,"""
+            WITH members(slug) AS ("""+json_array_select(db)+""")
             SELECT s.slug,s.fetched,s.payload FROM members m JOIN armory_gear_samples s USING(slug)
             WHERE s.region=? AND s.fetched>=?
             UNION ALL
@@ -252,7 +253,7 @@ def guild_equipment_changes(connect,realm,roster):
                                WHERE s.region=h.region AND s.slug=h.slug),9999999)
             ORDER BY 1,2
         """,(json.dumps(list(people)),region,since,region,since)).fetchall()
-        catalog = {item:(name,icon,quality) for item,name,icon,quality in db.execute(
+        catalog = {item:(name,icon,quality) for item,name,icon,quality in execute_portable(db,
             "SELECT id,name,icon,quality FROM item_catalog")}
     result = []
     previously_seen = set()
@@ -292,10 +293,10 @@ def history(connect,realm,name,gear):
     with connect() as db:
         if gear.get("items") and now-86400<stamp<=now:
             payload=json.dumps([dict(slot=i.get("slot"),id=i["id"],name=i["name"],level=i.get("level",0)) for i in gear["items"]],ensure_ascii=False)
-            db.execute("INSERT INTO armory_history VALUES (?,?,?,?) ON CONFLICT(region,slug,day) DO UPDATE SET payload=excluded.payload",(*key,stamp//86400,payload))
-            db.execute("DELETE FROM armory_history WHERE day<?",(now//86400-90,))
-            db.execute("DELETE FROM armory_history WHERE rowid IN (SELECT rowid FROM armory_history ORDER BY day DESC LIMIT -1 OFFSET 10000)")
-        records=db.execute("SELECT day,payload FROM armory_history WHERE region=? AND slug=? ORDER BY day DESC LIMIT 90",key).fetchall()
+            execute_portable(db,"INSERT INTO armory_history VALUES (?,?,?,?) ON CONFLICT(region,slug,day) DO UPDATE SET payload=excluded.payload",(*key,stamp//86400,payload))
+            execute_portable(db,"DELETE FROM armory_history WHERE day<?",(now//86400-90,))
+            execute_portable(db,"DELETE FROM armory_history WHERE (region,slug,day) IN (SELECT region,slug,day FROM armory_history ORDER BY day DESC,region,slug,day LIMIT 2147483647 OFFSET 10000)")
+        records=execute_portable(db,"SELECT day,payload FROM armory_history WHERE region=? AND slug=? ORDER BY day DESC LIMIT 90",key).fetchall()
     result=[]
     for idx,(day,payload) in enumerate(records):
         current=json.loads(payload)
@@ -310,32 +311,32 @@ def static_data(connect,region,key,path,parser,testing,budget_prefix="armory-bud
     if localized:key=locale_key(key,region,locale)
     now=int(time.time())
     with connect() as db:
-        row=db.execute("SELECT fetched,payload FROM armory_static WHERE region=? AND key=?",(region,key)).fetchone()
+        row=execute_portable(db,"SELECT fetched,payload FROM armory_static WHERE region=? AND key=?",(region,key)).fetchone()
         if row and now-row[0]<86400:return json.loads(row[1])
-    if testing or not configured():return json.loads(row[1]) if row else None
+    if testing or not configured_for(connect):return json.loads(row[1]) if row else None
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
+        begin_raid_write(db)
         budget=budget_prefix+":"+str(now//60)
-        count=db.execute("SELECT value FROM portal_config WHERE name=?",(budget,)).fetchone()
-        attempt=db.execute("SELECT attempted FROM armory_section_attempt WHERE region=? AND slug='@static' AND section=?",(region,key)).fetchone()
+        count=execute_portable(db,"SELECT value FROM portal_config WHERE name=?",(budget,)).fetchone()
+        attempt=execute_portable(db,"SELECT attempted FROM armory_section_attempt WHERE region=? AND slug='@static' AND section=?",(region,key)).fetchone()
         if (count and int(count[0])>=maximum) or (attempt and now-attempt[0]<900):return json.loads(row[1]) if row else None
-        db.execute("DELETE FROM portal_config WHERE name LIKE ? AND name<>?",(budget_prefix+":%",budget))
-        db.execute("INSERT INTO portal_config VALUES (?, '1') ON CONFLICT(name) DO UPDATE SET value=CAST(value AS INTEGER)+1",(budget,))
-        db.execute("INSERT INTO armory_section_attempt VALUES (?,'@static',?,?) ON CONFLICT(region,slug,section) DO UPDATE SET attempted=excluded.attempted",(region,key,now))
-        db.execute("DELETE FROM armory_section_attempt WHERE attempted<?",(now-7*86400,))
-        db.execute("DELETE FROM armory_section_attempt WHERE rowid IN (SELECT rowid FROM armory_section_attempt ORDER BY attempted DESC LIMIT -1 OFFSET 30000)")
+        execute_portable(db,"DELETE FROM portal_config WHERE name LIKE ? AND name<>?",(budget_prefix+":%",budget))
+        execute_portable(db,"INSERT INTO portal_config VALUES (?, '1') ON CONFLICT(name) DO UPDATE SET value=CAST(CAST(portal_config.value AS BIGINT)+1 AS TEXT)",(budget,))
+        execute_portable(db,"INSERT INTO armory_section_attempt VALUES (?,'@static',?,?) ON CONFLICT(region,slug,section) DO UPDATE SET attempted=excluded.attempted",(region,key,now))
+        execute_portable(db,"DELETE FROM armory_section_attempt WHERE attempted<?",(now-7*86400,))
+        execute_portable(db,"DELETE FROM armory_section_attempt WHERE (region,slug,section) IN (SELECT region,slug,section FROM armory_section_attempt ORDER BY attempted DESC,region,slug,section LIMIT 2147483647 OFFSET 30000)")
     try:
-        token=credentials()
+        token=credentials(settings_for(connect))
         data=parser(read_json(Request(f"https://{region}.api.blizzard.com"+path+"?"+urlencode({"namespace":"static-forever-"+region,"locale":locale}),headers={"Authorization":"Bearer "+token,"Accept":"application/json"})))
         if not data:raise ValueError("Empty static data")
         payload=json.dumps(data,ensure_ascii=False,allow_nan=False)
         if len(payload.encode())>256*1024:raise ValueError("Static data too large")
         with connect() as db:
-            db.execute("INSERT INTO armory_static VALUES (?,?,?,?) ON CONFLICT(region,key) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(region,key,now,payload))
-            db.execute("DELETE FROM armory_static WHERE fetched<?",(now-7*86400,))
-            db.execute("DELETE FROM armory_static WHERE rowid IN (SELECT rowid FROM armory_static ORDER BY fetched DESC LIMIT -1 OFFSET 20000)")
-            db.execute("DELETE FROM armory_section_attempt WHERE attempted<?",(now-7*86400,))
-            db.execute("DELETE FROM armory_section_attempt WHERE rowid IN (SELECT rowid FROM armory_section_attempt ORDER BY attempted DESC LIMIT -1 OFFSET 30000)")
+            execute_portable(db,"INSERT INTO armory_static VALUES (?,?,?,?) ON CONFLICT(region,key) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(region,key,now,payload))
+            execute_portable(db,"DELETE FROM armory_static WHERE fetched<?",(now-7*86400,))
+            execute_portable(db,"DELETE FROM armory_static WHERE (region,key) IN (SELECT region,key FROM armory_static ORDER BY fetched DESC,region,key LIMIT 2147483647 OFFSET 20000)")
+            execute_portable(db,"DELETE FROM armory_section_attempt WHERE attempted<?",(now-7*86400,))
+            execute_portable(db,"DELETE FROM armory_section_attempt WHERE (region,slug,section) IN (SELECT region,slug,section FROM armory_section_attempt ORDER BY attempted DESC,region,slug,section LIMIT 2147483647 OFFSET 30000)")
         return data
     except (OSError,ValueError,TypeError,KeyError,OverflowError) as exc:log.warning("Armory talent layout unavailable (%s)",type(exc).__name__)
     return json.loads(row[1]) if row and now-row[0]<7*86400 else None
@@ -544,13 +545,13 @@ def record_stats(connect,realm,name,detail):
     payload=json.dumps(detail["data"].get("rows",[]),ensure_ascii=False)
     with connect() as db:
         character_history.record_stats(db,*key,stamp,detail["data"].get("rows",[]))
-        db.execute("INSERT INTO armory_stat_history VALUES (?,?,?,?) ON CONFLICT(region,slug,day) DO UPDATE SET payload=excluded.payload",(*key,stamp//86400,payload))
-        db.execute("DELETE FROM armory_stat_history WHERE day<?",(now//86400-90,))
-        db.execute("DELETE FROM armory_stat_history WHERE rowid IN (SELECT rowid FROM armory_stat_history ORDER BY day DESC LIMIT -1 OFFSET 10000)")
+        execute_portable(db,"INSERT INTO armory_stat_history VALUES (?,?,?,?) ON CONFLICT(region,slug,day) DO UPDATE SET payload=excluded.payload",(*key,stamp//86400,payload))
+        execute_portable(db,"DELETE FROM armory_stat_history WHERE day<?",(now//86400-90,))
+        execute_portable(db,"DELETE FROM armory_stat_history WHERE (region,slug,day) IN (SELECT region,slug,day FROM armory_stat_history ORDER BY day DESC,region,slug,day LIMIT 2147483647 OFFSET 10000)")
 def stat_history(connect,realm,name):
     key=identity(realm,name)
     if not key:return []
-    with connect() as db:records=db.execute("SELECT day,payload FROM armory_stat_history WHERE region=? AND slug=? ORDER BY day DESC LIMIT 90",key).fetchall()
+    with connect() as db:records=execute_portable(db,"SELECT day,payload FROM armory_stat_history WHERE region=? AND slug=? ORDER BY day DESC LIMIT 90",key).fetchall()
     return [dict(stamp=day*86400,rows=json.loads(payload)) for day,payload in records]
 def cached_guild_professions(connect, realm, characters):
     """Return one entry per roster character with valid cached profession data."""
@@ -558,7 +559,7 @@ def cached_guild_professions(connect, realm, characters):
     if not keys:
         return []
     with connect() as db:
-        profiles = db.execute("""SELECT region,slug,payload FROM armory_sections
+        profiles = execute_portable(db,"""SELECT region,slug,payload FROM armory_sections
             WHERE section='professions' AND region=? AND fetched>?""",
             (next(iter(keys))[0],int(time.time())-7*86400))
         return [

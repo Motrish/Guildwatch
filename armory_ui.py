@@ -1,3 +1,4 @@
+from database import execute_portable, execute_many, begin_raid_write, named_rows, raid_write_lock, table_exists, json_array_select, database_errors
 """Presentation helpers and bounded, public game-data caches for the character view."""
 import json, time, re, hmac, hashlib
 from urllib.parse import urlsplit
@@ -128,10 +129,10 @@ def refresh_quest_catalog(connect,testing):
     if testing:return
     now=int(time.time())
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        row=db.execute("SELECT value FROM portal_config WHERE name='quest_catalog_attempt'").fetchone()
+        begin_raid_write(db)
+        row=execute_portable(db,"SELECT value FROM portal_config WHERE name='quest_catalog_attempt'").fetchone()
         if row and now-int(row[0])<86400:return
-        db.execute("INSERT INTO portal_config VALUES ('quest_catalog_attempt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(now),))
+        execute_portable(db,"INSERT INTO portal_config VALUES ('quest_catalog_attempt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(now),))
     try:
         with _opener.open(Request(QUEST_SOURCE,headers={"Accept":"application/json","User-Agent":"Guildwatch"}),timeout=5) as response:
             raw=response.read(12*1024*1024+1)
@@ -153,17 +154,19 @@ def refresh_quest_catalog(connect,testing):
             rows.append((qid,name,zone,lv,json.dumps(lines,ensure_ascii=False)))
         if not rows:raise ValueError("Empty catalog")
         with connect() as db:
-            db.execute("DELETE FROM armory_quest_catalog")
-            db.executemany("INSERT OR REPLACE INTO armory_quest_catalog VALUES (?,?,?,?,?)",rows)
+            execute_portable(db,"DELETE FROM armory_quest_catalog")
+            execute_many(db,"INSERT INTO armory_quest_catalog VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,zone=excluded.zone,level=excluded.level,details=excluded.details",rows)
     except (OSError,ValueError,TypeError,KeyError,OverflowError) as exc:log.warning("Quest catalog unavailable (%s)",type(exc).__name__)
 def grouped_quests(connect,records,testing):
-    refresh_quest_catalog(connect,testing)
+    from worker_service import worker_mode
+    if worker_mode() == "embedded":
+        refresh_quest_catalog(connect,testing)
     result={}
     with connect() as db:
         for record in records or []:
             if not isinstance(record,dict):continue
             q=dict(record);qid=q.get("id")
-            row=db.execute("SELECT name,zone,level,details FROM armory_quest_catalog WHERE id=?",(qid,)).fetchone()
+            row=execute_portable(db,"SELECT name,zone,level,details FROM armory_quest_catalog WHERE id=?",(qid,)).fetchone()
             if row:
                 if q["name"].startswith("#"):q["name"]=row[0]
                 q["zone"]=q.get("zone") or row[1]
@@ -248,6 +251,6 @@ def install_ui_assets(app,connect):
         if kind=="quest":return jsonify(data or dict(name="",lines=[],zone=""))
         if data and icon_url(data.get("url")):return serve_image(app,data["url"])
         if kind=="item":
-            with connect() as db:row=db.execute("SELECT icon FROM item_catalog WHERE id=?",(id,)).fetchone()
+            with connect() as db:row=execute_portable(db,"SELECT icon FROM item_catalog WHERE id=?",(id,)).fetchone()
             if row and re.fullmatch(r"[a-z0-9_]{1,100}",row[0]) and row[0]!="inv_misc_questionmark":return serve_image(app,"https://wow.zamimg.com/images/wow/icons/large/"+row[0]+".jpg")
         return app.send_static_file("icon-fallback.svg")

@@ -1,3 +1,5 @@
+from worker_service import worker_mode
+from database import execute_portable, named_rows, begin_raid_write, begin_consistent_read, snapshot_payload, update_snapshot, integrity_errors, json_array_select
 """Guildwatch portal. All read and write permissions are enforced server-side."""
 import datetime as dt
 import calendar
@@ -16,7 +18,7 @@ import raid_signup
 import dashboard_layout
 from bnet_auth import SCHEMA as BNET_AUTH_SCHEMA, migrate as migrate_auth, auto_access, character_overview
 from bnet_portal import install_routes
-from blizzard_config import settings as blizzard_config
+from blizzard_config import settings as blizzard_config, configured_for
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Blueprint, abort, flash, get_flashed_messages, g, jsonify, redirect, render_template, request, session, url_for, Response
 from wow_assets import initialize as initialize_assets, install_assets, FALLBACK
@@ -66,85 +68,89 @@ def install(app, connect):
     app.jinja_env.globals.update(raid_specs=SPECS,raid_roles=RAID_ROLES,selectable_specs=SELECTABLE_SPECS,canonical_spec=canonical_spec,web_raid_groups=web_raid_groups,role_emoji_ids=ROLE_EMOJI_IDS)
     bp = Blueprint("portal", __name__)
     with connect() as db:
-        db.executescript("""
-        CREATE TABLE IF NOT EXISTS portal_config (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, password TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS guilds (id TEXT PRIMARY KEY, realm TEXT NOT NULL COLLATE NOCASE, name TEXT NOT NULL COLLATE NOCASE, owner INTEGER REFERENCES users(id), approved INTEGER NOT NULL DEFAULT 0, visibility TEXT NOT NULL DEFAULT 'private', timezone TEXT NOT NULL DEFAULT 'Europe/Berlin', description INTEGER NOT NULL DEFAULT 1, names INTEGER NOT NULL DEFAULT 0, counts INTEGER NOT NULL DEFAULT 1, classes INTEGER NOT NULL DEFAULT 0, statuses INTEGER NOT NULL DEFAULT 0, levels INTEGER NOT NULL DEFAULT 0, history INTEGER NOT NULL DEFAULT 0, calendar INTEGER NOT NULL DEFAULT 0, UNIQUE(realm,name));
-        CREATE TABLE IF NOT EXISTS guild_keys (id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL REFERENCES guilds(id), digest TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER, revoked INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS dashboard_calendar (
-            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-            mode TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS disabled_modules (
-            guild_id TEXT NOT NULL, module TEXT NOT NULL, PRIMARY KEY(guild_id,module));
-        CREATE TABLE IF NOT EXISTS guild_roles (
-            guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            role TEXT NOT NULL CHECK(role IN ('officer','raid_leader')),
-            PRIMARY KEY(guild_id,user_id));
-        CREATE TABLE IF NOT EXISTS event_signups (
-            guild_id TEXT NOT NULL, event_id TEXT NOT NULL, user_id INTEGER NOT NULL,
-            character_key TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, status INTEGER NOT NULL, spec TEXT NOT NULL DEFAULT '',
-            PRIMARY KEY(guild_id,event_id,user_id), UNIQUE(guild_id,event_id,character_key));
-        CREATE TABLE IF NOT EXISTS members (guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, key_id INTEGER NOT NULL, PRIMARY KEY(guild_id,user_id));
-        CREATE TABLE IF NOT EXISTS hidden_events (guild_id TEXT NOT NULL, event_id TEXT NOT NULL, PRIMARY KEY(guild_id,event_id));
-        CREATE TABLE IF NOT EXISTS raid_role_visibility (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), visible INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS guild_view_data (guild_id TEXT NOT NULL REFERENCES guilds(id), module TEXT NOT NULL, exported INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(guild_id,module));
-        CREATE TABLE IF NOT EXISTS guild_view_visibility (guild_id TEXT NOT NULL REFERENCES guilds(id), module TEXT NOT NULL, visible INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(guild_id,module));
-        CREATE TABLE IF NOT EXISTS roster_visibility (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), visible INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS recipe_visibility (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), visible INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS personal_feeds (digest TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, character TEXT NOT NULL, created INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS attempts (bucket TEXT PRIMARY KEY, start INTEGER NOT NULL, count INTEGER NOT NULL);
-        """)
-        dashboard_layout.migrate(db)
-        from armory import SCHEMA as ARMORY_SCHEMA
-        db.executescript(ARMORY_SCHEMA)
-        from armory_v2 import SCHEMA as ARMORY_V2_SCHEMA
-        db.executescript(ARMORY_V2_SCHEMA)
-        from armory_ui import SCHEMA as ARMORY_UI_SCHEMA
-        db.executescript(ARMORY_UI_SCHEMA)
-        db.execute("DELETE FROM armory_sections WHERE section IN ('achievements','collections/mounts','collections/pets','collections/toys')")
-        from battlenet import SCHEMA as BNET_SCHEMA
-        db.executescript(BNET_SCHEMA)
-        db.executescript(BNET_AUTH_SCHEMA)
-        initialize_assets(db)
-        db.execute("BEGIN IMMEDIATE")
-        if "spec" not in {r[1] for r in db.execute("PRAGMA table_info(event_signups)")}:db.execute("ALTER TABLE event_signups ADD COLUMN spec TEXT NOT NULL DEFAULT ''")
-        db.commit()
-        db.executescript(DISCORD_SCHEMA)
-        db.executescript(discord_oauth.SCHEMA)
-        raid_series.migrate(db)
-        db.executescript(raid_signup.GUEST_SCHEMA)
-        db.executescript(raid_plan.SCHEMA)
-        db.executescript(diagnostics.SCHEMA)
-        db.executescript(wishlist.SCHEMA)
-        db.executescript(discord_nickname_sync.SCHEMA)
-        db.executescript(discord_rank_sync.SCHEMA)
-        db.executescript(discord_dm_reminders.SCHEMA)
-        db.execute("DELETE FROM discord_link_codes")
-        db.executescript(SECURITY_SCHEMA)
-        db.executescript("""
-        CREATE TABLE IF NOT EXISTS character_claims (guild_id TEXT NOT NULL REFERENCES guilds(id),character_key TEXT NOT NULL,user_id INTEGER NOT NULL REFERENCES users(id),name TEXT NOT NULL,PRIMARY KEY(guild_id,character_key));
-        CREATE TABLE IF NOT EXISTS account_calendars (digest TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),mode TEXT NOT NULL,created INTEGER NOT NULL);
-        """)
-        # Archive unmatched manual links before removing them from active access.
-        db.execute("""CREATE TABLE IF NOT EXISTS archived_character_links (
-            guild_id TEXT NOT NULL, character_key TEXT NOT NULL, user_id INTEGER NOT NULL,
-            name TEXT NOT NULL, PRIMARY KEY(guild_id, character_key,user_id))""")
-        db.execute("""INSERT OR IGNORE INTO archived_character_links
-            SELECT c.guild_id,c.character_key,c.user_id,c.name FROM character_claims c
-            WHERE NOT EXISTS (SELECT 1 FROM bnet_claims b WHERE b.guild_id=c.guild_id
-            AND b.character_key=c.character_key AND b.user_id=c.user_id)""")
-        db.execute("""DELETE FROM character_claims AS c WHERE NOT EXISTS (
-            SELECT 1 FROM bnet_claims b WHERE b.guild_id=c.guild_id
-            AND b.character_key=c.character_key AND b.user_id=c.user_id)""")
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ginvite_visibility'").fetchone():
-            db.execute("INSERT OR IGNORE INTO roster_visibility SELECT guild_id,visible FROM ginvite_visibility")
-        migrate_auth(db)
-        db.executescript(LANGUAGE_SCHEMA)
-        db.execute("INSERT OR IGNORE INTO portal_config VALUES ('session_secret',?)",(secrets.token_hex(32),))
-        for realm,name in db.execute("SELECT realm,guild FROM snapshots").fetchall():
-            db.execute("INSERT OR IGNORE INTO guilds(id,realm,name) VALUES (?,?,?)",(secrets.token_urlsafe(15),realm,name))
-        app.secret_key = db.execute("SELECT value FROM portal_config WHERE name='session_secret'").fetchone()[0]
+        if isinstance(db,sqlite3.Connection):
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS portal_config (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE NOT NULL, password TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS guilds (id TEXT PRIMARY KEY, realm TEXT NOT NULL COLLATE NOCASE, name TEXT NOT NULL COLLATE NOCASE, owner INTEGER REFERENCES users(id), approved INTEGER NOT NULL DEFAULT 0, visibility TEXT NOT NULL DEFAULT 'private', timezone TEXT NOT NULL DEFAULT 'Europe/Berlin', description INTEGER NOT NULL DEFAULT 1, names INTEGER NOT NULL DEFAULT 0, counts INTEGER NOT NULL DEFAULT 1, classes INTEGER NOT NULL DEFAULT 0, statuses INTEGER NOT NULL DEFAULT 0, levels INTEGER NOT NULL DEFAULT 0, history INTEGER NOT NULL DEFAULT 0, calendar INTEGER NOT NULL DEFAULT 0, UNIQUE(realm,name));
+            CREATE TABLE IF NOT EXISTS guild_keys (id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL REFERENCES guilds(id), digest TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER, revoked INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS dashboard_calendar (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                mode TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS disabled_modules (
+                guild_id TEXT NOT NULL, module TEXT NOT NULL, PRIMARY KEY(guild_id,module));
+            CREATE TABLE IF NOT EXISTS guild_roles (
+                guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK(role IN ('officer','raid_leader')),
+                PRIMARY KEY(guild_id,user_id));
+            CREATE TABLE IF NOT EXISTS event_signups (
+                guild_id TEXT NOT NULL, event_id TEXT NOT NULL, user_id INTEGER NOT NULL,
+                character_key TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, status INTEGER NOT NULL, spec TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY(guild_id,event_id,user_id), UNIQUE(guild_id,event_id,character_key));
+            CREATE TABLE IF NOT EXISTS members (guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, key_id INTEGER NOT NULL, PRIMARY KEY(guild_id,user_id));
+            CREATE TABLE IF NOT EXISTS hidden_events (guild_id TEXT NOT NULL, event_id TEXT NOT NULL, PRIMARY KEY(guild_id,event_id));
+            CREATE TABLE IF NOT EXISTS raid_role_visibility (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), visible INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS guild_view_data (guild_id TEXT NOT NULL REFERENCES guilds(id), module TEXT NOT NULL, exported INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(guild_id,module));
+            CREATE TABLE IF NOT EXISTS guild_view_visibility (guild_id TEXT NOT NULL REFERENCES guilds(id), module TEXT NOT NULL, visible INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(guild_id,module));
+            CREATE TABLE IF NOT EXISTS roster_visibility (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), visible INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS recipe_visibility (guild_id TEXT PRIMARY KEY REFERENCES guilds(id), visible INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS personal_feeds (digest TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id INTEGER NOT NULL, character TEXT NOT NULL, created INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS attempts (bucket TEXT PRIMARY KEY, start INTEGER NOT NULL, count INTEGER NOT NULL);
+            """)
+            dashboard_layout.migrate(db)
+            from armory import SCHEMA as ARMORY_SCHEMA
+            db.executescript(ARMORY_SCHEMA)
+            from armory_v2 import SCHEMA as ARMORY_V2_SCHEMA
+            db.executescript(ARMORY_V2_SCHEMA)
+            from armory_ui import SCHEMA as ARMORY_UI_SCHEMA
+            db.executescript(ARMORY_UI_SCHEMA)
+            db.execute("DELETE FROM armory_sections WHERE section IN ('achievements','collections/mounts','collections/pets','collections/toys')")
+            from battlenet import SCHEMA as BNET_SCHEMA
+            db.executescript(BNET_SCHEMA)
+            db.executescript(BNET_AUTH_SCHEMA)
+            initialize_assets(db)
+            db.execute("BEGIN IMMEDIATE")
+            if "spec" not in {r[1] for r in db.execute("PRAGMA table_info(event_signups)")}:db.execute("ALTER TABLE event_signups ADD COLUMN spec TEXT NOT NULL DEFAULT ''")
+            db.commit()
+            db.executescript(DISCORD_SCHEMA)
+            db.executescript(discord_oauth.SCHEMA)
+            raid_series.migrate(db)
+            db.executescript(raid_signup.GUEST_SCHEMA)
+            db.executescript(raid_plan.SCHEMA)
+            db.executescript(diagnostics.SCHEMA)
+            db.executescript(wishlist.SCHEMA)
+            db.executescript(discord_nickname_sync.SCHEMA)
+            db.executescript(discord_rank_sync.SCHEMA)
+            db.executescript(discord_dm_reminders.SCHEMA)
+            db.execute("DELETE FROM discord_link_codes")
+            db.executescript(SECURITY_SCHEMA)
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS character_claims (guild_id TEXT NOT NULL REFERENCES guilds(id),character_key TEXT NOT NULL,user_id INTEGER NOT NULL REFERENCES users(id),name TEXT NOT NULL,PRIMARY KEY(guild_id,character_key));
+            CREATE TABLE IF NOT EXISTS account_calendars (digest TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),mode TEXT NOT NULL,created INTEGER NOT NULL);
+            """)
+            # Archive unmatched manual links before removing them from active access.
+            db.execute("""CREATE TABLE IF NOT EXISTS archived_character_links (
+                guild_id TEXT NOT NULL, character_key TEXT NOT NULL, user_id INTEGER NOT NULL,
+                name TEXT NOT NULL, PRIMARY KEY(guild_id, character_key,user_id))""")
+            db.execute("""INSERT OR IGNORE INTO archived_character_links
+                SELECT c.guild_id,c.character_key,c.user_id,c.name FROM character_claims c
+                WHERE NOT EXISTS (SELECT 1 FROM bnet_claims b WHERE b.guild_id=c.guild_id
+                AND b.character_key=c.character_key AND b.user_id=c.user_id)""")
+            db.execute("""DELETE FROM character_claims AS c WHERE NOT EXISTS (
+                SELECT 1 FROM bnet_claims b WHERE b.guild_id=c.guild_id
+                AND b.character_key=c.character_key AND b.user_id=c.user_id)""")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ginvite_visibility'").fetchone():
+                db.execute("INSERT OR IGNORE INTO roster_visibility SELECT guild_id,visible FROM ginvite_visibility")
+            migrate_auth(db)
+            db.executescript(LANGUAGE_SCHEMA)
+            db.execute("INSERT OR IGNORE INTO portal_config VALUES ('session_secret',?)",(secrets.token_hex(32),))
+            for realm,name in db.execute("SELECT realm,guild FROM snapshots").fetchall():
+                db.execute("INSERT OR IGNORE INTO guilds(id,realm,name) VALUES (?,?,?)",(secrets.token_urlsafe(15),realm,name))
+            app.secret_key = db.execute("SELECT value FROM portal_config WHERE name='session_secret'").fetchone()[0]
+        else:
+            from postgres_schema import bootstrap_portal
+            app.secret_key = bootstrap_portal(db)
     from local_assets import install_local_assets
     install_local_assets(app,connect)
     from armory_ui import install_ui_assets
@@ -153,15 +159,18 @@ def install(app, connect):
 
     app.config.setdefault("BNET_ORIGIN",os.environ.get("GUILDWATCH_PUBLIC_ORIGIN") or os.environ.get("GUILDWATCH_PASSKEY_ORIGIN",""))
     app.config.setdefault("GUILD_STORAGE_LIMIT",16*1024*1024)
+    def logo_table(db):
+        return "portal_config" if isinstance(db,sqlite3.Connection) else "site_binary_config"
+
     def session_record(db):
         sid=session.get("sid")
         if not isinstance(sid,str) or len(sid)>100:return None
-        db.row_factory=sqlite3.Row
-        row=db.execute("SELECT u.*,s.credential,b.subject FROM web_sessions s JOIN users u ON u.id=s.user_id JOIN bnet_identity b ON b.user_id=u.id WHERE s.digest=? AND s.expires>? AND s.verified=1",(digest(sid),int(time.time()))).fetchone()
+        named_rows(db)
+        row=execute_portable(db,"SELECT u.*,s.credential,b.subject FROM web_sessions s JOIN users u ON u.id=s.user_id JOIN bnet_identity b ON b.user_id=u.id WHERE s.digest=? AND s.expires>? AND s.verified=1",(digest(sid),int(time.time()))).fetchone()
         if not row or row["credential"]!=digest(row["subject"]):return None
         return row
     def write_user(db):
-        db.execute("BEGIN IMMEDIATE")
+        begin_raid_write(db)
         user=session_record(db)
         if not user:abort(403)
         return user
@@ -184,25 +193,25 @@ def install(app, connect):
         required_role = delegated_roles.get(permission)
         if not required_role or not obj["approved"]:
             return False
-        site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+        site=execute_portable(db,"SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
         if not site or site[0]!=obj["id"] or not member_of(db,obj["id"],user["id"]):return False
         access=auto_access(db,obj["id"],user["id"])
-        prefs=db.execute("SELECT value FROM portal_config WHERE name='site_preferences'").fetchone()
+        prefs=execute_portable(db,"SELECT value FROM portal_config WHERE name='site_preferences'").fetchone()
         field={"events":"calendar_ranks","claims":"officer_ranks"}.get(permission)
         ranks=json.loads(prefs[0]).get(field,[]) if prefs and field else []
         if access and access[0] in ranks:return True
-        return db.execute("SELECT 1 FROM guild_roles WHERE guild_id=? AND user_id=? AND role=?",(obj["id"],user["id"],required_role)).fetchone() is not None
+        return execute_portable(db,"SELECT 1 FROM guild_roles WHERE guild_id=? AND user_id=? AND role=?",(obj["id"],user["id"],required_role)).fetchone() is not None
 
     def write_owner(db,gid,action,admin_only=False,permission=None):
         user=write_user(db)
-        obj=db.execute("SELECT * FROM guilds WHERE id=?",(gid,)).fetchone()
+        obj=execute_portable(db,"SELECT * FROM guilds WHERE id=?",(gid,)).fetchone()
         if not has_guild_permission(db, obj, user, permission, admin_only): abort(404)
         audit(db,user["id"],action,gid)
         return obj
     def rows(sql, params=()):
         with connect() as db:
-            db.row_factory=sqlite3.Row
-            return db.execute(sql,params).fetchall()
+            named_rows(db)
+            return execute_portable(db,sql,params).fetchall()
     def one(sql, params=()):
         result=rows(sql,params)
         return result[0] if result else None
@@ -240,14 +249,14 @@ def install(app, connect):
     def rate(bucket, maximum=8, window=900):
         now=int(time.time())
         with connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row=db.execute("SELECT start,count FROM attempts WHERE bucket=?",(bucket,)).fetchone()
+            begin_raid_write(db)
+            row=execute_portable(db,"SELECT start,count FROM attempts WHERE bucket=?",(bucket,)).fetchone()
             if row and now-row[0]<window:
                 if row[1]>=maximum: abort(429)
-                db.execute("UPDATE attempts SET count=count+1 WHERE bucket=?",(bucket,))
+                execute_portable(db,"UPDATE attempts SET count=count+1 WHERE bucket=?",(bucket,))
             else:
-                db.execute("INSERT INTO attempts VALUES (?,?,1) ON CONFLICT(bucket) DO UPDATE SET start=excluded.start,count=1",(bucket,now))
-            db.execute("DELETE FROM attempts WHERE start<?",(now-86400,))
+                execute_portable(db,"INSERT INTO attempts VALUES (?,?,1) ON CONFLICT(bucket) DO UPDATE SET start=excluded.start,count=1",(bucket,now))
+            execute_portable(db,"DELETE FROM attempts WHERE start<?",(now-86400,))
     from theme_config import THEMES as themes, PALETTES, SURFACES, css_variables, validate_accent
 
     def site_preferences():
@@ -270,7 +279,7 @@ def install(app, connect):
         return dict(theme=theme,welcome=welcome,registration=registration,calendar_ranks=ranks("calendar_ranks"),officer_ranks=ranks("officer_ranks"),discord_language=discord_language,accent=accent)
 
     def save_preferences(db, preferences):
-        db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_preferences',?)",
+        execute_portable(db,"INSERT INTO portal_config VALUES ('site_preferences',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
                    (json.dumps(preferences),))
 
     def uploaded_logo():
@@ -312,12 +321,13 @@ def install(app, connect):
             values[field]=request.form.get("landing_enabled" if field=="enabled" else field)=="1"
         with connect() as db:
             write_owner(db,g.site_id,"site.landing",admin_only=True)
-            db.execute("INSERT OR REPLACE INTO portal_config VALUES ('landing_preferences',?)",(json.dumps(values,ensure_ascii=False),))
+            execute_portable(db,"INSERT INTO portal_config VALUES ('landing_preferences',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(values,ensure_ascii=False),))
         return redirect(url_for("portal.control_center",saved=1,_anchor="landing"),code=303)
 
     @bp.get("/site/logo.png")
     def site_logo():
-        logo = one("SELECT value FROM portal_config WHERE name='site_logo'")
+        with connect() as db:
+            logo = execute_portable(db,"SELECT value FROM "+logo_table(db)+" WHERE name='site_logo'").fetchone()
         if not g.site_id or not logo:
             abort(404)
         return Response(logo[0], mimetype="image/png")
@@ -334,12 +344,12 @@ def install(app, connect):
                 write_owner(db, g.site_id, "site.preferences", admin_only=True)
                 save_preferences(db, preferences)
                 if request.form.get("reset_logo"):
-                    db.execute("DELETE FROM portal_config WHERE name='site_logo'")
+                    execute_portable(db,"DELETE FROM "+logo_table(db)+" WHERE name='site_logo'")
                 elif logo:
-                    db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_logo',?)",(logo,))
+                    execute_portable(db,"INSERT INTO "+logo_table(db)+" VALUES ('site_logo',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(logo,))
             return redirect(url_for("portal.control_center", saved=1))
-        cfg=blizzard_config()
         with connect() as db:
+            cfg=blizzard_config(db)
             dc=discord_oauth.config(db)
             wcl=warcraft_logs.public_config(warcraft_logs.config(db))
             nickname_config=discord_nickname_sync.config(db,g.site_id)
@@ -356,7 +366,7 @@ def install(app, connect):
     }
 
     def disabled_modules(db, gid):
-        return {r[0] for r in db.execute("SELECT module FROM disabled_modules WHERE guild_id=?", (gid,))}
+        return {r[0] for r in execute_portable(db,"SELECT module FROM disabled_modules WHERE guild_id=?", (gid,))}
 
     @bp.post("/admin/modules")
     @bp.post("/settings/admin/modules")
@@ -371,20 +381,22 @@ def install(app, connect):
                 abort(409, "Module wurden zwischenzeitlich geändert. Bitte neu laden.")
             for key in features:
                 if key in enabled:
-                    db.execute("DELETE FROM disabled_modules WHERE guild_id=? AND module=?", (g.site_id,key))
+                    execute_portable(db,"DELETE FROM disabled_modules WHERE guild_id=? AND module=?", (g.site_id,key))
                 else:
-                    db.execute("INSERT OR IGNORE INTO disabled_modules VALUES (?,?)", (g.site_id,key))
+                    execute_portable(db,"INSERT INTO disabled_modules VALUES (?,?) ON CONFLICT(guild_id,module) DO NOTHING", (g.site_id,key))
         return redirect(url_for("portal.control_center", saved=1, _anchor="modules"))
 
     @app.before_request
     def load_user():
+        if request.endpoint == "static":
+            return
         with connect() as db:
             g.user=session_record(db) if session.get("sid") else None
-            langs=db.execute("SELECT ui_language,wow_language FROM user_languages WHERE user_id=?",(g.user["id"],)).fetchone() if g.user else None
+            langs=execute_portable(db,"SELECT ui_language,wow_language FROM user_languages WHERE user_id=?",(g.user["id"],)).fetchone() if g.user else None
             g.ui_language,g.wow_language=tuple(langs) if langs else ("de","de")
             if not g.user and request.endpoint=="portal.home" and request.args.get("lang") in ("de","en"):
                 g.ui_language=request.args["lang"]
-            config = dict(db.execute("SELECT name,value FROM portal_config WHERE name IN ('site_guild','site_preferences')"))
+            config = dict(execute_portable(db,"SELECT name,value FROM portal_config WHERE name IN ('site_guild','site_preferences')"))
             g.site_id = config.get("site_guild")
             g.disabled = disabled_modules(db, g.site_id) if g.site_id else set()
             g.preferences = json.loads(config.get("site_preferences", "{}"))
@@ -415,7 +427,9 @@ def install(app, connect):
     @app.context_processor
     def common():
         if "csrf" not in session: session["csrf"]=secrets.token_urlsafe(24)
-        site=one("SELECT id,name,visibility,EXISTS(SELECT 1 FROM portal_config WHERE name='site_logo') AS custom_logo FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
+        with connect() as db:
+            named_rows(db)
+            site=execute_portable(db,"SELECT id,name,visibility,EXISTS(SELECT 1 FROM "+logo_table(db)+" WHERE name='site_logo') AS custom_logo FROM guilds WHERE id=?",(g.site_id,)).fetchone() if g.site_id else None
         return dict(ui_language=g.ui_language,wow_language=g.wow_language,profile_avatar=profile_avatar(),site=site,features=features,disabled=g.disabled & features.keys(),preferences=g.preferences,themes=themes,theme_palette=PALETTES,theme_surfaces=SURFACES,theme_style=css_variables(g.preferences.get("theme","classic"),g.preferences.get("accent","")),guild_nav=guild_nav,main_nav=main_nav,settings_nav=settings_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
     @app.after_request
     def headers(response):
@@ -423,7 +437,12 @@ def install(app, connect):
         response.headers["X-Content-Type-Options"]="nosniff"
         response.headers["X-Frame-Options"]="DENY"
         response.headers["Referrer-Policy"]="no-referrer"
-        response.headers["Cache-Control"]="private, no-store"
+        versions = app.config.get("STATIC_ASSET_VERSIONS", {})
+        version = versions.get(request.view_args["filename"]) if request.endpoint == "static" else None
+        if version and request.args.getlist("v") == [version] and response.status_code in (200, 206, 304):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:
+            response.headers["Cache-Control"] = "private, no-store"
         response.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; media-src 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
         if (request.method == "GET" and response.status_code == 200
                 and response.mimetype == "text/html" and g.get("site_id")
@@ -464,6 +483,8 @@ def install(app, connect):
     @app.errorhandler(500)
     @app.errorhandler(503)
     def styled_error(error):
+        if request.endpoint == "static":
+            return error
         code=error.code
         if request.path.startswith("/api/"):return jsonify(error=error.name),code
         labels={400:"Ungültige Eingabe",401:"Anmeldung erforderlich",403:"Kein Zugriff",404:"Seite nicht gefunden",405:"Aktion nicht verfügbar",409:"Konflikt",413:"Daten zu groß",429:"Zu viele Anfragen",500:"Interner Fehler",503:"Dienst nicht verfügbar"}
@@ -482,15 +503,16 @@ def install(app, connect):
         row=one("SELECT visible FROM raid_role_visibility WHERE guild_id=?",(obj["id"],))
         return bool(row and row["visible"])
     def snapshot(obj, privileged=False, *, manage_web_events=False):
-        row=one("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"]))
-        data=json.loads(row["payload"]) if row else {"events":[],"exportedAt":0}
+        with connect() as db:
+            row=snapshot_payload(db,obj["realm"],obj["name"])
+        data=json.loads(row[0]) if row else {"events":[],"exportedAt":0}
         hidden={r["event_id"] for r in rows("SELECT event_id FROM hidden_events WHERE guild_id=?",(obj["id"],))}
         now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None)
         events=[]
         roster_roles_visible = privileged or (obj["names"] and raid_roles_visible(obj))
         if request.endpoint=="portal.guild_page" and (privileged or manage_web_events or (obj["names"] and obj["statuses"] and roster_roles_visible)):
             with connect() as db:
-                db.execute("BEGIN")
+                begin_consistent_read(db)
                 raid_plan.attach(db,obj["id"],data["events"])
         for e in data["events"]:
             native = e.get("source")=="web" and e["id"].startswith("web-")
@@ -541,10 +563,10 @@ def install(app, connect):
                 # Revalidate current guild publication and project only the two allowed fields.
                 # Do not call the general participant/description projection for this public page.
                 with connect() as db:
-                    db.execute("BEGIN")
-                    permitted=db.execute("SELECT 1 FROM guilds WHERE id=? AND approved=1 AND visibility='public'",(obj["id"],)).fetchone()
-                    hidden={r[0] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=?",(obj["id"],))}
-                    row=db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"])).fetchone()
+                    begin_consistent_read(db)
+                    permitted=execute_portable(db,"SELECT 1 FROM guilds WHERE id=? AND approved=1 AND visibility='public'",(obj["id"],)).fetchone()
+                    hidden={r[0] for r in execute_portable(db,"SELECT event_id FROM hidden_events WHERE guild_id=?",(obj["id"],))}
+                    row=snapshot_payload(db,obj["realm"],obj["name"])
                     now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
                     if permitted and row:
                         public_events=sorted((dict(title=e["title"],start=e["startTime"]) for e in json.loads(row[0]).get("events",[])
@@ -588,7 +610,7 @@ def install(app, connect):
     def privacy_export():
         require_login()
         with connect() as db:
-            db.execute("BEGIN")
+            begin_consistent_read(db)
             user=session_record(db)
             if not user:abort(403)
             data=privacy.export_account(db,user)
@@ -609,7 +631,7 @@ def install(app, connect):
         with connect() as db:
             user=write_user(db)
             unlink_account(db,user["id"])
-            db.execute("DELETE FROM discord_oauth_flows WHERE subject=?",(user["subject"],))
+            execute_portable(db,"DELETE FROM discord_oauth_flows WHERE subject=?",(user["subject"],))
         flash("Discord-Kontoverknüpfung entfernt.")
         return redirect(url_for("portal.account",_anchor="discord-account"))
 
@@ -623,8 +645,8 @@ def install(app, connect):
         if field not in ("ui_language","wow_language") or value not in ("de","en"):abort(400)
         with connect() as db:
             user=write_user(db)
-            db.execute("INSERT OR IGNORE INTO user_languages(user_id) VALUES (?)",(user["id"],))
-            db.execute("UPDATE user_languages SET "+field+"=? WHERE user_id=?",(value,user["id"]))
+            execute_portable(db,"INSERT INTO user_languages(user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",(user["id"],))
+            execute_portable(db,"UPDATE user_languages SET "+field+"=? WHERE user_id=?",(value,user["id"]))
         target=request.form.get("return_to","")
         try:
             parsed=urlsplit(target)
@@ -636,8 +658,8 @@ def install(app, connect):
     @bp.post("/logout")
     def logout():
         with connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            if session.get("sid"):db.execute("DELETE FROM web_sessions WHERE digest=?",(digest(session["sid"]),))
+            begin_raid_write(db)
+            if session.get("sid"):execute_portable(db,"DELETE FROM web_sessions WHERE digest=?",(digest(session["sid"]),))
             if g.user:audit(db,g.user["id"],"logout")
         session.clear()
         return redirect(url_for("portal.home"))
@@ -667,7 +689,7 @@ def install(app, connect):
                     visible = set(request.form.getlist("visible")) & available
                     layout["hidden"] = [key for key in layout["hidden"] if key not in available] + sorted(available - visible)
                     if "calendar" in visible:
-                        db.execute("UPDATE dashboard_calendar SET mode='all' WHERE user_id=? AND mode='off'", (uid,))
+                        execute_portable(db,"UPDATE dashboard_calendar SET mode='all' WHERE user_id=? AND mode='off'", (uid,))
                 dashboard_layout.save(db, uid, layout)
         return redirect(url_for("portal.dashboard"), code=303)
 
@@ -679,7 +701,7 @@ def install(app, connect):
         if not g.site_id or mode not in ("all","mine","pending","off"): abort(400)
         with connect() as db:
             user = write_user(db)
-            db.execute("INSERT OR REPLACE INTO dashboard_calendar VALUES (?,?)",(user["id"],mode))
+            execute_portable(db,"INSERT INTO dashboard_calendar VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET mode=excluded.mode",(user["id"],mode))
         return redirect(url_for("portal.dashboard"))
 
     def upcoming_events():
@@ -759,8 +781,8 @@ def install(app, connect):
         require_login()
         gs=rows("SELECT * FROM guilds ORDER BY name") if g.user["admin"] else rows("SELECT * FROM guilds WHERE owner=? ORDER BY name",(g.user["id"],))
         with connect() as db:
-            db.row_factory=sqlite3.Row
-            member_guilds=[obj for obj in db.execute("SELECT * FROM guilds WHERE approved=1 ORDER BY name").fetchall() if member_of(db,obj["id"],g.user["id"]) and obj["owner"]!=g.user["id"]]
+            named_rows(db)
+            member_guilds=[obj for obj in execute_portable(db,"SELECT * FROM guilds WHERE approved=1 ORDER BY name").fetchall() if member_of(db,obj["id"],g.user["id"]) and obj["owner"]!=g.user["id"]]
         site_guild = guild(g.site_id) if g.site_id else None
         with connect() as db:
             can_join = not site_guild or not (owner(site_guild) or member_of(db,g.site_id,g.user["id"]))
@@ -797,9 +819,9 @@ def install(app, connect):
         try:
             with connect() as db:
                 current=write_user(db)
-                db.execute("INSERT INTO guilds(id,realm,name,owner,approved) VALUES (?,?,?,?,?)",(gid,realm,name,current["id"],int(current["admin"])))
+                execute_portable(db,"INSERT INTO guilds(id,realm,name,owner,approved) VALUES (?,?,?,?,?)",(gid,realm,name,current["id"],int(current["admin"])))
                 audit(db,current["id"],"guild.create",gid)
-        except sqlite3.IntegrityError:
+        except integrity_errors():
             abort(409,"Gilde existiert bereits. Bitte Plattformadministrator kontaktieren.")
         return redirect(url_for("portal.settings",gid=gid))
     @bp.post("/guild/<gid>/approve")
@@ -815,14 +837,14 @@ def install(app, connect):
         if not u: abort(400,"Unbekannter Benutzer.")
         with connect() as db:
             write_owner(db,gid,"guild.approve",True)
-            db.execute("UPDATE guilds SET approved=1,owner=? WHERE id=?",(u["id"],gid))
-            db.execute("DELETE FROM personal_feeds WHERE guild_id=?",(gid,))
-            db.execute("DELETE FROM bnet_claims WHERE guild_id=?",(gid,))
-            db.execute("DELETE FROM bnet_rosters WHERE guild_id=?",(gid,))
-            db.execute("DELETE FROM character_claims WHERE guild_id=?",(gid,))
-            db.execute("DELETE FROM guild_roles WHERE guild_id=?", (gid,))
-            db.execute("UPDATE guild_keys SET revoked=1 WHERE guild_id=?",(gid,))
-            db.execute("UPDATE discord_config SET enabled=0 WHERE guild_id=?",(gid,))
+            execute_portable(db,"UPDATE guilds SET approved=1,owner=? WHERE id=?",(u["id"],gid))
+            execute_portable(db,"DELETE FROM personal_feeds WHERE guild_id=?",(gid,))
+            execute_portable(db,"DELETE FROM bnet_claims WHERE guild_id=?",(gid,))
+            execute_portable(db,"DELETE FROM bnet_rosters WHERE guild_id=?",(gid,))
+            execute_portable(db,"DELETE FROM character_claims WHERE guild_id=?",(gid,))
+            execute_portable(db,"DELETE FROM guild_roles WHERE guild_id=?", (gid,))
+            execute_portable(db,"UPDATE guild_keys SET revoked=1 WHERE guild_id=?",(gid,))
+            execute_portable(db,"UPDATE discord_config SET enabled=0 WHERE guild_id=?",(gid,))
         return redirect(url_for("portal.settings",gid=gid))
     def module_visible(obj,module):
         row=one("SELECT visible FROM guild_view_visibility WHERE guild_id=? AND module=?",(obj["id"],module))
@@ -900,12 +922,20 @@ def install(app, connect):
     def loot_history(obj, character=None):
         row = one("SELECT payload FROM guild_view_data WHERE guild_id=? AND module='loot'",(obj["id"],))
         values = json.loads(row["payload"]) if row else []
-        items = {r["id"]:item_catalog_row(r) for r in rows("SELECT id,name,english,icon,quality FROM item_catalog")} if values else {}
+        values = [entry for entry in values if entry.get("itemId") and
+                  (character is None or entry["character"].casefold() == character.casefold())]
+        item_ids = sorted({entry["itemId"] for entry in values if type(entry["itemId"]) is int})
+        items = {}
+        if item_ids:
+            with connect() as db:
+                named_rows(db)
+                query = "SELECT id,name,english,icon,quality FROM item_catalog WHERE id IN (SELECT CAST(value AS BIGINT) FROM (" + json_array_select(db) + ") AS ids)"
+                items = {item["id"]: item_catalog_row(item) for item in execute_portable(db, query, (json.dumps(item_ids),))}
         return [
             dict(v,itemName=items.get(v["itemId"],{}).get("name","Item #"+str(v["itemId"])),
                  icon=items.get(v["itemId"],{}).get("icon",FALLBACK),
                  quality=items.get(v["itemId"],{}).get("quality",v.get("value",1)), source="archive")
-            for v in values if v.get("itemId") and (character is None or v["character"].casefold()==character.casefold())
+            for v in values
         ]
 
     @bp.get("/guild/<gid>/modules/<module>")
@@ -953,18 +983,18 @@ def install(app, connect):
                 with connect() as db:
                     write_owner(db,gid,"discord.bind",True)
                     if "discord" in disabled_modules(db,gid): abort(404)
-                    old=db.execute("SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
+                    old=execute_portable(db,"SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
                     if not old:
-                        db.execute("INSERT INTO discord_config(guild_id,server_id) VALUES (?,?)",(gid,server_id))
+                        execute_portable(db,"INSERT INTO discord_config(guild_id,server_id) VALUES (?,?)",(gid,server_id))
                     elif old[0]!=server_id:
-                        db.execute("UPDATE discord_config SET server_id=?,enabled=0,news_channel='',raid_channel='',recipe_channel='',event_news=0,loot_news=0,participant_names=0 WHERE guild_id=?",(server_id,gid))
-            except sqlite3.IntegrityError:abort(409,"Discord-Server ist bereits einer anderen Gilde zugeordnet.")
+                        execute_portable(db,"UPDATE discord_config SET server_id=?,enabled=0,news_channel='',raid_channel='',recipe_channel='',event_news=0,loot_news=0,participant_names=0 WHERE guild_id=?",(server_id,gid))
+            except integrity_errors():abort(409,"Discord-Server ist bereits einer anderen Gilde zugeordnet.")
         else:
             channels=[request.form.get(k,"").strip() for k in ("news_channel","raid_channel","recipe_channel")]
             if not all(snowflake(k) for k in channels):abort(400,"Ungültige Discord-Kanal-ID.")
             with connect() as db:
                 dc=discord_oauth.config(db)
-                bound=db.execute("SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
+                bound=execute_portable(db,"SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
             if dc["token"] and bound and any(channels):
                 available={c["id"] for c in discord_oauth.catalog(dc,bound[0])["channels"]}
                 if any(c and c not in available for c in channels):abort(400,"Discord-Kanal nicht verfügbar oder falscher Server.")
@@ -974,10 +1004,10 @@ def install(app, connect):
                 disabled = disabled_modules(db,gid)
                 if "discord" in disabled: abort(404)
                 if "loot" in disabled:
-                    saved = db.execute("SELECT loot_news FROM discord_config WHERE guild_id=?", (gid,)).fetchone()
+                    saved = execute_portable(db,"SELECT loot_news FROM discord_config WHERE guild_id=?", (gid,)).fetchone()
                     flags[2] = saved[0] if saved else 0
                 if not current["approved"]:abort(403)
-                if not db.execute("UPDATE discord_config SET news_channel=?,raid_channel=?,recipe_channel=?,enabled=?,event_news=?,loot_news=?,participant_names=? WHERE guild_id=?",(*channels,*flags,gid)).rowcount:abort(400,"Discord-Server zuerst durch Plattformadministrator zuordnen.")
+                if not execute_portable(db,"UPDATE discord_config SET news_channel=?,raid_channel=?,recipe_channel=?,enabled=?,event_news=?,loot_news=?,participant_names=? WHERE guild_id=?",(*channels,*flags,gid)).rowcount:abort(400,"Discord-Server zuerst durch Plattformadministrator zuordnen.")
         flash("Discord-Einstellungen gespeichert.")
         return redirect(url_for("portal.settings",gid=gid))
     @bp.post("/guild/<gid>/module-visibility")
@@ -990,7 +1020,7 @@ def install(app, connect):
         with connect() as db:
             write_owner(db,gid,"module.settings")
             if "loot" in disabled_modules(db,gid): abort(404)
-            db.execute("INSERT INTO guild_view_visibility VALUES (?,'loot',?) ON CONFLICT(guild_id,module) DO UPDATE SET visible=excluded.visible",
+            execute_portable(db,"INSERT INTO guild_view_visibility VALUES (?,'loot',?) ON CONFLICT(guild_id,module) DO UPDATE SET visible=excluded.visible",
                        (gid,int("loot" in request.form)))
         return redirect(url_for("portal.settings",gid=gid))
     def recipes_visible(obj):
@@ -1017,7 +1047,7 @@ def install(app, connect):
         )
         from recipe_assets import refresh_catalog, load_resolver, profession_name
         from wow_assets import refresh_items
-        if armory_profiles and not fragment and not app.testing:
+        if armory_profiles and not fragment and not app.testing and worker_mode() == "embedded":
             refresh_catalog(connect)
             refresh_items(connect)
         resolver=load_resolver(connect)
@@ -1078,13 +1108,13 @@ def install(app, connect):
         manage(gid)
         with connect() as db:
             write_owner(db,gid,"recipe.settings")
-            db.execute("INSERT INTO recipe_visibility VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("visible" in request.form)))
+            execute_portable(db,"INSERT INTO recipe_visibility VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("visible" in request.form)))
         return redirect(url_for("portal.settings",gid=gid))
     def roster_visible(obj):
         row=one("SELECT visible FROM roster_visibility WHERE guild_id=?",(obj["id"],))
         return bool(row and row["visible"])
     def apply_main_links(db,gid,characters):
-        links=db.execute("""SELECT c.character_key,m.character_key AS main_key FROM bnet_claims c
+        links=execute_portable(db,"""SELECT c.character_key,m.character_key AS main_key FROM bnet_claims c
             JOIN bnet_main m ON m.guild_id=c.guild_id AND m.user_id=c.user_id
             JOIN bnet_claims proof ON proof.guild_id=m.guild_id AND proof.user_id=m.user_id AND proof.character_key=m.character_key
             WHERE c.guild_id=?""",(gid,)).fetchall()
@@ -1109,8 +1139,8 @@ def install(app, connect):
                     groups=group_characters(characters),source="Blizzard")
 
     def member_of(db,gid,uid):
-        approved=db.execute("SELECT 1 FROM guilds WHERE id=? AND approved=1",(gid,)).fetchone()
-        return bool(approved and (auto_access(db,gid,uid) or db.execute("""SELECT 1 FROM guilds g WHERE g.id=? AND g.approved=1 AND
+        approved=execute_portable(db,"SELECT 1 FROM guilds WHERE id=? AND approved=1",(gid,)).fetchone()
+        return bool(approved and (auto_access(db,gid,uid) or execute_portable(db,"""SELECT 1 FROM guilds g WHERE g.id=? AND g.approved=1 AND
         (g.owner=? OR EXISTS(SELECT 1 FROM members m JOIN guild_keys k ON k.id=m.key_id WHERE m.guild_id=g.id AND m.user_id=? AND k.guild_id=g.id AND k.kind='viewer' AND k.revoked=0))""",(gid,uid,uid)).fetchone()))
     def profile_href(obj,name):
         if not obj or not isinstance(name,str) or len(name)>200:return ""
@@ -1144,7 +1174,7 @@ def install(app, connect):
         key=person["name"].casefold()
         privileged=owner(obj)
         with connect() as db:
-            own = bool(g.user and member_of(db,gid,g.user["id"]) and db.execute(
+            own = bool(g.user and member_of(db,gid,g.user["id"]) and execute_portable(db,
                 "SELECT 1 FROM bnet_claims WHERE guild_id=? AND character_key=? AND user_id=?",
                 (gid,key,g.user["id"])).fetchone())
         loot_rows = loot_history(obj,person["name"]) if "loot" not in g.disabled and (privileged or module_visible(obj,"loot")) else []
@@ -1172,7 +1202,7 @@ def install(app, connect):
         if tab=="professions" and d.get("professions"):
             from recipe_assets import refresh_catalog, load_resolver
             from wow_assets import refresh_items
-            if not app.testing:
+            if not app.testing and worker_mode() == "embedded":
                 refresh_catalog(connect)
                 refresh_items(connect)
             recipe_query=request.args.get("q","").strip()[:150]
@@ -1189,7 +1219,7 @@ def install(app, connect):
         if tab=="specializations":
             from bnet_auth import character_spec_preferences
             with connect() as db:
-                proof=db.execute("SELECT user_id,region,character_id FROM bnet_claims WHERE guild_id=? AND character_key=?",(gid,key)).fetchone()
+                proof=execute_portable(db,"SELECT user_id,region,character_id FROM bnet_claims WHERE guild_id=? AND character_key=?",(gid,key)).fetchone()
                 prefs=character_spec_preferences(db,*proof,person.get("classToken","")) if proof else {}
             attach_layouts(connect,obj["realm"],person["name"],detail,app.testing,person.get("classToken",""),prefs)
         if tab=="statistics" and (privileged or own):record_stats(connect,obj["realm"],person["name"],detail)
@@ -1211,11 +1241,12 @@ def install(app, connect):
         if not 1 <= page <= 100000:
             abort(400)
         with connect() as db:
-            db.row_factory=sqlite3.Row
-            candidates=db.execute("""SELECT u.id,u.username,COALESCE(r.role,'member') AS role
+            named_rows(db)
+            substring = "instr" if isinstance(db, sqlite3.Connection) else "strpos"
+            candidates=execute_portable(db,f"""SELECT u.id,u.username,COALESCE(r.role,'member') AS role
                 FROM users u LEFT JOIN guild_roles r ON r.guild_id=? AND r.user_id=u.id
-                WHERE u.admin=0 AND u.id IS NOT ? AND instr(lower(u.username),lower(?))>0
-                ORDER BY u.username COLLATE NOCASE""",(gid,obj["owner"],query))
+                WHERE u.admin=0 AND u.id IS DISTINCT FROM ? AND {substring}(lower(u.username),lower(?))>0
+                ORDER BY lower(u.username)""",(gid,obj["owner"],query))
             members=[u for u in candidates if member_of(db,gid,u["id"])][(page-1)*50:page*50+1]
         return render_template("portal.html", view="roles", guild=obj, role_options=guild_roles,
                                role_members=members[:50], q=query, page=page, has_next=len(members)>50)
@@ -1231,19 +1262,19 @@ def install(app, connect):
             abort(400)
         with connect() as db:
             obj = write_owner(db, gid, "role.assign."+role+"."+str(uid))
-            site = db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
-            target = db.execute("SELECT admin FROM users WHERE id=?", (uid,)).fetchone()
+            site = execute_portable(db,"SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+            target = execute_portable(db,"SELECT admin FROM users WHERE id=?", (uid,)).fetchone()
             if not site or site[0] != gid or not obj["approved"] or not target or target["admin"] or obj["owner"] == uid:
                 abort(404)
             if not member_of(db, gid, uid):
                 abort(404)
-            previous = db.execute("SELECT role FROM guild_roles WHERE guild_id=? AND user_id=?", (gid,uid)).fetchone()
+            previous = execute_portable(db,"SELECT role FROM guild_roles WHERE guild_id=? AND user_id=?", (gid,uid)).fetchone()
             if request.form.get("previous") != (previous[0] if previous else "member"):
                 abort(409, "Die Rolle wurde inzwischen geändert. Bitte neu laden.")
             if role == "member":
-                db.execute("DELETE FROM guild_roles WHERE guild_id=? AND user_id=?", (gid,uid))
+                execute_portable(db,"DELETE FROM guild_roles WHERE guild_id=? AND user_id=?", (gid,uid))
             else:
-                db.execute("""INSERT INTO guild_roles VALUES (?,?,?)
+                execute_portable(db,"""INSERT INTO guild_roles VALUES (?,?,?)
                     ON CONFLICT(guild_id,user_id) DO UPDATE SET role=excluded.role""", (gid,uid,role))
         flash("Rolle gespeichert.")
         return redirect(url_for("portal.roles", gid=gid, q=request.form.get("q","")[:100],
@@ -1253,10 +1284,10 @@ def install(app, connect):
         """Read claims, membership and calendar visibility in the same SQLite snapshot."""
         result=[]
         with connect() as db:
-            db.execute("BEGIN")
-            db.row_factory=sqlite3.Row
+            begin_consistent_read(db)
+            named_rows(db)
             groups={}
-            for row in db.execute("""SELECT c.guild_id,c.character_key,g.realm,g.name,g.timezone FROM character_claims c
+            for row in execute_portable(db,"""SELECT c.guild_id,c.character_key,g.realm,g.name,g.timezone FROM character_claims c
               JOIN guilds g ON g.id=c.guild_id
               WHERE c.user_id=? AND g.approved=1 AND g.calendar=1 AND g.names=1 AND g.statuses=1
               ORDER BY g.id,c.character_key""",(uid,)):
@@ -1264,10 +1295,10 @@ def install(app, connect):
                 if row["guild_id"] not in groups:groups[row["guild_id"]]=(row,set())
                 groups[row["guild_id"]][1].add(row["character_key"])
             for gid,(obj,keys) in groups.items():
-                snap=db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"])).fetchone()
+                snap=snapshot_payload(db,obj["realm"],obj["name"])
                 if not snap:continue
                 data=json.loads(snap[0])
-                hidden={r[0] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=?",(gid,))}
+                hidden={r[0] for r in execute_portable(db,"SELECT event_id FROM hidden_events WHERE guild_id=?",(gid,))}
                 tz=ZoneInfo(obj["timezone"])
                 now=dt.datetime.now(tz).date()
                 stamp=dt.datetime.fromtimestamp(data["exportedAt"],dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -1296,13 +1327,13 @@ def install(app, connect):
         with connect() as db:
             obj=write_owner(db,gid,"blizzard.roster.settings")
             if not obj["approved"]:abort(403)
-            previous=db.execute("SELECT slug,enabled FROM bnet_rosters WHERE guild_id=?",(gid,)).fetchone()
+            previous=execute_portable(db,"SELECT slug,enabled FROM bnet_rosters WHERE guild_id=?",(gid,)).fetchone()
             if not previous or (previous[0],previous[1])!=(slug,int(enabled)):
-                for key,uid in db.execute("SELECT character_key,user_id FROM bnet_claims WHERE guild_id=?",(gid,)).fetchall():
-                    db.execute("DELETE FROM character_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,uid))
-                db.execute("DELETE FROM bnet_claims WHERE guild_id=?",(gid,))
-                db.execute("DELETE FROM bnet_access WHERE guild_id=?",(gid,))
-                db.execute("INSERT INTO bnet_rosters(guild_id,slug,enabled) VALUES (?,?,?) ON CONFLICT(guild_id) DO UPDATE SET slug=excluded.slug,enabled=excluded.enabled,fetched=0,attempted=0,payload='[]'",(gid,slug,int(enabled)))
+                for key,uid in execute_portable(db,"SELECT character_key,user_id FROM bnet_claims WHERE guild_id=?",(gid,)).fetchall():
+                    execute_portable(db,"DELETE FROM character_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,uid))
+                execute_portable(db,"DELETE FROM bnet_claims WHERE guild_id=?",(gid,))
+                execute_portable(db,"DELETE FROM bnet_access WHERE guild_id=?",(gid,))
+                execute_portable(db,"INSERT INTO bnet_rosters(guild_id,slug,enabled) VALUES (?,?,?) ON CONFLICT(guild_id) DO UPDATE SET slug=excluded.slug,enabled=excluded.enabled,fetched=0,attempted=0,payload='[]'",(gid,slug,int(enabled)))
         if enabled:
             result=refresh_roster(connect,obj,app.testing,force=request.form.get("action")=="import")
             messages={"imported":"Gilde erfolgreich aus dem Blizzard-Arsenal importiert.",
@@ -1321,15 +1352,14 @@ def install(app, connect):
         uid=g.user["id"]
         mode=request.args.get("mode","all")
         if mode not in ("all","accepted"):mode="all"
-        from battlenet import configured
         with connect() as db:
-            db.execute("BEGIN")
+            begin_consistent_read(db)
             people=character_overview(db,uid,g.site_id)
         site=one("SELECT realm FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
         region=realm_parts(site["realm"])["region"].lower() if site else ""
         if region not in ("eu","us"):
             region=next((p["region"] for p in people if p["region"] in ("eu","us")),"eu")
-        return render_template("portal.html",view="my-characters",bnet_enabled=configured(),my_characters=people,
+        return render_template("portal.html",view="my-characters",bnet_enabled=configured_for(connect),my_characters=people,
             bnet_region=region,has_verified=bool(people),my_events=personal_events(uid,mode,50),calendar_mode=mode,
             account_feeds=rows("SELECT digest,mode,created FROM account_calendars WHERE user_id=?",(uid,)))
     @bp.post("/my-characters/specializations")
@@ -1349,7 +1379,7 @@ def install(app, connect):
             if not person:abort(403)
             token=person["classToken"]
             if any(s and SELECTABLE_SPECS.get(s,{}).get("class_token")!=token for s in (main,off)):abort(400)
-            db.execute("""INSERT INTO bnet_character_specs VALUES (?,?,?,?,?,?) ON CONFLICT(user_id,region,character_id) DO UPDATE SET main_spec=excluded.main_spec,off_spec=excluded.off_spec,main_slot=excluded.main_slot""",(user["id"],region,cid,main,off,slot))
+            execute_portable(db,"""INSERT INTO bnet_character_specs VALUES (?,?,?,?,?,?) ON CONFLICT(user_id,region,character_id) DO UPDATE SET main_spec=excluded.main_spec,off_spec=excluded.off_spec,main_slot=excluded.main_slot""",(user["id"],region,cid,main,off,slot))
         return redirect(url_for("portal.my_characters"),code=303)
     @bp.post("/my-characters/calendar")
     @bp.post("/settings/my-characters/calendar")
@@ -1359,8 +1389,8 @@ def install(app, connect):
         token="gwa_"+secrets.token_urlsafe(32)
         with connect() as db:
             user=write_user(db)
-            if db.execute("SELECT count(*) FROM account_calendars WHERE user_id=?",(user["id"],)).fetchone()[0]>=10:abort(429)
-            db.execute("INSERT INTO account_calendars VALUES (?,?,?,?)",(digest(token),user["id"],mode,int(time.time())))
+            if execute_portable(db,"SELECT count(*) FROM account_calendars WHERE user_id=?",(user["id"],)).fetchone()[0]>=10:abort(429)
+            execute_portable(db,"INSERT INTO account_calendars VALUES (?,?,?,?)",(digest(token),user["id"],mode,int(time.time())))
             audit(db,user["id"],"calendar.create")
         return render_template("portal.html",view="account-calendar-key",calendar_token=token)
     @bp.post("/my-characters/calendar/revoke")
@@ -1368,7 +1398,7 @@ def install(app, connect):
     def account_calendar_revoke():
         with connect() as db:
             user=write_user(db)
-            db.execute("DELETE FROM account_calendars WHERE digest=? AND user_id=?",(request.form.get("id",""),user["id"]))
+            execute_portable(db,"DELETE FROM account_calendars WHERE digest=? AND user_id=?",(request.form.get("id",""),user["id"]))
             audit(db,user["id"],"calendar.revoke")
         return redirect(url_for("portal.my_characters"))
     @bp.get("/my-calendar/<token>.ics")
@@ -1399,19 +1429,19 @@ def install(app, connect):
         manage(gid)
         with connect() as db:
             write_owner(db,gid,"roster.settings")
-            db.execute("INSERT INTO roster_visibility VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("visible" in request.form)))
+            execute_portable(db,"INSERT INTO roster_visibility VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("visible" in request.form)))
         return redirect(url_for("portal.settings",gid=gid))
     def read_data(db, obj):
-        row = db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",
-                         (obj["realm"], obj["name"])).fetchone()
+        row = snapshot_payload(db,obj["realm"],obj["name"])
         return json.loads(row[0]) if row else dict(schemaVersion=1, realm=obj["realm"], guild=obj["name"], exportedAt=0, events=[])
     def find_event(data, eid):
         return next((e for e in data["events"] if e["id"] == eid and eid.startswith("web-") and e.get("source") == "web"), None)
 
     def save_events(db, obj, data):
         data["exportedAt"] = int(time.time())
-        db.execute("INSERT INTO snapshots VALUES (?,?,?,?) ON CONFLICT(realm,guild) DO UPDATE SET exported=excluded.exported,payload=excluded.payload",
-                   (obj["realm"], obj["name"], data["exportedAt"], json.dumps(data, ensure_ascii=False)))
+        payload=json.dumps(data, ensure_ascii=False)
+        if update_snapshot(db,data["exportedAt"],payload,obj["realm"],obj["name"]).rowcount==0:
+            execute_portable(db,"INSERT INTO snapshots VALUES (?,?,?,?)",(obj["realm"],obj["name"],data["exportedAt"],payload))
         quota(db, obj["id"], app.config["GUILD_STORAGE_LIMIT"])
 
     def signup_access(db,obj,user):
@@ -1440,7 +1470,7 @@ def install(app, connect):
         return redirect(url_for("portal.guild_page",gid=gid,_anchor=eid))
 
     def default_raid_lead(db,gid,user):
-        main=db.execute("SELECT c.name FROM bnet_main m JOIN character_claims c USING(guild_id,user_id,character_key) WHERE m.guild_id=? AND m.user_id=?",(gid,user["id"])).fetchone()
+        main=execute_portable(db,"SELECT c.name FROM bnet_main m JOIN character_claims c USING(guild_id,user_id,character_key) WHERE m.guild_id=? AND m.user_id=?",(gid,user["id"])).fetchone()
         return (main[0] if main else user["username"])[:100]
 
     @bp.route("/guild/<gid>/events/edit", methods=["GET", "POST"])
@@ -1455,10 +1485,10 @@ def install(app, connect):
         eid = request.args.get("id", "") if request.method == "GET" else request.form.get("id", "")
         if request.method == "GET":
             with connect() as db:
-                db.row_factory=sqlite3.Row
+                named_rows(db)
                 event = find_event(read_data(db, obj), eid) if eid else None
                 default_lead=(event.get("raidLead") or event.get("creatorName","")) if event else default_raid_lead(db,gid,g.user)
-                signups=[dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY name",(gid,eid))] if event else []
+                signups=[dict(r) for r in execute_portable(db,"SELECT * FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY name",(gid,eid))] if event else []
                 for signup in signups:
                     signup["spec"]=canonical_spec(signup["spec"],signup["role"])
                     person=next((p for p in raid_signup.choices(db,gid,signup["user_id"]) if p["character_key"]==signup["character_key"]),{})
@@ -1473,7 +1503,7 @@ def install(app, connect):
         with connect() as db:
             obj = write_owner(db, gid, "event." + ("delete" if action=="delete" else "roster" if action=="roster" else "update" if eid else "create"),
                               permission="events")
-            site = db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+            site = execute_portable(db,"SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
             if not site or site[0] != gid or not obj["approved"]:
                 abort(404)
             data = read_data(db, obj)
@@ -1496,11 +1526,11 @@ def install(app, connect):
             if action == "delete":
                 if request.form.get("confirm") != "1":
                     abort(400, "Löschen bitte bestätigen.")
-                db.execute("DELETE FROM raid_plans WHERE guild_id=? AND event_id=?",(gid,eid))
+                execute_portable(db,"DELETE FROM raid_plans WHERE guild_id=? AND event_id=?",(gid,eid))
                 data["events"].remove(event)
-                db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=?", (gid,eid))
-                db.execute("DELETE FROM discord_guest_signups WHERE guild_id=? AND event_id=?", (gid,eid))
-                db.execute("DELETE FROM hidden_events WHERE guild_id=? AND event_id=?", (gid, eid))
+                execute_portable(db,"DELETE FROM event_signups WHERE guild_id=? AND event_id=?", (gid,eid))
+                execute_portable(db,"DELETE FROM discord_guest_signups WHERE guild_id=? AND event_id=?", (gid,eid))
+                execute_portable(db,"DELETE FROM hidden_events WHERE guild_id=? AND event_id=?", (gid, eid))
             else:
                 title = request.form.get("title", "").strip()
                 description = request.form.get("description", "").strip()
@@ -1588,24 +1618,24 @@ def install(app, connect):
         if obj["names"] and obj["statuses"] and obj["classes"] and roster_visible(obj) and "signups" not in g.disabled:
             from raid_main_context import attach_main_context
             with connect() as db:
-                db.execute("BEGIN")
+                begin_consistent_read(db)
                 # Do not expose hidden fields or alter the public API projection.
                 events=[dict(event,source="web") for event in data["events"] if event.get("native")]
                 attach_main_context(db,gid,events)
         choices, responses = [], {}
         if calendar_manager and "signups" not in g.disabled:
             with connect() as db:
-                guests={(r[0],r[1]):r[2] for r in db.execute("SELECT event_id,character_key,display_name FROM discord_guest_signups WHERE guild_id=?",(gid,))}
+                guests={(r[0],r[1]):r[2] for r in execute_portable(db,"SELECT event_id,character_key,display_name FROM discord_guest_signups WHERE guild_id=?",(gid,))}
             for event in data["events"]:
                 for player in event.get("participants",[]):
                     if player.get("guest"):player["guestDisplay"]=guests.get((event["id"],player["name"].casefold()),"")
         if g.user and gid == g.site_id and obj["approved"] and "signups" not in g.disabled:
             with connect() as db:
-                db.row_factory = sqlite3.Row
+                named_rows(db)
                 if signup_access(db,obj,g.user):
                     args = (gid,g.user["id"])
                     choices = raid_signup.choices(db,*args)
-                    responses = {r["event_id"]:dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=? AND user_id=?",args)}
+                    responses = {r["event_id"]:dict(r) for r in execute_portable(db,"SELECT * FROM event_signups WHERE guild_id=? AND user_id=?",args)}
                     for response in responses.values():response["spec"]=canonical_spec(response["spec"],response["role"])
                     now = dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
                     for event in data["events"]:
@@ -1626,19 +1656,19 @@ def install(app, connect):
             with connect() as db:
                 write_owner(db,gid,"guild.settings")
                 from armory_v2 import SECTIONS
-                db.execute("INSERT INTO armory_visibility VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET public_sections=excluded.public_sections",(gid,json.dumps([k for k in ("gear",*SECTIONS) if k!="quests/completed" and "armory:"+k in request.form])))
-                db.execute("INSERT INTO raid_role_visibility VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("raidroles" in request.form)))
-                db.execute("UPDATE guilds SET visibility=?,timezone=?,description=?,names=?,counts=?,classes=?,statuses=?,levels=?,history=?,calendar=? WHERE id=?",(visibility,timezone,*flags,gid))
+                execute_portable(db,"INSERT INTO armory_visibility VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET public_sections=excluded.public_sections",(gid,json.dumps([k for k in ("gear",*SECTIONS) if k!="quests/completed" and "armory:"+k in request.form])))
+                execute_portable(db,"INSERT INTO raid_role_visibility VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("raidroles" in request.form)))
+                execute_portable(db,"UPDATE guilds SET visibility=?,timezone=?,description=?,names=?,counts=?,classes=?,statuses=?,levels=?,history=?,calendar=? WHERE id=?",(visibility,timezone,*flags,gid))
             flash("Einstellungen gespeichert.")
             return redirect(url_for("portal.settings",gid=gid))
         from armory_v2 import SECTIONS
         av=one("SELECT public_sections FROM armory_visibility WHERE guild_id=?",(gid,))
-        from battlenet import suggested_guild_slug,configured
+        from battlenet import suggested_guild_slug
         with connect() as db:
             dc=discord_oauth.config(db)
-            bound=db.execute("SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
+            bound=execute_portable(db,"SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
         discord_catalog=discord_oauth.catalog(dc,bound[0] if bound else "") if dc["token"] and "discord" not in g.disabled else dict(servers=[],channels=[],error=True)
-        return render_template("portal.html",view="settings",discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured(),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True),roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),loot_visible=module_visible(obj,"loot"),keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? AND kind<>'upload' ORDER BY id DESC",(gid,)))
+        return render_template("portal.html",view="settings",discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured_for(connect),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True),roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),loot_visible=module_visible(obj,"loot"),keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? AND kind<>'upload' ORDER BY id DESC",(gid,)))
     @bp.post("/guild/<gid>/keys")
     @bp.post("/settings/guild/keys")
     def create_key(gid=None):
@@ -1655,8 +1685,8 @@ def install(app, connect):
         with connect() as db:
             current=write_owner(db,gid,"key.create")
             if not current["approved"]:abort(403)
-            if db.execute("SELECT count(*) FROM guild_keys WHERE guild_id=? AND revoked=0",(gid,)).fetchone()[0]>=100:abort(429,"Zu viele aktive Schlüssel.")
-            db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES (?,?,?,?,?)",(gid,digest(token),kind,label,int(time.time())))
+            if execute_portable(db,"SELECT count(*) FROM guild_keys WHERE guild_id=? AND revoked=0",(gid,)).fetchone()[0]>=100:abort(429,"Zu viele aktive Schlüssel.")
+            execute_portable(db,"INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES (?,?,?,?,?)",(gid,digest(token),kind,label,int(time.time())))
         return render_template("portal.html",view="key",guild=obj,token=token,kind=kind)
     @bp.post("/guild/<gid>/keys/<int:kid>/revoke")
     @bp.post("/settings/guild/keys/<int:kid>/revoke")
@@ -1667,9 +1697,9 @@ def install(app, connect):
         manage(gid)
         with connect() as db:
             write_owner(db,gid,"key.revoke")
-            db.execute("""DELETE FROM guild_roles WHERE guild_id=? AND user_id IN
+            execute_portable(db,"""DELETE FROM guild_roles WHERE guild_id=? AND user_id IN
                        (SELECT user_id FROM members WHERE guild_id=? AND key_id=?)""", (gid,gid,kid))
-            db.execute("UPDATE guild_keys SET revoked=1 WHERE guild_id=? AND id=?",(gid,kid))
+            execute_portable(db,"UPDATE guild_keys SET revoked=1 WHERE guild_id=? AND id=?",(gid,kid))
         return redirect(url_for("portal.settings",gid=gid))
     @bp.post("/join")
     def join():
@@ -1679,9 +1709,9 @@ def install(app, connect):
         if not k: abort(403)
         with connect() as db:
             current=write_user(db)
-            if not db.execute("SELECT 1 FROM guild_keys k JOIN guilds g ON g.id=k.guild_id WHERE k.id=? AND k.revoked=0 AND k.kind='viewer' AND g.approved=1",(k["id"],)).fetchone():abort(403)
-            db.execute("INSERT INTO members VALUES (?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET key_id=excluded.key_id",(k["guild_id"],g.user["id"],k["id"]))
-            db.execute("UPDATE guild_keys SET used=? WHERE id=?",(int(time.time()),k["id"]))
+            if not execute_portable(db,"SELECT 1 FROM guild_keys k JOIN guilds g ON g.id=k.guild_id WHERE k.id=? AND k.revoked=0 AND k.kind='viewer' AND g.approved=1",(k["id"],)).fetchone():abort(403)
+            execute_portable(db,"INSERT INTO members VALUES (?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET key_id=excluded.key_id",(k["guild_id"],g.user["id"],k["id"]))
+            execute_portable(db,"UPDATE guild_keys SET used=? WHERE id=?",(int(time.time()),k["id"]))
         return redirect(url_for("portal.guild_page",gid=k["guild_id"]))
     @bp.post("/guild/<gid>/event-visibility")
     @bp.post("/guild/event-visibility")
@@ -1699,9 +1729,9 @@ def install(app, connect):
             if not full_access and not find_event(data,eid):
                 abort(404)
             if request.form.get("hidden")=="1":
-                db.execute("INSERT OR IGNORE INTO hidden_events VALUES (?,?)",(gid,eid))
+                execute_portable(db,"INSERT INTO hidden_events VALUES (?,?) ON CONFLICT(guild_id,event_id) DO NOTHING",(gid,eid))
             else:
-                db.execute("DELETE FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,eid))
+                execute_portable(db,"DELETE FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,eid))
         destination = "portal.guild_page" if request.form.get("from_calendar") == "1" or not full_access else "portal.settings"
         return redirect(url_for(destination,gid=gid))
 
@@ -1768,11 +1798,11 @@ def install(app, connect):
         token="gsp_"+secrets.token_urlsafe(32)
         with connect() as db:
             current=write_user(db)
-            obj=db.execute("SELECT * FROM guilds WHERE id=?",(gid,)).fetchone()
+            obj=execute_portable(db,"SELECT * FROM guilds WHERE id=?",(gid,)).fetchone()
             if not obj or not obj["approved"] or not obj["calendar"] or not obj["names"] or not obj["statuses"]:abort(404)
             if obj["visibility"]=="private" and not member_of(db,gid,current["id"]):abort(404)
-            if db.execute("SELECT count(*) FROM personal_feeds WHERE user_id=?",(current["id"],)).fetchone()[0]>=100:abort(429)
-            db.execute("INSERT INTO personal_feeds VALUES (?,?,?,?,?)",(digest(token),gid,g.user["id"],character,int(time.time())))
+            if execute_portable(db,"SELECT count(*) FROM personal_feeds WHERE user_id=?",(current["id"],)).fetchone()[0]>=100:abort(429)
+            execute_portable(db,"INSERT INTO personal_feeds VALUES (?,?,?,?,?)",(digest(token),gid,g.user["id"],character,int(time.time())))
         return render_template("portal.html",view="key",guild=obj,token=token,kind="personal")
     @bp.get("/personal-calendar/<token>.ics")
     def personal_feed(token):
@@ -1788,7 +1818,7 @@ def install(app, connect):
         require_login()
         with connect() as db:
             write_user(db)
-            db.execute("DELETE FROM personal_feeds WHERE digest=? AND user_id=?",(request.form.get("id",""),g.user["id"]))
+            execute_portable(db,"DELETE FROM personal_feeds WHERE digest=? AND user_id=?",(request.form.get("id",""),g.user["id"]))
         return redirect(url_for("portal.account"))
     app.jinja_env.filters['role_labels']=role_labels
     install_assets(app,connect)
@@ -1800,8 +1830,8 @@ def install(app, connect):
     def create_setup_token():
         token=secrets.token_urlsafe(32)
         with connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT 1 FROM users WHERE admin=1").fetchone(): raise SystemExit("Admin already exists.")
-            db.execute("INSERT INTO portal_config VALUES ('setup_token',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(digest(token),))
+            begin_raid_write(db)
+            if execute_portable(db,"SELECT 1 FROM users WHERE admin=1").fetchone(): raise SystemExit("Admin already exists.")
+            execute_portable(db,"INSERT INTO portal_config VALUES ('setup_token',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(digest(token),))
         print("One-time setup code:",token)
     return create_setup_token

@@ -1,6 +1,6 @@
 # Database migration contract (#170–#176)
 
-Phase 1 introduces explicit SQLite and native PostgreSQL connection interfaces. The app still starts only on SQLite; any other backend or configured database URL fails closed. PostgreSQL adapter is experimental and installed only in CI/tooling using requirements-postgres.txt. No production schema migration is performed.
+Guildwatch uses SQLite by default and supports an explicitly configured PostgreSQL backend. The web app and bot share the same schema and use process-local connection pools. An isolated deployment can enable the dedicated worker. PostgreSQL upgrades apply versioned schema changes only. The offline data importer is a separate operator action.
 
 ## Porting inventory
 Run `python scripts/sql_inventory.py` from checkout. It enumerates SQLite-specific patterns and SQL callsites across application modules and scripts; dynamic SQL needs manual review. Treat the report as a checklist, not proof of semantic equivalence.

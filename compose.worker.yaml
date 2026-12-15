@@ -1,0 +1,30 @@
+services:
+  guildwatch:
+    environment:
+      GUILDWATCH_WORKER_MODE: external
+  worker:
+    build: .
+    command: ["python", "worker_service.py"]
+    restart: unless-stopped
+    stop_grace_period: 90s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1.0
+    networks: [web]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    environment:
+      GUILDWATCH_WORKER_MODE: external
+      BLIZZARD_CLIENT_ID: ${BLIZZARD_CLIENT_ID:-}
+      BLIZZARD_CLIENT_SECRET: ${BLIZZARD_CLIENT_SECRET:-}
+      GUILDWATCH_PUBLIC_ORIGIN: ${GUILDWATCH_PUBLIC_ORIGIN:-}
+      GUILDWATCH_HISTORY_BACKGROUND: ${GUILDWATCH_HISTORY_BACKGROUND:-0}
+    volumes:
+      - calendar:/data
+    depends_on:
+      - guildwatch
