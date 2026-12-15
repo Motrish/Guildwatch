@@ -498,8 +498,10 @@ def install(app, connect):
         }:detail=error.description
         return render_template("portal.html",view="error",error_code=code,error_title=ui(labels[code]),error_detail=ui(detail)),code
 
-    def raid_roles_visible(obj):
-        row=one("SELECT visible FROM raid_role_visibility WHERE guild_id=?",(obj["id"],))
+    def raid_roles_visible(obj, *, db=None):
+        sql="SELECT visible FROM raid_role_visibility WHERE guild_id=?"
+        args=(obj["id"],)
+        row=db.execute(sql,args).fetchone() if db is not None else one(sql,args)
         return bool(row and row["visible"])
     def snapshot(obj, privileged=False, *, manage_web_events=False, db=None):
         sql="SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE"
@@ -510,7 +512,7 @@ def install(app, connect):
         hidden={r["event_id"] for r in (db.execute(sql,(obj["id"],)) if db is not None else rows(sql,(obj["id"],)))}
         now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None)
         events=[]
-        roster_roles_visible = privileged or (obj["names"] and raid_roles_visible(obj))
+        roster_roles_visible = privileged or (obj["names"] and raid_roles_visible(obj,db=db))
         if request.endpoint=="portal.guild_page" and (privileged or manage_web_events or (obj["names"] and obj["statuses"] and roster_roles_visible)):
             with connect() as db:
                 db.execute("BEGIN")
