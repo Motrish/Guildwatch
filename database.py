@@ -198,3 +198,24 @@ def integrity_errors():
     except ImportError:
         return (sqlite3.IntegrityError,)
     return (sqlite3.IntegrityError, IntegrityError)
+
+
+def database_errors():
+    try:
+        from psycopg import Error
+    except ImportError:
+        return (sqlite3.Error,)
+    return (sqlite3.Error, Error)
+
+
+def table_exists(db, name):
+    if isinstance(db, sqlite3.Connection):
+        return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+    return db.execute("SELECT to_regclass(%s) IS NOT NULL", (name,)).fetchone()[0]
+
+
+def json_array_select(db):
+    """Expand a bound JSON array of strings without interpolating values."""
+    if isinstance(db, sqlite3.Connection):
+        return "SELECT value FROM json_each(?)"
+    return "SELECT value FROM jsonb_array_elements_text(CAST(? AS jsonb)) AS elements(value)"

@@ -1,3 +1,4 @@
+from database import execute_portable, execute_many, begin_raid_write, named_rows, raid_write_lock, table_exists, json_array_select, database_errors
 import json
 import re
 import time
@@ -27,10 +28,10 @@ def initialize(db):
 def refresh_items(connect):
     now=int(time.time())
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        row=db.execute("SELECT value FROM portal_config WHERE name='item_catalog_attempt'").fetchone()
+        begin_raid_write(db)
+        row=execute_portable(db,"SELECT value FROM portal_config WHERE name='item_catalog_attempt'").fetchone()
         if row and now-int(row[0])<86400: return
-        db.execute("INSERT INTO portal_config VALUES ('item_catalog_attempt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(now),))
+        execute_portable(db,"INSERT INTO portal_config VALUES ('item_catalog_attempt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(now),))
     try:
         req=Request(ITEMS_URL,headers={"User-Agent":"Guildsync/0.4 item catalog","Accept":"application/json"})
         with urlopen(req,timeout=8) as response: raw=response.read(24*1024*1024+1)
@@ -48,7 +49,7 @@ def refresh_items(connect):
             values.setdefault(i,(i,n,english[:300],icon.lower(),q))
         if not values:return
         with connect() as db:
-            db.executemany("INSERT INTO item_catalog VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,english=excluded.english,icon=excluded.icon,quality=excluded.quality",values.values())
+            execute_many(db,"INSERT INTO item_catalog VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,english=excluded.english,icon=excluded.icon,quality=excluded.quality",values.values())
     except (OSError,ValueError,TypeError,KeyError,IndexError):return
 
 def clean_tooltip(data,item_id):
@@ -100,10 +101,10 @@ def install_assets(app,connect):
         language=data_language()
         table="item_tooltips_en" if language=="en" else "item_tooltips"
         with connect() as db:
-            item=db.execute("SELECT COALESCE(NULLIF(english,''),name),quality FROM item_catalog WHERE id=?" if language=="en" else "SELECT name,quality FROM item_catalog WHERE id=?",(item_id,)).fetchone()
+            item=execute_portable(db,"SELECT COALESCE(NULLIF(english,''),name),quality FROM item_catalog WHERE id=?" if language=="en" else "SELECT name,quality FROM item_catalog WHERE id=?",(item_id,)).fetchone()
             if not item:
-                item=db.execute("SELECT COALESCE(NULLIF(english,''),name),1 FROM recipe_game_catalog WHERE item_id=? LIMIT 1" if language=="en" else "SELECT name,1 FROM recipe_game_catalog WHERE item_id=? LIMIT 1",(item_id,)).fetchone()
-            cached=db.execute("SELECT fetched,payload FROM "+table+" WHERE id=?",(item_id,)).fetchone()
+                item=execute_portable(db,"SELECT COALESCE(NULLIF(english,''),name),1 FROM recipe_game_catalog WHERE item_id=? LIMIT 1" if language=="en" else "SELECT name,1 FROM recipe_game_catalog WHERE item_id=? LIMIT 1",(item_id,)).fetchone()
+            cached=execute_portable(db,"SELECT fetched,payload FROM "+table+" WHERE id=?",(item_id,)).fetchone()
         if not item:abort(404)
         now=int(time.time())
         previous=json.loads(cached[1]) if cached else None
@@ -119,7 +120,7 @@ def install_assets(app,connect):
             except (OSError,ValueError,TypeError,KeyError):
                 value=previous or fallback
             with connect() as db:
-                db.execute("INSERT INTO "+table+" VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(value,ensure_ascii=False)))
+                execute_portable(db,"INSERT INTO "+table+" VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(value,ensure_ascii=False)))
             return tooltip_response(value)
         finally:fetch_lock.release()
 
@@ -129,7 +130,7 @@ def install_assets(app,connect):
         if not SAFE.fullmatch(name):abort(404)
         with connect() as db:
             from characters import SPEC_ICONS
-            known=name in set(CLASS_ICONS.values())|set(SPEC_ICONS.values())|set(PROF_ICONS.values())|{FALLBACK} or db.execute("SELECT 1 FROM item_catalog WHERE icon=? LIMIT 1",(name,)).fetchone()
+            known=name in set(CLASS_ICONS.values())|set(SPEC_ICONS.values())|set(PROF_ICONS.values())|{FALLBACK} or execute_portable(db,"SELECT 1 FROM item_catalog WHERE icon=? LIMIT 1",(name,)).fetchone()
         if not known:abort(404)
         file=cache/(name+".jpg")
         return serve_image(app,ICON_ROOT+name+".jpg",legacy=file)

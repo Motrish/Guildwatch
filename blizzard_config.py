@@ -51,3 +51,13 @@ def public_origin(config, environ=None):
     if not origin:
         return ""
     return validate("origin-check", "origin-check", origin)["origin"]
+
+
+def settings_for(connect):
+    with connect() as db:
+        return settings(db)
+
+
+def configured_for(connect):
+    cfg = settings_for(connect)
+    return bool(cfg["client"] and cfg["secret"])

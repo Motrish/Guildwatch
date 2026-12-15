@@ -1,3 +1,4 @@
+from database import execute_portable, execute_many, begin_raid_write, named_rows, raid_write_lock, table_exists, json_array_select, database_errors
 """Read-only comparison of retained Armory observations, not loot events."""
 import json
 import os
@@ -21,12 +22,13 @@ def limits():
 
 def record_stats(db,region,slug,stamp,rows):
     if not rows:return
+    raid_write_lock(db)
     payload=json.dumps(rows,ensure_ascii=False,allow_nan=False)
     if len(payload.encode())>256*1024:return
-    db.execute("INSERT OR IGNORE INTO armory_stat_samples VALUES (?,?,?,?)",(region,slug,stamp,payload))
+    execute_portable(db,"INSERT INTO armory_stat_samples VALUES (?,?,?,?) ON CONFLICT(region,slug,fetched) DO NOTHING",(region,slug,stamp,payload))
     days,_,maximum=limits()
-    db.execute("DELETE FROM armory_stat_samples WHERE fetched<?",(int(time.time())-days*86400,))
-    db.execute("DELETE FROM armory_stat_samples WHERE rowid IN (SELECT rowid FROM armory_stat_samples ORDER BY fetched DESC,rowid DESC LIMIT -1 OFFSET ?)",(maximum,))
+    execute_portable(db,"DELETE FROM armory_stat_samples WHERE fetched<?",(int(time.time())-days*86400,))
+    execute_portable(db,"DELETE FROM armory_stat_samples WHERE (region,slug,fetched) IN (SELECT region,slug,fetched FROM armory_stat_samples ORDER BY fetched DESC,region,slug,fetched LIMIT 2147483647 OFFSET ?)",(maximum,))
 
 def observations(db,key,kind):
     # Literal table identifiers only. Legacy daily rows have no exact timestamp.
@@ -35,7 +37,7 @@ def observations(db,key,kind):
     else:raise ValueError("unknown history")
     days,_,_=limits()
     since=int(time.time())-days*86400
-    rows=db.execute(f"""SELECT fetched,payload,0 FROM {table} WHERE region=? AND slug=? AND fetched>=?
+    rows=execute_portable(db,f"""SELECT fetched,payload,0 FROM {table} WHERE region=? AND slug=? AND fetched>=?
       UNION ALL SELECT day*86400,payload,1 FROM {legacy} WHERE region=? AND slug=? AND day>=?
       AND day<COALESCE((SELECT min(fetched)/86400 FROM {table} WHERE region=? AND slug=?),9999999)
       ORDER BY 1 DESC LIMIT 200""",(*key,since,*key,since//86400,*key)).fetchall()
