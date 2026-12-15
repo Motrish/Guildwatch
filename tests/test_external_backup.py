@@ -193,3 +193,30 @@ class ExternalBackupTests(unittest.TestCase):
         with self.assertRaises(host.ExternalError):
             host.remote_digest(wrong,state["success"]["snapshot"],self.source["bytes"])
         self.assertTrue(self.archive.is_file())
+
+
+    def test_credential_rotation_invalidates_offsite_evidence(self):
+        self.successful()
+        with patch.object(host,"active",return_value=True):
+            for key in ("password","server_password"):
+                changed=dict(self.conf,**{key:"rotated fixture value"})
+                self.assertEqual(host.offsite_observation(self.private,changed,False,self.now)["offsite"],"not_run")
+
+    def test_alert_token_rotation_does_not_inherit_acknowledgement(self):
+        bad=dict(backup=True,recovery=False,offsite=None)
+        with patch.object(host,"send") as send:
+            host.deliver(self.private,self.alert,bad,self.now,True)
+            host.deliver(self.private,dict(self.alert,token="rotated-fixture-token"),bad,self.now,True)
+            self.assertEqual(send.call_count,2)
+
+    def test_interrupted_offsite_attempt_immediate_alarm(self):
+        self.successful()
+        state=host.read_offsite(self.private,self.now)
+        state["status"]="running"
+        host.save(self.private,host.OFFSITE_STATE,state)
+        with patch.object(host,"active",return_value=True):
+            with host.lock(self.private,".offsite.lock"):
+                self.assertEqual(host.offsite_observation(self.private,self.conf,False,self.now)["offsite"],"running")
+            result=host.offsite_observation(self.private,self.conf,False,self.now)
+            self.assertEqual(result["offsite"],"failed")
+            self.assertEqual(result["offsite_error"],"interrupted")

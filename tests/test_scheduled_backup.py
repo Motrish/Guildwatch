@@ -216,3 +216,39 @@ class ScheduledBackupTests(unittest.TestCase):
         with self.assertRaisesRegex(backup.BackupError, "invalid_state"):
             self.run_backup()
         self.assertTrue(expired.exists())
+
+
+    def test_interrupted_attempt_detected_without_waiting_for_timeout(self):
+        self.run_backup()
+        state=backup.read_state(self.directory)
+        state["status"]="running"
+        state["attempt_started"]=int(time.time())
+        backup.write_state(self.directory,state)
+        with backup.lock(self.directory):
+            self.assertEqual(backup.monitor(self.directory)["attempt_status"],"running")
+        with self.assertRaisesRegex(backup.BackupError,"last_attempt_failed"):
+            backup.monitor(self.directory)
+
+    def test_private_metadata_and_lock_reject_hardlinks(self):
+        self.run_backup()
+        state=self.directory/backup.STATE
+        alias=self.root/"state-link"
+        os.link(state,alias)
+        with self.assertRaisesRegex(backup.BackupError,"file_not_private"):
+            backup.read_state(self.directory)
+        alias.unlink()
+        os.link(self.directory/backup.LOCK,self.root/"lock-link")
+        with self.assertRaisesRegex(backup.BackupError,"lock_not_private"):
+            self.run_backup()
+
+    def test_writable_ancestor_and_helper_rejected(self):
+        parent=self.root/"unsafe"
+        parent.mkdir(mode=0o700)
+        directory=parent/"private"
+        directory.mkdir(mode=0o700)
+        parent.chmod(0o777)
+        with self.assertRaisesRegex(backup.BackupError,"directory_not_private"):
+            backup.private_directory(directory)
+        self.helper.chmod(0o666)
+        with self.assertRaisesRegex(backup.BackupError,"untrusted_backup_helper"):
+            self.run_backup()

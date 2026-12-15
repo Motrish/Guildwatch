@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import signal
 import subprocess
 import sys
 import tempfile
@@ -221,12 +222,23 @@ def prune(directory, keep, now):
 
 
 def backup(directory, checkout):
-    checkout = Path(checkout).resolve(strict=True)
+    checkout = Path(checkout)
+    if not checkout.is_absolute() or checkout.resolve(strict=True) != checkout:
+        raise BackupError("untrusted_checkout")
+    trusted_ancestors(checkout)
+    checkout_info = checkout.stat()
+    if checkout_info.st_uid != os.geteuid() or checkout_info.st_mode & 0o022:
+        raise BackupError("untrusted_checkout")
     if not checkout.is_dir() or directory == checkout or checkout in directory.parents:
         raise BackupError("backup_directory_inside_checkout")
     helper = checkout / "scripts" / "backup-postgres.sh"
     if not helper.is_file():
         raise BackupError("backup_helper_missing")
+    trusted_ancestors(helper)
+    info = helper.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_nlink != 1 or info.st_mode & 0o022):
+        raise BackupError("untrusted_backup_helper")
     with lock(directory):
         previous = read_state(directory)
         started = int(time.time())
@@ -263,13 +275,33 @@ def backup(directory, checkout):
         try:
             # The existing helper validates the pg_restore stream before publishing.
             # Do not log stdout (private path) or stderr (potential database data).
-            result = subprocess.run(
+            with subprocess.Popen(
                 ["bash", str(helper), str(directory)], cwd=checkout,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                text=True, timeout=TIMEOUT, check=True,
-            )
+                text=True, start_new_session=True,
+            ) as process:
+                try:
+                    output, _ = process.communicate(timeout=TIMEOUT)
+                except BaseException:
+                    # Terminate the entire helper process group, not just
+                    # the Bash parent (which may have a live Docker child).
+                    try:
+                        os.killpg(process.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        process.communicate(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        process.communicate()
+                    raise
+                if process.returncode:
+                    raise BackupError("dump_failed")
             stage = "verify_archive"
-            archive = Path(result.stdout.strip())
+            archive = Path(output.strip())
             if (archive.parent != directory or not ARCHIVE.fullmatch(archive.name)
                     or archive.name == (data["last_success"] or {}).get("archive")):
                 raise BackupError("unexpected_archive")
