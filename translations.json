@@ -881,8 +881,7 @@
   "Raidserien": "Recurring raids",
   "Gegenstände": "Items",
   "Läuft": "Running",
-  "Überfällig": "Overdue"
-,
+  "Überfällig": "Overdue",
   "PostgreSQL-Sicherungen": "PostgreSQL backups",
   "Letzte Sicherung": "Last backup",
   "Nächste geplante Sicherung": "Next scheduled backup",
@@ -910,8 +909,7 @@
   "Kein aktiver Termin gemeldet": "No active schedule reported",
   "Regulärer UTC-Termin; Nachholungen und manuelle Sicherungen können abweichen.": "Regular UTC schedule; catch-up and manual backups may differ.",
   "Integritätsprüfung ist kein vollständiger Wiederherstellungstest.": "Integrity verification is not a full recovery test.",
-  "Kein Fehler gemeldet": "No error reported"
-,
+  "Kein Fehler gemeldet": "No error reported",
   "Backup-Historie (30 Tage)": "Backup history (30 days)",
   "Datenbanksicherung": "Database dump",
   "Archivprüfung": "Archive verification",
@@ -933,5 +931,10 @@
   "Fehlerursache": "Failure stage",
   "Keine erfassten Backup-Versuche im Zeitraum": "No recorded backup attempts in this period",
   "Noch keine Backup-Historie verfügbar": "No backup history available yet",
-  "Historische Archivgrößen und Ergebnisse belegen nicht, dass die Dateien heute noch vorhanden oder wiederherstellbar sind.": "Historical archive sizes and outcomes do not establish that the files still exist or are recoverable."
+  "Historische Archivgrößen und Ergebnisse belegen nicht, dass die Dateien heute noch vorhanden oder wiederherstellbar sind.": "Historical archive sizes and outcomes do not establish that the files still exist or are recoverable.",
+  "Portal & Design": "Portal & appearance",
+  "Warcraft Logs": "Warcraft Logs",
+  "Discord-Katalog nicht verfügbar. Bot-Konfiguration in den Discord-Einstellungen prüfen.": "Discord catalog unavailable. Check bot configuration in Discord settings.",
+  "Mitglieder & Armory": "Members & Armory",
+  "Gilden-Discord": "Guild Discord"
 }

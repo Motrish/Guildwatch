@@ -308,3 +308,7 @@ button:has(>.action-icon),.btn:has(>.action-icon){gap:var(--gw-space-2);min-widt
 @media(max-width:700px){.compact-page-heading{align-items:flex-start;margin:var(--gw-space-3) 0}.calendar-toolbar .actions{width:100%}.event-management .inline{flex:1 1 140px}.event-management .inline button{width:100%}.account-languages{grid-template-columns:minmax(0,1fr)}}
 
 .raid-main-context{font-size:.82em;font-weight:400;color:var(--muted)}
+
+/* Administrative navigation is distinct without changing personal tabs. */
+.guild-tabs a.admin-setting,.mobile-guild-nav a.admin-setting{color:#e0b56d;border-bottom-color:#b78a42}
+:root[data-theme=light] .guild-tabs a.admin-setting,:root[data-theme=light] .mobile-guild-nav a.admin-setting{color:#80520d;border-bottom-color:#80520d}
