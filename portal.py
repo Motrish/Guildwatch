@@ -107,6 +107,14 @@ def install(app, connect):
             return False
         if obj["owner"] == user["id"]:
             return True
+        if permission in rank_permissions.EVENT_WRITES:
+            if rank_permissions.allows(db,obj["id"],user["id"],"events_read") is False:return False
+            decision=rank_permissions.allows(db,obj["id"],user["id"],permission,2)
+            if decision is not None:return decision
+            permission="events"
+        elif permission=="guild_visibility":
+            return rank_permissions.allows(db,obj["id"],user["id"],permission,2) is True
+        if rank_permissions.revision(db,obj["id"]):return False
         required_role = delegated_roles.get(permission)
         if not required_role or not obj["approved"]:
             return False
@@ -150,6 +158,14 @@ def install(app, connect):
             return False
         with connect() as db:
             return has_guild_permission(db, obj, g.user, permission)
+
+    def rank_read(obj,key,legacy=True):
+        with connect() as db:
+            decision=rank_permissions.allows(db,obj["id"],g.user["id"] if g.user else None,key)
+        return legacy if decision is None else decision
+
+    def event_access(obj):
+        return rank_read(obj,"events_read")
 
     def manage(gid, permission=None):
         obj=guild(gid)
@@ -485,7 +501,7 @@ def install(app, connect):
             obj=guild(g.site_id)
             config=landing_settings()
             enabled=bool(config.get("enabled") and obj["approved"])
-            public=enabled and obj["visibility"]=="public"
+            public=enabled and obj["visibility"]=="public" and event_access(obj)
             public_events=[]
             if public and config.get("show_events"):
                 # Revalidate current guild publication and project only the two allowed fields.
@@ -496,7 +512,7 @@ def install(app, connect):
                     hidden={r[0] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=%s",(obj["id"],))}
                     row=snapshot_payload(db,obj["realm"],obj["name"])
                     now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
-                    if permitted and row:
+                    if permitted and row and rank_permissions.publication_allowed(db,obj["id"],"events_read"):
                         public_events=sorted((dict(title=e["title"],start=e["startTime"]) for e in json.loads(row[0]).get("events",[])
                             if e["id"] not in hidden and e["startTime"]>now),key=lambda e:e["start"])[:6]
                     if not permitted:public=False
@@ -635,7 +651,7 @@ def install(app, connect):
     def upcoming_events():
         if not g.site_id or "dashboard" in g.disabled: return None
         obj = guild(g.site_id)
-        if not can_view(obj): return None
+        if not can_view(obj) or not event_access(obj): return None
         args = (g.site_id,g.user["id"])
         setting = one("SELECT mode FROM dashboard_calendar WHERE user_id=%s",args[1:])
         mode = setting[0] if setting else "all"
@@ -657,12 +673,12 @@ def install(app, connect):
         obj = guild(g.site_id) if g.site_id else None
         view = bool(obj and can_view(obj))
         roster = view and (owner(obj) or roster_visible(obj))
-        calendar = view and "dashboard" not in g.disabled
+        calendar = view and event_access(obj) and "dashboard" not in g.disabled
         available = dashboard_layout.available(
             calendar=calendar, characters=bool(obj and obj["approved"]),
             gear=bool(roster and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
-            professions=bool(roster), raid_activity=bool(calendar and "signups" not in g.disabled),
-            guild_activity=view)
+            professions=bool(roster and rank_read(obj,"recipes_read")), raid_activity=bool(calendar and "signups" not in g.disabled),
+            guild_activity=bool(view and event_access(obj)))
         return available, []
 
     def dashboard_statistics(obj, people, visible):
@@ -776,7 +792,8 @@ def install(app, connect):
         return redirect(url_for("portal.settings",gid=gid))
     def module_visible(obj,module):
         row=one("SELECT visible FROM guild_view_visibility WHERE guild_id=%s AND module=%s",(obj["id"],module))
-        return bool(row and row["visible"])
+        visible=bool(row and row["visible"])
+        return rank_read(obj,"loot_read",visible)
     def current_guild_id(gid):
         if gid is None:
             if not g.site_id: abort(404)
@@ -838,7 +855,7 @@ def install(app, connect):
         if not can_view(obj): return []
         gid=obj["id"]; privileged=owner(obj)
         result=[("overview","Übersicht",url_for("portal.guild_overview",gid=gid))]
-        result.append(("guild","Kalender",url_for("portal.guild_page",gid=gid)))
+        if event_access(obj):result.append(("guild","Kalender",url_for("portal.guild_page",gid=gid)))
         if privileged or module_visible(obj,"loot"):result.append(("loot","Raid & Loot",url_for("portal.module_page",gid=gid,module="loot")))
         if privileged or roster_visible(obj):result.append(("roster","Mitglieder",url_for("portal.roster_page",gid=gid)))
         if privileged or recipes_visible(obj):result.append(("recipes","Rezepte & Berufe",url_for("portal.recipe_page",gid=gid)))
@@ -849,7 +866,7 @@ def install(app, connect):
         gid = current_guild_id(gid)
         obj=guild(gid)
         if not can_view(obj):abort(404)
-        data=snapshot(obj,owner(obj))
+        data=snapshot(obj,owner(obj)) if event_access(obj) else dict(events=[],exportedAt=0)
         roster=armory_roster(obj)
         return render_template("portal.html",view="overview",guild=obj,data=data,roster=roster,manage=owner(obj))
 
@@ -959,7 +976,8 @@ def install(app, connect):
         return redirect(url_for("portal.guild_settings_section",gid=gid,section="loot"))
     def recipes_visible(obj):
         row=one("SELECT visible FROM recipe_visibility WHERE guild_id=%s",(obj["id"],))
-        return bool(row and row["visible"])
+        visible=bool(row and row["visible"])
+        return rank_read(obj,"recipes_read",visible)
     @bp.get("/guild/<gid>/recipes")
     @bp.get("/guild/recipes")
     def recipe_page(gid=None):
@@ -1059,7 +1077,8 @@ def install(app, connect):
         return redirect(url_for("portal.guild_settings_section",gid=gid,section="professions"))
     def roster_visible(obj):
         row=one("SELECT visible FROM roster_visibility WHERE guild_id=%s",(obj["id"],))
-        return bool(row and row["visible"])
+        visible=bool(row and row["visible"])
+        return rank_read(obj,"roster_read",visible)
     def apply_main_links(db,gid,characters):
         links=db.execute("""SELECT c.character_key,m.character_key AS main_key FROM bnet_claims c
             JOIN bnet_main m ON m.guild_id=c.guild_id AND m.user_id=c.user_id
@@ -1109,13 +1128,14 @@ def install(app, connect):
         if gid not in objs:objs[gid]=one("SELECT * FROM guilds WHERE id=%s",(gid,))
         return profile_href(objs[gid],name)
     @app.context_processor
-    def profile_links():return dict(profile_href=profile_href,profile_href_id=profile_href_id)
+    def profile_links():return dict(profile_href=profile_href,profile_href_id=profile_href_id,can_manage=can_manage)
     @bp.get("/guild/<gid>/character/<path:name>")
     @bp.get("/guild/character/<path:name>")
     def character_page(name,gid=None):
         gid = current_guild_id(gid)
         if len(name)>200:abort(404)
         obj=guild(gid)
+        if not rank_read(obj,"characters_read"):abort(404)
         roster=armory_roster(obj,refresh=request.args.get("tab")!="history")
         if not roster:abort(404)
         person=next((p for p in roster["characters"] if p["name"].casefold()==name.casefold()),None)
@@ -1133,7 +1153,7 @@ def install(app, connect):
         from armory_v2 import SECTIONS, section_data, history, attach_layouts, record_stats, stat_history, equipment_layout
         visibility=one("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,))
         permitted=set(SECTIONS)|{"gear"} if privileged or own else set(json.loads(visibility["public_sections"])) if visibility else {"gear","character-media"}
-        if not (privileged or own or recipes_visible(obj)):permitted.discard("professions")
+        if not (privileged or recipes_visible(obj) or (own and rank_read(obj,"recipes_read"))):permitted.discard("professions")
         # Completed quest data is controlled by the same quest visibility setting.
         if "quests" in permitted:permitted.add("quests/completed")
         else:permitted.discard("quests/completed")
@@ -1294,7 +1314,8 @@ def install(app, connect):
               JOIN guilds g ON g.id=c.guild_id
               WHERE c.user_id=%s AND g.approved=1 AND g.calendar=1 AND g.names=1 AND g.statuses=1
               ORDER BY g.id,c.character_key""",(uid,)):
-                if not member_of(db,row["guild_id"],uid):continue
+                if not member_of(db,row["guild_id"],uid) or rank_permissions.allows(db,row["guild_id"],uid,"events_read") is False:continue
+                if rank_permissions.revision(db,row["guild_id"]) and not rank_permissions.verified_character(db,row["guild_id"],uid,row["character_key"]):continue
                 if row["guild_id"] not in groups:groups[row["guild_id"]]=(row,set())
                 groups[row["guild_id"]][1].add(row["character_key"])
             for gid,(obj,keys) in groups.items():
@@ -1448,7 +1469,7 @@ def install(app, connect):
         quota(db, obj["id"], app.config["GUILD_STORAGE_LIMIT"])
 
     def signup_access(db,obj,user):
-        return bool(user["admin"] or member_of(db,obj["id"],user["id"]))
+        return bool(rank_permissions.allows(db,obj["id"],user["id"],"events_signup",2) is not False and rank_permissions.allows(db,obj["id"],user["id"],"events_read") is not False and (user["admin"] or member_of(db,obj["id"],user["id"])))
 
     @bp.post("/guild/<gid>/events/respond")
     @bp.post("/guild/events/respond")
@@ -1482,16 +1503,20 @@ def install(app, connect):
         if gid is None:
             if not g.site_id: abort(404)
             gid = g.site_id
-        obj = manage(gid, "events")
-        if g.site_id != gid or not obj["approved"]:
-            abort(404)
         eid = request.args.get("id", "") if request.method == "GET" else request.form.get("id", "")
+        action=request.form.get("action","")
+        permission={"delete":"events_delete","roster":"events_roster"}.get(action,"events_edit" if eid else "events_create")
+        obj=guild(gid)
+        if g.site_id!=gid or not obj["approved"] or not event_access(obj):abort(404)
+        if request.method=="GET":
+            if not any(can_manage(obj,k) for k in (("events_edit","events_delete","events_roster") if eid else ("events_create",))):abort(404)
+        elif not can_manage(obj,permission):abort(404)
         if request.method == "GET":
             with connect() as db:
                 named_rows(db)
                 event = find_event(read_data(db, obj), eid) if eid else None
                 default_lead=(event.get("raidLead") or event.get("creatorName","")) if event else default_raid_lead(db,gid,g.user)
-                signups=[dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=%s AND event_id=%s ORDER BY name",(gid,eid))] if event else []
+                signups=[dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=%s AND event_id=%s ORDER BY name",(gid,eid))] if event and can_manage(obj,"events_roster") else []
                 for signup in signups:
                     signup["spec"]=canonical_spec(signup["spec"],signup["role"])
                     person=next((p for p in raid_signup.choices(db,gid,signup["user_id"]) if p["character_key"]==signup["character_key"]),{})
@@ -1505,7 +1530,7 @@ def install(app, connect):
             abort(400)
         with connect() as db:
             obj = write_owner(db, gid, "event." + ("delete" if action=="delete" else "roster" if action=="roster" else "update" if eid else "create"),
-                              permission="events")
+                              permission=permission)
             site = db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
             if not site or site[0] != gid or not obj["approved"]:
                 abort(404)
@@ -1578,6 +1603,7 @@ def install(app, connect):
                 event.update(title=title, description=description, eventType=kind,raidLead=lead,
                              startTime=local.isoformat(timespec="seconds"), revision=event["revision"]+1, capacity=capacity, signupDeadline=deadline,roleLimits=limits,reminderMinutes=reminder)
                 if repeats>1:
+                    if not has_guild_permission(db,obj,session_record(db),"events_series"):abort(404)
                     for n in range(1,repeats):
                         try:
                             occurrence=local+dt.timedelta(days=n*interval)
@@ -1593,13 +1619,13 @@ def install(app, connect):
     def month_page(gid=None):
         gid = current_guild_id(gid)
         obj=guild(gid)
-        if not can_view(obj):abort(404)
+        if not can_view(obj) or not event_access(obj):abort(404)
         today=dt.datetime.now(ZoneInfo(obj["timezone"])).date()
         try:
             month=dt.date.fromisoformat(request.args.get("month",today.strftime("%Y-%m"))+"-01")
             if not 1901<=month.year<=9998:raise ValueError()
         except ValueError:abort(400)
-        calendar_manager=can_manage(obj,"events")
+        calendar_manager=can_manage(obj,"events_roster")
         data=snapshot(obj,owner(obj),manage_web_events=calendar_manager)
         by_day={}
         for e in data["events"]:
@@ -1614,8 +1640,8 @@ def install(app, connect):
     def guild_page(gid=None):
         gid = current_guild_id(gid)
         obj=guild(gid)
-        if not can_view(obj): abort(404)
-        calendar_manager=can_manage(obj,"events")
+        if not can_view(obj) or not event_access(obj):abort(404)
+        calendar_manager=can_manage(obj,"events_roster")
         data = snapshot(obj,owner(obj),manage_web_events=calendar_manager)
         # Resolve main labels only in the HTML view, using already projected participant fields.
         if obj["names"] and obj["statuses"] and obj["classes"] and roster_visible(obj) and "signups" not in g.disabled:
@@ -1697,6 +1723,7 @@ def install(app, connect):
         with connect() as db:
             current=write_owner(db,gid,"key.create")
             if not current["approved"]:abort(403)
+            if kind=="calendar" and rank_permissions.revision(db,gid):abort(409,"Rangmatrix ist aktiv.")
             if db.execute("SELECT count(*) FROM guild_keys WHERE guild_id=%s AND revoked=0",(gid,)).fetchone()[0]>=100:abort(429,"Zu viele aktive Schlüssel.")
             db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES (%s,%s,%s,%s,%s)",(gid,digest(token),kind,label,int(time.time())))
         return render_template("portal.html",view="key",guild=obj,token=token,kind=kind)
@@ -1733,7 +1760,7 @@ def install(app, connect):
             gid = g.site_id
         eid=request.form.get("event_id","")
         with connect() as db:
-            obj = write_owner(db,gid,"event.visibility",permission="events")
+            obj = write_owner(db,gid,"event.visibility",permission="events_visibility")
             data = read_data(db,obj)
             if not any(event["id"] == eid for event in data["events"]):
                 abort(404)
@@ -1749,11 +1776,11 @@ def install(app, connect):
 
     @bp.get("/api/v1/events")
     def api_events():
-        return jsonify(snapshots=[snapshot(obj,owner(obj)) for obj in rows("SELECT * FROM guilds WHERE approved=1 AND visibility='public' ORDER BY name")])
+        return jsonify(snapshots=[snapshot(obj,owner(obj)) for obj in rows("SELECT * FROM guilds WHERE approved=1 AND visibility='public' ORDER BY name") if event_access(obj)])
     @bp.get("/api/v1/guilds/<gid>/events")
     def api_guild(gid):
         obj=guild(gid)
-        if not can_view(obj): abort(404)
+        if not can_view(obj) or not event_access(obj):abort(404)
         return jsonify(snapshot(obj,owner(obj)))
 
     def escape_ics(s):
@@ -1785,15 +1812,19 @@ def install(app, connect):
     def public_feed(gid):
         obj=guild(gid)
         if obj["visibility"] not in ("public","unlisted"): abort(404)
+        with connect() as db:
+            if not rank_permissions.publication_allowed(db,gid,"events_read"):abort(404)
         return feed(obj)
     @bp.get("/calendar/<token>.ics")
     def private_feed(token):
         k=key_for(token,"calendar")
         if not k: abort(404)
+        with connect() as db:
+            if not rank_permissions.publication_allowed(db,k["guild_id"],"events_read"):abort(404)
         return feed(guild(k["guild_id"]))
     def personal_allowed(obj,uid):
         if not obj["approved"] or not obj["calendar"] or not obj["names"] or not obj["statuses"]:return False
-        with connect() as db:return obj["visibility"] in ("public","unlisted") or member_of(db,obj["id"],uid)
+        with connect() as db:return rank_permissions.allows(db,obj["id"],uid,"events_read") is not False and (obj["visibility"] in ("public","unlisted") or member_of(db,obj["id"],uid))
     @bp.post("/guild/<gid>/personal-calendar")
     @bp.post("/guild/personal-calendar")
     def personal_create(gid=None):
@@ -1812,6 +1843,8 @@ def install(app, connect):
             current=write_user(db)
             obj=db.execute("SELECT * FROM guilds WHERE id=%s",(gid,)).fetchone()
             if not obj or not obj["approved"] or not obj["calendar"] or not obj["names"] or not obj["statuses"]:abort(404)
+            if rank_permissions.allows(db,gid,current["id"],"events_read") is False:abort(404)
+            if rank_permissions.revision(db,gid) and not rank_permissions.verified_character(db,gid,current["id"],character.casefold()):abort(404)
             if obj["visibility"]=="private" and not member_of(db,gid,current["id"]):abort(404)
             if db.execute("SELECT count(*) FROM personal_feeds WHERE user_id=%s",(current["id"],)).fetchone()[0]>=100:abort(429)
             db.execute("INSERT INTO personal_feeds VALUES (%s,%s,%s,%s,%s)",(digest(token),gid,g.user["id"],character,int(time.time())))
@@ -1823,6 +1856,8 @@ def install(app, connect):
         if not row: abort(404)
         obj=guild(row["guild_id"])
         if not personal_allowed(obj,row["user_id"]): abort(404)
+        with connect() as db:
+            if rank_permissions.revision(db,obj["id"]) and not rank_permissions.verified_character(db,obj["id"],row["user_id"],row["character"].casefold()):abort(404)
         return feed(obj,row["character"])
     @bp.post("/account/revoke-calendar")
     @bp.post("/settings/account/revoke-calendar")

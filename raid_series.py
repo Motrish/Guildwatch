@@ -104,7 +104,7 @@ def install(bp,app,connect,manage,write_owner):
         if gid is None:
             if not g.site_id: abort(404)
             gid = g.site_id
-        obj=manage(gid,"events")
+        obj=manage(gid,"events_series")
         if g.site_id!=gid or not obj["approved"]:abort(404)
         def page(db,obj,preview=None,draft=None):
             data=snapshot(db,obj)
@@ -116,7 +116,7 @@ def install(bp,app,connect,manage,write_owner):
         if action not in ("preview","save","stop"):abort(400)
         with connect() as db:
             raid_write_lock(db)
-            obj=write_owner(db,gid,"event.series."+action,permission="events")
+            obj=write_owner(db,gid,"event.series."+action,permission="events_series")
             if g.site_id!=gid or not obj["approved"]:abort(404)
             sid=request.form.get("series","")
             old=next((x for x in rows(db,gid) if x["id"]==sid),None)

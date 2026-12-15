@@ -1,3 +1,4 @@
+import rank_permissions
 from database import begin_raid_write, named_rows, snapshot_payload
 """Opt-in personal raid DMs; durable at-most-once reservation per start time."""
 import datetime as dt
@@ -61,6 +62,7 @@ def current(db,gid,uid,did,eid,server,start,now,events=None):
     """Revalidate current account, bound server, opt-in, visibility and signup."""
     c=active(db,gid)
     if not c or c["server_id"]!=server:return None
+    if rank_permissions.allows(db,gid,uid,"events_read") is False or rank_permissions.allows(db,gid,uid,"discord_reminders") is False:return None
     p=preferences(db,gid,uid)
     link=account_link(db,uid)
     if not p["enabled"] or not link or link["discord_id"]!=did or not link_member(db,gid,uid):return None

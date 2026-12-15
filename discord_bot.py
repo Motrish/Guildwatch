@@ -73,8 +73,15 @@ def current_config(gid):
 def active(c):
     return c and c["approved"] and c["enabled"]
 
+def publication_allowed(c,key):
+    if not active(c):return False
+    import rank_permissions
+    with connect() as db:
+        return rank_permissions.publication_allowed(db,c["guild_id"],key)
+
 
 def events(c):
+    if not publication_allowed(c,"events_read"):return []
     gid=c["guild_id"]
     today = dt.datetime.now(ZoneInfo(c["timezone"])).date()
     with connect() as db:
@@ -92,6 +99,7 @@ def events(c):
             attach_main_context(db, gid, visible)
         return visible
 def loot(c):
+    if not publication_allowed(c,"loot_read"):return []
     row=one("SELECT payload FROM guild_view_data WHERE guild_id=%s AND module='loot'",(c["guild_id"],))
     return json.loads(row["payload"]) if row else []
 def time_stamp(value,c):
@@ -522,7 +530,7 @@ class GuildsyncBot(discord.Client):
         log.info("Guildwatch Discord bot connected as %s (ID %s)",self.user,self.user.id)
     def recipe_config(self,guild_id,channel_id):
         if not guild_id or not channel_id:return None
-        return next((c for c in configs() if active(c) and c["server_id"]==str(guild_id) and c["recipe_channel"]==str(channel_id)),None)
+        return next((c for c in configs() if active(c) and publication_allowed(c,"recipes_read") and c["server_id"]==str(guild_id) and c["recipe_channel"]==str(channel_id)),None)
     def permit_lookup(self,user):
         now=time.monotonic()
         self.cooldowns={k:v for k,v in self.cooldowns.items() if now-v<60}
@@ -544,7 +552,7 @@ class GuildsyncBot(discord.Client):
                     return t("Rezeptabfrage momentan nicht verfügbar.")
         finally:self.lookup_pending-=1
         latest=current_config(c["guild_id"])
-        if not active(latest) or latest["server_id"]!=c["server_id"] or latest["recipe_channel"]!=c["recipe_channel"]:return t("Rezeptabfrage wurde deaktiviert.")
+        if not active(latest) or not publication_allowed(latest,"recipes_read") or latest["server_id"]!=c["server_id"] or latest["recipe_channel"]!=c["recipe_channel"]:return t("Rezeptabfrage wurde deaktiviert.")
         return answer(matches,await asyncio.to_thread(class_map_for,one,c),self.class_icons,c.get("language","de"))
     async def on_message(self,message):
         if not READ_CONTENT or not message.guild or message.author.bot or message.webhook_id:return
@@ -587,7 +595,7 @@ class GuildsyncBot(discord.Client):
         class_map=class_map_for(one,c) if c["participant_names"] else {}
         for e in selected:
             latest=current_config(gid)
-            if not active(latest) or any(latest[k]!=c[k] for k in ("server_id","raid_channel","participant_names")):return
+            if not active(latest) or not publication_allowed(latest,"events_read") or any(latest[k]!=c[k] for k in ("server_id","raid_channel","participant_names")):return
             if one("SELECT 1 FROM hidden_events WHERE guild_id=%s AND event_id=%s",(gid,e["id"])):continue
             embed=raid_embed(e,c,role_map,class_map,self.class_icons,getattr(self,"spec_icons",{}),getattr(self,"role_icons",{}))
             interactive=signup_open(e,c)
