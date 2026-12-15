@@ -570,13 +570,16 @@ class Installer:
             self.systemctl("is-active", "--quiet", timer)
             self.systemctl("is-enabled", "--quiet", timer)
         # Optional external failures must not invalidate local backup installation.
-        external = self.systemctl("start", "guildwatch-backup-alerts.service", check=False, timeout=120)
+        try:
+            external_healthy = self.systemctl("start", "guildwatch-backup-alerts.service", check=False, timeout=120).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            external_healthy = False
         self.stage = "status_verification"
         self.compose("exec", "-T", "guildwatch", "python", "-c", VERIFY_STATUS)
         return {"status": "ok", "host_files_changed": bool(changed),
                 "compose_environment_changed": env_changed, "initial_backup_created": bool(local_check.returncode),
                 "web_recreated": not mounted, "initial_recovery_run": bool(recovery_check.returncode),
-                "external_monitor_healthy": external.returncode == 0}
+                "external_monitor_healthy": external_healthy}
 
 
 def main(argv=None):

@@ -220,3 +220,15 @@ class ExternalBackupTests(unittest.TestCase):
             result=host.offsite_observation(self.private,self.conf,False,self.now)
             self.assertEqual(result["offsite"],"failed")
             self.assertEqual(result["offsite_error"],"interrupted")
+
+
+    def test_public_duplicate_and_hardlink_rejected(self):
+        host.monitor(self.private,self.public,self.config)
+        path=self.public/"external.json"
+        alias=self.root/"alias"
+        os.link(path,alias)
+        self.assertEqual(web.read_external_status(self.now)["observation"],"invalid")
+        alias.unlink()
+        raw=path.read_text().rstrip()
+        path.write_text(raw[:-1]+',"offsite":"ok"}')
+        self.assertEqual(web.read_external_status(self.now)["observation"],"invalid")

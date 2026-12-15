@@ -242,14 +242,32 @@ def transfer(conf, file, size, digest):
 def transfer_archive(env, file, size, digest):
     # Stream exactly the already-open verified archive; never pass a directory,
     # credentials, original filenames or production paths as backup arguments.
-    result = subprocess.run([RESTIC,"--no-cache","--json","backup","--stdin",
-                             "--stdin-filename","guildwatch.dump","--host","guildwatch",
-                             "--tag","guildwatch-postgres"], env=env, stdin=file,
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            timeout=TIMEOUT, check=True)
-    if len(result.stdout)>1024*1024:
-        raise ExternalError("restic_failed")
-    summaries = [row for line in result.stdout.splitlines()
+    with subprocess.Popen([RESTIC,"--no-cache","--json","backup","--stdin",
+                           "--stdin-filename","guildwatch.dump","--host","guildwatch",
+                           "--tag","guildwatch-postgres"], env=env, stdin=file,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        output=bytearray()
+        deadline=time.monotonic()+TIMEOUT
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout,selectors.EVENT_READ)
+                while True:
+                    remaining=deadline-time.monotonic()
+                    if remaining<=0 or not selector.select(remaining):
+                        raise ExternalError("timeout")
+                    chunk=os.read(proc.stdout.fileno(),65536)
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                    if len(output)>1024*1024:
+                        raise ExternalError("restic_failed")
+            if proc.wait(timeout=max(0.1,deadline-time.monotonic())):
+                raise ExternalError("restic_failed")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    summaries = [row for line in output.splitlines()
                  if isinstance(row:=json.loads(line),dict) and row.get("message_type")=="summary"]
     if len(summaries)!=1:
         raise ExternalError("restic_failed")

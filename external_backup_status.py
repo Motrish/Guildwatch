@@ -40,6 +40,15 @@ def valid(data, now):
             and (data["alerts"] != "ok" or data["alert_at"] > 0))
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate observation key")
+        result[key] = value
+    return result
+
+
 def read_external_status(now=None):
     now = int(time.time()) if now is None else now
     result = blank()
@@ -48,12 +57,12 @@ def read_external_status(now=None):
         fd = os.open(PATH, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as file:
             info = os.fstat(file.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022 or info.st_size > MAX_BYTES:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o022 or info.st_size > MAX_BYTES:
                 raise ValueError
             raw = file.read(MAX_BYTES+1)
         if len(raw) > MAX_BYTES:
             raise ValueError
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=unique_object)
         if not valid(data, now):
             raise ValueError
     except FileNotFoundError:
