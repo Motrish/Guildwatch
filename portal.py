@@ -117,6 +117,7 @@ def install(app, connect):
         db.executescript(DISCORD_SCHEMA)
         db.executescript(discord_oauth.SCHEMA)
         raid_series.migrate(db)
+        db.executescript(raid_signup.GUEST_SCHEMA)
         db.executescript(raid_plan.SCHEMA)
         db.executescript(diagnostics.SCHEMA)
         db.executescript(wishlist.SCHEMA)
@@ -536,7 +537,7 @@ def install(app, connect):
                 if e.get("participantsStale"): item["participantsStale"]=True
                 if detail_access or obj["names"]:
                     item["participantsComplete"]=True
-                    item["participants"]=[{k:p[k] for k in ("name","class","className","status","level") if k in p and (detail_access or k=="name" or (k in ("class","className") and obj["classes"]) or (k=="status" and obj["statuses"]) or (k=="level" and obj["levels"]))} for p in ps]
+                    item["participants"]=[{k:p[k] for k in ("name","class","className","status","level","guest") if k in p and (detail_access or k in ("name","guest") or (k in ("class","className") and obj["classes"]) or (k=="status" and obj["statuses"]) or (k=="level" and obj["levels"]))} for p in ps]
                     if item["native"] and show_roles:
                         for player, raw in zip(item["participants"], ps):
                             player["role"] = raw.get("role","")
@@ -1140,7 +1141,7 @@ def install(app, connect):
         if cache is None:cache={};g.profile_names=cache
         gid=obj["id"]
         if gid not in cache:
-            roster=armory_roster(obj) if can_view(obj) and (owner(obj) or roster_visible(obj)) else None
+            roster=armory_roster(obj,refresh=request.endpoint!="portal.raid_plan_page") if can_view(obj) and (owner(obj) or roster_visible(obj)) else None
             cache[gid]={p["name"].casefold():p["name"] for p in roster["characters"]} if roster else {}
         canonical=cache[gid].get(name.casefold())
         return url_for("portal.character_page",gid=gid,name=canonical) if canonical else ""
@@ -1509,6 +1510,10 @@ def install(app, connect):
         if gid != g.site_id: abort(404)
         with connect() as db:
             user=write_user(db)
+            if request.form.get("action")=="spec":
+                raid_signup.change_spec(db,gid,eid,user["id"],request.form.get("revision"),key,request.form.get("spec"),request.form.get("expected_spec"),request.form.get("expected_status"),app.config["GUILD_STORAGE_LIMIT"])
+                flash("Specc gespeichert.")
+                return redirect(url_for("portal.guild_page",gid=gid,_anchor=eid))
             result=raid_signup.respond(db,gid,eid,user["id"],request.form.get("revision"),key,role,status,app.config["GUILD_STORAGE_LIMIT"],spec=request.form.get("spec"))
         if result=="5" and status!="5":flash("Raid voll: Du stehst auf der Ersatzbank.")
         return redirect(url_for("portal.guild_page",gid=gid,_anchor=eid))
@@ -1579,6 +1584,7 @@ def install(app, connect):
                 db.execute("DELETE FROM raid_plans WHERE guild_id=? AND event_id=?",(gid,eid))
                 data["events"].remove(event)
                 db.execute("DELETE FROM event_signups WHERE guild_id=? AND event_id=?", (gid,eid))
+                db.execute("DELETE FROM discord_guest_signups WHERE guild_id=? AND event_id=?", (gid,eid))
                 db.execute("DELETE FROM hidden_events WHERE guild_id=? AND event_id=?", (gid, eid))
             else:
                 title = request.form.get("title", "").strip()
@@ -1665,6 +1671,12 @@ def install(app, connect):
         calendar_manager=can_manage(obj,"events_roster")
         data = snapshot(obj,owner(obj),manage_web_events=calendar_manager)
         choices, responses = [], {}
+        if calendar_manager and "signups" not in g.disabled:
+            with connect() as db:
+                guests={(r[0],r[1]):r[2] for r in db.execute("SELECT event_id,character_key,display_name FROM discord_guest_signups WHERE guild_id=?",(gid,))}
+            for event in data["events"]:
+                for player in event.get("participants",[]):
+                    if player.get("guest"):player["guestDisplay"]=guests.get((event["id"],player["name"].casefold()),"")
         if g.user and gid == g.site_id and obj["approved"] and "signups" not in g.disabled:
             with connect() as db:
                 db.row_factory = sqlite3.Row

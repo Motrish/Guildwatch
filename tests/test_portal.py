@@ -26,7 +26,7 @@ class PortalTest(unittest.TestCase):
     def setUp(self):
         app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,BNET_ORIGIN=ORIGIN,GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
         with connect() as db:
-            for table in ("rank_permissions","rank_permission_revisions","guild_rank_name_revisions","guild_rank_names","bnet_character_specs","recipe_game_catalog","recipe_product_attempt","user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_layout","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_oauth_flows","discord_oauth_profiles","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_samples","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
+            for table in ("raid_dialog_tickets","raid_guest_plan_positions","discord_guest_signups","discord_raid_guests","rank_permissions","rank_permission_revisions","guild_rank_name_revisions","guild_rank_names","bnet_character_specs","recipe_game_catalog","recipe_product_attempt","user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_layout","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_oauth_flows","discord_oauth_profiles","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_samples","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
                 db.execute("DELETE FROM "+table)
             db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader',?,1)",(generate_password_hash("test-password-123"),))
             db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever','Guild A',1,1,'public',1,1,1)")
@@ -1028,6 +1028,15 @@ class PortalTest(unittest.TestCase):
         with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("M","druid_feral_m"))
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="")).status_code,409)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="druid_feral")).status_code,400)
+        change=dict(args,action="spec",expected_spec="druid_feral_m",expected_status="6",spec="druid_restoration")
+        change.pop("status",None)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=change).status_code,302)
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec,status FROM event_signups").fetchone()),("H","druid_restoration",6))
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=change).status_code,409)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(change,expected_spec="druid_restoration",spec="mage_fire")).status_code,400)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,status="remove")).status_code,302)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=change).status_code,409)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
 
     def test_raidlead_defaults_to_creator_and_preserves_override(self):
         self.addCleanup(self.clear_setup_config)
@@ -1228,6 +1237,20 @@ class PortalTest(unittest.TestCase):
         self.login()
         html = self.c.get(path).text
         self.assertIn("Zuvor ausgerüstet · Alter Ring",html)
+        # Unknown new Forever items must use the signed media endpoint rather
+        # than permanently rendering the legacy icon catalog's question mark.
+        match=re.search(r'data-wow-item="12"[^>]*>\s*<img[^>]+src="(/assets/armory/eu/item/12/[a-f0-9]{64})"',html)
+        self.assertIsNotNone(match)
+        url=match.group(1)
+        with patch("armory_ui.static_data",return_value=None) as media:
+            response=self.c.get(url)
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.mimetype,"image/svg+xml")
+            self.assertEqual(media.call_args.args[3],"/data/wow/media/item/12")
+        with patch("armory_ui.static_data",return_value={"url":"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg"}),patch("armory_ui.serve_image",return_value="fixture-media") as serve:
+            self.assertEqual(self.c.get(url).text,"fixture-media")
+            self.assertEqual(serve.call_args.args[1],"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg")
+        self.assertEqual(self.c.get(url[:-1]+("0" if url[-1]!="0" else "1")).status_code,404)
         self.assertIn("Legendärer Ring",html)
         self.assertEqual(html.count("Armory · Ausrüstungswechsel"),2)
         self.assertNotIn("Seltener Stab",html)
