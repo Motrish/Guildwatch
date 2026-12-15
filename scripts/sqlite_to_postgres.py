@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import re
 from contextlib import closing
 from graphlib import TopologicalSorter
 from pathlib import Path
@@ -16,6 +17,7 @@ from scripts.sqlite_migration_preflight import quote_identifier, read_only, row_
 VERSION_TABLE = "guildwatch_schema_versions"
 BINARY_TABLE = "site_binary_config"
 PG_ONLY_TABLES = {BINARY_TABLE, VERSION_TABLE}
+OPTIONAL_SQLITE_TABLES = {"worker_jobs"}
 
 
 def checksum(digests):
@@ -57,8 +59,17 @@ def copy_database(source, target):
     """Copy within one locked transaction. The caller commits or rolls back."""
     source.execute("BEGIN")
     verify(source)
-    migrate_postgres_connection(target, migration_steps())
+    steps = migration_steps()
+    migrate_postgres_connection(target, steps)
     raid_write_lock(target)
+    # Derive the allowlist only from trusted, versioned DDL, not the contents
+    # of either input database. Never import into extra application tables.
+    expected_tables = {VERSION_TABLE}
+    for _, statements in steps:
+        for statement in statements:
+            match = re.match(r"CREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z0-9_]*)\s*\(", statement, re.I)
+            if match:
+                expected_tables.add(match.group(1).lower())
     columns = {}
     identities = []
     for table, field, identity in target.execute("""
@@ -69,6 +80,8 @@ def copy_database(source, target):
         columns.setdefault(table, []).append(field)
         if identity == "YES":
             identities.append((table, field))
+    if set(columns) != expected_tables - {VERSION_TABLE}:
+        raise ValueError("Target schema contains unexpected or missing relations")
     src_tables = {name for name, in source.execute("""
         SELECT name FROM sqlite_schema WHERE type='table' AND substr(name,1,7)<>'sqlite_'
     """)}
@@ -77,7 +90,8 @@ def copy_database(source, target):
     for name in src_tables - columns.keys():
         if source.execute("SELECT 1 FROM " + quote_identifier(name) + " LIMIT 1").fetchone():
             raise ValueError(f"Unmapped SQLite table data: {name}")
-    for name in columns.keys() - PG_ONLY_TABLES:
+    missing_optional = OPTIONAL_SQLITE_TABLES - src_tables
+    for name in columns.keys() - PG_ONLY_TABLES - missing_optional:
         if name not in src_tables:
             raise ValueError(f"SQLite table missing: {name}. Upgrade the isolated source copy first.")
         actual = {field for _, field, *_ in source.execute("PRAGMA table_info(" + quote_identifier(name) + ")")}
@@ -97,7 +111,10 @@ def copy_database(source, target):
     """):
         if child != parent:
             graph.add(child, parent)
-    manifests = {table: transfer_table(source, target, table, columns[table]) for table in graph.static_order()}
+    manifests = {
+        table: checksum([]) if table in missing_optional else transfer_table(source, target, table, columns[table])
+        for table in graph.static_order()
+    }
     target.execute("SET CONSTRAINTS ALL IMMEDIATE")
     old_sequences = {}
     if source.execute("SELECT 1 FROM sqlite_schema WHERE name='sqlite_sequence'").fetchone():

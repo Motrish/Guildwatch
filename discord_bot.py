@@ -482,7 +482,7 @@ class GuildsyncBot(discord.Client):
     async def setup_hook(self):
         self.add_view(SignupBoard(self))
         try:await self.tree.sync()
-        except discord.HTTPException:log.exception("Could not register slash command")
+        except discord.HTTPException as exc:log.warning("Could not register slash command (HTTP %s)",exc.status)
         self.sync_loop.start()
         self.class_icon_loop.start()
         self.nickname_sync_loop.start()
@@ -499,21 +499,21 @@ class GuildsyncBot(discord.Client):
     @tasks.loop(minutes=1)
     async def dm_reminder_loop(self):
         try:await discord_dm_reminders.run(self,connect,BASE)
-        except Exception:log.exception("Discord personal reminders failed")
+        except Exception as exc:log.warning("Discord personal reminders failed (%s)",type(exc).__name__)
     @dm_reminder_loop.before_loop
     async def before_dm_reminders(self):
         await self.wait_until_ready()
     @tasks.loop(minutes=1)
     async def rank_sync_loop(self):
         try:await discord_rank_sync.run(self,connect)
-        except Exception:log.exception("Discord rank synchronization failed")
+        except Exception as exc:log.warning("Discord rank synchronization failed (%s)",type(exc).__name__)
     @rank_sync_loop.before_loop
     async def before_rank_sync(self):
         await self.wait_until_ready()
     @tasks.loop(minutes=2)
     async def nickname_sync_loop(self):
         try:await discord_nickname_sync.run(self,connect)
-        except Exception:log.exception("Discord nickname synchronization failed")
+        except Exception as exc:log.warning("Discord nickname synchronization failed (%s)",type(exc).__name__)
     @nickname_sync_loop.before_loop
     async def before_nickname_sync(self):
         await self.wait_until_ready()
@@ -538,8 +538,8 @@ class GuildsyncBot(discord.Client):
         try:
             async with self.lookup_lock:
                 try:matches=await asyncio.to_thread(lookup,c,query)
-                except Exception:
-                    log.exception("Recipe lookup failed")
+                except Exception as exc:
+                    log.warning("Recipe lookup failed (%s)",type(exc).__name__)
                     return t("Rezeptabfrage momentan nicht verfügbar.")
         finally:self.lookup_pending-=1
         latest=current_config(c["guild_id"])
@@ -691,8 +691,8 @@ class GuildsyncBot(discord.Client):
         for c in configs():
             try:
                 upcoming=events(c) if active(c) else []
-            except Exception:
-                log.exception("Could not read Discord calendar for guild %s",c["guild_id"])
+            except Exception as exc:
+                log.warning("Could not read Discord calendar (%s)",type(exc).__name__)
                 continue
             try:
                 await self.sync_board(c,upcoming)

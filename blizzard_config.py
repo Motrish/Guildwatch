@@ -23,7 +23,7 @@ def settings(db=None):
         if row:
             return json.loads(row[0])
     else:
-        if setting("GUILDWATCH_DB_BACKEND","sqlite") != "sqlite" or setting("GUILDWATCH_DATABASE_URL"):
+        if setting("GUILDWATCH_DB_BACKEND","sqlite") != "sqlite" or setting("GUILDWATCH_DATABASE_URL") or setting("GUILDWATCH_DATABASE_URL_FILE"):
             raise RuntimeError("Explicit database connection required for Blizzard settings")
         path=Path(setting("GUILDWATCH_DB","/data/calendar.db"))
         if path.is_file():

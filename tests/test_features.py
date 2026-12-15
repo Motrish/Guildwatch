@@ -132,6 +132,35 @@ class FeatureTests(unittest.TestCase):
             self.assertEqual(response.status_code,503)
             self.assertEqual(response.json,{"status":"unavailable"})
 
+    def test_database_health_with_real_connection_factory_failure(self):
+        import sqlite3
+        from unittest.mock import patch
+        from app import app
+        client=app.test_client()
+        with client.session_transaction() as session:
+            session["sid"]="fixture-session"
+        # Patch the shared backend, not just app.connect: the portal captures
+        # the original connect function at installation.
+        errors=[sqlite3.OperationalError("fixture database unavailable")]
+        try:
+            from psycopg import OperationalError
+            from psycopg_pool import PoolTimeout
+        except ImportError:
+            pass
+        else:
+            errors.extend((OperationalError("fixture connection lost"),PoolTimeout("fixture pool exhausted")))
+        for error in errors:
+            with self.subTest(error=type(error).__name__), patch("app._backend.connect",side_effect=error) as connection:
+                response=client.get("/health")
+                self.assertEqual(response.status_code,503)
+                self.assertEqual(response.json,{"status":"unavailable"})
+                self.assertEqual(connection.call_count,1)
+                self.assertIn("no-store",response.headers["Cache-Control"])
+                response=client.get("/")
+                self.assertEqual(response.status_code,503)
+                self.assertEqual(response.json,{"status":"unavailable"})
+        self.assertEqual(client.get("/health").status_code,200)
+
 class DiscordBoardTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_unchanged_raid_post_recreated(self):
         import discord
