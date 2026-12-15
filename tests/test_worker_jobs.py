@@ -1,0 +1,78 @@
+import os
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from pathlib import Path
+
+from database import SQLiteBackend, PostgreSQLBackend
+from worker_jobs import SCHEMA, initialize_sqlite, claim, renew, finish, status
+
+
+class LeaseContract:
+    def test_only_one_worker_and_recovery(self):
+        barrier = Barrier(2)
+        def reserve():
+            barrier.wait(timeout=5)
+            with self.backend.connect() as db:
+                return claim(db, "armory", ttl=30, now=100)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            tokens = [f.result(timeout=15) for f in (pool.submit(reserve), pool.submit(reserve))]
+        self.assertEqual(sum(bool(t) for t in tokens), 1)
+        old = next(t for t in tokens if t)
+        with self.backend.connect() as db:
+            self.assertIsNone(claim(db, "armory", now=129))
+            self.assertTrue(renew(db, "armory", old, ttl=30, now=120))
+            self.assertIsNone(claim(db, "armory", now=149))
+            new = claim(db, "armory", ttl=30, now=150)
+            self.assertTrue(new)
+            self.assertNotEqual(new, old)
+            self.assertFalse(renew(db, "armory", old, now=151))
+            self.assertFalse(finish(db, "armory", old, True, now=151))
+            self.assertTrue(finish(db, "armory", new, True, interval=20, now=152))
+            self.assertIsNone(claim(db, "armory", now=171))
+            self.assertTrue(claim(db, "armory", now=172))
+            self.assertNotIn("token", status(db)[0])
+            self.assertEqual(status(db)[0]["last_success"], 152)
+
+    def test_backoff_survives_new_connection(self):
+        with self.backend.connect() as db:
+            token = claim(db, "recipes", now=100)
+            self.assertTrue(finish(db, "recipes", token, False, now=101))
+        with self.backend.connect() as db:
+            self.assertIsNone(claim(db, "recipes", now=120))
+            token = claim(db, "recipes", now=121)
+            self.assertTrue(token)
+            self.assertTrue(finish(db, "recipes", token, False, now=122))
+        with self.backend.connect() as db:
+            self.assertIsNone(claim(db, "recipes", now=161))
+            self.assertTrue(claim(db, "recipes", now=162))
+            self.assertEqual(status(db)[0]["failures"], 2)
+
+
+class SQLiteLeaseTests(LeaseContract, unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.backend = SQLiteBackend(Path(tmp.name)/"jobs.db")
+        with self.backend.connect() as db:
+            initialize_sqlite(db)
+
+
+@unittest.skipUnless(os.environ.get("GUILDWATCH_TEST_POSTGRES_DSN"), "isolated PostgreSQL DSN required")
+class PostgreSQLLeaseTests(LeaseContract, unittest.TestCase):
+    def setUp(self):
+        import uuid
+        import psycopg
+        from psycopg import sql
+        from psycopg.conninfo import make_conninfo
+        dsn = os.environ["GUILDWATCH_TEST_POSTGRES_DSN"]
+        schema = "worker_test_"+uuid.uuid4().hex
+        admin = psycopg.connect(dsn, autocommit=True)
+        self.addCleanup(admin.close)
+        admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        self.addCleanup(lambda: admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema))))
+        self.backend = PostgreSQLBackend(make_conninfo(dsn, options="-c search_path="+schema))
+        self.addCleanup(self.backend.close)
+        with self.backend.connect() as db:
+            db.execute(SCHEMA)
