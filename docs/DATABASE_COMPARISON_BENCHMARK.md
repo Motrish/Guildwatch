@@ -16,11 +16,38 @@ All engines use identical synthetic fixture sizes and four concurrent clients
 (read, web write, bot write, background cache write). Report successful counts,
 error counts/types, p50/p95/p99, client CPU and wall time, platform, DB version,
 query plan and acknowledged-vs-persisted revision counters. The script exits
-nonzero on errors or missing/extra writes. This measures a database micro-
-workload, not real HTTP, API, worker jobs or hardware acceptance. No benchmark
-results are claimed until the actual run is recorded.
+nonzero on errors or missing/extra writes.
 
-Remaining: representative application and cold/warm runs, PostgreSQL-specific
-plans and server resource/lock metrics, full size matrix on target hardware,
-recovery/restore, RPO/RTO and operator signoff. Keep the existing SQLite backup
-benchmark for restore timing. Do not automatically cut over production.
+## Isolated run on 15 December 2026
+
+The executor reported an AMD EPYC 7763, nine logical CPUs visible to Python,
+about 9.7 GiB of RAM, Linux x86-64, Python 3.12.16, SQLite 3.55.0 and local
+PostgreSQL 16.2. The command used 100 events and 1,000 operations per client
+for each engine and size. Each latency value is the highest percentile among
+that run's reader, web writer, bot writer and background cache writer.
+
+| Engine | Characters | p50 (ms) | p95 (ms) | p99 (ms) | Errors | Lost writes |
+|---|---:|---:|---:|---:|---:|---:|
+| SQLite DELETE | 100 | 0.044 | 0.280 | 5.506 | 0 | 0 |
+| SQLite DELETE | 500 | 0.046 | 0.133 | 5.022 | 0 | 0 |
+| SQLite DELETE | 1000 | 0.046 | 0.093 | 3.258 | 0 | 0 |
+| SQLite DELETE | 5000 | 0.064 | 0.142 | 5.671 | 0 | 0 |
+| SQLite WAL | 100 | 0.129 | 0.485 | 0.649 | 0 | 0 |
+| SQLite WAL | 500 | 0.090 | 0.634 | 0.996 | 0 | 0 |
+| SQLite WAL | 1000 | 0.043 | 0.353 | 0.528 | 0 | 0 |
+| SQLite WAL | 5000 | 0.044 | 0.442 | 0.642 | 0 | 0 |
+| PostgreSQL | 100 | 1.168 | 2.866 | 3.291 | 0 | 0 |
+| PostgreSQL | 500 | 1.320 | 3.307 | 4.350 | 0 | 0 |
+| PostgreSQL | 1000 | 1.029 | 2.832 | 3.436 | 0 | 0 |
+| PostgreSQL | 5000 | 1.511 | 3.534 | 4.320 | 0 | 0 |
+
+Across 48,000 operations, the harness acknowledged and persisted 36,000
+writes. SQLite used its `(event_id,user_id)` primary-key index for reading
+signups. PostgreSQL chose a bitmap index scan on the signup primary key.
+For this local workload, PostgreSQL's highest p95 was 3.534 ms. SQLite WAL's
+highest p95 was 0.634 ms.
+
+The fixture exercises database operations without serving HTTP or calling
+external APIs. Release acceptance still needs a representative data copy,
+web and API p95/p99 on the target machine, server resource and lock metrics,
+measured recovery-point and recovery-time results, and operator signoff.
