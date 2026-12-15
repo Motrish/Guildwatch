@@ -1,0 +1,97 @@
+"""Explicit database backends. PostgreSQL application boot is gated until #171."""
+import os
+import sqlite3
+from pathlib import Path
+from contextlib import contextmanager
+from env_compat import setting
+
+
+class ClosingConnection(sqlite3.Connection):
+    def __exit__(self, exc_type, exc_value, traceback):
+        try:
+            return super().__exit__(exc_type, exc_value, traceback)
+        finally:
+            self.close()
+
+
+class SQLiteBackend:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=15, factory=ClosingConnection)
+        try:
+            db.execute("PRAGMA foreign_keys=ON")
+        except BaseException:
+            db.close()
+            raise
+        return db
+
+
+def require_sqlite_application():
+    backend = setting("GUILDWATCH_DB_BACKEND", "sqlite")
+    if backend != "sqlite":
+        raise RuntimeError("Application database backend not supported yet; PostgreSQL requires schema and SQL porting (#171)")
+    if setting("GUILDWATCH_DATABASE_URL"):
+        raise RuntimeError("Database URL configured but application PostgreSQL support is not enabled")
+
+
+class PostgreSQLBackend:
+    """Experimental native SQL adapter for migration tooling and isolated tests.
+
+    Pool is created explicitly after process fork, never at module import.
+    Callers use native psycopg SQL and %s parameters, not SQLite syntax.
+    """
+    def __init__(self, dsn, *, max_size=4, timeout=5):
+        if not dsn or not 1 <= max_size <= 16 or not 0 < timeout <= 30:
+            raise ValueError("Invalid database pool configuration")
+        from psycopg_pool import ConnectionPool
+        self._pid = os.getpid()
+        self._pool = ConnectionPool(
+            conninfo=dsn, min_size=0, max_size=max_size, timeout=timeout,
+            kwargs={"connect_timeout": max(1, int(timeout)), "autocommit": False},
+            open=False,
+        )
+        self._pool.open()
+
+    @contextmanager
+    def connect(self):
+        if os.getpid() != self._pid:
+            raise RuntimeError("Database pool cannot be reused after fork")
+        with self._pool.connection() as db:
+            yield db
+
+    def close(self):
+        if os.getpid() != self._pid:
+            raise RuntimeError("Database pool cannot be closed after fork")
+        self._pool.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def apply_postgres_migrations(backend, migrations):
+    """Apply ordered, explicitly versioned native SQL migrations atomically.
+
+    No application DDL is registered in phase 1. Only trusted static SQL.
+    One transaction and advisory lock serialize concurrent initializers.
+    """
+    versions = [version for version, _ in migrations]
+    if versions != sorted(set(versions)) or any(type(v) is not int or v < 1 for v in versions):
+        raise ValueError("Migrations must have unique ascending positive versions")
+    with backend.connect() as db:
+        db.execute("SELECT pg_advisory_xact_lock(173021701)")
+        db.execute("CREATE TABLE IF NOT EXISTS guildwatch_schema_versions (version integer PRIMARY KEY)")
+        applied = {r[0] for r in db.execute("SELECT version FROM guildwatch_schema_versions")}
+        if not applied.issubset(versions) or applied != set(versions[:len(applied)]):
+            raise RuntimeError("Unknown or non-prefix migration history")
+        for version, statements in migrations:
+            if version in applied:
+                continue
+            for statement in statements:
+                db.execute(statement)
+            db.execute("INSERT INTO guildwatch_schema_versions(version) VALUES (%s)", (version,))
