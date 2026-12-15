@@ -55,6 +55,48 @@ class PortalTest(unittest.TestCase):
         data.update(revision="1",rank_9="Injected")
         self.assertEqual(self.c.post("/settings/roles/rank-names",data=data).status_code,400)
 
+    def test_authoritative_rank_real_membership(self):
+        import rank_permissions as policy
+        now=int(time.time())
+        roster=[dict(id=101,slug="realm",name="Main",rank=5),dict(id=102,slug="realm",name="Alt",rank=0)]
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm='Forever:EU:realm' WHERE id='g1'")
+            db.execute("INSERT INTO users VALUES (2,'helper','unused',0)")
+            db.execute("INSERT INTO bnet_identity VALUES ('helper-proof',2)")
+            db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,now,0,json.dumps(roster)))
+            for p in roster:
+                db.execute("INSERT INTO bnet_characters VALUES (?,?,?,?,?,?)",(2,"eu",p["id"],p["slug"],p["name"],now))
+                db.execute("INSERT INTO character_claims VALUES (?,?,?,?)",("g1",p["name"].lower(),2,p["name"]))
+                db.execute("INSERT INTO bnet_claims VALUES (?,?,?,?,?)",("g1",p["name"].lower(),2,"eu",p["id"]))
+            db.execute("INSERT INTO bnet_access VALUES ('g1',2,?,0)",(now+43200,))
+            db.execute("INSERT INTO bnet_main VALUES ('g1',2,'main')")
+            values={(r,k):0 for r in (0,5) for k in policy.KEYS}
+            values[0,"events_create"]=2
+            values[0,"events_read"]=1
+            values[5,"events_read"]=1
+            policy.save(db,"g1",0,values)
+            self.assertEqual(policy.authoritative_rank(db,"g1",2),(0,5))
+            self.assertTrue(policy.allows(db,"g1",2,"events_read"))
+            self.assertFalse(policy.allows(db,"g1",2,"events_create",2))
+            db.execute("UPDATE bnet_main SET character_key='alt' WHERE user_id=2")
+            self.assertFalse(policy.allows(db,"g1",2,"events_create",2))
+            roster[0]["rank"]=0
+            db.execute("UPDATE bnet_rosters SET payload=? WHERE guild_id='g1'",(json.dumps(roster),))
+            self.assertTrue(policy.allows(db,"g1",2,"events_create",2))
+            roster[0]["rank"]=5
+            db.execute("UPDATE bnet_rosters SET payload=? WHERE guild_id='g1'",(json.dumps(roster),))
+            self.assertFalse(policy.allows(db,"g1",2,"events_create",2))
+            db.execute("UPDATE bnet_rosters SET payload=? WHERE guild_id='g1'",(json.dumps(roster[:1]),))
+            self.assertFalse(policy.allows(db,"g1",2,"events_read"))
+            db.execute("UPDATE bnet_main SET character_key='main' WHERE user_id=2")
+            self.assertTrue(policy.allows(db,"g1",2,"events_read"))
+            db.execute("UPDATE bnet_characters SET verified=? WHERE user_id=2",(now-43201,))
+            self.assertFalse(policy.allows(db,"g1",2,"events_read"))
+            db.execute("UPDATE bnet_characters SET verified=? WHERE user_id=2",(now,))
+            db.execute("UPDATE bnet_rosters SET fetched=? WHERE guild_id='g1'",(now-43201,))
+            self.assertFalse(policy.allows(db,"g1",2,"events_read"))
+            self.assertTrue(policy.allows(db,"g1",1,"events_create",2))
+
     def test_rank_matrix_http_authorization(self):
         from rank_permissions import KEYS
         with connect() as db:
@@ -92,7 +134,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/settings/roles/2",data=dict(csrf=owner_csrf,role="member",previous="raid_leader")).status_code,409)
         edit="/guild/events/edit"
         create=dict(csrf=member_csrf,action="save",title="Matrix raid",event_type="raid",start="2099-12-11T20:00")
-        with patch("rank_permissions.auto_access",return_value=(5,)):
+        with patch("rank_permissions.authoritative_rank",return_value=(5,)):
             self.assertEqual(member.post(edit,data=create).status_code,404)
             data.update(revision="1",perm_5_events_read="1",perm_5_events_create="1")
             self.assertEqual(self.c.post(path,data=data).status_code,303)
@@ -110,7 +152,7 @@ class PortalTest(unittest.TestCase):
             self.assertTrue(any(e["id"]==event["id"] for e in self.c.get("/api/v1/guilds/g1/events").json["events"]))
             self.assertEqual(member.post("/guild/event-visibility",data=dict(csrf=member_csrf,event_id=event["id"],hidden="1")).status_code,404)
             self.assertEqual(member.get("/api/v1/guilds/g2/events").status_code,404)
-        with patch("rank_permissions.auto_access",return_value=None):
+        with patch("rank_permissions.authoritative_rank",return_value=None):
             self.assertEqual(member.get("/api/v1/guilds/g1/events").status_code,404)
         with connect() as db:
             self.assertEqual(db.execute("SELECT revision FROM rank_permission_revisions WHERE guild_id='g1'").fetchone()[0],3)

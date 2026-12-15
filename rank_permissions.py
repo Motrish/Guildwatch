@@ -1,6 +1,6 @@
 """Rank policy storage and shared authorization."""
 import json
-from bnet_auth import auto_access
+import time
 from guild_rank_names import known_ranks, valid_rank
 
 GROUPS = (
@@ -59,6 +59,49 @@ def save(db,gid,expected,values):
     db.executemany("INSERT INTO rank_permissions VALUES (?,?,?,?)",[(gid,r,k,v) for (r,k),v in values.items()])
     db.execute("INSERT INTO rank_permission_revisions VALUES (?,1) ON CONFLICT(guild_id) DO UPDATE SET revision=revision+1",(gid,))
 
+def authoritative_rank(db,gid,uid):
+    """Resolve the current rank from official roster and fresh account proof.
+
+    A single verified guild character needs no explicit main. With multiple
+    eligible characters, use the lowest privilege common to all candidates:
+    the caller evaluates each rank separately, never combining grants.
+    """
+    now=int(time.time())
+    row=db.execute("""SELECT g.realm,r.payload FROM guilds g
+        JOIN bnet_rosters r ON r.guild_id=g.id
+        WHERE g.id=? AND g.approved=1 AND r.enabled=1 AND r.fetched>? AND r.fetched<=?""",
+        (gid,now-43200,now)).fetchone()
+    if not row:return None
+    parts=row[0].split(":")
+    if len(parts)<3 or parts[0]!="Forever":return None
+    region=parts[1].lower()
+    try:
+        roster=json.loads(row[1])
+        if not isinstance(roster,list):return None
+        by_id={}
+        for p in roster:
+            if not isinstance(p,dict) or type(p.get("id")) is not int:return None
+            if p["id"] in by_id:return None
+            by_id[p["id"]]=p
+    except (ValueError,TypeError):return None
+    candidates=[]
+    for cid,slug,key in db.execute("""SELECT c.character_id,c.slug,b.character_key
+        FROM bnet_characters c JOIN bnet_identity i ON i.user_id=c.user_id
+        JOIN bnet_claims b ON b.user_id=c.user_id AND b.region=c.region AND b.character_id=c.character_id
+        JOIN character_claims q ON q.guild_id=b.guild_id AND q.character_key=b.character_key AND q.user_id=b.user_id
+        WHERE b.guild_id=? AND c.user_id=? AND c.region=? AND c.verified>? AND c.verified<=?""",
+        (gid,uid,region,now-43200,now)):
+        p=by_id.get(cid)
+        if p and p.get("slug")==slug and isinstance(p.get("name"),str) and p["name"].casefold()==key:
+            if not valid_rank(p.get("rank")):return None
+            candidates.append((key,p["rank"]))
+    if not candidates:return None
+    main=db.execute("SELECT character_key FROM bnet_main WHERE guild_id=? AND user_id=?",(gid,uid)).fetchone()
+    # Main selection is self-service. Never let switching to an officer
+    # alt increase effective rights beyond the other verified characters.
+    if main and not any(key==main[0] for key,_ in candidates):return None
+    return tuple(sorted({rank for _,rank in candidates}))
+
 def allows(db,gid,uid,key,minimum=1):
     """None means legacy policy; otherwise explicit decision."""
     if key not in KEYS or minimum not in (1,2):return False
@@ -67,10 +110,12 @@ def allows(db,gid,uid,key,minimum=1):
     if not row:return False
     if uid is not None and (row[0]==uid or row[1]):return True
     if uid is None:return False
-    access=auto_access(db,gid,uid)
-    if not access or not valid_rank(access[0]):return False
-    value=db.execute("SELECT level FROM rank_permissions WHERE guild_id=? AND rank=? AND permission=?",(gid,access[0],key)).fetchone()
-    return bool(value and value[0]>=minimum)
+    ranks=authoritative_rank(db,gid,uid)
+    if not ranks:return False
+    for rank in ranks:
+        value=db.execute("SELECT level FROM rank_permissions WHERE guild_id=? AND rank=? AND permission=?",(gid,rank,key)).fetchone()
+        if not value or value[0]<minimum:return False
+    return True
 
 def publication_allowed(db,gid,key):
     """Unbound audiences cannot be evaluated per user. Fail closed after activation."""
@@ -80,8 +125,7 @@ def migration_losses(db,gid,values):
     """Report legacy individual raid delegates not covered by the proposed matrix."""
     losses=[]
     for uid, in db.execute("SELECT user_id FROM guild_roles WHERE guild_id=? AND role='raid_leader'",(gid,)):
-        access=auto_access(db,gid,uid)
-        rank=access[0] if access else None
-        if values.get((rank,"events_read"),0)<1 or any(values.get((rank,k),0)<2 for k in EVENT_WRITES):
+        ranks=authoritative_rank(db,gid,uid)
+        if not ranks or any(values.get((rank,"events_read"),0)<1 or any(values.get((rank,k),0)<2 for k in EVENT_WRITES) for rank in ranks):
             losses.append(uid)
     return losses

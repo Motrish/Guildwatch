@@ -21,14 +21,14 @@ class RankPermissionTest(unittest.TestCase):
         values[5,"events_read"]=1
         values[5,"events_create"]=2
         policy.save(self.db,"a",0,values)
-        with patch("rank_permissions.auto_access",return_value=(5,)):
+        with patch("rank_permissions.authoritative_rank",return_value=(5,)):
             self.assertTrue(policy.allows(self.db,"a",2,"events_read"))
             self.assertFalse(policy.allows(self.db,"a",2,"events_read",2))
             self.assertTrue(policy.allows(self.db,"a",2,"events_create",2))
             self.assertFalse(policy.allows(self.db,"a",2,"events_delete",2))
-        with patch("rank_permissions.auto_access",return_value=(6,)):
+        with patch("rank_permissions.authoritative_rank",return_value=(6,)):
             self.assertFalse(policy.allows(self.db,"a",2,"events_read"))
-        with patch("rank_permissions.auto_access",return_value=None):
+        with patch("rank_permissions.authoritative_rank",return_value=None):
             self.assertFalse(policy.allows(self.db,"a",2,"events_read"))
         self.assertTrue(policy.allows(self.db,"a",1,"events_delete",2))
         self.assertFalse(policy.allows(self.db,"a",1,"platform_admin",2))

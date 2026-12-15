@@ -9,3 +9,7 @@ Discord shared channels cannot enforce per-user rank checks. Once active, tracke
 Warcraft Logs currently only implements a platform-admin credential test/configuration endpoint, not guild report browsing. Do not delegate OAuth secrets or platform settings to guild ranks. Guild ownership, identity-source configuration, key issuance and rank policy administration remain separate privileged operations.
 
 Draft limitations: legacy migration parity is not automatic, delegated module visibility is not exposed yet, and CI and end-to-end authorization coverage require completion.
+
+## Authoritative ranks
+
+Active policies resolve fresh official roster entries against Battle.net identity, account character ID, region, realm slug and verified character claims. Cached legacy minimum-rank access is not used. For multiple verified guild characters, every current rank must permit the action; choosing a different main cannot elevate permissions. An invalid selected main fails closed until corrected. This conservative intersection policy may reduce privileges for officers with lower-ranked alts; owner and platform administrator authority remains separate.
