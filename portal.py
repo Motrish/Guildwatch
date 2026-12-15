@@ -1341,36 +1341,38 @@ def install(app, connect):
         return redirect(url_for("portal.roles", gid=gid, q=request.form.get("q","")[:100],
                                 page=request.form.get("page",1,type=int)))
 
-    def personal_events(uid,mode,limit=5000):
+    def personal_events(uid,mode,limit=5000,*,db=None):
         """Read claims, membership and calendar visibility in the same SQLite snapshot."""
+        if db is None:
+            with connect() as conn:
+                conn.execute("BEGIN")
+                conn.row_factory=sqlite3.Row
+                return personal_events(uid,mode,limit,db=conn)
         result=[]
-        with connect() as db:
-            db.execute("BEGIN")
-            db.row_factory=sqlite3.Row
-            groups={}
-            for row in db.execute("""SELECT c.guild_id,c.character_key,g.realm,g.name,g.timezone FROM character_claims c
-              JOIN guilds g ON g.id=c.guild_id
-              WHERE c.user_id=? AND g.approved=1 AND g.calendar=1 AND g.names=1 AND g.statuses=1
-              ORDER BY g.id,c.character_key""",(uid,)):
-                if not member_of(db,row["guild_id"],uid) or rank_permissions.allows(db,row["guild_id"],uid,"events_read") is False:continue
-                if rank_permissions.revision(db,row["guild_id"]) and not rank_permissions.verified_character(db,row["guild_id"],uid,row["character_key"]):continue
-                if row["guild_id"] not in groups:groups[row["guild_id"]]=(row,set())
-                groups[row["guild_id"]][1].add(row["character_key"])
-            for gid,(obj,keys) in groups.items():
-                snap=db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"])).fetchone()
-                if not snap:continue
-                data=json.loads(snap[0])
-                hidden={r[0] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=?",(gid,))}
-                tz=ZoneInfo(obj["timezone"])
-                now=dt.datetime.now(tz).date()
-                stamp=dt.datetime.fromtimestamp(data["exportedAt"],dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                for e in data["events"]:
-                    local=dt.datetime.fromisoformat(e["startTime"])
-                    if e["id"] in hidden or local.date()<now or not e.get("participantsComplete"):continue
-                    matched=[p for p in e.get("participants",[]) if p["name"].casefold() in keys and (mode=="all" or p.get("status") in (1,3,6,9))]
-                    if not matched:continue
-                    start=local.replace(tzinfo=tz).astimezone(dt.timezone.utc)
-                    result.append(dict(guild_id=gid,guild=obj["name"],id=e["id"],title=e["title"],start=start.strftime("%Y%m%dT%H%M%SZ"),display_start=local.strftime("%d.%m.%Y %H:%M")+" · "+obj["timezone"],stamp=stamp,people=matched))
+        groups={}
+        for row in db.execute("""SELECT c.guild_id,c.character_key,g.realm,g.name,g.timezone FROM character_claims c
+          JOIN guilds g ON g.id=c.guild_id
+          WHERE c.user_id=? AND g.approved=1 AND g.calendar=1 AND g.names=1 AND g.statuses=1
+          ORDER BY g.id,c.character_key""",(uid,)):
+            if not member_of(db,row["guild_id"],uid) or rank_permissions.allows(db,row["guild_id"],uid,"events_read") is False:continue
+            if rank_permissions.revision(db,row["guild_id"]) and not rank_permissions.verified_character(db,row["guild_id"],uid,row["character_key"]):continue
+            if row["guild_id"] not in groups:groups[row["guild_id"]]=(row,set())
+            groups[row["guild_id"]][1].add(row["character_key"])
+        for gid,(obj,keys) in groups.items():
+            snap=db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"])).fetchone()
+            if not snap:continue
+            data=json.loads(snap[0])
+            hidden={r[0] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=?",(gid,))}
+            tz=ZoneInfo(obj["timezone"])
+            now=dt.datetime.now(tz).date()
+            stamp=dt.datetime.fromtimestamp(data["exportedAt"],dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            for e in data["events"]:
+                local=dt.datetime.fromisoformat(e["startTime"])
+                if e["id"] in hidden or local.date()<now or not e.get("participantsComplete"):continue
+                matched=[p for p in e.get("participants",[]) if p["name"].casefold() in keys and (mode=="all" or p.get("status") in (1,3,6,9))]
+                if not matched:continue
+                start=local.replace(tzinfo=tz).astimezone(dt.timezone.utc)
+                result.append(dict(guild_id=gid,guild=obj["name"],id=e["id"],title=e["title"],start=start.strftime("%Y%m%dT%H%M%SZ"),display_start=local.strftime("%d.%m.%Y %H:%M")+" · "+obj["timezone"],stamp=stamp,people=matched))
         result.sort(key=lambda e:(e["start"],e["guild_id"],e["id"]))
         return result[:limit]
     @bp.post("/guild/<gid>/blizzard-roster")
@@ -1468,10 +1470,14 @@ def install(app, connect):
     def account_calendar(token):
         if len(token)>100:abort(404)
         rate("account-calendar-ip:"+str(request.remote_addr),120,60)
-        row=one("SELECT * FROM account_calendars WHERE digest=?",(digest(token),))
-        if not row:abort(404)
+        with connect() as db:
+            db.execute("BEGIN")
+            db.row_factory=sqlite3.Row
+            row=db.execute("SELECT * FROM account_calendars WHERE digest=?",(digest(token),)).fetchone()
+            if not row:abort(404)
+            events=personal_events(row["user_id"],row["mode"],db=db)
         lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Guildwatch//Personal Calendar//DE","CALSCALE:GREGORIAN","X-WR-CALNAME:Guildwatch"]
-        for e in personal_events(row["user_id"],row["mode"]):
+        for e in events:
             uid=hashlib.sha256((e["guild_id"]+":"+e["id"]).encode()).hexdigest()+"@guildwatch"
             lines+=["BEGIN:VEVENT","UID:"+uid,"DTSTAMP:"+e["stamp"],"DTSTART:"+e["start"],"SUMMARY:"+escape_ics(e["title"]),"DESCRIPTION:"+escape_ics(e["guild"]+" · "+", ".join(p["name"] for p in e["people"])),"END:VEVENT"]
         lines.append("END:VCALENDAR")
