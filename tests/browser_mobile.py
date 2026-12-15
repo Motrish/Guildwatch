@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-import json,threading,time
+import json,threading,time,os
 from playwright.sync_api import sync_playwright
 from werkzeug.serving import make_server
 from test_portal import PortalTest,app,connect,fixture_session
@@ -21,7 +21,7 @@ with connect() as db:
     db.execute("INSERT INTO guild_view_data VALUES ('g1','loot',%s,%s)",(stamp,json.dumps([entry])))
     roster=[
         dict(id=42,slug="verylongmaincharactername-example",name="VeryLongMainCharacterName Example",level=60,classToken="PALADIN"),
-        dict(id=43,slug="verylongtwinkcharactername-example",name="VeryLongTwinkCharacterName Example",level=42,classToken="MAGE"),
+        dict(id=43,slug="verylongtwinkcharactername-example",name="VeryLongTwinkCharacterName Example",level=42,classToken="SHAMAN"),
     ]
     db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(stamp,json.dumps(roster)))
     for player in roster:
@@ -58,12 +58,20 @@ with connect() as db:
     db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s)",("eu",slug,"pvp-summary",stamp,json.dumps(dict(rank=5,rank_name="Test Rang",rows=[dict(name="Ehrenhafte Siege",value="10")],maps=[]))))
     db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
     db.execute("INSERT INTO item_tooltips VALUES (%s,%s,%s)",(2840,stamp,json.dumps(dict(id=2840,name="Kupferbarren",quality=1,lines=[dict(t="Handwerksmaterial",r="",c="",k="")],notes=[]))))
+    # Separate quest snapshots preserve the existing quest-log count assertions.
+    tracker_slug="verylongtwinkcharactername-example"
+    completed=[dict(id=q) for q in (94859,94874,95013,6502)]
+    for section,payload in (("quests/completed",dict(total=len(completed),records=completed)),
+                            ("quests",dict(active_count=1,active_records=[dict(id=95249)]))):
+        db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s)",("eu",tracker_slug,section,stamp,json.dumps(payload)))
 # Seed valid local image bytes; test render URLs and cached image delivery without external network.
 import hashlib
 from PIL import Image
 from local_assets import cache_dir
 cache_dir().mkdir(parents=True,exist_ok=True)
-for source in (render,avatar,"https://render.worldofwarcraft.com/forever/icons/56/inv_ingot_02.jpg"):
+from quest_tracker import TRACKER_ICONS
+from wow_assets import ICON_ROOT
+for source in (render,avatar,"https://render.worldofwarcraft.com/forever/icons/56/inv_ingot_02.jpg",*(ICON_ROOT+name+".jpg" for name in TRACKER_ICONS)):
     Image.new("RGBA",(32,32),(30,40,50,255)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
 server=make_server("127.0.0.1",0,app,threaded=True)
 thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -170,7 +178,12 @@ try:
                 context.close()
         tooltip_cache_regression(browser)
 
-        for width in (320,390,768,1280):
+        # Actual template and styles in Chromium, not a mockup. Optional
+        # screenshot artifacts are produced by the isolated CI browser suite.
+        visual_dir=os.environ.get("GUILDWATCH_VISUAL_ARTIFACTS")
+        if visual_dir:
+            Path(visual_dir).mkdir(parents=True,exist_ok=True)
+        for width in (320,390,768,1280,1536):
             mobile=width<=700
             context=browser.new_context(viewport={"width":width,"height":850},device_scale_factor=1,is_mobile=mobile,has_touch=mobile)
             page=context.new_page()
@@ -241,6 +254,30 @@ try:
             assert columns==(1 if width<=720 else 3),(width,columns)
             for tab in ("professions","quests","reputations","pvp-summary"):
                 visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab="+tab)
+            tracker_path="/guild/g1/character/VeryLongTwinkCharacterName%20Example?tab="
+            visit(tracker_path+"legendary")
+            assert page.locator(".tracker-step.tracker-done").count()==3
+            assert page.locator(".tracker-step.tracker-active").count()==1
+            assert page.locator(".tracker-step.tracker-open").count()==1
+            assert page.locator(".tracker-meter progress").first.get_attribute("value")=="3"
+            assert page.locator(".tracker-raid-row").count()==3
+            assert page.locator(".tracker-raid-row").first.locator(".tracker-complete").count()==1
+            assert page.locator(".tracker-node img").evaluate_all("(els)=>els.every(e=>e.complete && e.naturalWidth>0)")
+            layout=page.locator(".tracker-path").evaluate("(e)=>[...e.children].map(n=>({x:n.offsetLeft,y:n.offsetTop}))")
+            assert all(b["x"]>a["x"] and b["y"]==a["y"] for a,b in zip(layout,layout[1:])),(width,layout)
+            grid=page.locator(".tracker-detail-grid").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")
+            assert grid==(1 if width<=850 else 2),(width,grid)
+            path_bounds=page.locator(".tracker-path-scroll").evaluate("(e)=>({w:e.clientWidth,s:e.scrollWidth})")
+            if width>=1280:assert path_bounds["s"]<=path_bounds["w"]+1,(width,path_bounds)
+            if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"legendary-{width}.png"),full_page=True,animations="disabled")
+            page.locator(".tracker-banner").click()
+            assert not page.locator(".tracker-path-panel").is_visible()
+            page.locator(".tracker-banner").click()
+            assert page.locator(".tracker-path-panel").is_visible()
+            visit(tracker_path+"attunement")
+            assert page.locator(".tracker-step").count()==16
+            assert page.locator(".tracker-step.tracker-done").count()==1
+            if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"attunement-{width}.png"),full_page=True,animations="disabled")
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=quests")
             assert page.locator(".quest-active .quest-entry").count()==1
             assert page.locator(".quest-completed .quest-entry").count()==1
@@ -341,6 +378,16 @@ try:
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         page.goto(origin+"/dashboard")
+        widget=page.locator('[data-dashboard-widget="legendary"]')
+        widget.locator("summary").click()
+        widget.locator('input[name="character"]').check()
+        widget.locator('button[type="submit"]').click()
+        for visual_width in (390,1536):
+            page.set_viewport_size({"width":visual_width,"height":900})
+            assert widget.locator(".tracker-summary").count()==1
+            assert widget.locator("progress").get_attribute("value")=="3"
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"legendary-dashboard-{visual_width}.png"),full_page=True,animations="disabled")
         for width in (375,1280):
             page.set_viewport_size({"width":width,"height":812})
             page.locator(".dashboard-editor summary").click()

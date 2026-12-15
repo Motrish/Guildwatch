@@ -6,14 +6,18 @@
 {% macro tracker_icon(name,extra='') %}<img class="tracker-art {{extra}}" src="{{url_for('wow_icon',name=name)}}" alt="" loading="lazy" width="56" height="56">{% endmacro %}
 {% macro bar(p) %}{% if p.percent is not none %}<progress value="{{p.done}}" max="{{p.total}}" aria-label="{{'Questfortschritt'|ui}}"></progress>{% endif %}{% endmacro %}
 <div class="quest-tracker tracker-page">
+<header class="tracker-page-heading">
+<div><h1>{{('Legendäre Questreihen' if legendary else 'Raidzugänge')|ui}}</h1><p class="muted">{{'Verfolge den Fortschritt deiner legendären Questreihen und wichtigen Raidzugänge.'|ui}}</p></div>
+<div class="tracker-character-context"><span class="muted">{{'Charakter'|ui}}</span><strong>{{person.name}}</strong></div>
+</header>
 <details class="tracker-expander" open>
 <summary class="panel tracker-banner">
 <div class="tracker-heading">{{tracker_icon(icon)}}<div><h2>{{title}}</h2><span class="muted">{{('Legendäre Questreihe' if legendary else 'Raidzugang')|ui}}</span></div></div>
-<div class="tracker-banner-progress"><span class="muted">{{t.done}} / {{t.total}} {{'nachgewiesene Schritte'|ui}}</span><div class="tracker-meter">{{bar(t)}}<strong>{{t.percent ~ ' %' if t.percent is not none else ('Unbekannt'|ui)}}</strong></div></div>
+<div class="tracker-banner-progress"><span class="muted">{% if t.known or t.done %}{{t.done}} / {{t.total}} {{'nachgewiesene Schritte'|ui}}{% else %}{{'Questdaten fehlen oder sind unvollständig.'|ui}}{% endif %}</span><div class="tracker-meter">{{bar(t)}}<strong>{{t.percent ~ ' %' if t.percent is not none else ('Unbekannt'|ui)}}</strong></div></div>
 <span class="tracker-chevron" aria-hidden="true">⌄</span>
 </summary>
 <section class="panel tracker-path-panel">
-<div class="tracker-panel-heading"><h2>{{title}} – {{'Questfortschritt'|ui}}</h2><small class="muted">{% if t.stamp %}Blizzard · {{t.stamp|stamp}}{% else %}{{'Keine Cache-Daten'|ui}}{% endif %}</small></div>
+<div class="tracker-panel-heading"><h2>{{title}} – {{'Questfortschritt'|ui}}</h2><small class="muted">{% if t.provisional %}<span class="tracker-scope">{{'Teilweise verifiziert'|ui}}</span> · {% endif %}{% if t.stamp %}Blizzard · {{t.stamp|stamp}}{% else %}{{'Keine Cache-Daten'|ui}}{% endif %}</small></div>
 {% if legendary %}
 <p class="muted">{{'Bestätigte Questschritte – weitere Abschnitte sind noch nicht vollständig bekannt.'|ui}} {{'Parallele Schritte sind unabhängig voneinander.'|ui}}</p>
 {% if person.classToken not in ('DRUID','PRIEST','SHAMAN') %}<p class="muted">{{'Für diese Klasse ist Taldramir derzeit nicht bestätigt.'|ui}}</p>{% endif %}
@@ -49,7 +53,7 @@
 <div class="tracker-detail-row"><span>{{'Quest-ID'|ui}}</span><a href="https://www.wowhead.com/forever/quest={{focus.id}}" target="_blank" rel="noopener noreferrer">#{{focus.id}} · Wowhead ↗</a></div>
 {% elif t.known and t.done==t.total and t.total %}<p class="tracker-complete">{{'Alle erfassten Schritte abgeschlossen.'|ui}}</p>
 {% else %}<p class="muted">{{'Keine verlässlichen offenen Questschritte bekannt.'|ui}}</p>{% endif %}
-{% if legendary %}<div class="tracker-materials"><h3>{{'Weitere Abschnitte'|ui}}</h3><p>{{'Sechs Ritualgefäße · Ritual · weitere Raid-Schritte'|ui}}</p><small class="muted">{{'Noch nicht vollständig verifiziert; nicht in der Fortschrittsberechnung enthalten.'|ui}}</small><div class="tracker-detail-row"><strong>{{'Materialfortschritt'|ui}}</strong><span class="muted">{{'Keine Inventardaten verfügbar.'|ui}}</span></div></div>{% endif %}
+{% if legendary %}<div class="tracker-materials"><h3>{{'Weitere Abschnitte'|ui}}</h3><p>{{'Sechs Ritualgefäße · Ritual · weitere Raid-Schritte'|ui}}</p><small class="muted">{{'Noch nicht vollständig verifiziert; nicht in der Fortschrittsberechnung enthalten.'|ui}}</small><div class="tracker-detail-row"><strong>{{'Materialfortschritt'|ui}}</strong><span class="muted">{{'Keine Inventardaten verfügbar.'|ui}}</span></div><div class="tracker-material-placeholder"><span>{{'Benötigte Materialien'|ui}}</span><span>{{'Fortschritt'|ui}}</span><p class="muted">{{'Keine verifizierten Materialmengen verfügbar.'|ui}}</p><span class="muted">—</span></div></div>{% endif %}
 </section>
 <section class="panel tracker-raid-panel">
 <h2>{{'Raidzugänge'|ui}}</h2>
@@ -58,7 +62,7 @@
 <div class="tracker-raid-row">
 {{tracker_icon(art,'tracker-art-small')}}
 <div><strong>{{name}}</strong><small class="muted">{% if raid and raid.finished %}{{'Zugangsquest abgeschlossen'|ui}}{% elif raid and raid.known %}{{raid.done}} / {{raid.total}} {{'nachgewiesene Schritte'|ui}}{% elif raid %}{{'Unbekannt'|ui}}{% else %}{{'Questreihe für Forever noch nicht verifiziert.'|ui}}{% endif %}</small></div>
-<div class="tracker-raid-meter">{% if raid and raid.finished %}<strong class="tracker-complete">✓</strong>{% elif raid and raid.percent is not none %}{{bar(raid)}}<small>{{raid.percent}} %</small>{% else %}<span class="muted">—</span>{% endif %}</div>
+<div class="tracker-raid-meter">{% if raid and raid.finished %}<strong class="tracker-complete" aria-label="{{'Zugangsquest abgeschlossen'|ui}}">✓</strong>{% elif raid and raid.percent is not none %}{{bar(raid)}}<small>{{raid.percent}} %</small>{% else %}<span class="muted">—</span>{% endif %}</div>
 </div>
 {% endfor %}
 </section>

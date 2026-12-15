@@ -661,9 +661,17 @@ def install(app, connect):
     def legendary_candidates(obj):
         if not legendary_dashboard_allowed(obj):
             return []
-        roster = armory_roster(obj,refresh=False)
-        return sorted((p for p in (roster or {}).get("characters",[])
-                       if p.get("classToken") in quest_tracker.LEGENDARY_CLASSES),
+        from battlenet import roster_snapshot
+        with connect() as db:
+            roster = roster_snapshot(db,obj["id"])
+        # The watchlist does not need main/twink relationships. Ignore malformed
+        # cached rows rather than making the entire dashboard unavailable.
+        characters = (roster or {}).get("characters",[])
+        if not isinstance(characters,list):
+            return []
+        return sorted((p for p in characters if isinstance(p,dict)
+                       and isinstance(p.get("name"),str) and 0<len(p["name"])<=200
+                       and p.get("classToken") in quest_tracker.LEGENDARY_CLASSES),
                       key=lambda p:p["name"].casefold())
 
     @bp.post("/dashboard/legendary")

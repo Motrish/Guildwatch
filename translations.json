@@ -1015,5 +1015,11 @@
   "Alle erfassten Schritte abgeschlossen.": "All tracked steps completed.",
   "Keine verlässlichen offenen Questschritte bekannt.": "No reliably known open quest steps.",
   "Materialfortschritt": "Material progress",
-  "Keine Inventardaten verfügbar.": "No inventory data available."
+  "Keine Inventardaten verfügbar.": "No inventory data available.",
+  "Legendäre Questreihen": "Legendary questlines",
+  "Verfolge den Fortschritt deiner legendären Questreihen und wichtigen Raidzugänge.": "Track the progress of your legendary questlines and important raid attunements.",
+  "Teilweise verifiziert": "Partially verified",
+  "Benötigte Materialien": "Required materials",
+  "Fortschritt": "Progress",
+  "Keine verifizierten Materialmengen verfügbar.": "No verified material quantities available."
 }
