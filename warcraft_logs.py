@@ -180,7 +180,7 @@ def install(bp, connect, rate, write_user):
                 "forever_onyxia_required": "Forever Onyxia report required",
                 "rate_limit": "API rate limit",
             }.get(str(exc), "API unavailable or credentials rejected"))
-            return redirect(url_for("portal.control_center", _anchor="warcraft-logs"))
+            return redirect(url_for("portal.admin_section", section="warcraft-logs", _anchor="warcraft-logs"))
         with connect() as db:
             user = write_user(db)
             if not user["admin"]:
@@ -193,4 +193,4 @@ def install(bp, connect, rate, write_user):
             from diagnostics import record
             record(db,g.site_id,"wcl_probe","ok" if enabled else "disabled")
         flash("Warcraft Logs: " + ("Gespeichert." if g.ui_language == "de" else "Saved."))
-        return redirect(url_for("portal.control_center", _anchor="warcraft-logs"))
+        return redirect(url_for("portal.admin_section", section="warcraft-logs", _anchor="warcraft-logs"))
