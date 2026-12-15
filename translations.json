@@ -863,5 +863,15 @@
   "Blizzard-Verbindungstest fehlgeschlagen. Ungültige API-Antwort.": "Blizzard connection test failed. Invalid API response.",
   "Zurück zur Einrichtung": "Back to setup",
   "Hinweise": "Notes",
-  "Hilfe": "Help"
+  "Hilfe": "Help",
+  "Gildenränge gespeichert.": "Guild ranks saved.",
+  "Gildenränge wurden inzwischen geändert. Bitte neu laden.": "Guild ranks changed. Reload the page.",
+  "Ungültige Rangzuordnung oder veraltete Rangliste.": "Invalid rank mapping or outdated rank list.",
+  "Gildenränge": "Guild ranks",
+  "Manuelle Bezeichnungen der numerischen Blizzard-Gildenränge.": "Manual names for numeric Blizzard guild ranks.",
+  "Keine Gildenränge verfügbar. Bitte zuerst die Gildenmitglieder importieren.": "No guild ranks available. Import guild members first.",
+  "Berechtigungen nach Gildenrang": "Permissions by guild rank",
+  "Berechtigungen gespeichert.": "Permissions saved.",
+  "Berechtigungen wurden inzwischen geändert. Bitte neu laden.": "Permissions changed. Reload the page.",
+  "Ungültige Berechtigungsmatrix.": "Invalid permission matrix."
 }

@@ -40,7 +40,7 @@ class PortalTest(unittest.TestCase):
     def test_rank_names_owner_save_and_revision(self):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
-            db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,int(time.time()),0,json.dumps([{"rank":0},{"rank":5}])))
+            db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,int(time.time()),0,json.dumps([{"id":1,"slug":"leader","name":"Leader","rank":0},{"id":2,"slug":"member","name":"Member","rank":5}])))
         self.login()
         token=csrf(self.c,"/settings/roles")
         data=dict(csrf=token,revision="0",rank_0="Leitung",rank_5="<Mitglied>")
