@@ -114,3 +114,11 @@ PR #184 bündelt die Arbeiten aus #170, #171 und #173–#176. Guildwatch startet
 - [Lastmessungen](docs/POSTGRES_BENCHMARK.md) und [Wiederherstellung](docs/OPERATIONS.md)
 
 Die Abnahme der produktiven Betriebsumgebung und des signierten Updaters bleibt separat.
+
+### Technische Teilabnahme (15.12.2026)
+
+- #170, #171 und #173 abgeschlossen; #172 wegen PostgreSQL-Neuinstallation geschlossen (entfällt).
+- #174 abgeschlossen, Cache bleibt deaktiviert, da der gemessene Nutzen ausbleibt.
+- Main nach PR #184: [4775647 / Push-CI #697](https://github.com/Motrish/Guildwatch/actions/runs/49493753054), 283 Tests ohne Skip, alle fünf Jobs erfolgreich.
+- PR #187 behebt inkonsistente Rezept-Snapshots; [PR CI #706](https://github.com/Motrish/Guildwatch/actions/runs/49499408767) und [Push CI #705](https://github.com/Motrish/Guildwatch/actions/runs/49499399751) mit je 285 Tests ohne Skip erfolgreich. In main integriert als `db1315f`; dessen Push-CI separat prüfen.
+- #175/#176 bleiben offen bis zu den ergänzenden Performance-Nachweisen und der getrennten Zielhost-Abnahme. Kein produktiver Cutover oder signiertes Release.
