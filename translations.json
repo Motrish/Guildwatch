@@ -863,5 +863,13 @@
   "Blizzard-Verbindungstest fehlgeschlagen. Ungültige API-Antwort.": "Blizzard connection test failed. Invalid API response.",
   "Zurück zur Einrichtung": "Back to setup",
   "Hinweise": "Notes",
-  "Hilfe": "Help"
+  "Hilfe": "Help",
+  "Discord-Gast": "Discord guest",
+  "Charakter bereits angemeldet.": "Character already signed up.",
+  "Charakter ist bereits verifiziert.": "Character is already verified.",
+  "Charakter bereits als Gast angemeldet. Gastantwort zuerst zurückziehen.": "Character already signed up as guest. Withdraw the guest response first.",
+  "Ungültiger Charaktername.": "Invalid character name.",
+  "Nutze deine verifizierte Anmeldung.": "Use your verified signup.",
+  "Bitte zuerst einen Specc auswählen.": "Choose a specialization first.",
+  "Anmeldung wurde geändert. Bitte erneut öffnen.": "Signup changed. Please reopen."
 }

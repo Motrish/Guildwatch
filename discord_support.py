@@ -140,6 +140,8 @@ def redeem_link(db, uid, code):
     if not identity:return "unavailable"
     subject=identity[0]
     if db.execute("SELECT 1 FROM discord_account_links WHERE subject=? OR discord_id=?",(subject,discord_id)).fetchone():return "conflict"
+    from raid_signup import guest_cleanup
+    guest_cleanup(db,discord_id,uid=uid)
     db.execute("INSERT INTO discord_account_links VALUES (?,?,?,?)",(subject,discord_id,username,now))
     db.execute("DELETE FROM discord_link_codes WHERE digest=?",(digest,))
     audit(db,uid,"discord.link",gid)
@@ -154,6 +156,8 @@ def unlink_account(db,uid):
     from security import audit
     row=account_link(db,uid)
     if not row:return False
+    # Invalidate outstanding dialogs before changing the account binding.
+    db.execute("DELETE FROM raid_dialog_tickets")
     db.execute("DELETE FROM discord_account_links WHERE discord_id=?",(row["discord_id"],))
     db.execute("DELETE FROM discord_link_codes WHERE discord_id=?",(row["discord_id"],))
     audit(db,uid,"discord.unlink")
@@ -167,7 +171,9 @@ def unlink_discord(connect,server_id,discord_id):
         row=db.execute("""SELECT b.user_id FROM discord_account_links l JOIN bnet_identity b ON b.subject=l.subject
             WHERE l.discord_id=?""",(discord_id,)).fetchone()
         db.execute("DELETE FROM discord_link_codes WHERE discord_id=?",(discord_id,))
-        if not row:return "unlinked"
+        if not row:
+            db.execute("DELETE FROM raid_dialog_tickets")
+            return "unlinked"
         unlink_account(db,row[0])
         return "unlinked"
 
