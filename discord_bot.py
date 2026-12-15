@@ -1,26 +1,28 @@
-"""One bot process; shares the portal's persistent SQLite database."""
+"""One bot process; shares the portal's persistent database."""
 import asyncio
 import datetime as dt
 import json
 import logging
 import os
-import sqlite3
 import time
 from zoneinfo import ZoneInfo
 import discord
 from discord import app_commands
 from discord.ext import tasks
 from app import connect, STATUS, app
+from database import begin_consistent_read, begin_raid_write, execute_many, named_rows, snapshot_record
 from werkzeug.exceptions import HTTPException
 import raid_signup
 from localization import ui as translate_ui
 from discord_support import recipe_question, rank_recipes, stable_key, unlink_discord, link_guild
 from discord_oauth import bot_settings
 import raid_plan
+from raid_main_context import attach_main_context
 import discord_nickname_sync
 import discord_rank_sync
 import discord_dm_reminders
 from wow_assets import refresh_items
+from worker_service import worker_mode
 from characters import role_labels, SPECS, SPEC_ICONS, RAID_ROLES, spec_options, canonical_spec
 from discord_visuals import (class_token, character_name, class_map_for, provision_icons, loot_embed,
                              provision_role_icons, role_icon, component_emoji)
@@ -28,8 +30,8 @@ from discord_visuals import (class_token, character_name, class_map_for, provisi
 logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("guildsync.discord")
 TOKEN=bot_settings(connect)["token"].strip()
-from blizzard_config import settings as blizzard_settings, public_origin
-BASE=public_origin(blizzard_settings())
+from blizzard_config import settings_for, public_origin
+BASE=public_origin(settings_for(connect))
 READ_CONTENT=os.environ.get("DISCORD_MESSAGE_CONTENT","0")=="1"
 MENTIONS=discord.AllowedMentions.none()
 intents=discord.Intents.none()
@@ -39,7 +41,7 @@ intents.message_content=READ_CONTENT
 
 def rows(sql,args=()):
     with connect() as db:
-        db.row_factory=sqlite3.Row
+        named_rows(db)
         return [dict(r) for r in db.execute(sql,args).fetchall()]
 def one(sql,args=()):
     result=rows(sql,args)
@@ -52,7 +54,7 @@ def bot_configs(gid=None):
                EXISTS(SELECT 1 FROM disabled_modules m WHERE m.guild_id=g.id AND m.module='signups') AS signup_disabled
                FROM discord_config d JOIN guilds g ON g.id=d.guild_id
                WHERE NOT EXISTS(SELECT 1 FROM disabled_modules m WHERE m.guild_id=g.id AND m.module='discord')"""
-    records = rows(query) if gid is None else rows(query+" AND g.id=?", (gid,))
+    records = rows(query) if gid is None else rows(query+" AND g.id=%s", (gid,))
     prefs=one("SELECT value FROM portal_config WHERE name='site_preferences'")
     language=json.loads(prefs["value"]).get("discord_language","de") if prefs else "de"
     for record in records:
@@ -70,29 +72,27 @@ def current_config(gid):
     return next(iter(bot_configs(gid)), None)
 def active(c):
     return c and c["approved"] and c["enabled"]
-from raid_main_context import attach_main_context
 
-def channel_publication(c,key):
-    from rank_permissions import publication_allowed
-    with connect() as db:return publication_allowed(db,c["guild_id"],key)
 
 def events(c):
     gid=c["guild_id"]
-    if not channel_publication(c,"events_read"):return []
-    row=one("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(c["realm"],c["name"]))
-    hidden={r["event_id"] for r in rows("SELECT event_id FROM hidden_events WHERE guild_id=?",(gid,))}
-    now=dt.datetime.now(ZoneInfo(c["timezone"])).replace(tzinfo=None)
-    data=json.loads(row["payload"]) if row else {"events":[]}
-    visible=sorted([e for e in data["events"] if e["id"] not in hidden and dt.datetime.fromisoformat(e["startTime"]).date()>=now.date()],key=lambda e:e["startTime"])
-    if c.get("participant_names") and not c.get("signup_disabled"):
-        with connect() as db:
-            db.execute("BEGIN")
-            raid_plan.attach(db,gid,visible)
-            attach_main_context(db,gid,visible)
-    return visible
+    today = dt.datetime.now(ZoneInfo(c["timezone"])).date()
+    with connect() as db:
+        begin_consistent_read(db)
+        row = snapshot_record(db, c["realm"], c["name"])
+        hidden = {event_id for event_id, in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=%s", (gid,))}
+        data = json.loads(row[0]) if row else {"events": []}
+        visible = sorted(
+            (event for event in data["events"] if event["id"] not in hidden
+             and dt.datetime.fromisoformat(event["startTime"]).date() >= today),
+            key=lambda event: event["startTime"],
+        )
+        if c.get("participant_names") and not c.get("signup_disabled"):
+            raid_plan.attach(db, gid, visible)
+            attach_main_context(db, gid, visible)
+        return visible
 def loot(c):
-    if not channel_publication(c,"loot_read"):return []
-    row=one("SELECT payload FROM guild_view_data WHERE guild_id=? AND module='loot'",(c["guild_id"],))
+    row=one("SELECT payload FROM guild_view_data WHERE guild_id=%s AND module='loot'",(c["guild_id"],))
     return json.loads(row["payload"]) if row else []
 def time_stamp(value,c):
     return int(dt.datetime.fromisoformat(value).replace(tzinfo=ZoneInfo(c["timezone"])).timestamp())
@@ -430,15 +430,9 @@ class GuildsyncBot(discord.Client):
                 await interaction.response.send_message(translate_ui("Bitte kürzere Suchanfrage verwenden.",interaction_language(interaction)),ephemeral=True);return
             if not self.permit_lookup(interaction.user.id):
                 await interaction.response.send_message(translate_ui("Bitte kurz warten, bevor du erneut suchst.",interaction_language(interaction)),ephemeral=True);return
-            private=not channel_publication(c,"recipes_read")
-            if private and not self.recipe_actor_allowed(c,interaction.user.id):
-                await interaction.response.send_message("Kein Zugriff.",ephemeral=True);return
-            await interaction.response.defer(ephemeral=private)
+            await interaction.response.defer()
             result=await self.search(c,suche)
-            if private and not self.recipe_actor_allowed(c,interaction.user.id):result="Kein Zugriff."
-            if not self.recipe_config(interaction.guild_id,interaction.channel_id):result="Kein Zugriff."
-            if not private and not channel_publication(c,"recipes_read"):result="Kein Zugriff."
-            await interaction.followup.send(result,ephemeral=private,allowed_mentions=MENTIONS)
+            await interaction.followup.send(result,allowed_mentions=MENTIONS)
         @self.tree.command(name="guildwatch-verknuepfen",description="Discord mit deinem Guildwatch-Konto verknüpfen")
         @app_commands.guild_only()
         async def link(interaction:discord.Interaction):
@@ -482,14 +476,14 @@ class GuildsyncBot(discord.Client):
                 await interaction.response.send_message("Zur Bestätigung DELETE eingeben.",ephemeral=True);return
             await interaction.response.defer(ephemeral=True,thinking=True)
             with connect() as db:
-                db.execute("BEGIN IMMEDIATE")
+                begin_raid_write(db)
                 result=raid_signup.guest_cleanup(db,str(interaction.user.id),str(interaction.guild_id),limit=app.config["GUILD_STORAGE_LIMIT"])
             await interaction.followup.send(f"Gastdaten gelöscht. Antworten entfernt: {result['withdrawn']}. Bereits versandte Discord-Nachrichten und Backups können bestehen bleiben.",ephemeral=True,allowed_mentions=MENTIONS)
 
     async def setup_hook(self):
         self.add_view(SignupBoard(self))
         try:await self.tree.sync()
-        except discord.HTTPException:log.exception("Could not register slash command")
+        except discord.HTTPException as exc:log.warning("Could not register slash command (HTTP %s)",exc.status)
         self.sync_loop.start()
         self.class_icon_loop.start()
         self.nickname_sync_loop.start()
@@ -506,21 +500,21 @@ class GuildsyncBot(discord.Client):
     @tasks.loop(minutes=1)
     async def dm_reminder_loop(self):
         try:await discord_dm_reminders.run(self,connect,BASE)
-        except Exception:log.exception("Discord personal reminders failed")
+        except Exception as exc:log.warning("Discord personal reminders failed (%s)",type(exc).__name__)
     @dm_reminder_loop.before_loop
     async def before_dm_reminders(self):
         await self.wait_until_ready()
     @tasks.loop(minutes=1)
     async def rank_sync_loop(self):
         try:await discord_rank_sync.run(self,connect)
-        except Exception:log.exception("Discord rank synchronization failed")
+        except Exception as exc:log.warning("Discord rank synchronization failed (%s)",type(exc).__name__)
     @rank_sync_loop.before_loop
     async def before_rank_sync(self):
         await self.wait_until_ready()
     @tasks.loop(minutes=2)
     async def nickname_sync_loop(self):
         try:await discord_nickname_sync.run(self,connect)
-        except Exception:log.exception("Discord nickname synchronization failed")
+        except Exception as exc:log.warning("Discord nickname synchronization failed (%s)",type(exc).__name__)
     @nickname_sync_loop.before_loop
     async def before_nickname_sync(self):
         await self.wait_until_ready()
@@ -529,13 +523,6 @@ class GuildsyncBot(discord.Client):
     def recipe_config(self,guild_id,channel_id):
         if not guild_id or not channel_id:return None
         return next((c for c in configs() if active(c) and c["server_id"]==str(guild_id) and c["recipe_channel"]==str(channel_id)),None)
-    def recipe_actor_allowed(self,c,discord_id):
-        from rank_permissions import allows
-        from discord_support import link_member,link_guild
-        with connect() as db:
-            if link_guild(db,c["server_id"])!=c["guild_id"]:return False
-            row=db.execute("SELECT b.user_id FROM discord_account_links l JOIN bnet_identity b ON b.subject=l.subject WHERE l.discord_id=?",(str(discord_id),)).fetchone()
-            return bool(row and link_member(db,c["guild_id"],row[0]) and allows(db,c["guild_id"],row[0],"recipes_read") is True and allows(db,c["guild_id"],row[0],"discord_recipe") is True)
     def permit_lookup(self,user):
         now=time.monotonic()
         self.cooldowns={k:v for k,v in self.cooldowns.items() if now-v<60}
@@ -552,8 +539,8 @@ class GuildsyncBot(discord.Client):
         try:
             async with self.lookup_lock:
                 try:matches=await asyncio.to_thread(lookup,c,query)
-                except Exception:
-                    log.exception("Recipe lookup failed")
+                except Exception as exc:
+                    log.warning("Recipe lookup failed (%s)",type(exc).__name__)
                     return t("Rezeptabfrage momentan nicht verfügbar.")
         finally:self.lookup_pending-=1
         latest=current_config(c["guild_id"])
@@ -562,11 +549,11 @@ class GuildsyncBot(discord.Client):
     async def on_message(self,message):
         if not READ_CONTENT or not message.guild or message.author.bot or message.webhook_id:return
         c=self.recipe_config(message.guild.id,message.channel.id)
-        if not c or not channel_publication(c,"recipes_read"):return
+        if not c:return
         q=recipe_question(message.content)
         if q and self.permit_lookup(message.author.id):
             result=await self.search(c,q)
-            if channel_publication(c,"recipes_read"):await message.reply(result,mention_author=False,allowed_mentions=MENTIONS)
+            await message.reply(result,mention_author=False,allowed_mentions=MENTIONS)
     async def channel(self,c,field):
         value=c.get(field,"")
         if not value:return None
@@ -584,14 +571,14 @@ class GuildsyncBot(discord.Client):
             if msg.author.id==self.user.id:await msg.delete()
         except discord.NotFound:pass
         except discord.HTTPException:return False
-        write("DELETE FROM discord_raid_posts WHERE guild_id=? AND event_id=? AND message_id=?",(p["guild_id"],p["event_id"],p["message_id"]))
+        write("DELETE FROM discord_raid_posts WHERE guild_id=%s AND event_id=%s AND message_id=%s",(p["guild_id"],p["event_id"],p["message_id"]))
         return True
     async def sync_board(self,c,upcoming):
         gid=c["guild_id"]
         channel=await self.channel(c,"raid_channel") if active(c) else None
         selected=upcoming[:25] if channel else []
         ids={e["id"] for e in selected}
-        for p in rows("SELECT * FROM discord_raid_posts WHERE guild_id=?",(gid,)):
+        for p in rows("SELECT * FROM discord_raid_posts WHERE guild_id=%s",(gid,)):
             if not channel or p["channel_id"]!=str(channel.id) or p["server_id"]!=c["server_id"] or p["event_id"] not in ids:
                 await self.remove_post(p)
         if not channel:return
@@ -600,12 +587,12 @@ class GuildsyncBot(discord.Client):
         class_map=class_map_for(one,c) if c["participant_names"] else {}
         for e in selected:
             latest=current_config(gid)
-            if not active(latest) or not channel_publication(c,"events_read") or any(latest[k]!=c[k] for k in ("server_id","raid_channel","participant_names")):return
-            if one("SELECT 1 FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,e["id"])):continue
+            if not active(latest) or any(latest[k]!=c[k] for k in ("server_id","raid_channel","participant_names")):return
+            if one("SELECT 1 FROM hidden_events WHERE guild_id=%s AND event_id=%s",(gid,e["id"])):continue
             embed=raid_embed(e,c,role_map,class_map,self.class_icons,getattr(self,"spec_icons",{}),getattr(self,"role_icons",{}))
             interactive=signup_open(e,c)
             fingerprint=(str(e["revision"])+":" if interactive else "")+stable_key(embed.to_dict())
-            p=one("SELECT * FROM discord_raid_posts WHERE guild_id=? AND event_id=?",(gid,e["id"]))
+            p=one("SELECT * FROM discord_raid_posts WHERE guild_id=%s AND event_id=%s",(gid,e["id"]))
             unchanged=bool(p and p["channel_id"]==str(channel.id) and p["server_id"]==c["server_id"] and p["fingerprint"]==fingerprint)
             if unchanged and not verify:continue
             if p and (p["channel_id"]!=str(channel.id) or p["server_id"]!=c["server_id"]):continue
@@ -620,7 +607,7 @@ class GuildsyncBot(discord.Client):
                         msg=await existing.edit(embed=embed,allowed_mentions=MENTIONS,view=SignupBoard(self) if interactive else None)
                 except discord.NotFound:pass
             if msg is None:msg=await channel.send(embed=embed,allowed_mentions=MENTIONS,view=SignupBoard(self) if interactive else None)
-            write("INSERT INTO discord_raid_posts VALUES (?,?,?,?,?,?) ON CONFLICT(guild_id,event_id) DO UPDATE SET server_id=excluded.server_id,channel_id=excluded.channel_id,message_id=excluded.message_id,fingerprint=excluded.fingerprint",(gid,e["id"],c["server_id"],str(channel.id),str(msg.id),fingerprint))
+            write("INSERT INTO discord_raid_posts VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT(guild_id,event_id) DO UPDATE SET server_id=excluded.server_id,channel_id=excluded.channel_id,message_id=excluded.message_id,fingerprint=excluded.fingerprint",(gid,e["id"],c["server_id"],str(channel.id),str(msg.id),fingerprint))
         if verify:self.board_verified[gid]=time.monotonic()
     async def sync_news(self,c,upcoming):
         if not active(c):return
@@ -631,35 +618,36 @@ class GuildsyncBot(discord.Client):
         for kind,enabled,entries in (("event",c["event_news"],upcoming),("loot",c["loot_news"],loot(c) if c["loot_news"] else [])):
             if not enabled:continue
             # Do not baseline until a real source snapshot exists.
-            source=one("SELECT exported FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(c["realm"],c["name"])) if kind=="event" else one("SELECT exported FROM guild_view_data WHERE guild_id=? AND module='loot'",(gid,))
+            with connect() as db:
+                source = snapshot_record(db, c["realm"], c["name"]) if kind == "event" else db.execute("SELECT exported FROM guild_view_data WHERE guild_id=%s AND module='loot'", (gid,)
+                ).fetchone()
             if not source:continue
             pairs=[(str(e["id"]) if kind=="event" else stable_key([e.get("character"),e.get("itemId"),e.get("timestamp")]),e) for e in entries]
             with connect() as db:
-                if not db.execute("SELECT 1 FROM discord_baseline WHERE guild_id=? AND kind=? AND channel=?",(gid,kind,channel_id)).fetchone():
-                    db.executemany("INSERT OR IGNORE INTO discord_seen VALUES (?,?,?,?)",[(gid,kind,channel_id,k) for k,_ in pairs])
-                    db.execute("INSERT OR IGNORE INTO discord_baseline VALUES (?,?,?)",(gid,kind,channel_id))
+                if not db.execute("SELECT 1 FROM discord_baseline WHERE guild_id=%s AND kind=%s AND channel=%s",(gid,kind,channel_id)).fetchone():
+                    execute_many(db, "INSERT INTO discord_seen VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",[(gid,kind,channel_id,k) for k,_ in pairs])
+                    db.execute("INSERT INTO discord_baseline VALUES (%s,%s,%s) ON CONFLICT DO NOTHING",(gid,kind,channel_id))
                     continue
             sent=0
             for key,e in pairs:
                 if sent>=3:break
-                if one("SELECT 1 FROM discord_seen WHERE guild_id=? AND kind=? AND channel=? AND event_key=?",(gid,kind,channel_id,key)):continue
+                if one("SELECT 1 FROM discord_seen WHERE guild_id=%s AND kind=%s AND channel=%s AND event_key=%s",(gid,kind,channel_id,key)):continue
                 latest=current_config(gid)
                 if not active(latest) or latest["news_channel"]!=channel_id or latest["server_id"]!=c["server_id"] or not latest["event_news" if kind=="event" else "loot_news"]:return
                 attachment=None
                 if kind=="event":
                     # Recheck hidden events before publication.
-                    if one("SELECT 1 FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,e["id"])):continue
+                    if one("SELECT 1 FROM hidden_events WHERE guild_id=%s AND event_id=%s",(gid,e["id"])):continue
                     embed=discord.Embed(title=translate_ui("Neues Event:",c.get("language","de"))+" "+plain(e["title"],230),description="<t:"+str(time_stamp(e["startTime"],c))+":F>",color=0xc6a568,url=BASE+"/guild")
                 else:
-                    item=one("SELECT name,quality,icon FROM item_catalog WHERE id=?",(e["itemId"],))
-                    if not item:
+                    item=one("SELECT name,quality,icon FROM item_catalog WHERE id=%s",(e["itemId"],))
+                    if not item and worker_mode() == "embedded":
                         await asyncio.to_thread(refresh_items,connect)
-                        item=one("SELECT name,quality,icon FROM item_catalog WHERE id=?",(e["itemId"],))
+                        item=one("SELECT name,quality,icon FROM item_catalog WHERE id=%s",(e["itemId"],))
                     embed,attachment=await asyncio.to_thread(loot_embed,connect,e,item,class_map,self.class_icons,BASE)
                 try:
                     latest=current_config(gid)
                     if not active(latest) or latest["news_channel"]!=channel_id or latest["server_id"]!=c["server_id"] or not latest["event_news" if kind=="event" else "loot_news"]:return
-                    if not channel_publication(c,"events_read" if kind=="event" else "loot_read"):return
                     me=channel.guild.me
                     if attachment and me is not None and channel.permissions_for(me).attach_files:
                         try:
@@ -670,7 +658,7 @@ class GuildsyncBot(discord.Client):
                     else:
                         if attachment:embed.set_image(url=None)
                         await channel.send(embed=embed,allowed_mentions=MENTIONS)
-                    write("INSERT OR IGNORE INTO discord_seen VALUES (?,?,?,?)",(gid,kind,channel_id,key))
+                    write("INSERT INTO discord_seen VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",(gid,kind,channel_id,key))
                     sent+=1
                 finally:
                     if attachment:attachment.close()
@@ -687,16 +675,15 @@ class GuildsyncBot(discord.Client):
             # Do not send outdated reminders after a long downtime or event start.
             if not start-minutes*60<=now<start:continue
             key=stable_key([e["id"],e["startTime"],minutes])
-            if one("SELECT 1 FROM discord_seen WHERE guild_id=? AND kind='reminder' AND channel=? AND event_key=?",(gid,channel_id,key)):continue
+            if one("SELECT 1 FROM discord_seen WHERE guild_id=%s AND kind='reminder' AND channel=%s AND event_key=%s",(gid,channel_id,key)):continue
             latest=current_config(gid)
             if not active(latest) or latest["raid_channel"]!=channel_id or latest["server_id"]!=c["server_id"]:return
             current=next((x for x in events(latest) if x["id"]==e["id"] and x.get("revision")==e.get("revision")),None)
             if not current:continue
             t=lambda value:translate_ui(value,c.get("language","de"))
             embed=discord.Embed(title="⏰ "+t("Raid-Erinnerung:")+" "+plain(e["title"],220),description=f"{t('Beginn')} <t:{start}:R> · <t:{start}:F>\n[{t('Termin in Guildwatch')}]({BASE}/guild#{e['id']})",color=0xc6a568)
-            if not channel_publication(c,"events_read"):return
             await channel.send(embed=embed,allowed_mentions=MENTIONS)
-            write("INSERT OR IGNORE INTO discord_seen VALUES (?,?,?,?)",(gid,"reminder",channel_id,key))
+            write("INSERT INTO discord_seen VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",(gid,"reminder",channel_id,key))
     @tasks.loop(seconds=30)
     async def sync_loop(self):
         from diagnostics import report
@@ -704,8 +691,8 @@ class GuildsyncBot(discord.Client):
         for c in configs():
             try:
                 upcoming=events(c) if active(c) else []
-            except Exception:
-                log.exception("Could not read Discord calendar for guild %s",c["guild_id"])
+            except Exception as exc:
+                log.warning("Could not read Discord calendar (%s)",type(exc).__name__)
                 continue
             try:
                 await self.sync_board(c,upcoming)

@@ -1,5 +1,5 @@
 """Shared visibility-gated main context for raid participants."""
-import sqlite3
+from database import named_rows
 import raid_plan
 from characters import canonical_spec
 
@@ -8,11 +8,11 @@ def attach_main_context(db,gid,events):
     Never enumerate an account's other characters or expose account IDs."""
     from bnet_auth import character_overview
     from discord_support import link_member
-    db.row_factory=sqlite3.Row
+    named_rows(db)
     guild=db.execute("""SELECT g.names,g.statuses,r.visible FROM guilds g
-      JOIN roster_visibility r ON r.guild_id=g.id WHERE g.id=? AND g.approved=1""",(gid,)).fetchone()
+      JOIN roster_visibility r ON r.guild_id=g.id WHERE g.id=%s AND g.approved=1""",(gid,)).fetchone()
     if not guild or not all(guild):return
-    if db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=? AND module IN ('discord','signups')",(gid,)).fetchone():return
+    if db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module IN ('discord','signups')",(gid,)).fetchone():return
     cached={}
     for e in events:
         if e.get("source")!="web" or not e["id"].startswith("web-") or not e.get("participantsComplete"):continue

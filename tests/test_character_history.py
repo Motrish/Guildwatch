@@ -15,7 +15,7 @@ class HistoryTests(unittest.TestCase):
         now=int(time.time())
         realm="Forever:EU:PvE:Alliance"
         with connect() as db:
-            db.execute("INSERT INTO armory_history VALUES ('eu','main',?,?)",(now//86400-4,json.dumps([dict(slot="HEAD",id=1,name="A")])))
+            db.execute("INSERT INTO armory_history VALUES ('eu','main',%s,%s)",(now//86400-4,json.dumps([dict(slot="HEAD",id=1,name="A")])))
             record_equipment(db,"eu","main",now-100,[dict(slot="HEAD",slotType="HEAD",id=1,name="A")])
             record_equipment(db,"eu","main",now-90,[dict(slot="NECK",slotType="NECK",id=1,name="A"),dict(slot="HEAD",slotType="HEAD",id=2,name="B")])
             record_stats(db,"eu","main",now-100,[dict(key="health",name="Health",value="100")])

@@ -20,17 +20,17 @@ class PersonalReminderTests(unittest.IsolatedAsyncioTestCase):
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("INSERT INTO users VALUES (2,'reminder-member','',0)")
             db.execute("INSERT INTO bnet_identity VALUES ('fixture-reminder-member',2)")
-            db.execute("INSERT INTO discord_account_links VALUES ('fixture-reminder-member',?,'member',0)",(DID,))
-            db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',?,1)",(SERVER,))
-            key=db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','reminder-viewer','viewer','member',0)").lastrowid
-            db.execute("INSERT INTO members VALUES ('g1',2,?)",(key,))
-            db.execute("INSERT INTO discord_dm_config VALUES ('g1',?,1)",(SERVER,))
+            db.execute("INSERT INTO discord_account_links VALUES ('fixture-reminder-member',%s,'member',0)",(DID,))
+            db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',%s,1)",(SERVER,))
+            key=db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','reminder-viewer','viewer','member',0) RETURNING id").fetchone()[0]
+            db.execute("INSERT INTO members VALUES ('g1',2,%s)",(key,))
+            db.execute("INSERT INTO discord_dm_config VALUES ('g1',%s,1)",(SERVER,))
             db.execute("INSERT INTO event_signups VALUES ('g1','web-reminder',2,'member','Member','T',6,'')")
-            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',?,?)",(self.now,json.dumps(dict(events=[dict(id="web-reminder",source="web",revision=1,title="Raid",startTime=start)]))))
+            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',%s,%s)",(self.now,json.dumps(dict(events=[dict(id="web-reminder",source="web",revision=1,title="Raid",startTime=start)]))))
         with self.c.session_transaction() as s:s["sid"]=fixture.fixture_session("reminder-member")
         self.c.get("/account")
     def enable(self):
-        with connect() as db:db.execute("INSERT INTO discord_dm_preferences VALUES ('g1',2,'fixture-reminder-member',?,1,30)",(SERVER,))
+        with connect() as db:db.execute("INSERT INTO discord_dm_preferences VALUES ('g1',2,'fixture-reminder-member',%s,1,30)",(SERVER,))
     def test_opt_in_and_visibility(self):
         with connect() as db:self.assertEqual(candidates(db,"g1",self.now),[])
         with self.c.session_transaction() as s:csrf=s["csrf"]

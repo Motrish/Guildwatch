@@ -1,0 +1,10 @@
+# Optional sanitized status mount, web service only; never mount /var/backups.
+services:
+  guildwatch:
+    volumes:
+      - type: bind
+        source: ${GUILDWATCH_BACKUP_STATUS_DIRECTORY:-/var/lib/guildwatch-backup-status}
+        target: /run/guildwatch-backup-status
+        read_only: true
+        bind:
+          create_host_path: false

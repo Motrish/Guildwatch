@@ -6,7 +6,6 @@ import html.parser
 import json
 import os
 import re
-import sqlite3
 import ssl
 import statistics
 import subprocess
@@ -69,6 +68,10 @@ class Reply:
     blocked_redirect: bool = False
 
 
+class ResponseTooLarge(ValueError):
+    """Bounded response could not be fully inspected."""
+
+
 class Client:
     def __init__(self, base, cookie="", timeout=8, delay=0.25):
         self.base = base
@@ -85,6 +88,7 @@ class Client:
         allowed = set(paths)
         current = paths[0]
         started = time.monotonic()
+        elapsed = 0.0
         for _ in range(4):
             if (self.stopped or self.count >= MAX_REQUESTS
                     or current not in allowed or not current.startswith("/")
@@ -96,6 +100,7 @@ class Client:
             if self.count:
                 time.sleep(self.delay)
             self.count += 1
+            hop_started = time.monotonic()
             headers = {"User-Agent": "Guildwatch-Live-QA/1", "Accept": "*/*",
                        "Accept-Encoding": "identity"}
             if self.cookie:
@@ -110,12 +115,13 @@ class Client:
                 if status == 429:
                     self.stopped = True
                 if status in (301, 302, 303, 307, 308):
+                    elapsed += time.monotonic()-hop_started
                     target = urljoin(url, response.headers.get("Location", ""))
                     dest = relative(target)
                     if (not same_origin(target, self.base) or dest not in allowed
                             or dest == current or urlsplit(target).fragment):
                         return Reply(status, response.headers, b"",
-                                     (time.monotonic()-started)*1000, True)
+                                     elapsed*1000, True)
                     current = dest
                     continue
                 # Bound body and total receive time; urllib socket timeout is per read.
@@ -130,9 +136,9 @@ class Client:
                     chunks.append(chunk)
                     size += len(chunk)
                     if size > LIMIT:
-                        raise ValueError("Response exceeds size limit")
+                        raise ResponseTooLarge("Response exceeds size limit")
                 return Reply(status, response.headers, b"".join(chunks),
-                             (time.monotonic()-started)*1000)
+                             (elapsed+time.monotonic()-hop_started)*1000)
         raise RuntimeError("Redirect limit exceeded")
 
 
@@ -226,6 +232,9 @@ def check(report, client, issues, name, paths, expected=(200,), html=False):
         return None
     try:
         reply = client.get(paths)
+    except ResponseTooLarge:
+        report.add(issues, name, "FAIL", "Response exceeds QA inspection limit", limit_bytes=LIMIT)
+        return None
     except (OSError, URLError, ValueError, RuntimeError) as exc:
         report.add(issues, name, "FAIL", "Transport or response-policy error: " + type(exc).__name__)
         return None
@@ -235,7 +244,7 @@ def check(report, client, issues, name, paths, expected=(200,), html=False):
     report.add(issues, name, "PASS" if ok else "FAIL",
                "Expected HTTP " + "/".join(map(str, expected)) +
                ("; redirect blocked" if reply.blocked_redirect else ""),
-               http_status=reply.status, elapsed_ms=round(reply.elapsed_ms, 2))
+               http_status=reply.status, elapsed_ms=round(reply.elapsed_ms, 2), body_bytes=len(reply.body))
     if ok and html and reply.status == 200:
         parser = Assets(client.base)
         parser.feed(reply.body.decode("utf-8", errors="replace"))
@@ -349,7 +358,7 @@ def run_http(args, base, report, cookie):
         report.add([73], "Public API contract",
                    "PASS" if isinstance(payload,dict) and isinstance(payload.get("snapshots"),list) else "FAIL",
                    "Public snapshot collection shape only; hidden-event content not inferred")
-    guild = "/guild/" + args.guild_id if args.guild_id else ""
+    guild = "/guild/" + args.guild_id if args.guild_id else "/guild"
     if args.expect_private:
         for name, paths in (("Anonymous private guild", (guild,"/guild")),
                             ("Anonymous private roster", (guild+"/roster","/guild/roster")),
@@ -396,7 +405,7 @@ def run_http(args, base, report, cookie):
                   ("Recipes", (guild+"/recipes","/guild/recipes"), [38]),
                   ("Loot", (guild+"/modules/loot","/guild/modules/loot"), [70])]
         if args.role in ("admin","raidlead"):
-            routes.append(("Raid series", (guild+"/series","/guild/events/series"), [64]))
+            routes.append(("Raid series", ("/guild/events/series",guild+"/series") if args.guild_id else ("/guild/events/series",), [64]))
         if args.character:
             name = quote(args.character, safe="")
             char = guild+"/character/"+name
@@ -417,12 +426,16 @@ def run_http(args, base, report, cookie):
                    "Use --guild-pages with a guild ID and optional owned character; GET may refresh caches")
     if args.samples and not active.stopped:
         # Sequential smoke timings, not a load test; no performance target asserted.
-        for name, paths in browser_pages[:5]:
+        # Prioritize representative guild pages when explicitly selected,
+        # rather than spending the sample budget on admin/account pages.
+        priority = ("Guild overview", "Roster", "Recipes", "Raid calendar", "Dashboard")
+        pages = sorted(browser_pages, key=lambda p: priority.index(p[0]) if p[0] in priority else len(priority)) if args.guild_pages else browser_pages
+        for name, paths in pages[:5]:
             times = []
             for _ in range(args.samples):
                 try:
                     response = active.get(paths)
-                    if response.status != 200:
+                    if response.status != 200 or response.blocked_redirect:
                         break
                     times.append(response.elapsed_ms)
                 except (OSError, ValueError, RuntimeError):
@@ -430,12 +443,12 @@ def run_http(args, base, report, cookie):
             if times:
                 ordered = sorted(times)
                 p95 = ordered[(95*len(ordered)+99)//100-1]
-                report.add([86], name+" sequential timings", "PASS" if len(times)==args.samples else "FAIL",
-                           "Small sequential sample, no cold-cache or concurrent load claim",
+                report.add([86,176], name+" sequential timings", "PASS" if len(times)==args.samples else "FAIL",
+                           "Small sequential sample, excludes intentional delays; no cold-cache or concurrent load claim",
                            count=len(times), median_ms=round(statistics.median(times),2),
                            p95_ms=round(p95,2))
             else:
-                report.add([86], name+" sequential timings", "FAIL", "No successful timing sample")
+                report.add([86,176], name+" sequential timings", "FAIL", "No successful timing sample")
     return active, browser_pages
 
 
@@ -525,40 +538,6 @@ def browser_checks(args, base, report, client, pages):
 
 
 def local_checks(args, report):
-    if args.backup_copy:
-        try:
-            path=Path(args.backup_copy).resolve(strict=True)
-            if not path.is_file() or any(Path(str(path)+suffix).exists() for suffix in ("-wal","-shm","-journal")):
-                raise ValueError("Standalone backup copy required")
-            start=time.monotonic()
-            with sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True) as db:
-                db.set_progress_handler(lambda: int(time.monotonic()-start>20),10000)
-                integrity=db.execute("PRAGMA quick_check(1)").fetchone()
-                fk=db.execute("PRAGMA foreign_key_check").fetchone()
-                required={"snapshots","guilds","guild_keys","discord_config","portal_config"}
-                existing={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            report.add([48,107,80],"Standalone SQLite copy",
-                       "PASS" if integrity==("ok",) and fk is None and required<=existing else "FAIL",
-                       "Read-only immutable copy: quick_check, foreign keys, required tables; not a restore test",
-                       database_bytes=path.stat().st_size)
-        except (OSError,sqlite3.Error,ValueError) as exc:
-            report.add([48,107],"Standalone SQLite copy","FAIL","Copy check error: "+type(exc).__name__)
-    else:
-        report.add([48,107],"Standalone SQLite copy","SKIP","Optional operator-provided closed backup copy not supplied")
-    if args.benchmark:
-        try:
-            from benchmark_sqlite import run
-            for members in (100,500,1000):
-                for wal in (False,True):
-                    result=run(members,100,100,wal)
-                    metrics={k:result[k] for k in ("members","events","operations_per_worker","journal","database_bytes",
-                                                   "backup_ms","restore_ms","workloads","sqlite","processor","platform")}
-                    report.add([81],"Synthetic SQLite "+str(members)+" members "+("WAL" if wal else "DELETE"),
-                               "PASS","Temporary synthetic database only; measured results require operator review",**metrics)
-        except Exception as exc:
-            report.add([81],"Synthetic SQLite benchmark","FAIL","Benchmark failed: "+type(exc).__name__)
-    else:
-        report.add([81],"Synthetic SQLite benchmark","SKIP","Optional local benchmark not selected")
     if args.compose_check:
         def command(*args):
             return subprocess.run(args,cwd=ROOT,capture_output=True,text=True,timeout=15,check=True).stdout.strip()
@@ -570,16 +549,74 @@ def local_checks(args, report):
             template="{{json .State.Running}}\n{{json .HostConfig.ReadonlyRootfs}}\n{{json .HostConfig.CapDrop}}\n{{json .HostConfig.SecurityOpt}}\n{{json .Config.User}}"
             fields=[json.loads(line) for line in command("docker","inspect","--format",template,container).splitlines()]
             running,readonly,caps,security,user=fields
-            uid=str(user).split(":")[0]
-            good=(running is True and readonly is True and "ALL" in (caps or [])
-                  and any(x in ("no-new-privileges","no-new-privileges:true","no-new-privileges=true") for x in (security or []))
-                  and uid.isdigit() and int(uid)>0)
+            # Resolve the configured named user in the running container.
+            # Do not pass --user: id must run with Docker's default user.
+            uid=command("docker","exec",container,"id","-u") if running is True else ""
+            configured=str(user).split(":")[0]
+            non_root=bool(configured and uid.isdigit() and int(uid)>0
+                          and (not configured.isdigit() or int(configured)==int(uid)))
+            dropped="ALL" in (caps or [])
+            no_new_privileges=any(x in ("no-new-privileges","no-new-privileges:true","no-new-privileges=true") for x in (security or []))
+            good=(running is True and readonly is True and dropped and no_new_privileges and non_root)
             report.add([33,75,85],"Compose web container hardening","PASS" if good else "FAIL",
-                       "Read-only Docker inspection: running, non-root numeric UID, read-only rootfs, dropped capabilities, no-new-privileges")
+                       "Docker inspection and id -u with configured user; read-only rootfs, dropped capabilities, no-new-privileges",
+                       running=running is True, readonly=readonly is True, cap_drop_all=dropped,
+                       no_new_privileges=no_new_privileges, non_root=non_root,
+                       uid=int(uid) if uid.isdigit() else None)
         except (OSError,subprocess.SubprocessError,ValueError,TypeError) as exc:
             report.add([33,75,85],"Compose web container hardening","FAIL","Inspection failed: "+type(exc).__name__)
     else:
         report.add([33,75,85],"Compose inspection","SKIP","Optional local Docker inspection not selected")
+
+
+
+def service_checks(args, report):
+    if not args.service_check:
+        return
+    def command(*argv):
+        return subprocess.run(argv,cwd=ROOT,capture_output=True,text=True,timeout=15,check=True).stdout.strip()
+
+    template = (
+        "{{json .State.Status}}\n"
+        "{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}}\n"
+        "{{json .State.ExitCode}}\n{{json .RestartCount}}\n{{json .HostConfig.PortBindings}}"
+    )
+    for service in ("postgres", "guildwatch", "worker", "discord-bot"):
+        issues = [33, 75, 176] if service != "discord-bot" else [41, 71, 176]
+        optional = service == "discord-bot" and not args.expect_discord
+        name = "Compose " + service + " service"
+        try:
+            container = command("docker","compose","--profile","discord","ps","--all","-q",service)
+            if not container:
+                report.add(issues,name,"SKIP" if optional else "FAIL",
+                           "Optional service not created" if optional else "Required service absent")
+                continue
+            if not re.fullmatch(r"[0-9a-f]{12,64}",container):
+                raise ValueError("Expected exactly one container")
+            state, health, exit_code, restarts, ports = [
+                json.loads(line) for line in command("docker","inspect","--format",template,container).splitlines()
+            ]
+            if (state not in ("created","running","paused","restarting","removing","exited","dead")
+                    or health not in (None,"starting","healthy","unhealthy")
+                    or type(exit_code) is not int or exit_code < 0
+                    or type(restarts) is not int or restarts < 0
+                    or (ports is not None and not isinstance(ports,dict))):
+                raise ValueError("Unexpected container state")
+            published = bool(ports and any(ports.values()))
+            metrics = {"state":state,"health":health,"exit_code":exit_code,"restart_count":restarts}
+            if service == "postgres":
+                metrics["published_ports"] = published
+                ok = state == "running" and health == "healthy" and not published
+                detail = "Database process running, healthcheck healthy, no published host ports"
+            else:
+                ok = state == "running" and health not in ("starting","unhealthy")
+                detail = "Process state only; integration readiness and worker job success require separate evidence"
+            if optional and state in ("created","exited"):
+                report.add(issues,name,"SKIP","Optional bot not running; use --expect-discord if required",**metrics)
+            else:
+                report.add(issues,name,"PASS" if ok else "FAIL",detail,**metrics)
+        except (OSError,subprocess.SubprocessError,ValueError,TypeError) as exc:
+            report.add(issues,name,"FAIL","Inspection failed: "+type(exc).__name__)
 
 
 MANUAL = [
@@ -615,13 +652,15 @@ def parse_args(argv=None):
     p.add_argument("--browser",action="store_true",help="Optional bounded Playwright initial-load tests")
     p.add_argument("--samples",type=int,choices=range(0,6),default=0,help="Optional sequential timings, maximum five samples")
     p.add_argument("--delay",type=float,default=0.25,help="HTTP delay 0.25–5 seconds")
-    p.add_argument("--backup-copy",help="Standalone closed SQLite backup COPY, never live DB")
-    p.add_argument("--benchmark",action="store_true",help="Run synthetic temporary SQLite benchmark")
     p.add_argument("--compose-check",action="store_true",help="Inspect current checkout's Compose web service; no changes")
+    p.add_argument("--service-check",action="store_true",help="Inspect Compose database, web, worker and optional bot service states")
+    p.add_argument("--expect-discord",action="store_true",help="Require the optional Discord service to be running with --service-check")
     p.add_argument("--expected-version")
     p.add_argument("--commit",help="Operator-supplied deployed commit SHA, not remotely attested")
     p.add_argument("--output",type=Path,default=Path("guildwatch-qa-"+dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")))
     args=p.parse_args(argv)
+    if args.expect_discord and not args.service_check:
+        p.error("--expect-discord requires --service-check")
     try:
         args.url=origin(args.url,args.allow_loopback_http)
     except ValueError as exc:
@@ -630,7 +669,7 @@ def parse_args(argv=None):
         p.error("--delay must be between 0.25 and 5")
     if args.guild_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",args.guild_id):
         p.error("Invalid guild ID")
-    if (args.expect_private or args.public_ics or args.guild_pages) and not args.guild_id:
+    if (args.expect_private or args.public_ics) and not args.guild_id:
         p.error("Guild ID required for selected checks")
     if args.expect_private and args.public_ics:
         p.error("Private guild and public ICS expectations are mutually exclusive")
@@ -663,6 +702,7 @@ def main(argv=None):
     client,pages=run_http(args,args.url,report,cookie)
     browser_checks(args,args.url,report,client,pages)
     local_checks(args,report)
+    service_checks(args,report)
     for issues,detail in MANUAL:
         report.add(issues,"Remaining acceptance","MANUAL",detail)
     report.write(args.output)

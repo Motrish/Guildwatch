@@ -29,10 +29,13 @@ elif [[ "$1" == image ]]; then exit 0
 elif [[ "$1" == compose ]]; then
   shift 3
   case "$1" in
-    ps) if [[ "${@: -1}" == guildwatch || "${BOT:-0}" == 1 ]]; then echo "${@: -1}"; fi;;
-    exec) if [[ "$*" == *sys.stdout.buffer* ]]; then
+    ps) if [[ "${@: -1}" == guildwatch || "${@: -1}" == worker || "${BOT:-0}" == 1 ]]; then echo "${@: -1}"; fi;;
+    exec) if [[ "$*" == *pg_dump* ]]; then
       if [[ "${BACKUP_FAIL:-0}" == 1 ]]; then exit 1; fi
-      printf 'SQLite mock backup'
+      printf 'PGDMP fixture'
+    elif [[ "$*" == *pg_restore* ]]; then
+      cat >/dev/null
+      if [[ "${RESTORE_FAIL:-0}" == 1 ]]; then exit 1; fi
     fi;;
     build) if [[ "${BUILD_FAIL:-0}" == 1 ]]; then exit 1; fi;;
     up) ;;
@@ -95,14 +98,14 @@ class HostUpdaterTests(unittest.TestCase):
         r=self.run_update(BOT="1")
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertEqual(self.head.read_text().strip(),NEW)
-        self.assertEqual(len(list((self.state/"backups").glob("calendar-*.db"))),1)
-        self.assertIn("build guildwatch discord-bot",self.log.read_text())
+        self.assertEqual(len(list((self.state/"backups").glob("guildwatch-*.dump"))),1)
+        self.assertIn("build guildwatch worker discord-bot",self.log.read_text())
     def test_failed_build_restores_checkout(self):
         r=self.run_update(BUILD_FAIL="1")
         self.assertNotEqual(r.returncode,0)
         self.assertEqual(self.head.read_text().strip(),OLD)
         self.assertEqual((self.state/"failed").read_text().strip(),NEW)
-        self.assertIn("up -d --no-build --force-recreate guildwatch",self.log.read_text())
+        self.assertIn("up -d --no-build --no-deps --force-recreate guildwatch worker",self.log.read_text())
         self.log.write_text("")
         r=self.run_update()
         self.assertEqual(r.returncode,0,r.stderr)
@@ -112,6 +115,13 @@ class HostUpdaterTests(unittest.TestCase):
         self.assertNotEqual(r.returncode,0)
         self.assertEqual(self.head.read_text().strip(),OLD)
         self.assertNotIn(" build ",self.log.read_text())
+
+    def test_unreadable_dump_prevents_update(self):
+        result = self.run_update(RESTORE_FAIL="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.head.read_text().strip(), OLD)
+        self.assertFalse(list((self.state / "backups").iterdir()))
+        self.assertNotIn(" build ", self.log.read_text())
 
     def test_missing_signature(self):
         r=self.run_update(SIGNATURE_MISSING="1")

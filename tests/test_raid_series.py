@@ -1,11 +1,10 @@
 import datetime as dt
 import json
-import sqlite3
 import unittest
 from zoneinfo import ZoneInfo
 import test_portal as fixture
 from app import connect
-from raid_series import dates,materialize,tick,migrate
+from raid_series import dates,materialize,tick
 
 class RaidSeriesTests(unittest.TestCase):
     def setUp(self):
@@ -32,14 +31,6 @@ class RaidSeriesTests(unittest.TestCase):
         now+=dt.timedelta(minutes=1)
         self.assertEqual(dates(anchor,1,None,now,zone),[(anchor,True)])
         self.assertEqual(len(dates(anchor,1,None,now,zone,14)),2)
-
-    def test_legacy_migration(self):
-        with sqlite3.connect(":memory:") as db:
-            db.execute("CREATE TABLE raid_series (guild_id TEXT,id TEXT,seed_id TEXT,anchor TEXT,weeks INTEGER,until_date TEXT,template TEXT,enabled INTEGER,revision INTEGER,PRIMARY KEY(guild_id,id),UNIQUE(guild_id,seed_id))")
-            db.execute("INSERT INTO raid_series VALUES ('g','s','e','2027-01-10T20:30',1,'','{}',1,1)")
-            migrate(db)
-            migrate(db)
-            self.assertEqual(db.execute("SELECT id,lead_days FROM raid_series").fetchone(),("s",7))
 
     def test_default_and_custom_lead_days(self):
         today=dt.datetime.now(ZoneInfo("Europe/Berlin")).replace(tzinfo=None,second=0,microsecond=0)
@@ -81,14 +72,14 @@ class RaidSeriesTests(unittest.TestCase):
             data=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])
             self.assertEqual(len(data["events"]),3)
             victim=data["events"][1]
-            db.execute("INSERT INTO event_signups VALUES ('g1',?,1,'main','Main','T',6,'')",(seed,))
+            db.execute("INSERT INTO event_signups VALUES ('g1',%s,1,'main','Main','T',6,'')",(seed,))
         self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=self.csrf,action="delete",id=victim["id"],revision=1,confirm="1")).status_code,302)
         self.assertEqual(tick(connect),0)
         self.assertEqual(self.c.post(path,data=dict(form,action="save",confirm="1",series=sid,revision=rev,weeks="2")).status_code,303)
         self.assertEqual(self.c.post(path,data=dict(csrf=self.csrf,action="stop",series=sid,revision=rev,confirm="1")).status_code,409)
         self.assertEqual(self.c.post(path,data=dict(csrf=self.csrf,action="stop",series=sid,revision=rev+1,confirm="1")).status_code,303)
         with connect() as db:
-            self.assertEqual(db.execute("SELECT status FROM event_signups WHERE event_id=?",(seed,)).fetchone()[0],6)
+            self.assertEqual(db.execute("SELECT status FROM event_signups WHERE event_id=%s",(seed,)).fetchone()[0],6)
             self.assertNotIn(victim["id"],[e["id"] for e in json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"]])
             db.execute("UPDATE users SET admin=0 WHERE id=1")
             db.execute("UPDATE guilds SET owner=NULL WHERE id='g1'")
@@ -103,7 +94,7 @@ class RaidSeriesTests(unittest.TestCase):
         start=anchor.isoformat(timespec="minutes")
         template=dict(title="Parallel fixture",eventType="raid",capacity=40,roleLimits={})
         with connect() as db:
-            db.execute("INSERT INTO raid_series (guild_id,id,seed_id,anchor,weeks,until_date,template,lead_days) VALUES (?,?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO raid_series (guild_id,id,seed_id,anchor,weeks,until_date,template,lead_days) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                        ("g1","parallel-fixture","web-seed",start,1,"",json.dumps(template),7))
         barrier=Barrier(2)
         def worker():
@@ -117,12 +108,12 @@ class RaidSeriesTests(unittest.TestCase):
             data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
             self.assertEqual([e["id"] for e in data["events"]],[eid])
             self.assertEqual(db.execute("SELECT count(*) FROM raid_series_occurrences WHERE series_id='parallel-fixture'").fetchone()[0],1)
-            db.execute("INSERT INTO event_signups VALUES ('g1',?,1,'main','Main','T',6,'')",(eid,))
+            db.execute("INSERT INTO event_signups VALUES ('g1',%s,1,'main','Main','T',6,'')",(eid,))
         # New connections simulate repeated scheduler invocations after a restart.
         self.assertEqual(tick(connect),0)
         self.assertEqual(tick(connect),0)
         with connect() as db:
-            self.assertEqual(db.execute("SELECT status FROM event_signups WHERE event_id=?",(eid,)).fetchone()[0],6)
+            self.assertEqual(db.execute("SELECT status FROM event_signups WHERE event_id=%s",(eid,)).fetchone()[0],6)
             data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
             self.assertEqual([e["id"] for e in data["events"]],[eid])
 
@@ -135,13 +126,13 @@ class RaidSeriesTests(unittest.TestCase):
         existing=dict(id=eid,source="web",revision=2,title="Existing edited raid",startTime=anchor.isoformat(),participantsComplete=True,participants=[])
         payload=json.dumps(dict(events=[existing],exportedAt=1))
         with connect() as db:
-            db.execute("INSERT INTO raid_series (guild_id,id,seed_id,anchor,weeks,until_date,template,lead_days) VALUES (?,?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO raid_series (guild_id,id,seed_id,anchor,weeks,until_date,template,lead_days) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                        ("g1","conflict-fixture","web-seed",anchor.isoformat(timespec="minutes"),1,"",json.dumps(dict(title="Original")),7))
-            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,?)",(payload,))
-            db.execute("INSERT INTO event_signups VALUES ('g1',?,1,'main','Main','T',6,'')",(eid,))
+            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,%s)",(payload,))
+            db.execute("INSERT INTO event_signups VALUES ('g1',%s,1,'main','Main','T',6,'')",(eid,))
         # Never guess whether an untracked deterministic ID belongs to this series.
         with self.assertRaises(Conflict):tick(connect)
         with connect() as db:
             self.assertEqual(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0],payload)
             self.assertEqual(db.execute("SELECT count(*) FROM raid_series_occurrences WHERE series_id='conflict-fixture'").fetchone()[0],0)
-            self.assertEqual(db.execute("SELECT status FROM event_signups WHERE event_id=?",(eid,)).fetchone()[0],6)
+            self.assertEqual(db.execute("SELECT status FROM event_signups WHERE event_id=%s",(eid,)).fetchone()[0],6)

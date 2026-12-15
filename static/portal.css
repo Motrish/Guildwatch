@@ -241,7 +241,7 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 .my-character-details{margin-left:26px;display:grid;gap:2px;color:var(--muted);font-size:12px;line-height:1.45}
 .my-character-details .my-character-class{margin-left:0}
 .my-character-table .character-spec-form .character-spec-save{width:42px;height:42px;min-height:42px;padding:0;justify-self:end}
-@media(max-width:720px){.my-character-table .my-character-identity{width:auto}.my-character-table .character-spec-cell{min-width:170px}.my-character-table .my-character-details{margin-left:0}.my-character-table .character-spec-form .character-spec-save{justify-self:end}}
+@media(max-width:720px){.my-character-table .character-spec-cell{min-width:170px}.my-character-table .my-character-details{margin-left:0}}
 
 /* Keep all specialization controls on a single desktop row. */
 .my-character-table tbody td{padding-top:8px;padding-bottom:8px}
@@ -251,7 +251,7 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 .my-character-table .character-spec-form select{height:34px;min-height:34px;padding:3px 5px;text-overflow:ellipsis}
 .my-character-table .character-spec-form .character-spec-save{width:var(--gw-compact-height);height:var(--gw-compact-height);min-height:var(--gw-compact-height)}
 @media(max-width:900px){.my-character-table .my-character-identity{width:auto}.my-character-table .character-spec-form{grid-template-columns:repeat(2,minmax(0,1fr))}.my-character-table .character-spec-form .character-spec-save{justify-self:end}}
-@media(max-width:480px){.my-character-table .character-spec-form{grid-template-columns:minmax(0,1fr)}.my-character-table .character-spec-form .character-spec-save{justify-self:end}}
+@media(max-width:480px){.my-character-table .character-spec-form{grid-template-columns:minmax(0,1fr)}}
 
 .dashboard-editor fieldset{border:0;padding:0;min-width:0}.dashboard-widget-option{display:flex;align-items:center;gap:12px;padding:8px 0}.dashboard-widget-option input{width:auto}.dashboard-editor summary{cursor:pointer}
 
@@ -308,6 +308,11 @@ button:has(>.action-icon),.btn:has(>.action-icon){gap:var(--gw-space-2);min-widt
 @media(max-width:700px){.compact-page-heading{align-items:flex-start;margin:var(--gw-space-3) 0}.calendar-toolbar .actions{width:100%}.event-management .inline{flex:1 1 140px}.event-management .inline button{width:100%}.account-languages{grid-template-columns:minmax(0,1fr)}}
 
 .raid-main-context{font-size:.82em;font-weight:400;color:var(--muted)}
+
+/* Administrative navigation is distinct without changing personal tabs. */
+.guild-tabs a.admin-setting,.mobile-guild-nav a.admin-setting{color:#e0b56d;border-bottom-color:#b78a42}
+:root[data-theme=light] .guild-tabs a.admin-setting,:root[data-theme=light] .mobile-guild-nav a.admin-setting{color:#80520d;border-bottom-color:#80520d}
+
 
 .rank-name-row{display:grid;grid-template-columns: minmax(5rem,8rem) minmax(0,1fr);align-items:center;gap:.75rem;max-width:36rem}
 

@@ -12,7 +12,7 @@
 <div class="rank-matrix-actions">
   <span data-matrix-status role="status" aria-live="polite" data-clean="{{'Keine ungespeicherten Änderungen'|ui}}" data-dirty="{{'Geänderte Berechtigungen:'|ui}}"></span>
   <button type="button" class="btn secondary" data-matrix-reset hidden>{{"Änderungen zurücksetzen"|ui}}</button>
-  <button type="submit" data-matrix-save>{{"Speichern"|ui}}</button>
+  <button type="submit" data-matrix-save disabled>{{"Speichern"|ui}}</button>
 </div></form>
 <script src="{{url_for('static',filename='rank-permissions.js')}}" defer></script>
 {% endif %}

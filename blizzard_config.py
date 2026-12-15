@@ -1,9 +1,7 @@
-"""Shared Blizzard client settings. GUI values are stored in the protected SQLite volume."""
+"""Shared Blizzard settings. Explicit connections are authoritative."""
 import json
 from env_compat import setting
 import os
-import sqlite3
-from pathlib import Path
 from urllib.parse import urlsplit
 
 def validate(client, secret, origin):
@@ -22,16 +20,7 @@ def settings(db=None):
         if row:
             return json.loads(row[0])
     else:
-        path=Path(setting("GUILDWATCH_DB","/data/calendar.db"))
-        if path.is_file():
-            try:
-                with sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=4) as connection:
-                    row=connection.execute("SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
-                    if row:return json.loads(row[0])
-            except sqlite3.Error:
-                pass
-            finally:
-                if 'connection' in locals():connection.close()
+        raise RuntimeError("Explicit database connection required for Blizzard settings")
     return dict(client=os.getenv("BLIZZARD_CLIENT_ID",""),secret=os.getenv("BLIZZARD_CLIENT_SECRET",""),origin=os.getenv("GUILDWATCH_PUBLIC_ORIGIN") or os.getenv("GUILDWATCH_PASSKEY_ORIGIN",""))
 
 def configured():
@@ -39,7 +28,7 @@ def configured():
     return bool(s["client"] and s["secret"])
 
 def save(db, config):
-    db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(config),))
+    db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(config),))
 
 
 def public_origin(config, environ=None):
@@ -48,3 +37,13 @@ def public_origin(config, environ=None):
     if not origin:
         return ""
     return validate("origin-check", "origin-check", origin)["origin"]
+
+
+def settings_for(connect):
+    with connect() as db:
+        return settings(db)
+
+
+def configured_for(connect):
+    cfg = settings_for(connect)
+    return bool(cfg["client"] and cfg["secret"])

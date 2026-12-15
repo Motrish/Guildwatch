@@ -8,6 +8,12 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     services:
+      cache:
+        image: valkey/valkey:8.1.13
+        ports: ["6379/tcp"]
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
       postgres:
         image: postgres:17
         env:
@@ -25,32 +31,219 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.13'
-      - run: pip install -r requirements.txt
-      - run: bash -n scripts/auto-update.sh && bash -n scripts/install-auto-update.sh && bash -n scripts/sign-release.sh
-      - run: pip install -r requirements-postgres.txt
-      - run: python -m unittest discover -s tests -v
+      - run: pip install -r requirements.txt -r requirements-cache.txt
+      - run: for file in scripts/*.sh; do bash -n "$file" || exit 1; done
+      - name: Verify systemd backup unit syntax and schedules
+        run: |
+          systemd-analyze verify deploy/systemd/guildwatch-backup{,-monitor}.{service,timer}
+          systemd-analyze calendar --iterations=4 '*-*-* 00,06,12,18:00:00 UTC'
+          systemd-analyze calendar --iterations=4 '*-*-* *:00,15,30,45:00 UTC'
+      - name: Run all tests in an isolated PostgreSQL schema
+        run: python tests/postgres_application.py
         env:
+          GUILDWATCH_TEST_CACHE_URL: redis://127.0.0.1:${{ job.services.cache.ports[6379] }}/0
           GUILDWATCH_TEST_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
+      - name: Full isolated database benchmark matrix
+        timeout-minutes: 10
+        run: python scripts/benchmark_database.py --members 100 500 1000 5000 --operations 1000
+        env:
+          GUILDWATCH_BENCH_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
       - run: pip install playwright
       - run: python -m playwright install --with-deps chromium
-      - run: python tests/browser_mobile.py
-      - run: docker build -t guildsync:test .
-      - name: Hardened container smoke test
+      - name: Responsive Chromium regressions on PostgreSQL
+        run: python tests/postgres_application.py --browser
         env:
+          GUILDWATCH_TEST_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
+      - name: Fresh Compose installation, backup and outage recovery
+        env:
+          COMPOSE_PROJECT_NAME: gw-postgres-ci
           GUILDWATCH_BIND_ADDRESS: 127.0.0.1
+          GUILDWATCH_BIND_PORT: '8081'
         run: |
           set -euo pipefail
-          trap 'status=$?; if [ "$status" -ne 0 ]; then docker compose logs --no-color guildwatch || true; fi; docker compose down -v; exit "$status"' EXIT
-          docker compose config --quiet
-          docker compose up -d --build guildwatch
+          compose=(docker compose)
+          tmp=$(mktemp -d)
+          trap '"${compose[@]}" --profile discord down -v; rm -rf "$tmp"' EXIT
+          "${compose[@]}" --profile discord config --quiet
+          "${compose[@]}" up -d --build
+          "${compose[@]}" exec -T guildwatch python -c 'import os; assert os.getuid()==10001'
+          test "$(docker inspect "$("${compose[@]}" ps -q guildwatch)" --format '{{.HostConfig.ReadonlyRootfs}}')" = true
+          password=$("${compose[@]}" exec -T postgres cat /run/db-secrets/app)
+          test "${#password}" = 64
+          echo "::add-mask::$password"
+          wait_health() {
+            for i in $(seq 1 30); do
+              if curl --max-time 10 -fsS http://127.0.0.1:8081/health; then return; fi
+              sleep 2
+            done
+            return 1
+          }
+          wait_health
+          "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
+          import psycopg
+          with connect() as db:
+              assert isinstance(db, psycopg.Connection)
+              assert db.execute("SELECT count(*) FROM guildwatch_schema_versions").fetchone()[0] >= 2
+          PYTHON
+          "${compose[@]}" --profile discord run -T --build --no-deps --rm discord-bot python -c 'from discord_bot import configs, worker_mode; assert worker_mode() == "external"; assert configs() == []'
+          worker_id=$("${compose[@]}" ps -q worker)
+          test -n "$worker_id"
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8080/health; then break; fi
+            if "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
+          from worker_jobs import status
+          with connect() as db:
+              assert any(job["last_success"] > 0 for job in status(db))
+          PYTHON
+            then break; fi
             sleep 2
           done
-          curl -fsS http://127.0.0.1:8080/health
-          if docker compose logs --no-color guildwatch | grep -q 'Control server error'; then exit 1; fi
-          docker compose exec -T guildwatch python -c 'import os; assert os.getuid()!=0'
-          test "$(docker inspect "$(docker compose ps -q guildwatch)" --format '{{.HostConfig.ReadonlyRootfs}}')" = true
+          "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
+          from worker_jobs import status
+          with connect() as db:
+              assert any(job["last_success"] > 0 for job in status(db))
+          PYTHON
+          "${compose[@]}" stop worker
+          wait_health
+          "${compose[@]}" --profile discord run -T --no-deps --rm discord-bot python -c 'from discord_bot import configs, worker_mode; assert worker_mode() == "external"; assert configs() == []'
+          "${compose[@]}" up -d worker
+          test "$(docker inspect "$("${compose[@]}" ps -q worker)" --format '{{.State.Running}}')" = true
+          "${compose[@]}" stop worker
+          test "$(docker inspect "$("${compose[@]}" ps -q postgres)" --format '{{len .HostConfig.PortBindings}}')" = 0
+          echo "Checking native persistence before outage"
+          "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
+          with connect() as db:
+              assert db.execute("SELECT current_user").fetchone()[0] == "guildwatch"
+              assert not db.execute("SELECT rolsuper FROM pg_roles WHERE rolname=current_user").fetchone()[0]
+              db.execute("INSERT INTO portal_config VALUES ('ci_lifecycle_probe','persisted')")
+              assert db.execute("SELECT value FROM portal_config WHERE name='session_secret'").fetchone()[0]
+          PYTHON
+          backup_started=$(date +%s%3N)
+          archive=$(bash scripts/backup-postgres.sh "$tmp")
+          backup_finished=$(date +%s%3N)
+          test "$(stat -c %a "$archive")" = 600
+          restore_started=$(date +%s%3N)
+          "${compose[@]}" exec -T postgres createdb -U postgres -O guildwatch gw_restore
+          "${compose[@]}" exec -T postgres pg_restore --single-transaction --exit-on-error -U guildwatch -d gw_restore < "$archive"
+          test "$("${compose[@]}" exec -T postgres psql -X -U guildwatch -d gw_restore -Atqc "SELECT value FROM portal_config WHERE name='ci_lifecycle_probe'")" = persisted
+          # With fixture writers stopped, compare every restored table and its content.
+          # Digests remain private; only the number of verified tables is reported.
+          for db in guildwatch gw_restore; do
+            "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U guildwatch -d "$db" -At <<'SQL' > "$tmp/$db.parity"
+          SELECT format('SELECT %L, count(*), md5(COALESCE(string_agg(to_jsonb(t)::text, '','' ORDER BY to_jsonb(t)::text COLLATE "C"), '''')) FROM %I.%I AS t', tablename, schemaname, tablename)
+          FROM pg_tables WHERE schemaname='public' ORDER BY tablename COLLATE "C"
+          \gexec
+          SQL
+          done
+          test -s "$tmp/guildwatch.parity"
+          cmp -s "$tmp/guildwatch.parity" "$tmp/gw_restore.parity"
+          restore_finished=$(date +%s%3N)
+          printf 'postgres_recovery_fixture backup_ms=%s restore_and_verify_ms=%s archive_bytes=%s tables_verified=%s backup_start_age_ms=%s\n' \
+            "$((backup_finished-backup_started))" "$((restore_finished-restore_started))" "$(stat -c %s "$archive")" "$(wc -l < "$tmp/gw_restore.parity")" "$((restore_finished-backup_started))"
+          # Exercise the operator recovery helper in a different networkless cluster.
+          bash -n scripts/rehearse-postgres-restore.sh
+          recovery=$(bash scripts/rehearse-postgres-restore.sh "$archive")
+          printf '%s\n' "$recovery"
+          grep -Fq "tables_read=$(wc -l < "$tmp/gw_restore.parity") " <<< "$recovery"
+          printf 'not a PostgreSQL archive\n' > "$tmp/invalid.dump"
+          if bash scripts/rehearse-postgres-restore.sh "$tmp/invalid.dump"; then
+            echo "Invalid archive unexpectedly restored" >&2
+            exit 1
+          fi
+          test -z "$(docker ps -aq --filter label=org.guildwatch.recovery=disposable)"
+          # Real scheduled backup and integrity monitoring in a private directory.
+          scheduled="$tmp/scheduled"
+          install -d -m 0700 "$scheduled"
+          old="$scheduled/guildwatch-20200101T000000Z-OLD12345.dump"
+          cp "$archive" "$old"
+          chmod 600 "$old"
+          touch -d '31 days ago' "$old"
+          python scripts/scheduled-postgres-backup.py run --checkout "$PWD" --directory "$scheduled"
+          test ! -e "$old"
+          export GUILDWATCH_BACKUP_STATUS_DIRECTORY="$tmp/status"
+          install -d -m 0755 "$GUILDWATCH_BACKUP_STATUS_DIRECTORY"
+          python scripts/scheduled-postgres-backup.py check --directory "$scheduled"
+          # Only the web container receives the optional sanitized read-only mount.
+          docker compose -f compose.yaml -f deploy/compose.backup-status.yaml config --quiet
+          # Validate the installer against actual Compose model/hash output
+          # without installing root services on the CI runner.
+          python - <<'PYTHON'
+          import importlib.util, json, os, subprocess
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location("installer","scripts/install-postgres-backup.py")
+          installer=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(installer)
+          cmd=["docker","compose","--profile","discord"]
+          before=json.loads(subprocess.check_output(cmd+["config","--format","json"]))
+          after=json.loads(subprocess.check_output(cmd+["-f","compose.yaml","-f",installer.OVERRIDE,"config","--format","json"]))
+          installer.validate_configs(before,after,Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"]).parent/"scheduled",
+                                     Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"]),os.environ["COMPOSE_PROJECT_NAME"])
+          cid=subprocess.check_output(cmd+["ps","--status","running","-q","guildwatch"],text=True).strip()
+          labels=json.loads(subprocess.check_output(["docker","inspect",cid]))[0]["Config"]["Labels"]
+          assert subprocess.check_output(cmd+["config","--hash","guildwatch"],text=True).split()==["guildwatch",labels["com.docker.compose.config-hash"]]
+          PYTHON
+          # Assert the actual override still refuses a nonexistent source,
+          # even on Compose versions which omit false in normalized JSON.
+          missing="$tmp/missing-status"
+          if GUILDWATCH_BACKUP_STATUS_DIRECTORY="$missing" docker compose -f compose.yaml -f deploy/compose.backup-status.yaml run -T --rm --no-deps --pull never guildwatch true >"$tmp/missing-mount.log" 2>&1; then
+            echo "Missing status mount unexpectedly succeeded" >&2
+            exit 1
+          fi
+          grep -Ei "bind source path does not exist|invalid mount config.*bind" "$tmp/missing-mount.log"
+          test ! -e "$missing"
+          docker compose -f compose.yaml -f deploy/compose.backup-status.yaml run -T --rm --no-deps guildwatch python -c '
+          import os
+          from backup_status import read_backup_status, STATUS_PATH
+          data = read_backup_status()
+          assert data["integrity"] == "verified" and data["archive_bytes"] > 0
+          assert len(data["history"]) == 1 and data["history"][0]["status"] == "ok"
+          assert data["history"][0]["duration_ms"] >= 0 and data["history"][0]["bytes"] == data["archive_bytes"]
+          assert os.getuid() == 10001
+          assert set(os.listdir(os.path.dirname(STATUS_PATH))) == {"status.json"}
+          assert not os.path.exists("/var/run/docker.sock")
+          try:
+              with open(STATUS_PATH, "a"): pass
+          except OSError:
+              pass
+          else:
+              raise AssertionError("status file writable")
+          '
+          # Preserve an expired archive when the next backup fails.
+          cp "$archive" "$old"
+          chmod 600 "$old"
+          touch -d '31 days ago' "$old"
+          "${compose[@]}" stop postgres
+          if python scripts/scheduled-postgres-backup.py run --checkout "$PWD" --directory "$scheduled"; then
+            echo "Scheduled backup unexpectedly succeeded with PostgreSQL stopped" >&2
+            exit 1
+          fi
+          test -s "$old"
+          if python scripts/scheduled-postgres-backup.py check --directory "$scheduled"; then
+            echo "Failed backup was not detected" >&2
+            exit 1
+          fi
+          code=$(curl --max-time 20 -sS -o "$tmp/health" -w '%{http_code}' http://127.0.0.1:8081/health)
+          python -c 'import json, os; from pathlib import Path; data=json.loads((Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"])/"status.json").read_text()); assert data["error"]=="last_attempt_failed" and data["integrity"]=="unknown" and data["last_success_at"]>0; assert [row["status"] for row in data["history"]]==["ok","failed"] and data["history"][-1]["error"]=="dump"'
+          echo "Health status with PostgreSQL stopped: $code"
+          test "$code" = 503
+          python -c 'import json,sys; assert json.load(open(sys.argv[1])) == {"status":"unavailable"}' "$tmp/health"
+          "${compose[@]}" up -d --force-recreate postgres
+          wait_health
+          "${compose[@]}" restart guildwatch
+          wait_health
+          "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
+          with connect() as db:
+              assert db.execute("SELECT value FROM portal_config WHERE name='ci_lifecycle_probe'").fetchone()[0] == "persisted"
+          PYTHON
+          "${compose[@]}" logs --no-color > "$tmp/logs"
+          if grep -Fq -- "$password" "$tmp/logs"; then
+            echo "Database credential leaked into container logs" >&2
+            exit 1
+          fi
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -96,7 +289,7 @@ jobs:
           python-version: '3.13'
       - run: python -m pip install pip-audit
       - run: python -m pip_audit -r requirements.txt --strict
-      - run: python -m pip_audit -r requirements-postgres.txt --strict
+      - run: python -m pip_audit -r requirements-cache.txt --strict
 
   merge-gate:
     name: guildwatch-merge-gate

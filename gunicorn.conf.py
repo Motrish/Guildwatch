@@ -2,6 +2,9 @@ from threading import Thread
 
 
 def post_worker_init(worker):
+    from worker_service import worker_mode
+    if worker_mode() == "external":
+        return
     from app import app, connect
     from raid_series import run as run_series
     from armory_refresh import run

@@ -15,12 +15,12 @@ class DiscordMainContextTests(unittest.TestCase):
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance',names=1,statuses=1 WHERE id='g1'")
             db.execute("INSERT INTO roster_visibility VALUES ('g1',1)")
             people=[dict(id=i,slug=n.lower(),name=n,classToken="MAGE",rank=2) for i,n in [(42,"Main"),(43,"Alt"),(44,"Other")]]
-            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,?,?)",(now,now,json.dumps(people)))
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now,now,json.dumps(people)))
             for p in people:
                 key=p["name"].lower()
-                db.execute("INSERT INTO bnet_characters VALUES (1,'eu',?,?,?,?)",(p["id"],p["slug"],p["name"],now))
-                db.execute("INSERT INTO character_claims VALUES ('g1',?,1,?)",(key,p["name"]))
-                db.execute("INSERT INTO bnet_claims VALUES ('g1',?,1,'eu',?)",(key,p["id"]))
+                db.execute("INSERT INTO bnet_characters VALUES (1,'eu',%s,%s,%s,%s)",(p["id"],p["slug"],p["name"],now))
+                db.execute("INSERT INTO character_claims VALUES ('g1',%s,1,%s)",(key,p["name"]))
+                db.execute("INSERT INTO bnet_claims VALUES ('g1',%s,1,'eu',%s)",(key,p["id"]))
             db.execute("INSERT INTO bnet_main VALUES ('g1',1,'main')")
             db.execute("INSERT INTO event_signups VALUES ('g1','web-group',1,'alt','Alt','R',6,'mage_fire')")
     def event(self):

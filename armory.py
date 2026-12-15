@@ -1,3 +1,5 @@
+from database import begin_raid_write
+from blizzard_config import configured_for, settings_for
 """Optional public Blizzard profile API, fixed endpoints, bounded responses and cache."""
 import base64
 import json
@@ -11,10 +13,6 @@ from urllib.parse import quote, urlencode
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
-SCHEMA="""CREATE TABLE IF NOT EXISTS armory_cache (
-region TEXT NOT NULL, slug TEXT NOT NULL, fetched INTEGER NOT NULL,
-payload TEXT NOT NULL, PRIMARY KEY(region,slug));
-CREATE TABLE IF NOT EXISTS armory_attempt (region TEXT NOT NULL,slug TEXT NOT NULL,attempted INTEGER NOT NULL,PRIMARY KEY(region,slug));"""
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 log=logging.getLogger('gunicorn.error').getChild('armory')
@@ -125,11 +123,11 @@ def equipment(connect,realm,name,class_token="",testing=False,*,background=False
     now=int(time.time())
     def cached():
         with connect() as db:
-            row=db.execute("SELECT fetched,payload FROM armory_cache WHERE region=? AND slug=?",(region,cache_slug)).fetchone()
+            row=db.execute("SELECT fetched,payload FROM armory_cache WHERE region=%s AND slug=%s",(region,cache_slug)).fetchone()
             if not row:return None
             return row[0],json.loads(row[1])
     old=cached()
-    if not testing and not configured():
+    if not testing and not configured_for(connect):
         if not testing:log.warning("Armory skipped: Blizzard client credentials missing")
         result["message"]="Blizzard-API noch nicht eingerichtet."
         return result
@@ -137,26 +135,26 @@ def equipment(connect,realm,name,class_token="",testing=False,*,background=False
         if _lock.acquire(blocking=False):
             try:
                 allowed=False
-                # Reserve refresh in shared SQLite before networking, at most 12/minute across workers.
+                # Reserve refresh in the shared database before networking, at most 12/minute across workers.
                 with connect() as db:
-                    db.execute("BEGIN IMMEDIATE")
+                    begin_raid_write(db)
                     minute=now//60
                     key="armory-budget:"+str(minute)
-                    count=db.execute("SELECT value FROM portal_config WHERE name=?",(key,)).fetchone()
-                    recent=db.execute("SELECT attempted FROM armory_attempt WHERE region=? AND slug=?",(region,cache_slug)).fetchone()
-                    existing=db.execute("SELECT fetched,payload FROM armory_cache WHERE region=? AND slug=?",(region,cache_slug)).fetchone()
+                    count=db.execute("SELECT value FROM portal_config WHERE name=%s",(key,)).fetchone()
+                    recent=db.execute("SELECT attempted FROM armory_attempt WHERE region=%s AND slug=%s",(region,cache_slug)).fetchone()
+                    existing=db.execute("SELECT fetched,payload FROM armory_cache WHERE region=%s AND slug=%s",(region,cache_slug)).fetchone()
                     limit=8 if background else 12
                     if (not count or int(count[0])<limit) and (not recent or now-recent[0]>=900) and (not existing or now-existing[0]>21600 or any("tooltip" not in i for i in json.loads(existing[1]))):
                         allowed=True
-                        db.execute("DELETE FROM portal_config WHERE name LIKE 'armory-budget:%' AND name<>?",(key,))
-                        db.execute("INSERT INTO portal_config VALUES (?, '1') ON CONFLICT(name) DO UPDATE SET value=CAST(value AS INTEGER)+1",(key,))
-                        db.execute("INSERT INTO armory_attempt VALUES (?,?,?) ON CONFLICT(region,slug) DO UPDATE SET attempted=excluded.attempted",(region,cache_slug,now))
-                        db.execute("DELETE FROM armory_attempt WHERE attempted<?",(now-7*86400,))
-                        db.execute("DELETE FROM armory_attempt WHERE rowid IN (SELECT rowid FROM armory_attempt ORDER BY attempted DESC LIMIT -1 OFFSET 10000)")
+                        db.execute("DELETE FROM portal_config WHERE name LIKE %s AND name<>%s",("armory-budget:%",key,))
+                        db.execute("INSERT INTO portal_config VALUES (%s, '1') ON CONFLICT(name) DO UPDATE SET value=CAST(CAST(portal_config.value AS BIGINT)+1 AS TEXT)",(key,))
+                        db.execute("INSERT INTO armory_attempt VALUES (%s,%s,%s) ON CONFLICT(region,slug) DO UPDATE SET attempted=excluded.attempted",(region,cache_slug,now))
+                        db.execute("DELETE FROM armory_attempt WHERE attempted<%s",(now-7*86400,))
+                        db.execute("DELETE FROM armory_attempt WHERE (region,slug) IN (SELECT region,slug FROM armory_attempt ORDER BY attempted DESC,region,slug LIMIT 2147483647 OFFSET 10000)")
                 if allowed:
                     stage="OAuth"
                     try:
-                        token=credentials()
+                        token=credentials(settings_for(connect))
                         if token:
                             stage="equipment"
                             endpoint=f"https://{region}.api.blizzard.com/profile/wow/character/{quote(slug,safe='')}/equipment?"+urlencode({"namespace":"profile-forever-"+region,"locale":locale})
@@ -168,12 +166,12 @@ def equipment(connect,realm,name,class_token="",testing=False,*,background=False
                                 from armory_v2 import record_equipment
                                 with connect() as db:
                                     if locale==region_locale(region):
-                                        if old and not db.execute("SELECT 1 FROM armory_gear_samples WHERE region=? AND slug=? LIMIT 1",(region,slug)).fetchone():
+                                        if old and not db.execute("SELECT 1 FROM armory_gear_samples WHERE region=%s AND slug=%s LIMIT 1",(region,slug)).fetchone():
                                             record_equipment(db,region,slug,*old)
                                         record_equipment(db,region,slug,now,values)
-                                    db.execute("INSERT INTO armory_cache VALUES (?,?,?,?) ON CONFLICT(region,slug) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(region,cache_slug,now,json.dumps(values,ensure_ascii=False)))
-                                    db.execute("DELETE FROM armory_cache WHERE fetched<?",(now-7*86400,))
-                                    db.execute("DELETE FROM armory_cache WHERE rowid IN (SELECT rowid FROM armory_cache ORDER BY fetched DESC LIMIT -1 OFFSET 10000)")
+                                    db.execute("INSERT INTO armory_cache VALUES (%s,%s,%s,%s) ON CONFLICT(region,slug) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(region,cache_slug,now,json.dumps(values,ensure_ascii=False)))
+                                    db.execute("DELETE FROM armory_cache WHERE fetched<%s",(now-7*86400,))
+                                    db.execute("DELETE FROM armory_cache WHERE (region,slug) IN (SELECT region,slug FROM armory_cache ORDER BY fetched DESC,region,slug LIMIT 2147483647 OFFSET 10000)")
                                 log.info("Armory equipment cached (region=%s, items=%d)",region,len(values))
                     except HTTPError as exc:
                         log.warning("Armory %s HTTP %s (region=%s)",stage,exc.code,region)
@@ -192,7 +190,7 @@ def equipment(connect,realm,name,class_token="",testing=False,*,background=False
         result["stamp"]=old[0]
         with connect() as db:
             for v in old[1]:
-                item=db.execute("SELECT icon FROM item_catalog WHERE id=?",(v["id"],)).fetchone()
+                item=db.execute("SELECT icon FROM item_catalog WHERE id=%s",(v["id"],)).fetchone()
                 v["icon"]=item[0] if item and item[0] else "inv_misc_questionmark"
         result["items"]=old[1]
     return result

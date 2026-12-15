@@ -57,7 +57,7 @@ def post_json(url, auth, body, content_type):
 
 
 def config(db):
-    row = db.execute("SELECT value FROM portal_config WHERE name=?", (CONFIG_KEY,)).fetchone()
+    row = db.execute("SELECT value FROM portal_config WHERE name=%s", (CONFIG_KEY,)).fetchone()
     return json.loads(row[0]) if row else dict(enabled=False, client="", secret="", verified_at=0)
 
 
@@ -179,17 +179,17 @@ def install(bp, connect, rate, write_user):
                 "forever_onyxia_required": "Forever Onyxia report required",
                 "rate_limit": "API rate limit",
             }.get(str(exc), "API unavailable or credentials rejected"))
-            return redirect(url_for("portal.control_center", _anchor="warcraft-logs"))
+            return redirect(url_for("portal.admin_section", section="warcraft-logs", _anchor="warcraft-logs"))
         with connect() as db:
             user = write_user(db)
             if not user["admin"]:
                 abort(403)
             if config(db) != previous:
                 abort(409)
-            db.execute("INSERT INTO portal_config VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+            db.execute("INSERT INTO portal_config VALUES (%s,%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
                        (CONFIG_KEY, json.dumps(candidate)))
             audit(db, user["id"], "warcraft_logs.settings", g.site_id)
             from diagnostics import record
             record(db,g.site_id,"wcl_probe","ok" if enabled else "disabled")
         flash("Warcraft Logs: " + ("Gespeichert." if g.ui_language == "de" else "Saved."))
-        return redirect(url_for("portal.control_center", _anchor="warcraft-logs"))
+        return redirect(url_for("portal.admin_section", section="warcraft-logs", _anchor="warcraft-logs"))

@@ -1,8 +1,9 @@
 """Battle.net-only routes; local session authorization remains in portal.py."""
+from database import begin_raid_write, raid_write_lock
+from database import consume_bnet_flow
 import hmac
 import json
 import secrets
-import sqlite3
 import time
 from urllib.error import HTTPError, URLError
 from flask import abort, flash, g, redirect, render_template, request, session, url_for
@@ -15,7 +16,11 @@ import privacy
 
 def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, site_preferences, save_preferences, session_record, write_user):
     def config(db=None):
-        value=settings(db)
+        if db is None:
+            with connect() as connection:
+                value=settings(connection)
+        else:
+            value=settings(db)
         if not value["origin"]:
             value["origin"]=app.config.get("BNET_ORIGIN","")
         return value
@@ -63,16 +68,16 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         binding=secrets.token_urlsafe(32);state=secrets.token_urlsafe(32)
         payload["config"]=auth.fingerprint(cfg)
         with connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("DELETE FROM bnet_auth_flow WHERE expires<=? OR binding=?",(int(time.time()),auth.digest(session.get("oauth_binding",""))))
-            db.execute("INSERT INTO bnet_auth_flow VALUES (?,?,?,?)",(auth.digest(binding),auth.digest(state),json.dumps(payload),int(time.time())+600))
+            begin_raid_write(db)
+            db.execute("DELETE FROM bnet_auth_flow WHERE expires<=%s OR binding=%s",(int(time.time()),auth.digest(session.get("oauth_binding",""))))
+            db.execute("INSERT INTO bnet_auth_flow VALUES (%s,%s,%s,%s)",(auth.digest(binding),auth.digest(state),json.dumps(payload),int(time.time())+600))
         session["oauth_binding"]=binding
         # Complete the local form submission before navigating to the identity
         # provider. Chromium also applies form-action to HTTP redirect chains.
         return render_template("bnet_continue.html",authorization_url=auth.authorization_url(cfg["origin"],state,cfg))
 
     def region():
-        site=one("SELECT realm FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
+        site=one("SELECT realm FROM guilds WHERE id=%s",(g.site_id,)) if g.site_id else None
         value=realm_parts(site[0])["region"] if site else request.form.get("region","eu")
         value=value.lower()
         return value if value in ("eu","us") else ""
@@ -109,7 +114,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         if request.form.get("client_id") or request.form.get("client_secret") or request.form.get("origin"):
             value=form_config()
             with connect() as db:
-                db.execute("BEGIN IMMEDIATE")
+                begin_raid_write(db)
                 row=db.execute("SELECT value FROM portal_config WHERE name='setup_token'").fetchone()
                 if not row or row[0]!=token or db.execute("SELECT 1 FROM users WHERE admin=1").fetchone():abort(403)
                 save(db,value)
@@ -134,7 +139,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         if request.method=="POST":
             rate("recover:"+str(request.remote_addr))
             token=auth.digest(request.form.get("token",""))
-            if not one("SELECT 1 FROM bnet_recovery WHERE digest=? AND expires>?",(token,int(time.time()))):abort(403)
+            if not one("SELECT 1 FROM bnet_recovery WHERE digest=%s AND expires>%s",(token,int(time.time()))):abort(403)
             return start(dict(mode="recover",token=token,region=region()))
         return display("recover")
 
@@ -154,7 +159,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
             save(db,value)
             audit(db,user["id"],"blizzard.settings")
         flash("Blizzard-Verbindung erfolgreich; Konfiguration gespeichert.")
-        return redirect(url_for("portal.control_center"))
+        return redirect(url_for("portal.admin_section", section="blizzard"))
 
     @bp.post("/account/battlenet/start")
     @bp.post("/settings/account/battlenet/start")
@@ -182,10 +187,9 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         binding=session.get("oauth_binding","")
         if not isinstance(binding,str) or not binding or not 0<len(state)<=200 or len(code)>4096:abort(403)
         with connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            flow=db.execute("SELECT state,payload,expires FROM bnet_auth_flow WHERE binding=?",(auth.digest(binding),)).fetchone()
-            if not flow or flow[2]<=time.time() or not hmac.compare_digest(flow[0],auth.digest(state)):abort(403)
-            db.execute("DELETE FROM bnet_auth_flow WHERE binding=?",(auth.digest(binding),))
+            begin_raid_write(db)
+            flow=consume_bnet_flow(db,auth.digest(binding),auth.digest(state),time.time())
+            if not flow:abort(403)
         session.pop("oauth_binding",None)
         payload=json.loads(flow[1]);mode=payload["mode"]
         if payload["config"]!=auth.fingerprint(cfg):abort(403)
@@ -227,7 +231,7 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
             except (OSError,ValueError,TypeError,KeyError):
                 flash("Charakterdaten momentan nicht verfügbar.")
         if g.site_id:
-            obj=one("SELECT * FROM guilds WHERE id=?",(g.site_id,))
+            obj=one("SELECT * FROM guilds WHERE id=%s",(g.site_id,))
             if obj:
                 manual=mode=="refresh" and people is not None and realm_parts(obj["realm"])["region"].lower()==r
                 if mode!="refresh" or manual:
@@ -249,35 +253,35 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
                         }
                         if status in messages:flash(messages[status])
         with connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+            begin_raid_write(db)
             if auth.fingerprint(config(db))!=payload["config"]:abort(403)
-            existing=db.execute("SELECT user_id FROM bnet_identity WHERE subject=?",(subject,)).fetchone()
+            existing=db.execute("SELECT user_id FROM bnet_identity WHERE subject=%s",(subject,)).fetchone()
             site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
             gid=site[0] if site else None
             if mode=="setup":
                 if existing or db.execute("SELECT 1 FROM users WHERE admin=1").fetchone():abort(409)
-                if not db.execute("DELETE FROM portal_config WHERE name='setup_token' AND value=?",(payload["token"],)).rowcount:abort(403)
+                if not db.execute("DELETE FROM portal_config WHERE name='setup_token' AND value=%s",(payload["token"],)).rowcount:abort(403)
                 uid=auth.new_user(db,subject,tag,True)
                 if "realm" in payload:
                     if db.execute("SELECT 1 FROM guilds LIMIT 1").fetchone():abort(409)
                     gid=secrets.token_urlsafe(15)
-                    db.execute("INSERT INTO guilds(id,realm,name,owner,approved) VALUES (?,?,?,?,1)",(gid,payload["realm"],payload["name"],uid))
-                    db.execute("INSERT INTO portal_config VALUES ('site_guild',?)",(gid,))
+                    db.execute("INSERT INTO guilds(id,realm,name,owner,approved) VALUES (%s,%s,%s,%s,1)",(gid,payload["realm"],payload["name"],uid))
+                    db.execute("INSERT INTO portal_config VALUES ('site_guild',%s)",(gid,))
                     save_preferences(db,payload["preferences"])
                     if payload["slug"]:
-                        db.execute("INSERT INTO bnet_rosters(guild_id,slug,enabled) VALUES (?,?,1)",(gid,payload["slug"]))
+                        db.execute("INSERT INTO bnet_rosters(guild_id,slug,enabled) VALUES (%s,%s,1)",(gid,payload["slug"]))
                     audit(db,uid,"site.setup",gid)
             elif mode=="recover":
-                row=db.execute("SELECT user_id FROM bnet_recovery WHERE digest=? AND expires>?",(payload["token"],int(time.time()))).fetchone()
+                row=db.execute("SELECT user_id FROM bnet_recovery WHERE digest=%s AND expires>%s",(payload["token"],int(time.time()))).fetchone()
                 if not row or (existing and existing[0]!=row[0]):abort(403)
                 uid=row[0]
                 revoke_verified(db,uid)
-                db.execute("DELETE FROM bnet_character_specs WHERE user_id=?",(uid,))
-                db.execute("DELETE FROM bnet_access WHERE user_id=?",(uid,))
-                db.execute("DELETE FROM bnet_identity WHERE user_id=?",(uid,))
-                db.execute("INSERT INTO bnet_identity VALUES (?,?)",(subject,uid))
-                db.execute("DELETE FROM bnet_recovery WHERE user_id=?",(uid,))
-                db.execute("DELETE FROM web_sessions WHERE user_id=?",(uid,))
+                db.execute("DELETE FROM bnet_character_specs WHERE user_id=%s",(uid,))
+                db.execute("DELETE FROM bnet_access WHERE user_id=%s",(uid,))
+                db.execute("DELETE FROM bnet_identity WHERE user_id=%s",(uid,))
+                db.execute("INSERT INTO bnet_identity VALUES (%s,%s)",(subject,uid))
+                db.execute("DELETE FROM bnet_recovery WHERE user_id=%s",(uid,))
+                db.execute("DELETE FROM web_sessions WHERE user_id=%s",(uid,))
                 audit(db,uid,"bnet.recover")
             elif mode=="refresh":
                 user=session_record(db)
@@ -299,9 +303,9 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
                     flash("Charakter bereits einem anderen Konto zugeordnet. Zuordnungen unverändert.")
             if mode=="refresh":return redirect(url_for("portal.my_characters"))
             sid=secrets.token_urlsafe(32)
-            db.execute("DELETE FROM web_sessions WHERE expires<=?",(int(time.time()),))
-            if session.get("sid"):db.execute("DELETE FROM web_sessions WHERE digest=?",(auth.digest(session["sid"]),))
-            db.execute("INSERT INTO web_sessions VALUES (?,?,?,?,?)",(auth.digest(sid),uid,int(time.time())+43200,1,auth.digest(subject)))
+            db.execute("DELETE FROM web_sessions WHERE expires<=%s",(int(time.time()),))
+            if session.get("sid"):db.execute("DELETE FROM web_sessions WHERE digest=%s",(auth.digest(session["sid"]),))
+            db.execute("INSERT INTO web_sessions VALUES (%s,%s,%s,%s,%s)",(auth.digest(sid),uid,int(time.time())+43200,1,auth.digest(subject)))
             audit(db,uid,"login.battlenet")
         messages=session.get("_flashes",[])
         session.clear();session["sid"]=sid;session.permanent=True
@@ -314,9 +318,9 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         with connect() as db:
             user=write_user(db)
             revoke_verified(db,user["id"])
-            db.execute("DELETE FROM bnet_character_specs WHERE user_id=?",(user["id"],))
-            db.execute("DELETE FROM bnet_access WHERE user_id=?",(user["id"],))
-            db.execute("DELETE FROM bnet_main WHERE user_id=?",(user["id"],))
+            db.execute("DELETE FROM bnet_character_specs WHERE user_id=%s",(user["id"],))
+            db.execute("DELETE FROM bnet_access WHERE user_id=%s",(user["id"],))
+            db.execute("DELETE FROM bnet_main WHERE user_id=%s",(user["id"],))
             audit(db,user["id"],"bnet.characters.clear")
         return redirect(url_for("portal.my_characters"))
 
@@ -327,9 +331,9 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         key=request.form.get("character","").casefold()
         with connect() as db:
             user=write_user(db)
-            db.execute("BEGIN IMMEDIATE") if not db.in_transaction else None
+            raid_write_lock(db)
             if not any(p["eligible"] and p["guild_id"]==gid and p["character_key"]==key
                        for p in auth.character_overview(db,user["id"],g.site_id)):abort(403)
-            db.execute("INSERT INTO bnet_main VALUES (?,?,?) ON CONFLICT(guild_id,user_id) DO UPDATE SET character_key=excluded.character_key",(gid,user["id"],key))
+            db.execute("INSERT INTO bnet_main VALUES (%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET character_key=excluded.character_key",(gid,user["id"],key))
             audit(db,user["id"],"bnet.main",gid)
         return redirect(url_for("portal.my_characters"))

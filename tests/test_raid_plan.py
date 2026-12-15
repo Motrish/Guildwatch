@@ -16,7 +16,7 @@ class RaidPlanTests(unittest.TestCase):
             db.execute("INSERT INTO users VALUES (2,'planner-member','',0)")
             db.execute("INSERT INTO event_signups VALUES ('g1','web-plan',1,'main','Main','T',6,'')")
             db.execute("INSERT INTO event_signups VALUES ('g1','web-plan',2,'alt','Alt','H',5,'')")
-            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,?)",(json.dumps(dict(events=[self.e],exportedAt=1)),))
+            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,%s)",(json.dumps(dict(events=[self.e],exportedAt=1)),))
         self.path="/guild/events/plan"
         self.assertEqual(self.c.get(self.path+"?id=web-plan").status_code,200)
         with self.c.session_transaction() as s:self.csrf=s["csrf"]
@@ -51,7 +51,7 @@ class RaidPlanTests(unittest.TestCase):
             data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
             data["events"][0]["capacity"]=40
             self.e["capacity"]=40
-            db.execute("UPDATE snapshots SET payload=? WHERE guild='Guild A'",(json.dumps(data),))
+            db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(json.dumps(data),))
         page=self.c.get(self.path+"?id=web-plan")
         self.assertEqual(page.text.count('class="raid-plan-group"'),8)
         self.assertEqual(page.text.count('class="raid-plan-slot"'),40)
@@ -76,7 +76,7 @@ class RaidPlanTests(unittest.TestCase):
         with connect() as db:
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
             db.execute("UPDATE snapshots SET realm='Forever:EU:PvE:Alliance' WHERE guild='Guild A'")
-            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,0,?)",
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",
                        (int(time.time()),json.dumps([dict(id=101,name="Main",slug="main",classToken="PALADIN")])))
         with patch("battlenet.refresh_roster",side_effect=AssertionError("render must not refresh")) as refresh:
             response=self.c.get(self.path+"?id=web-plan")

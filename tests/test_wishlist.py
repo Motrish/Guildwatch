@@ -13,8 +13,8 @@ class WishlistTests(unittest.TestCase):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
-            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,?,?)",(now,now,json.dumps([dict(id=42,slug="main",name="Main",classToken="MAGE",rank=2)])))
-            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',42,'main','Main',?)",(now,))
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now,now,json.dumps([dict(id=42,slug="main",name="Main",classToken="MAGE",rank=2)])))
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',42,'main','Main',%s)",(now,))
             db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
             db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',42)")
             db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
