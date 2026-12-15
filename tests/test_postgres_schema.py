@@ -217,6 +217,30 @@ class NativeSchemaTests(unittest.TestCase):
                     with backend.connect() as db:
                         self.assertEqual(raid_plan.head(db,"g","web-race")["revision"],1)
                         self.assertEqual(len(raid_plan.positions(db,"g","web-race","published")),1)
+                    # OAuth flows must be bound to the correct browser/account and consumed once.
+                    from database import consume_bnet_flow
+                    from discord_oauth import consume_flow
+                    from bnet_auth import new_user
+                    with backend.connect() as db:
+                        first_user=new_user(db,"subject-one","OAuthFixture")
+                        second_user=new_user(db,"subject-two","oauthfixture")
+                        self.assertNotEqual(first_user,second_user)
+                        db.execute("INSERT INTO bnet_auth_flow VALUES ('binding','state','{}',9999999999)")
+                        db.execute("INSERT INTO discord_oauth_flows VALUES ('state','sid','subject-one','verifier','fingerprint',9999999999)")
+                    with backend.connect() as db:
+                        self.assertIsNone(consume_bnet_flow(db,"binding","wrong",1))
+                        self.assertIsNone(consume_flow(db,"state","wrong","subject-one","fingerprint",1))
+                        self.assertIsNone(consume_flow(db,"state","sid","subject-two","fingerprint",1))
+                        self.assertIsNone(consume_flow(db,"state","sid","subject-one","wrong",1))
+                    def bnet_consume():
+                        with backend.connect() as db:
+                            return consume_bnet_flow(db,"binding","state",1) is not None
+                    def discord_consume():
+                        with backend.connect() as db:
+                            return consume_flow(db,"state","sid","subject-one","fingerprint",1) is not None
+                    self.assertEqual(sorted(race(bnet_consume,bnet_consume)),[False,True])
+                    self.assertEqual(sorted(race(discord_consume,discord_consume)),[False,True])
+
 
 
 
