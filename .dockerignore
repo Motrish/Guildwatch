@@ -1,5 +1,6 @@
 *
 !requirements.txt
+!requirements-postgres.txt
 !*.py
 !translations.json
 !templates/

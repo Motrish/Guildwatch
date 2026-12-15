@@ -1,22 +1,23 @@
-"""One bot process; shares the portal's persistent SQLite database."""
+"""One bot process; shares the portal's persistent database."""
 import asyncio
 import datetime as dt
 import json
 import logging
 import os
-import sqlite3
 import time
 from zoneinfo import ZoneInfo
 import discord
 from discord import app_commands
 from discord.ext import tasks
 from app import connect, STATUS, app
+from database import begin_consistent_read, begin_raid_write, execute_many, execute_portable, named_rows, snapshot_record
 from werkzeug.exceptions import HTTPException
 import raid_signup
 from localization import ui as translate_ui
 from discord_support import recipe_question, rank_recipes, stable_key, unlink_discord, link_guild
 from discord_oauth import bot_settings
 import raid_plan
+from raid_main_context import attach_main_context
 import discord_nickname_sync
 import discord_rank_sync
 import discord_dm_reminders
@@ -28,8 +29,8 @@ from discord_visuals import (class_token, character_name, class_map_for, provisi
 logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("guildsync.discord")
 TOKEN=bot_settings(connect)["token"].strip()
-from blizzard_config import settings as blizzard_settings, public_origin
-BASE=public_origin(blizzard_settings())
+from blizzard_config import settings_for, public_origin
+BASE=public_origin(settings_for(connect))
 READ_CONTENT=os.environ.get("DISCORD_MESSAGE_CONTENT","0")=="1"
 MENTIONS=discord.AllowedMentions.none()
 intents=discord.Intents.none()
@@ -39,13 +40,13 @@ intents.message_content=READ_CONTENT
 
 def rows(sql,args=()):
     with connect() as db:
-        db.row_factory=sqlite3.Row
-        return [dict(r) for r in db.execute(sql,args).fetchall()]
+        named_rows(db)
+        return [dict(r) for r in execute_portable(db, sql,args).fetchall()]
 def one(sql,args=()):
     result=rows(sql,args)
     return result[0] if result else None
 def write(sql,args=()):
-    with connect() as db: db.execute(sql,args)
+    with connect() as db: execute_portable(db, sql,args)
 def bot_configs(gid=None):
     query = """SELECT d.*,g.name,g.realm,g.timezone,g.approved,
                EXISTS(SELECT 1 FROM disabled_modules m WHERE m.guild_id=g.id AND m.module='loot') AS loot_disabled,
@@ -70,21 +71,25 @@ def current_config(gid):
     return next(iter(bot_configs(gid)), None)
 def active(c):
     return c and c["approved"] and c["enabled"]
-from raid_main_context import attach_main_context
+
 
 def events(c):
     gid=c["guild_id"]
-    row=one("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(c["realm"],c["name"]))
-    hidden={r["event_id"] for r in rows("SELECT event_id FROM hidden_events WHERE guild_id=?",(gid,))}
-    now=dt.datetime.now(ZoneInfo(c["timezone"])).replace(tzinfo=None)
-    data=json.loads(row["payload"]) if row else {"events":[]}
-    visible=sorted([e for e in data["events"] if e["id"] not in hidden and dt.datetime.fromisoformat(e["startTime"]).date()>=now.date()],key=lambda e:e["startTime"])
-    if c.get("participant_names") and not c.get("signup_disabled"):
-        with connect() as db:
-            db.execute("BEGIN")
-            raid_plan.attach(db,gid,visible)
-            attach_main_context(db,gid,visible)
-    return visible
+    today = dt.datetime.now(ZoneInfo(c["timezone"])).date()
+    with connect() as db:
+        begin_consistent_read(db)
+        row = snapshot_record(db, c["realm"], c["name"])
+        hidden = {event_id for event_id, in execute_portable(db, "SELECT event_id FROM hidden_events WHERE guild_id=?", (gid,))}
+        data = json.loads(row[0]) if row else {"events": []}
+        visible = sorted(
+            (event for event in data["events"] if event["id"] not in hidden
+             and dt.datetime.fromisoformat(event["startTime"]).date() >= today),
+            key=lambda event: event["startTime"],
+        )
+        if c.get("participant_names") and not c.get("signup_disabled"):
+            raid_plan.attach(db, gid, visible)
+            attach_main_context(db, gid, visible)
+        return visible
 def loot(c):
     row=one("SELECT payload FROM guild_view_data WHERE guild_id=? AND module='loot'",(c["guild_id"],))
     return json.loads(row["payload"]) if row else []
@@ -470,7 +475,7 @@ class GuildsyncBot(discord.Client):
                 await interaction.response.send_message("Zur Bestätigung DELETE eingeben.",ephemeral=True);return
             await interaction.response.defer(ephemeral=True,thinking=True)
             with connect() as db:
-                db.execute("BEGIN IMMEDIATE")
+                begin_raid_write(db)
                 result=raid_signup.guest_cleanup(db,str(interaction.user.id),str(interaction.guild_id),limit=app.config["GUILD_STORAGE_LIMIT"])
             await interaction.followup.send(f"Gastdaten gelöscht. Antworten entfernt: {result['withdrawn']}. Bereits versandte Discord-Nachrichten und Backups können bestehen bleiben.",ephemeral=True,allowed_mentions=MENTIONS)
 
@@ -612,13 +617,16 @@ class GuildsyncBot(discord.Client):
         for kind,enabled,entries in (("event",c["event_news"],upcoming),("loot",c["loot_news"],loot(c) if c["loot_news"] else [])):
             if not enabled:continue
             # Do not baseline until a real source snapshot exists.
-            source=one("SELECT exported FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(c["realm"],c["name"])) if kind=="event" else one("SELECT exported FROM guild_view_data WHERE guild_id=? AND module='loot'",(gid,))
+            with connect() as db:
+                source = snapshot_record(db, c["realm"], c["name"]) if kind == "event" else execute_portable(
+                    db, "SELECT exported FROM guild_view_data WHERE guild_id=? AND module='loot'", (gid,)
+                ).fetchone()
             if not source:continue
             pairs=[(str(e["id"]) if kind=="event" else stable_key([e.get("character"),e.get("itemId"),e.get("timestamp")]),e) for e in entries]
             with connect() as db:
-                if not db.execute("SELECT 1 FROM discord_baseline WHERE guild_id=? AND kind=? AND channel=?",(gid,kind,channel_id)).fetchone():
-                    db.executemany("INSERT OR IGNORE INTO discord_seen VALUES (?,?,?,?)",[(gid,kind,channel_id,k) for k,_ in pairs])
-                    db.execute("INSERT OR IGNORE INTO discord_baseline VALUES (?,?,?)",(gid,kind,channel_id))
+                if not execute_portable(db, "SELECT 1 FROM discord_baseline WHERE guild_id=? AND kind=? AND channel=?",(gid,kind,channel_id)).fetchone():
+                    execute_many(db, "INSERT INTO discord_seen VALUES (?,?,?,?) ON CONFLICT DO NOTHING",[(gid,kind,channel_id,k) for k,_ in pairs])
+                    execute_portable(db, "INSERT INTO discord_baseline VALUES (?,?,?) ON CONFLICT DO NOTHING",(gid,kind,channel_id))
                     continue
             sent=0
             for key,e in pairs:
@@ -650,7 +658,7 @@ class GuildsyncBot(discord.Client):
                     else:
                         if attachment:embed.set_image(url=None)
                         await channel.send(embed=embed,allowed_mentions=MENTIONS)
-                    write("INSERT OR IGNORE INTO discord_seen VALUES (?,?,?,?)",(gid,kind,channel_id,key))
+                    write("INSERT INTO discord_seen VALUES (?,?,?,?) ON CONFLICT DO NOTHING",(gid,kind,channel_id,key))
                     sent+=1
                 finally:
                     if attachment:attachment.close()
@@ -675,7 +683,7 @@ class GuildsyncBot(discord.Client):
             t=lambda value:translate_ui(value,c.get("language","de"))
             embed=discord.Embed(title="⏰ "+t("Raid-Erinnerung:")+" "+plain(e["title"],220),description=f"{t('Beginn')} <t:{start}:R> · <t:{start}:F>\n[{t('Termin in Guildwatch')}]({BASE}/guild#{e['id']})",color=0xc6a568)
             await channel.send(embed=embed,allowed_mentions=MENTIONS)
-            write("INSERT OR IGNORE INTO discord_seen VALUES (?,?,?,?)",(gid,"reminder",channel_id,key))
+            write("INSERT INTO discord_seen VALUES (?,?,?,?) ON CONFLICT DO NOTHING",(gid,"reminder",channel_id,key))
     @tasks.loop(seconds=30)
     async def sync_loop(self):
         from diagnostics import report

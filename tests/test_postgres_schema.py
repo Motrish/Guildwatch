@@ -7,8 +7,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from database import PostgreSQLBackend
-from postgres_schema import initialize
+from database import PostgreSQLBackend, apply_postgres_migrations
+from postgres_schema import initialize, migration_steps
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -52,8 +52,13 @@ class NativeSchemaTests(unittest.TestCase):
             try:
                 isolated = make_conninfo(dsn, options="-c search_path=" + schema)
                 with PostgreSQLBackend(isolated) as backend:
+                    apply_postgres_migrations(backend, migration_steps()[:1])
+                    with backend.connect() as db:
+                        db.execute("INSERT INTO portal_config VALUES ('upgrade-fixture', 'preserved')")
                     initialize(backend)
                     initialize(backend)
+                    with backend.connect() as db:
+                        self.assertEqual(db.execute("SELECT value FROM portal_config WHERE name='upgrade-fixture'").fetchone()[0], 'preserved')
                     with backend.connect() as db:
                         tables = {r[0] for r in db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'")}
                         self.assertEqual(tables - {"guildwatch_schema_versions", "site_binary_config"}, set(expected))

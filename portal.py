@@ -1,4 +1,4 @@
-from database import execute_portable, named_rows, begin_raid_write, snapshot_payload, update_snapshot, integrity_errors
+from database import execute_portable, named_rows, begin_raid_write, begin_consistent_read, snapshot_payload, update_snapshot, integrity_errors
 """Guildwatch portal. All read and write permissions are enforced server-side."""
 import datetime as dt
 import calendar
@@ -17,7 +17,7 @@ import raid_signup
 import dashboard_layout
 from bnet_auth import SCHEMA as BNET_AUTH_SCHEMA, migrate as migrate_auth, auto_access, character_overview
 from bnet_portal import install_routes
-from blizzard_config import settings as blizzard_config
+from blizzard_config import settings as blizzard_config, configured_for
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Blueprint, abort, flash, get_flashed_messages, g, jsonify, redirect, render_template, request, session, url_for, Response
 from wow_assets import initialize as initialize_assets, install_assets, FALLBACK
@@ -158,10 +158,6 @@ def install(app, connect):
 
     app.config.setdefault("BNET_ORIGIN",os.environ.get("GUILDWATCH_PUBLIC_ORIGIN") or os.environ.get("GUILDWATCH_PASSKEY_ORIGIN",""))
     app.config.setdefault("GUILD_STORAGE_LIMIT",16*1024*1024)
-    def begin_portal_read(db):
-        if isinstance(db,sqlite3.Connection):
-            db.execute("BEGIN")
-
     def logo_table(db):
         return "portal_config" if isinstance(db,sqlite3.Connection) else "site_binary_config"
 
@@ -506,7 +502,7 @@ def install(app, connect):
         roster_roles_visible = privileged or (obj["names"] and raid_roles_visible(obj))
         if request.endpoint=="portal.guild_page" and (privileged or manage_web_events or (obj["names"] and obj["statuses"] and roster_roles_visible)):
             with connect() as db:
-                begin_portal_read(db)
+                begin_consistent_read(db)
                 raid_plan.attach(db,obj["id"],data["events"])
         for e in data["events"]:
             native = e.get("source")=="web" and e["id"].startswith("web-")
@@ -557,7 +553,7 @@ def install(app, connect):
                 # Revalidate current guild publication and project only the two allowed fields.
                 # Do not call the general participant/description projection for this public page.
                 with connect() as db:
-                    begin_portal_read(db)
+                    begin_consistent_read(db)
                     permitted=execute_portable(db,"SELECT 1 FROM guilds WHERE id=? AND approved=1 AND visibility='public'",(obj["id"],)).fetchone()
                     hidden={r[0] for r in execute_portable(db,"SELECT event_id FROM hidden_events WHERE guild_id=?",(obj["id"],))}
                     row=snapshot_payload(db,obj["realm"],obj["name"])
@@ -604,7 +600,7 @@ def install(app, connect):
     def privacy_export():
         require_login()
         with connect() as db:
-            begin_portal_read(db)
+            begin_consistent_read(db)
             user=session_record(db)
             if not user:abort(403)
             data=privacy.export_account(db,user)
@@ -1228,9 +1224,10 @@ def install(app, connect):
             abort(400)
         with connect() as db:
             named_rows(db)
-            candidates=execute_portable(db,"""SELECT u.id,u.username,COALESCE(r.role,'member') AS role
+            substring = "instr" if isinstance(db, sqlite3.Connection) else "strpos"
+            candidates=execute_portable(db,f"""SELECT u.id,u.username,COALESCE(r.role,'member') AS role
                 FROM users u LEFT JOIN guild_roles r ON r.guild_id=? AND r.user_id=u.id
-                WHERE u.admin=0 AND u.id IS NOT ? AND instr(lower(u.username),lower(?))>0
+                WHERE u.admin=0 AND u.id IS DISTINCT FROM ? AND {substring}(lower(u.username),lower(?))>0
                 ORDER BY lower(u.username)""",(gid,obj["owner"],query))
             members=[u for u in candidates if member_of(db,gid,u["id"])][(page-1)*50:page*50+1]
         return render_template("portal.html", view="roles", guild=obj, role_options=guild_roles,
@@ -1269,7 +1266,7 @@ def install(app, connect):
         """Read claims, membership and calendar visibility in the same SQLite snapshot."""
         result=[]
         with connect() as db:
-            begin_portal_read(db)
+            begin_consistent_read(db)
             named_rows(db)
             groups={}
             for row in execute_portable(db,"""SELECT c.guild_id,c.character_key,g.realm,g.name,g.timezone FROM character_claims c
@@ -1337,15 +1334,14 @@ def install(app, connect):
         uid=g.user["id"]
         mode=request.args.get("mode","all")
         if mode not in ("all","accepted"):mode="all"
-        from battlenet import configured
         with connect() as db:
-            begin_portal_read(db)
+            begin_consistent_read(db)
             people=character_overview(db,uid,g.site_id)
         site=one("SELECT realm FROM guilds WHERE id=?",(g.site_id,)) if g.site_id else None
         region=realm_parts(site["realm"])["region"].lower() if site else ""
         if region not in ("eu","us"):
             region=next((p["region"] for p in people if p["region"] in ("eu","us")),"eu")
-        return render_template("portal.html",view="my-characters",bnet_enabled=configured(),my_characters=people,
+        return render_template("portal.html",view="my-characters",bnet_enabled=configured_for(connect),my_characters=people,
             bnet_region=region,has_verified=bool(people),my_events=personal_events(uid,mode,50),calendar_mode=mode,
             account_feeds=rows("SELECT digest,mode,created FROM account_calendars WHERE user_id=?",(uid,)))
     @bp.post("/my-characters/specializations")
@@ -1604,7 +1600,7 @@ def install(app, connect):
         if obj["names"] and obj["statuses"] and obj["classes"] and roster_visible(obj) and "signups" not in g.disabled:
             from raid_main_context import attach_main_context
             with connect() as db:
-                begin_portal_read(db)
+                begin_consistent_read(db)
                 # Do not expose hidden fields or alter the public API projection.
                 events=[dict(event,source="web") for event in data["events"] if event.get("native")]
                 attach_main_context(db,gid,events)
@@ -1649,12 +1645,12 @@ def install(app, connect):
             return redirect(url_for("portal.settings",gid=gid))
         from armory_v2 import SECTIONS
         av=one("SELECT public_sections FROM armory_visibility WHERE guild_id=?",(gid,))
-        from battlenet import suggested_guild_slug,configured
+        from battlenet import suggested_guild_slug
         with connect() as db:
             dc=discord_oauth.config(db)
             bound=execute_portable(db,"SELECT server_id FROM discord_config WHERE guild_id=?",(gid,)).fetchone()
         discord_catalog=discord_oauth.catalog(dc,bound[0] if bound else "") if dc["token"] and "discord" not in g.disabled else dict(servers=[],channels=[],error=True)
-        return render_template("portal.html",view="settings",discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured(),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True),roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),loot_visible=module_visible(obj,"loot"),keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? AND kind<>'upload' ORDER BY id DESC",(gid,)))
+        return render_template("portal.html",view="settings",discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured_for(connect),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=?",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True),roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=?",(gid,)),loot_visible=module_visible(obj,"loot"),keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=? AND kind<>'upload' ORDER BY id DESC",(gid,)))
     @bp.post("/guild/<gid>/keys")
     @bp.post("/settings/guild/keys")
     def create_key(gid=None):

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from database import SQLiteBackend, PostgreSQLBackend, require_sqlite_application, apply_postgres_migrations
+from database import SQLiteBackend, PostgreSQLBackend, application_backend, apply_postgres_migrations
 
 
 class SQLiteBackendTests(unittest.TestCase):
@@ -29,9 +29,9 @@ class SQLiteBackendTests(unittest.TestCase):
                     {"GUILDWATCH_DB_BACKEND": "typo"},
                     {"GUILDWATCH_DATABASE_URL": "postgresql://example.invalid/db"}):
             with patch.dict(os.environ, env, clear=True), self.assertRaises(RuntimeError):
-                require_sqlite_application()
+                application_backend("unused.sqlite")
         with patch.dict(os.environ, {}, clear=True):
-            require_sqlite_application()
+            self.assertIsInstance(application_backend("unused.sqlite"), SQLiteBackend)
 
 
 @unittest.skipUnless(os.environ.get("GUILDWATCH_TEST_POSTGRES_DSN"), "isolated PostgreSQL service required")

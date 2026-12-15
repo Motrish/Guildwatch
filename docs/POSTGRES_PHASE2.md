@@ -1,15 +1,19 @@
-# Phase 2 (#171): incremental PostgreSQL port
+# PostgreSQL application backend
 
-This first PR introduces an isolated PostgreSQL Compose service and ports dashboard layout CRUD. The application startup gate remains closed, because full schema, authorization and transaction parity are not yet established. Do not start the live app against this database. No migration from SQLite is performed.
+Guildwatch uses SQLite by default. To run a fresh PostgreSQL installation in a separate Compose project, create two secret files outside the checkout. The first file contains the PostgreSQL password. The second contains a libpq connection URL such as `postgresql://guildwatch:<encoded-password>@postgres/guildwatch`. Restrict access to both files and make them readable by the containers that mount them. The application container runs as UID 10001.
 
-For local development create a random password file outside the repository with restrictive permissions and set GUILDWATCH_POSTGRES_PASSWORD_FILE to its absolute path. Run docker compose -p guildwatch-pg-dev -f compose.postgres.yaml up -d. No host port is published. Stop with down (without -v). The test workflow separately provisions an ephemeral PostgreSQL server.
+```sh
+export GUILDWATCH_POSTGRES_PASSWORD_FILE=/absolute/path/postgres-password
+export GUILDWATCH_POSTGRES_URL_FILE=/absolute/path/postgres-url
+export GUILDWATCH_BIND_ADDRESS=127.0.0.1
+export GUILDWATCH_BIND_PORT=8081
+docker compose -p guildwatch-pg-dev -f compose.yaml -f compose.postgres.yaml -f compose.postgres-app.yaml up -d --build guildwatch
+```
 
-## Next increments
-- Versioned complete native schema, migration order, bigint timestamps and identity sequences, explicit case-insensitive key semantics and constraints.
-- Port remaining startup/bootstrap and read/write SQL in portal, authentication, Discord, Armory, calendar, privacy and catalogs; no blanket regex translation. Replace row_factory/exception contracts explicitly. Review SQLite-only scripts separately.
-- Preserve write serialization: lock guild aggregate before snapshot mutation, atomically consume OAuth state and enforce budget; concurrent tests for raid signup and series.
-- Integrate web/bot with process-local pooling and external DSN/secret file; production gate remains until full parity and operator approval.
-- Dual-engine full application tests, EXPLAIN and measured resource/latency comparison, fresh install and upgrade checks.
+Add `--profile discord` before `up` and omit the final `guildwatch` argument to start the Discord bot too. PostgreSQL uses an internal network, a persistent volume, a health check, two CPUs and a 1 GiB memory limit. The web service and bot each retain their 512 MiB limits. Two Gunicorn workers and one bot process use up to 12 pooled database connections at the default four per process. Configure `GUILDWATCH_DB_POOL_SIZE` from 1 to 16 per process when needed.
 
-## Native baseline migration
-Migration 0001 is frozen native DDL with BIGINT integer fields and identity only for internally generated IDs. JSON remains text until query ports are validated. ASCII-fold expression unique indexes preserve SQLite NOCASE uniqueness without broader Unicode equivalence; remaining queries must explicitly use the same fold expression. site_binary_config is an intentional additional BYTEA table for the legacy site_logo BLOB stored in SQLite portal_config; #172 must move it and #171 must port reads/writes before activation. Tests compare fresh SQLite table/column sets, key constraints and explicit indexes against isolated PostgreSQL, including identity and cascade behavior. PostgreSQL primary keys reject null keys even where SQLite allowed them; #172 must detect any invalid legacy keys before import. Existing SQLite remains unchanged.
+For an external server, set `GUILDWATCH_DB_BACKEND=postgresql` and mount `GUILDWATCH_DATABASE_URL_FILE` into each service, or supply `GUILDWATCH_DATABASE_URL` through the process environment. Use `sslmode=verify-full` with a trusted CA when the server is reached over a remote network. Set one connection option per process. Start Gunicorn without `--preload`, so each worker creates its own pool after fork.
+
+The web process and bot apply the same transactional schema migrations before opening the application. Repeated starts preserve portal settings and the Flask session key. PostgreSQL stores the uploaded logo in a separate `BYTEA` table. Fresh SQLite and PostgreSQL use the same application interfaces and enforce the same ASCII case-folding semantics for the primary guild and account lookups.
+
+CI runs the existing SQLite suite and the application suites on PostgreSQL, including Battle.net fixture login, Discord guest signups, privacy, public and personal feeds, role checks and raid planning. Native tests cover repeated bootstrap, schema upgrade and concurrent signup, publish and raid-series operations.

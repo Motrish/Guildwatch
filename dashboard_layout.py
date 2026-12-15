@@ -1,5 +1,6 @@
 """Versioned, per-account dashboard preferences. No authorization decisions here."""
 import json
+import sqlite3
 from database import execute_portable
 
 VERSION = 1
@@ -59,9 +60,10 @@ def reset(db, user_id):
     execute_portable(db,"DELETE FROM dashboard_calendar WHERE user_id=?", (user_id,))
 
 def migrate(db):
-    db.executescript(SCHEMA)
+    if isinstance(db, sqlite3.Connection):
+        db.executescript(SCHEMA)
     # Preserve the old calendar filter, including off; the new visibility control
     # initially mirrors off. Never overwrite an existing personal layout.
-    for row in db.execute("SELECT user_id FROM dashboard_calendar WHERE mode='off'").fetchall():
+    for row in execute_portable(db, "SELECT user_id FROM dashboard_calendar WHERE mode='off'").fetchall():
         execute_portable(db,"INSERT INTO dashboard_layout(user_id,version,payload) VALUES (?,?,?) ON CONFLICT(user_id) DO NOTHING",
                    (row[0], VERSION, json.dumps(normalize({"hidden": ["calendar"]}))))

@@ -31,6 +31,10 @@ jobs:
       - run: python -m unittest discover -s tests -v
         env:
           GUILDWATCH_TEST_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
+      - name: Run application regressions on PostgreSQL
+        run: python tests/postgres_application.py
+        env:
+          GUILDWATCH_TEST_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
       - run: pip install playwright
       - run: python -m playwright install --with-deps chromium
       - run: python tests/browser_mobile.py

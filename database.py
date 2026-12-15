@@ -1,4 +1,4 @@
-"""Explicit database backends. PostgreSQL application boot is gated until #171."""
+"""Database connections, transaction helpers and portable SQL."""
 import os
 import sqlite3
 from pathlib import Path
@@ -29,16 +29,31 @@ class SQLiteBackend:
         return db
 
 
-def require_sqlite_application():
+def application_backend(path):
     backend = setting("GUILDWATCH_DB_BACKEND", "sqlite")
-    if backend != "sqlite":
-        raise RuntimeError("Application database backend not supported yet; PostgreSQL requires schema and SQL porting (#171)")
-    if setting("GUILDWATCH_DATABASE_URL"):
-        raise RuntimeError("Database URL configured but application PostgreSQL support is not enabled")
+    dsn = setting("GUILDWATCH_DATABASE_URL")
+    dsn_file = setting("GUILDWATCH_DATABASE_URL_FILE")
+    if backend == "sqlite" and not (dsn or dsn_file):
+        return SQLiteBackend(path)
+    if backend != "postgresql":
+        raise RuntimeError("Invalid database backend or PostgreSQL settings with SQLite")
+    if bool(dsn) == bool(dsn_file):
+        raise RuntimeError("Set exactly one PostgreSQL URL or URL file")
+    if dsn_file:
+        try:
+            dsn = Path(dsn_file).read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            raise RuntimeError("Cannot read PostgreSQL connection secret") from None
+    if not dsn:
+        raise RuntimeError("PostgreSQL connection secret is empty")
+    try:
+        return PostgreSQLBackend(dsn, max_size=int(setting("GUILDWATCH_DB_POOL_SIZE", "4")))
+    except (ValueError, database_errors()[-1]):
+        raise RuntimeError("Invalid PostgreSQL connection or pool configuration") from None
 
 
 class PostgreSQLBackend:
-    """Experimental native SQL adapter for migration tooling and isolated tests.
+    """Native SQL adapter with one pool per process.
 
     Pool is created explicitly after process fork, never at module import.
     Callers use native psycopg SQL and %s parameters, not SQLite syntax.
@@ -47,7 +62,9 @@ class PostgreSQLBackend:
         if not dsn or not 1 <= max_size <= 16 or not 0 < timeout <= 30:
             raise ValueError("Invalid database pool configuration")
         from psycopg_pool import ConnectionPool
+        from psycopg.rows import tuple_row
         self._pid = os.getpid()
+        self._tuple_row = tuple_row
         self._pool = ConnectionPool(
             conninfo=dsn, min_size=0, max_size=max_size, timeout=timeout,
             kwargs={"connect_timeout": max(1, int(timeout)), "autocommit": False},
@@ -60,7 +77,10 @@ class PostgreSQLBackend:
         if os.getpid() != self._pid:
             raise RuntimeError("Database pool cannot be reused after fork")
         with self._pool.connection() as db:
-            yield db
+            try:
+                yield db
+            finally:
+                db.row_factory = self._tuple_row
 
     def close(self):
         if os.getpid() != self._pid:
@@ -77,8 +97,7 @@ class PostgreSQLBackend:
 def apply_postgres_migrations(backend, migrations):
     """Apply ordered, explicitly versioned native SQL migrations atomically.
 
-    No application DDL is registered in phase 1. Only trusted static SQL.
-    One transaction and advisory lock serialize concurrent initializers.
+    Only trusted static SQL is accepted. One transaction and advisory lock serialize concurrent initializers.
     """
     versions = [version for version, _ in migrations]
     if versions != sorted(set(versions)) or any(type(v) is not int or v < 1 for v in versions):
@@ -155,12 +174,23 @@ def begin_raid_write(db):
         raid_write_lock(db)
 
 
-def snapshot_payload(db, realm, guild):
+def begin_consistent_read(db):
     if isinstance(db, sqlite3.Connection):
-        return db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE", (realm, guild)).fetchone()
-    return db.execute("""SELECT payload FROM snapshots WHERE
+        db.execute("BEGIN")
+    else:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+
+
+def snapshot_record(db, realm, guild):
+    if isinstance(db, sqlite3.Connection):
+        return db.execute("SELECT payload,exported FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE", (realm, guild)).fetchone()
+    return db.execute("""SELECT payload,exported FROM snapshots WHERE
         translate(realm,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')=translate(%s,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')
         AND translate(guild,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')=translate(%s,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')""", (realm, guild)).fetchone()
+
+
+def snapshot_payload(db, realm, guild):
+    return snapshot_record(db, realm, guild)
 
 
 def update_snapshot(db, exported, payload, realm, guild):
@@ -175,8 +205,10 @@ def execute_many(db, sql, rows):
     if isinstance(db, sqlite3.Connection):
         return db.executemany(sql, rows)
     # Execute reviewed static statements within the caller's transaction.
-    for params in rows:
-        execute_portable(db, sql, params)
+    if "%" in sql:
+        raise ValueError("Invalid portable SQL parameter markers")
+    with db.cursor() as cursor:
+        cursor.executemany(sql.replace("?", "%s"), rows)
 
 
 def consume_bnet_flow(db, binding, state, now):

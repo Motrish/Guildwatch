@@ -1,8 +1,8 @@
 FROM python:3.13-slim
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt && useradd --uid 10001 --create-home guildsync && mkdir /data && chown guildsync:guildsync /data
-COPY database.py postgres_schema.py env_compat.py VERSION release_version.py app.py gunicorn.conf.py armory_refresh.py bnet_auth.py blizzard_config.py bnet_portal.py armory_ui.py battlenet.py armory_v2.py character_history.py armory.py security.py privacy.py portal.py wow_assets.py characters.py discord_support.py raid_signup.py raid_main_context.py raid_series.py raid_plan.py diagnostics.py wishlist.py discord_oauth.py warcraft_logs.py discord_bot.py discord_visuals.py discord_nickname_sync.py discord_rank_sync.py discord_dm_reminders.py ./
+COPY requirements.txt requirements-postgres.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-postgres.txt && useradd --uid 10001 --create-home guildsync && mkdir /data && chown guildsync:guildsync /data
+COPY database.py postgres_schema.py env_compat.py VERSION release_version.py app.py gunicorn.conf.py armory_refresh.py bnet_auth.py blizzard_config.py bnet_portal.py armory_ui.py battlenet.py armory_v2.py character_history.py armory.py security.py privacy.py portal.py wow_assets.py characters.py discord_support.py raid_signup.py raid_series.py raid_main_context.py raid_plan.py diagnostics.py wishlist.py discord_oauth.py warcraft_logs.py discord_bot.py discord_visuals.py discord_nickname_sync.py discord_rank_sync.py discord_dm_reminders.py ./
 COPY dashboard_layout.py theme_config.py localization.py recipe_assets.py local_assets.py translations.json ./
 COPY migrations ./migrations
 COPY templates ./templates
