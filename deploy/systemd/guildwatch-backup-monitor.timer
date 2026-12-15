@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Guildwatch PostgreSQL backup every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00,15,30,45:00 UTC
+Persistent=true
+AccuracySec=1min
+Unit=guildwatch-backup-monitor.service
+
+[Install]
+WantedBy=timers.target

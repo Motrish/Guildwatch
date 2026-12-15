@@ -6,11 +6,6 @@ from flask import g, has_request_context
 LANGUAGES = {"de": "de_DE", "en": "en_US"}
 UI_EN = json.loads(Path(__file__).with_name("translations.json").read_text(encoding="utf-8"))
 WOW_EN = {"Krieger":"Warrior","Paladin":"Paladin","Jäger":"Hunter","Schurke":"Rogue","Priester":"Priest","Schamane":"Shaman","Magier":"Mage","Hexenmeister":"Warlock","Druide":"Druid","Erste Hilfe":"First Aid","Schmiedekunst":"Blacksmithing","Lederverarbeitung":"Leatherworking","Alchimie":"Alchemy","Kräuterkunde":"Herbalism","Kochkunst":"Cooking","Bergbau":"Mining","Schneiderei":"Tailoring","Ingenieurskunst":"Engineering","Verzauberkunst":"Enchanting","Angeln":"Fishing","Kürschnerei":"Skinning","Lebenspunkte":"Health","Ressource":"Power","Stärke":"Strength","Beweglichkeit":"Agility","Intelligenz":"Intellect","Ausdauer":"Stamina","Willenskraft":"Spirit","Zauberheilung":"Spell healing","Zauberschaden":"Spell power","Rüstung":"Armor","Verteidigung":"Defense","Angriffskraft":"Attack power","Manaregeneration":"Mana regeneration","Manaregeneration im Kampf":"Mana regeneration in combat","Zauberkritisch":"Spell crit","Nahkampfkritisch":"Melee crit","Fernkampfkritisch":"Ranged crit","Zaubertreffer":"Spell hit","Nahkampftreffer":"Melee hit","Fernkampftreffer":"Ranged hit","Feuerwiderstand":"Fire resistance","Naturwiderstand":"Nature resistance","Frostwiderstand":"Frost resistance","Schattenwiderstand":"Shadow resistance","Arkanwiderstand":"Arcane resistance","Ressourcentyp":"Power type","Ehrenhafte Siege":"Honorable kills","Ehre":"Honor","Ehrenstufe":"Honor level","PvP-Rang":"PvP rank"}
-SCHEMA = """CREATE TABLE IF NOT EXISTS user_languages (
-    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    ui_language TEXT NOT NULL DEFAULT 'de' CHECK(ui_language IN ('de','en')),
-    wow_language TEXT NOT NULL DEFAULT 'de' CHECK(wow_language IN ('de','en'))
-);"""
 
 def ui_language():
     return getattr(g,"ui_language","de") if has_request_context() else "de"

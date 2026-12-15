@@ -83,8 +83,8 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 | [#77](https://github.com/Motrish/Guildwatch/issues/77) [0.8][P2][TECH-03] Veraltete Repositorynamen und Checkout-Pfade korrigieren | undefined | Implementiert, Abnahme offen | PR #137 | Canonical origin, Legacy-Aliase, Signaturkompatibilität und #47. |
 | [#78](https://github.com/Motrish/Guildwatch/issues/78) [0.8][P2][TECH-04] Alte Domain- und URL-Beispiele aktualisieren | undefined | Implementiert, Abnahme offen | PR #138 | HTTPS, DNS/OAuth/ICS-Kompatibilität; kein Live-Domainwechsel erfolgt. |
 | [#79](https://github.com/Motrish/Guildwatch/issues/79) [0.8][P2][TECH-05] Legacy-Viewer-Keys und Rechtepfade überprüfen | undefined | Teilimplementiert | PR #140: Inventar, Threat Model, Tests | Legacy-Zugriffspfade live prüfen; Entfernung nur nach #34/#37 und Freigabe. |
-| [#80](https://github.com/Motrish/Guildwatch/issues/80) [0.8][P2][TECH-06] Legacy-Kalenderdatenstrukturen auf native Struktur migrieren | undefined | Teilimplementiert | PR #141: Offline-Projektion auf Kopie | Vollständiges natives Schema, Integrationsmigration und ID-/ICS-Erhalt; #44/#48 und Freigabe. |
-| [#81](https://github.com/Motrish/Guildwatch/issues/81) [0.8][P2][TECH-07] SQLite-Skalierbarkeit und Backupkonzept überprüfen | undefined | Teilimplementiert | PR #142: Benchmark-Werkzeug | Repräsentative Messungen DELETE/WAL, Engpässe, RPO/RTO und DB-Entscheidung. |
+| [#80](https://github.com/Motrish/Guildwatch/issues/80) Kalenderdatenübernahme | – | Entfällt | Neuinstallation ohne Bestandsdaten | Keine Übernahme erforderlich |
+| [#81](https://github.com/Motrish/Guildwatch/issues/81) Datenbanklast und Sicherung | – | PostgreSQL | PR #184 | Wiederherstellung auf dem Zielhost prüfen |
 | [#82](https://github.com/Motrish/Guildwatch/issues/82) [0.9.5][P1][REL-01] Versionierung und GitHub-Releaseprozess etablieren | undefined | Implementiert, Abnahme offen | PR #131 | Release-Candidate-Workflow real ausführen, Signatur und Artefakt prüfen. |
 | [#83](https://github.com/Motrish/Guildwatch/issues/83) [0.9.5][P1][DOC-01] Vollständige Installations- und Konfigurationsdokumentation schreiben | undefined | Implementiert, Abnahme offen | PR #132/#138 | Unabhängige Installation nach Anleitung und letzte Korrekturen. |
 | [#84](https://github.com/Motrish/Guildwatch/issues/84) [0.9.5][P1][REL-02] Installationsprozess für fremde Gilden vereinfachen | undefined | Implementiert, Abnahme offen | PR #133 | Fresh-host-Setup und Recovery anhand #33 abnehmen. |
@@ -105,16 +105,20 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 5. Issue erst bei erfüllten Kriterien schließen. Keine destruktive Migration, Produktionssignatur, Veröffentlichung oder Löschung ohne entsprechende Betreiberfreigabe.
 
 
-## PostgreSQL / Worker / optionaler Cache (15.12.2026)
+## PostgreSQL, Worker und optionaler Cache (15.12.2026)
 
-| Phase | Issue | Abhängigkeiten | Status |
-|---|---|---|---|
-| 1 Datenbankschicht | #170 | Baseline #81/#86 parallel | Abgenommen: #177, Main-CI 49420278154 |
-| 2 PostgreSQL/Compose und SQL-Portierung | #171 | #170 | In Entwicklung |
-| 3 Migration und Rollback | #172 | #171; #48/#107 koordinieren | Offen |
-| 4 Worker | #173 | #171 | Offen |
-| 5 Redis/Valkey optional | #174 | #171/#173/#175 | Offen |
-| 6 SQL/Frontend | #175 | #170; #86 | Offen |
-| 7 Lasttests/Betriebsfreigabe | #176 | #170–#173/#175; #174 optional | Offen |
+PR #184 bündelt die Arbeiten aus #170, #171 und #173–#176. Guildwatch startet mit einer leeren PostgreSQL-Datenbank. Die Datenübernahme aus #172 entfällt. PostgreSQL-Schemaänderungen bleiben versioniert, damit spätere Updates vorhandene Installationen aktualisieren können.
 
-SQLite bleibt Standard, PostgreSQL erst nach Schema-/Transaktionsparität und Betreiberfreigabe aktivieren. Kein automatischer Cutover. Redis ist niemals Source of Truth. Details: [Datenbankarchitektur](docs/DATABASE_MIGRATION.md). Die obige historische Statusübersicht bleibt eine datierte Momentaufnahme.
+- [Installation und Tests](docs/POSTGRESQL.md)
+- [Hintergrundprozesse](docs/DEDICATED_WORKER.md) und [optionaler Cache](docs/PUBLIC_CATALOG_CACHE.md)
+- [Lastmessungen](docs/POSTGRES_BENCHMARK.md) und [Wiederherstellung](docs/OPERATIONS.md)
+
+Die Abnahme der produktiven Betriebsumgebung und des signierten Updaters bleibt separat.
+
+### Technische Teilabnahme (15.12.2026)
+
+- #170, #171 und #173 abgeschlossen; #172 wegen PostgreSQL-Neuinstallation geschlossen (entfällt).
+- #174 abgeschlossen, Cache bleibt deaktiviert, da der gemessene Nutzen ausbleibt.
+- Main nach PR #184: [4775647 / Push-CI #697](https://github.com/Motrish/Guildwatch/actions/runs/49493753054), 283 Tests ohne Skip, alle fünf Jobs erfolgreich.
+- PR #187 behebt inkonsistente Rezept-Snapshots; [PR CI #706](https://github.com/Motrish/Guildwatch/actions/runs/49499408767) und [Push CI #705](https://github.com/Motrish/Guildwatch/actions/runs/49499399751) mit je 285 Tests ohne Skip erfolgreich. In main integriert als `db1315f`; dessen Push-CI separat prüfen.
+- #175/#176 bleiben offen bis zu den ergänzenden Performance-Nachweisen und der getrennten Zielhost-Abnahme. Kein produktiver Cutover oder signiertes Release.

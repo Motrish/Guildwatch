@@ -1,7 +1,5 @@
 import unittest
 import os
-import sqlite3
-from database import execute_portable
 from discord_bot import raid_embed
 from raid_main_context import attach_main_context
 from unittest.mock import patch
@@ -9,11 +7,11 @@ from unittest.mock import patch
 class MainContextContract:
     def fixture(self, visible):
         db=self.db
-        execute_portable(db,"CREATE TABLE guilds(id TEXT PRIMARY KEY, names INTEGER, statuses INTEGER, approved INTEGER)")
-        execute_portable(db,"CREATE TABLE roster_visibility(guild_id TEXT PRIMARY KEY, visible INTEGER)")
-        execute_portable(db,"CREATE TABLE disabled_modules(guild_id TEXT,module TEXT)")
-        execute_portable(db,"INSERT INTO guilds VALUES ('g1',1,?,1)",(visible,))
-        execute_portable(db,"INSERT INTO roster_visibility VALUES ('g1',1)")
+        db.execute("CREATE TABLE guilds(id TEXT PRIMARY KEY, names INTEGER, statuses INTEGER, approved INTEGER)")
+        db.execute("CREATE TABLE roster_visibility(guild_id TEXT PRIMARY KEY, visible INTEGER)")
+        db.execute("CREATE TABLE disabled_modules(guild_id TEXT,module TEXT)")
+        db.execute("INSERT INTO guilds VALUES ('g1',1,%s,1)",(visible,))
+        db.execute("INSERT INTO roster_visibility VALUES ('g1',1)")
         db.commit()
         return db
 
@@ -44,12 +42,6 @@ class MainContextContract:
         with patch("raid_main_context.raid_plan.signups",return_value=[answer]),patch("bnet_auth.character_overview",return_value=chars),patch("discord_support.link_member",return_value=True):
             attach_main_context(db,"g1",[event])
         self.assertEqual(player["mainContext"],dict(name="Mainfixture",classToken="PALADIN"))
-
-
-class RaidMainContextTests(MainContextContract, unittest.TestCase):
-    def setUp(self):
-        self.db=sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
 
 
 @unittest.skipUnless(os.environ.get("GUILDWATCH_TEST_POSTGRES_DSN"), "isolated PostgreSQL DSN required")

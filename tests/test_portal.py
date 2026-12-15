@@ -1,10 +1,7 @@
-from database import execute_many, execute_portable, begin_raid_write, table_exists
+from database import execute_many, begin_raid_write, table_exists
 import json
-import sqlite3
 import os, tempfile, time, unittest, re
 from pathlib import Path
-tmp = tempfile.TemporaryDirectory()
-os.environ["GUILDSYNC_DB"] = str(Path(tmp.name)/"test.db")
 from app import app, connect
 from werkzeug.security import generate_password_hash
 from unittest.mock import patch
@@ -18,16 +15,16 @@ ORIGIN='https://guildsync.motrish.de'
 def fixture_session(username='leader'):
     sid=token_urlsafe(32)
     with connect() as db:
-        uid=execute_portable(db, 'SELECT id FROM users WHERE username=?',(username,)).fetchone()[0]
+        uid=db.execute('SELECT id FROM users WHERE username=%s',(username,)).fetchone()[0]
         subject='fixture-'+username
-        execute_portable(db, 'INSERT INTO bnet_identity VALUES (?,?) ON CONFLICT DO NOTHING',(subject,uid))
-        execute_portable(db, 'INSERT INTO web_sessions VALUES (?,?,?,?,?)',(sha256(sid.encode()).hexdigest(),uid,int(time.time())+3600,1,sha256(subject.encode()).hexdigest()))
+        db.execute('INSERT INTO bnet_identity VALUES (%s,%s) ON CONFLICT DO NOTHING',(subject,uid))
+        db.execute('INSERT INTO web_sessions VALUES (%s,%s,%s,%s,%s)',(sha256(sid.encode()).hexdigest(),uid,int(time.time())+3600,1,sha256(subject.encode()).hexdigest()))
     return sid
 
 def reset_postgres_fixture(db):
-    if isinstance(db, sqlite3.Connection):
-        return
     from psycopg import sql
+    if not re.fullmatch("gw_app_[0-9a-f]{32}", db.execute("SELECT current_schema()").fetchone()[0]):
+        raise RuntimeError("Run tests via tests/postgres_application.py in an isolated schema")
     tables = [name for name, in db.execute("""
         SELECT tablename FROM pg_tables WHERE schemaname=current_schema()
         AND tablename NOT IN ('portal_config','guildwatch_schema_versions')
@@ -43,20 +40,38 @@ class PortalTest(unittest.TestCase):
         app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,BNET_ORIGIN=ORIGIN,GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
         with connect() as db:
             reset_postgres_fixture(db)
-            for table in ("raid_dialog_tickets","raid_guest_plan_positions","discord_guest_signups","discord_raid_guests","bnet_character_specs","recipe_game_catalog","recipe_product_attempt","user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_layout","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_oauth_flows","discord_oauth_profiles","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_samples","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
-                execute_portable(db, "DELETE FROM "+table)
-            execute_portable(db, "INSERT INTO users(id,username,password,admin) VALUES (1,'leader',?,1)",(generate_password_hash("test-password-123"),))
-            execute_portable(db, "INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever','Guild A',1,1,'public',1,1,1)")
-            execute_portable(db, "INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar) VALUES ('g2','Forever','Guild B',1,1,'private',1)")
+            db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader',%s,1)",(generate_password_hash("test-password-123"),))
+            db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever','Guild A',1,1,'public',1,1,1)")
+            db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar) VALUES ('g2','Forever','Guild B',1,1,'private',1)")
             import hashlib
             for key,kind in (("upload-key","upload"),("read-key","calendar")):
-                execute_portable(db, "INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1',?,?,?,0)",(hashlib.sha256(key.encode()).hexdigest(),kind,kind))
-            execute_portable(db, "DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs')")
+                db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1',%s,%s,%s,0)",(hashlib.sha256(key.encode()).hexdigest(),kind,kind))
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_fingerprinted_assets_are_public_without_database_access(self):
+        from app import _backend
+        version = app.config["STATIC_ASSET_VERSIONS"]["portal.css"]
+        with patch.object(_backend, "connect", side_effect=AssertionError("Static assets accessed the database")):
+            fresh = self.c.get("/static/portal.css?v=" + version)
+            self.addCleanup(fresh.close)
+            self.assertEqual(fresh.status_code, 200)
+            self.assertEqual(fresh.headers["Cache-Control"], "public, max-age=31536000, immutable")
+            self.assertNotIn("Set-Cookie", fresh.headers)
+            cached = self.c.get("/static/portal.css?v=" + version, headers={"If-None-Match":fresh.headers["ETag"]})
+            self.assertEqual(cached.status_code, 304)
+            self.assertEqual(cached.headers["Cache-Control"], fresh.headers["Cache-Control"])
+            old = self.c.get("/static/portal.css?v=old")
+            self.addCleanup(old.close)
+            self.assertEqual(old.headers["Cache-Control"], "private, no-store")
+        login = self.c.get("/login")
+        self.assertEqual(login.headers["Cache-Control"], "private, no-store")
+        self.assertNotIn("recipe-search.js", login.text)
+        self.assertNotIn("raid-signup.js", login.text)
+
     def test_single_guild_navigation_and_settings_aliases(self):
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         guest=app.test_client()
         self.assertEqual(guest.get("/settings/account").status_code,403)
         self.assertEqual(guest.get("/settings/admin").status_code,403)
@@ -80,7 +95,7 @@ class PortalTest(unittest.TestCase):
 
     def test_compact_interface_keeps_actions_and_safety_information(self):
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.seed_events()
         self.login()
         calendar=self.c.get("/guild").text
@@ -110,7 +125,7 @@ class PortalTest(unittest.TestCase):
 
     def test_action_icons_preserve_labels_and_semantics(self):
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
         for path in ("/settings/account","/settings/admin/appearance","/settings/my-characters",
                      "/settings/guild","/guild/recipes","/guild/events/edit","/dashboard"):
@@ -130,7 +145,7 @@ class PortalTest(unittest.TestCase):
 
     def test_navigation_icons_are_local_and_accessible(self):
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
         html=self.c.get("/settings/account").text
         for key in ("dashboard","overview","guild","loot","roster","recipes","preferences",
@@ -148,8 +163,8 @@ class PortalTest(unittest.TestCase):
     def test_navigation_cleanup_legacy_routes_and_widgets(self):
         import dashboard_layout
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "INSERT INTO dashboard_layout VALUES (1,1,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,payload=excluded.payload",
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO dashboard_layout VALUES (1,1,%s) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,payload=excluded.payload",
                        (json.dumps({"order":["shortcuts","characters","calendar"],"hidden":["shortcuts","gear"]}),))
             self.assertEqual(dashboard_layout.load(db,1)["order"][:2],["characters","calendar"])
             self.assertEqual(dashboard_layout.load(db,1)["hidden"],["gear"])
@@ -186,7 +201,7 @@ class PortalTest(unittest.TestCase):
         self.assertTrue(validate_accent("classic","#ffffff"))
         self.assertTrue(validate_accent("light","#111111"))
         self.assertEqual(palette("classic","#000000"),PALETTES["classic"])
-        with connect() as db:execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+        with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
         html=self.c.get("/admin",follow_redirects=True).text
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
@@ -203,8 +218,8 @@ class PortalTest(unittest.TestCase):
 
     def test_public_landing_opt_in_and_xss(self):
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "UPDATE guilds SET visibility='private' WHERE id='g1'")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
         self.login()
         html=self.c.get("/admin",follow_redirects=True).text
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
@@ -221,15 +236,15 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("Öffentliche kommende Termine",html)
         self.assertNotIn("/guild/g1/overview",html)
         self.assertIn("English about",guest.get("/?lang=en").text)
-        with connect() as db:execute_portable(db, "UPDATE guilds SET visibility='public' WHERE id='g1'")
+        with connect() as db:db.execute("UPDATE guilds SET visibility='public' WHERE id='g1'")
         self.assertIn("Öffentliche kommende Termine",guest.get("/").text)
         self.assertIn("/guild/overview",guest.get("/").text)
         with connect() as db:
             events=[dict(id="web-open",source="web",revision=1,title="VisibleRaidTitle",startTime="2099-12-11T20:00:00",description="PrivateRaidNotes",raidLead="PrivateLeader",participantsComplete=True,participants=[dict(name="PrivateParticipant",status=6)]),
                     dict(id="web-hidden",source="web",revision=1,title="HiddenRaidTitle",startTime="2099-12-12T20:00:00"),
                     dict(id="web-old",source="web",revision=1,title="PastRaidTitle",startTime="2000-12-12T20:00:00")]
-            execute_portable(db, "INSERT INTO snapshots VALUES ('Forever','Guild A',1,?)",(json.dumps(dict(events=events,exportedAt=1)),))
-            execute_portable(db, "INSERT INTO hidden_events VALUES ('g1','web-hidden')")
+            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,%s)",(json.dumps(dict(events=events,exportedAt=1)),))
+            db.execute("INSERT INTO hidden_events VALUES ('g1','web-hidden')")
         html=guest.get("/?lang=en").text
         self.assertIn("VisibleRaidTitle",html)
         for value in ("PrivateRaidNotes","PrivateLeader","PrivateParticipant","HiddenRaidTitle","PastRaidTitle"):
@@ -237,12 +252,12 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/admin/landing",data={**data,"show_events":"0"}).status_code,303)
         self.assertNotIn("VisibleRaidTitle",guest.get("/").text)
         self.assertEqual(self.c.post("/admin/landing",data=data).status_code,303)
-        with connect() as db:execute_portable(db, "UPDATE guilds SET visibility='private' WHERE id='g1'")
+        with connect() as db:db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
         self.assertNotIn("VisibleRaidTitle",guest.get("/").text)
         self.assertEqual(self.c.post("/admin/landing",data={**data,"landing_enabled":"0"}).status_code,303)
         self.assertNotIn("&lt;script&gt;alert(1)&lt;/script&gt;",guest.get("/").text)
         self.assertEqual(self.c.get("/").location,"/dashboard")
-        with connect() as db:execute_portable(db, "UPDATE users SET admin=0 WHERE id=1")
+        with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
         self.assertEqual(self.c.post("/admin/landing",data=data).status_code,403)
 
     def test_localization_catalog_and_cache_isolation(self):
@@ -261,10 +276,10 @@ class PortalTest(unittest.TestCase):
         now=int(time.time())
         realm="Forever:EU:PvE:Alliance"
         with connect() as db:
-            execute_portable(db, "INSERT INTO armory_sections VALUES ('eu','test-mage','reputations',?,?)",(now,json.dumps({"reputations":[{"name":"Deutsch"}]})))
-            execute_portable(db, "INSERT INTO armory_sections VALUES ('eu','test-mage','reputations:en_US',?,?)",(now,json.dumps({"reputations":[{"name":"English"}]})))
-            execute_portable(db, "INSERT INTO armory_cache VALUES ('eu','test-mage',?,?)",(now,json.dumps([{"id":42,"name":"Deutsch","tooltip":[]}])) )
-            execute_portable(db, "INSERT INTO armory_cache VALUES ('eu','test-mage:en_US',?,?)",(now,json.dumps([{"id":42,"name":"English","tooltip":[]}])) )
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','reputations',%s,%s)",(now,json.dumps({"reputations":[{"name":"Deutsch"}]})))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','reputations:en_US',%s,%s)",(now,json.dumps({"reputations":[{"name":"English"}]})))
+            db.execute("INSERT INTO armory_cache VALUES ('eu','test-mage',%s,%s)",(now,json.dumps([{"id":42,"name":"Deutsch","tooltip":[]}])) )
+            db.execute("INSERT INTO armory_cache VALUES ('eu','test-mage:en_US',%s,%s)",(now,json.dumps([{"id":42,"name":"English","tooltip":[]}])) )
         with app.test_request_context():
             g.ui_language="en";g.wow_language="de"
             self.assertEqual(format_number(1234.5),"1,234.5")
@@ -279,17 +294,17 @@ class PortalTest(unittest.TestCase):
 
     def test_dashboard_statistics_missing_and_permissions(self):
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
         html=self.c.get("/dashboard").text
         self.assertIn('data-dashboard-widget="gear"',html)
         self.assertIn('data-dashboard-widget="raid_activity"',html)
         self.assertIn("Keine Cache-Daten",html)
         with connect() as db:
-            execute_portable(db, "INSERT INTO disabled_modules VALUES ('g1','loot')")
-            execute_portable(db, "INSERT INTO disabled_modules VALUES ('g1','signups')")
-            execute_portable(db, "INSERT INTO users(id,username,password) VALUES (2,'visitor','')")
-            execute_portable(db, "UPDATE guilds SET visibility='private' WHERE id='g1'")
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','loot')")
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','signups')")
+            db.execute("INSERT INTO users(id,username,password) VALUES (2,'visitor','')")
+            db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
         html=self.c.get("/dashboard").text
         self.assertNotIn('data-dashboard-widget="gear"',html)
         self.assertNotIn('data-dashboard-widget="raid_activity"',html)
@@ -300,7 +315,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn('data-dashboard-widget="guild_activity"',html)
 
     def test_dashboard_widget_order(self):
-        with connect() as db:execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+        with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
         html=self.c.get("/dashboard").text
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
@@ -316,7 +331,7 @@ class PortalTest(unittest.TestCase):
         self.assertLess(html.index('data-dashboard-widget="calendar"'),html.index('data-dashboard-widget="characters"'))
 
     def test_dashboard_widget_visibility(self):
-        with connect() as db:execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+        with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
         html=self.c.get("/dashboard").text
         self.assertIn('data-dashboard-widget="calendar"',html)
@@ -326,21 +341,21 @@ class PortalTest(unittest.TestCase):
         html=self.c.get("/dashboard").text
         self.assertNotIn('data-dashboard-widget="calendar"',html)
         self.assertNotIn('data-dashboard-widget="shortcuts"',html)
-        with connect() as db:execute_portable(db, "INSERT INTO disabled_modules VALUES ('g1','dashboard')")
+        with connect() as db:db.execute("INSERT INTO disabled_modules VALUES ('g1','dashboard')")
         self.c.post("/dashboard/layout",data=dict(csrf=csrf,visibility="available",visible=["calendar","characters"]))
         html=self.c.get("/dashboard").text
         self.assertNotIn('data-dashboard-widget="calendar"',html)
         self.assertNotIn('name="visible" value="calendar"',html)
         self.assertEqual(self.c.post("/dashboard/calendar",data=dict(csrf=csrf,mode="all")).status_code,404)
-        with connect() as db:execute_portable(db, "DELETE FROM disabled_modules WHERE guild_id='g1'")
+        with connect() as db:db.execute("DELETE FROM disabled_modules WHERE guild_id='g1'")
         self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="reset"))
         self.assertIn('data-dashboard-widget="calendar"',self.c.get("/dashboard").text)
 
     def test_dashboard_layout_storage_and_reset(self):
         import dashboard_layout as layout
         with connect() as db:
-            execute_portable(db, "INSERT INTO users(id,username,password) VALUES (2,'other','')")
-            execute_portable(db, "INSERT INTO dashboard_calendar VALUES (1,'off')")
+            db.execute("INSERT INTO users(id,username,password) VALUES (2,'other','')")
+            db.execute("INSERT INTO dashboard_calendar VALUES (1,'off')")
             layout.migrate(db)
             self.assertEqual(layout.load(db,1)["hidden"],["calendar"])
             self.assertEqual(layout.load(db,2),layout.normalize({}))
@@ -364,7 +379,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="reset")).status_code,303)
         with connect() as db:
             self.assertEqual(layout.load(db,1),layout.normalize({}))
-            self.assertIsNone(execute_portable(db, "SELECT mode FROM dashboard_calendar WHERE user_id=1").fetchone())
+            self.assertIsNone(db.execute("SELECT mode FROM dashboard_calendar WHERE user_id=1").fetchone())
 
     def test_local_asset_cache_and_reject_unsigned_sources(self):
         import io
@@ -446,8 +461,8 @@ class PortalTest(unittest.TestCase):
         page=self.c.get("/account",follow_redirects=True).get_data(as_text=True)
         self.assertIn('lang="en" data-wow-language="en"',page)
         with connect() as db:
-            self.assertEqual(tuple(execute_portable(db, "SELECT ui_language,wow_language FROM user_languages WHERE user_id=1").fetchone()),("en","en"))
-            execute_portable(db, "INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
+            self.assertEqual(tuple(db.execute("SELECT ui_language,wow_language FROM user_languages WHERE user_id=1").fetchone()),("en","en"))
+            db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
         self.assertEqual(self.c.get("/assets/wow/item/2840/tooltip").json["name"],"Copper Bar")
         self.c.post(url,data={"csrf":csrf,"field":"ui_language","value":"de"})
         page=self.c.get("/account",follow_redirects=True).get_data(as_text=True)
@@ -455,9 +470,9 @@ class PortalTest(unittest.TestCase):
 
     def test_setup_readiness_does_not_expose_secrets(self):
         with connect() as db:
-            execute_portable(db, "DELETE FROM guild_keys")
-            execute_portable(db, "DELETE FROM guilds")
-            execute_portable(db, "DELETE FROM users")
+            db.execute("DELETE FROM guild_keys")
+            db.execute("DELETE FROM guilds")
+            db.execute("DELETE FROM users")
         self.addCleanup(self.clear_setup_config)
         page=self.c.get("/setup",base_url=ORIGIN)
         self.assertEqual(page.status_code,200)
@@ -466,7 +481,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn("Anmeldung blockiert: Erzeuge zuerst",page.text)
         self.assertRegex(page.text,r'<button type="submit" aria-describedby="setup-blocked" disabled>[\s\S]*?<span class="action-label">Mit Battle.net anmelden</span></button>')
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('setup_token','fixture-private-digest')")
+            db.execute("INSERT INTO portal_config VALUES ('setup_token','fixture-private-digest')")
         page=self.c.get("/setup",base_url=ORIGIN)
         self.assertNotIn("fixture-private-digest",page.text)
         self.assertNotIn('id="setup-blocked"',page.text)
@@ -478,10 +493,10 @@ class PortalTest(unittest.TestCase):
 
     def test_setup_refuses_insecure_or_invalid_code_before_blizzard(self):
         with connect() as db:
-            execute_portable(db, "DELETE FROM guild_keys")
-            execute_portable(db, "DELETE FROM guilds")
-            execute_portable(db, "DELETE FROM users")
-            execute_portable(db, "INSERT INTO portal_config VALUES ('setup_token',?)",(sha256(b"setup").hexdigest(),))
+            db.execute("DELETE FROM guild_keys")
+            db.execute("DELETE FROM guilds")
+            db.execute("DELETE FROM users")
+            db.execute("INSERT INTO portal_config VALUES ('setup_token',%s)",(sha256(b"setup").hexdigest(),))
         self.addCleanup(self.clear_setup_config)
         with patch("bnet_portal.credentials") as credentials:
             for origin,token,expected in (("http://guildsync.motrish.de","setup",400),
@@ -492,16 +507,16 @@ class PortalTest(unittest.TestCase):
                 self.assertEqual(response.status_code,expected)
             credentials.assert_not_called()
         with connect() as db:
-            self.assertEqual(execute_portable(db, "SELECT count(*) FROM bnet_auth_flow").fetchone()[0],0)
-            self.assertEqual(execute_portable(db, "SELECT count(*) FROM portal_config WHERE name='setup_token'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_auth_flow").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM portal_config WHERE name='setup_token'").fetchone()[0],1)
 
     def test_setup_reports_safe_upstream_failure_details(self):
         from urllib.error import HTTPError, URLError
         with connect() as db:
-            execute_portable(db, "DELETE FROM guild_keys")
-            execute_portable(db, "DELETE FROM guilds")
-            execute_portable(db, "DELETE FROM users")
-            execute_portable(db, "INSERT INTO portal_config VALUES ('setup_token',?)",(sha256(b"setup").hexdigest(),))
+            db.execute("DELETE FROM guild_keys")
+            db.execute("DELETE FROM guilds")
+            db.execute("DELETE FROM users")
+            db.execute("INSERT INTO portal_config VALUES ('setup_token',%s)",(sha256(b"setup").hexdigest(),))
         self.addCleanup(self.clear_setup_config)
         page=self.c.get("/setup",base_url=ORIGIN)
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
@@ -524,16 +539,16 @@ class PortalTest(unittest.TestCase):
                 self.assertNotIn("fixture-secret",response.text)
                 self.assertIn("Zurück zur Einrichtung",response.text)
         with connect() as db:
-            self.assertEqual(execute_portable(db, "SELECT count(*) FROM bnet_auth_flow").fetchone()[0],0)
-            self.assertEqual(execute_portable(db, "SELECT count(*) FROM portal_config WHERE name='setup_token'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_auth_flow").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM portal_config WHERE name='setup_token'").fetchone()[0],1)
 
     def test_setup_single_guild(self):
         import hashlib
         with connect() as db:
-            execute_portable(db, "DELETE FROM guild_keys")
-            execute_portable(db, "DELETE FROM guilds")
-            execute_portable(db, "DELETE FROM users")
-            execute_portable(db, "INSERT INTO portal_config VALUES ('setup_token',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+            db.execute("DELETE FROM guild_keys")
+            db.execute("DELETE FROM guilds")
+            db.execute("DELETE FROM users")
+            db.execute("INSERT INTO portal_config VALUES ('setup_token',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
                        (hashlib.sha256(b"setup").hexdigest(),))
         self.addCleanup(self.clear_setup_config)
         def csrf(path):
@@ -543,7 +558,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/setup",data={**data,"region":"bad"}).status_code,400)
         self.oauth(self.c,path="/setup",subject="fixture-setup",data=data)
         with connect() as db:
-            gid,visibility=execute_portable(db, "SELECT id,visibility FROM guilds").fetchone()
+            gid,visibility=db.execute("SELECT id,visibility FROM guilds").fetchone()
             self.assertEqual(visibility,"private")
         self.assertEqual(self.c.get("/setup").status_code,404)
         self.assertEqual(self.c.get("/").location,"/dashboard")
@@ -560,13 +575,13 @@ class PortalTest(unittest.TestCase):
     def test_guild_roles(self):
         self.addCleanup(self.clear_setup_config)
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "UPDATE users SET admin=0 WHERE id=1")
-            execute_portable(db, "UPDATE guilds SET visibility='private' WHERE id='g1'")
-            execute_portable(db, "INSERT INTO users VALUES (2,'helper',?,0)",(generate_password_hash("test-password-123"),))
-            execute_portable(db, "INSERT INTO users VALUES (3,'outsider','unused',0)")
-            key = execute_portable(db, "INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','member-key','viewer','helper',0) RETURNING id").fetchone()[0]
-            execute_portable(db, "INSERT INTO members VALUES ('g1',2,?)",(key,))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+            db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
+            db.execute("INSERT INTO users VALUES (2,'helper',%s,0)",(generate_password_hash("test-password-123"),))
+            db.execute("INSERT INTO users VALUES (3,'outsider','unused',0)")
+            key = db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','member-key','viewer','helper',0) RETURNING id").fetchone()[0]
+            db.execute("INSERT INTO members VALUES ('g1',2,%s)",(key,))
         self.login()
         member = app.test_client()
         visitor = app.test_client()
@@ -611,17 +626,17 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post(f"/guild/g1/keys/{key}/revoke",data=dict(csrf=owner_csrf)).status_code,302)
         self.assertEqual(member.post(edit,data=data).status_code,404)
         with connect() as db:
-            self.assertIsNone(execute_portable(db, "SELECT role FROM guild_roles WHERE user_id=2").fetchone())
-            self.assertIsNotNone(execute_portable(db, "SELECT 1 FROM security_audit WHERE action='role.assign.raid_leader.2' AND actor=1").fetchone())
+            self.assertIsNone(db.execute("SELECT role FROM guild_roles WHERE user_id=2").fetchone())
+            self.assertIsNotNone(db.execute("SELECT 1 FROM security_audit WHERE action='role.assign.raid_leader.2' AND actor=1").fetchone())
 
     def test_module_switches(self):
         from discord_bot import configs, current_config
         self.addCleanup(self.clear_setup_config)
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "INSERT INTO guild_view_visibility VALUES ('g1','loot',1)")
-            execute_portable(db, "INSERT INTO guild_view_data VALUES ('g1','loot',1,'[]')")
-            execute_portable(db, "INSERT INTO discord_config(guild_id,server_id,loot_news) VALUES ('g1','123456789012345678',1)")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO guild_view_visibility VALUES ('g1','loot',1)")
+            db.execute("INSERT INTO guild_view_data VALUES ('g1','loot',1,'[]')")
+            db.execute("INSERT INTO discord_config(guild_id,server_id,loot_news) VALUES ('g1','123456789012345678',1)")
         self.login()
         page=self.c.get("/settings/admin/modules").text
         csrf=re.search(r'name="csrf" value="([^"]+)"',page).group(1)
@@ -649,8 +664,8 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(current_config("g1")["loot_news"],1)
         self.assertEqual(app.test_client().get("/guild/g1/modules/loot",follow_redirects=True).status_code,200)
         with connect() as db:
-            self.assertEqual(execute_portable(db, "SELECT payload FROM guild_view_data WHERE module='loot'").fetchone()[0],"[]")
-            execute_portable(db, "UPDATE users SET admin=0 WHERE id=1")
+            self.assertEqual(db.execute("SELECT payload FROM guild_view_data WHERE module='loot'").fetchone()[0],"[]")
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
         self.assertEqual(save([]),403)
 
     def test_privacy_export_and_confirmed_deletion(self):
@@ -666,25 +681,25 @@ class PortalTest(unittest.TestCase):
                    participants=[dict(name="Memberchar",status=6,role="T"),
                                  dict(name="Otherchar",status=6,role="H")])
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "INSERT INTO users VALUES (2,'privacy-member','excluded-credential',0)")
-            execute_portable(db, "INSERT INTO users VALUES (3,'other-private-user','other-secret',0)")
-            execute_portable(db, "INSERT INTO character_claims VALUES ('g1','memberchar',2,'Memberchar')")
-            execute_portable(db, "INSERT INTO event_signups VALUES ('g1','web-privacy',2,'memberchar','Memberchar','T',6,'')")
-            execute_portable(db, "INSERT INTO event_signups VALUES ('g1','web-privacy',3,'otherchar','Otherchar','H',6,'')")
-            execute_portable(db, "INSERT INTO snapshots VALUES ('Forever','Guild A',1,?)",(json.dumps(dict(events=[event],exportedAt=1)),))
-            execute_portable(db, "INSERT INTO personal_feeds VALUES (?,'g1',2,'Memberchar',1)",(sha256(personal_token.encode()).hexdigest(),))
-            execute_portable(db, "INSERT INTO account_calendars VALUES (?,2,'all',1)",(sha256(calendar_token.encode()).hexdigest(),))
-            execute_portable(db, "INSERT INTO user_languages VALUES (2,'en','de')")
-            execute_portable(db, "INSERT INTO bnet_recovery VALUES (2,'fixture-recovery-secret',?)",(int(time.time())+600,))
-            execute_portable(db, "INSERT INTO security_audit(stamp,actor,action,guild_id) VALUES (?,2,'fixture.action','g1')",(int(time.time()),))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO users VALUES (2,'privacy-member','excluded-credential',0)")
+            db.execute("INSERT INTO users VALUES (3,'other-private-user','other-secret',0)")
+            db.execute("INSERT INTO character_claims VALUES ('g1','memberchar',2,'Memberchar')")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-privacy',2,'memberchar','Memberchar','T',6,'')")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-privacy',3,'otherchar','Otherchar','H',6,'')")
+            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,%s)",(json.dumps(dict(events=[event],exportedAt=1)),))
+            db.execute("INSERT INTO personal_feeds VALUES (%s,'g1',2,'Memberchar',1)",(sha256(personal_token.encode()).hexdigest(),))
+            db.execute("INSERT INTO account_calendars VALUES (%s,2,'all',1)",(sha256(calendar_token.encode()).hexdigest(),))
+            db.execute("INSERT INTO user_languages VALUES (2,'en','de')")
+            db.execute("INSERT INTO bnet_recovery VALUES (2,'fixture-recovery-secret',%s)",(int(time.time())+600,))
+            db.execute("INSERT INTO security_audit(stamp,actor,action,guild_id) VALUES (%s,2,'fixture.action','g1')",(int(time.time()),))
         sid=fixture_session("privacy-member")
         other_sid=fixture_session("privacy-member")
         with connect() as db:
-            execute_portable(db, "INSERT INTO discord_account_links VALUES ('fixture-privacy-member',?,'member-discord',1)",(did,))
-            execute_portable(db, "INSERT INTO discord_oauth_profiles VALUES (?,?,?,1)",(did,avatar,did))
-            execute_portable(db, "INSERT INTO discord_oauth_flows VALUES ('flow','sid','fixture-privacy-member','verifier','fingerprint',?)",(int(time.time())+600,))
-            execute_portable(db, "INSERT INTO bnet_auth_flow VALUES ('refresh-flow','state',?,?)",
+            db.execute("INSERT INTO discord_account_links VALUES ('fixture-privacy-member',%s,'member-discord',1)",(did,))
+            db.execute("INSERT INTO discord_oauth_profiles VALUES (%s,%s,%s,1)",(did,avatar,did))
+            db.execute("INSERT INTO discord_oauth_flows VALUES ('flow','sid','fixture-privacy-member','verifier','fingerprint',%s)",(int(time.time())+600,))
+            db.execute("INSERT INTO bnet_auth_flow VALUES ('refresh-flow','state',%s,%s)",
                        (json.dumps(dict(mode="refresh",session=sha256(other_sid.encode()).hexdigest())),int(time.time())+600))
         with member.session_transaction(base_url=ORIGIN) as sess:sess["sid"]=sid
         page=member.get("/account",follow_redirects=True,base_url=ORIGIN)
@@ -716,7 +731,7 @@ class PortalTest(unittest.TestCase):
                 start=post("/account/privacy/delete",confirm="DELETE")
                 self.assertEqual(start.status_code,200)
                 with connect() as db:
-                    self.assertIsNotNone(execute_portable(db, "SELECT id FROM users WHERE id=2").fetchone())
+                    self.assertIsNotNone(db.execute("SELECT id FROM users WHERE id=2").fetchone())
                 target=unescape(re.search(r'id="bnet-continue" href="([^"]+)"',start.text).group(1))
                 state=parse_qs(urlsplit(target).query)["state"][0]
                 callback="/account/battlenet/callback?"+urlencode(dict(state=state,code="fixture-code"))
@@ -726,22 +741,20 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(authorize("other-subject").status_code,403)
         self.assertEqual(authorize("fixture-privacy-member").status_code,303)
         with connect() as db:
-            self.assertIsNone(execute_portable(db, "SELECT 1 FROM users WHERE id=2").fetchone())
-            self.assertIsNotNone(execute_portable(db, "SELECT 1 FROM users WHERE id=3").fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM users WHERE id=2").fetchone())
+            self.assertIsNotNone(db.execute("SELECT 1 FROM users WHERE id=3").fetchone())
             for table in ("event_signups","character_claims","personal_feeds","account_calendars","user_languages","web_sessions","bnet_recovery"):
-                self.assertIsNone(execute_portable(db, "SELECT 1 FROM "+table+" WHERE user_id=2").fetchone(),table)
+                self.assertIsNone(db.execute("SELECT 1 FROM "+table+" WHERE user_id=2").fetchone(),table)
             for table in ("discord_account_links","discord_oauth_profiles","discord_oauth_flows","bnet_auth_flow"):
-                self.assertEqual(execute_portable(db, "SELECT count(*) FROM "+table).fetchone()[0],0,table)
-            self.assertIsNone(execute_portable(db, "SELECT 1 FROM security_audit WHERE actor=2").fetchone())
-            self.assertIsNotNone(execute_portable(db, "SELECT 1 FROM security_audit WHERE action='account.delete' AND actor IS NULL").fetchone())
-            data=json.loads(execute_portable(db, "SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
+                self.assertEqual(db.execute("SELECT count(*) FROM "+table).fetchone()[0],0,table)
+            self.assertIsNone(db.execute("SELECT 1 FROM security_audit WHERE actor=2").fetchone())
+            self.assertIsNotNone(db.execute("SELECT 1 FROM security_audit WHERE action='account.delete' AND actor IS NULL").fetchone())
+            data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
             self.assertEqual(data["events"][0]["participants"],[dict(name="Otherchar",status=6,role="H")])
             self.assertNotIn("creatorUserId",data["events"][0])
             self.assertNotIn("creatorName",data["events"][0])
             self.assertEqual(data["events"][0]["raidLead"],"")
             self.assertEqual(data["events"][0]["revision"],2)
-            if isinstance(db, sqlite3.Connection):
-                self.assertEqual(execute_portable(db, "PRAGMA foreign_key_check").fetchall(),[])
         copied=app.test_client()
         with copied.session_transaction(base_url=ORIGIN) as sess:sess["sid"]=other_sid
         self.assertEqual(copied.get("/dashboard",base_url=ORIGIN).status_code,403)
@@ -754,13 +767,13 @@ class PortalTest(unittest.TestCase):
         self.c.get("/account",follow_redirects=True)
         with self.c.session_transaction() as sess:csrf=sess["csrf"]
         for admin in (1,0):
-            with connect() as db:execute_portable(db, "UPDATE users SET admin=? WHERE id=1",(admin,))
+            with connect() as db:db.execute("UPDATE users SET admin=%s WHERE id=1",(admin,))
             self.assertEqual(self.c.post("/account/privacy/delete",data=dict(csrf=csrf,confirm="DELETE")).status_code,409)
-        with connect() as db:self.assertIsNotNone(execute_portable(db, "SELECT 1 FROM users WHERE id=1").fetchone())
+        with connect() as db:self.assertIsNotNone(db.execute("SELECT 1 FROM users WHERE id=1").fetchone())
 
     def test_warcraft_logs_control_center(self):
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.c.get("/")
         with self.c.session_transaction() as session: csrf=session["csrf"]
         path="/admin/warcraft-logs"
@@ -784,11 +797,11 @@ class PortalTest(unittest.TestCase):
             network.assert_not_called()
         with connect() as db:
             self.assertFalse(__import__("warcraft_logs").config(db)["enabled"])
-            execute_portable(db, "DELETE FROM portal_config WHERE name='warcraft_logs'")
+            db.execute("DELETE FROM portal_config WHERE name='warcraft_logs'")
 
     def test_admin_sections_permissions_and_isolation(self):
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES (\'site_guild\',\'g1\')")
+            db.execute("INSERT INTO portal_config VALUES (\'site_guild\',\'g1\')")
         self.login()
         sections={"appearance":"logo","blizzard":"bnet_client","warcraft-logs":"wcl_client","discord":"client_id","landing":"landing_enabled","modules":"confirm"}
         for section in sections:
@@ -802,14 +815,14 @@ class PortalTest(unittest.TestCase):
             if section!="warcraft-logs": self.assertNotIn('name="wcl_client"',page.text)
         self.assertEqual(self.c.get("/settings/admin/unknown").status_code,404)
         with connect() as db:
-            execute_portable(db, "UPDATE users SET admin=0 WHERE id=1")
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
         for section in sections:
             self.assertEqual(self.c.get("/settings/admin/"+section).status_code,403)
         self.assertNotIn('href="/settings/admin/appearance"',self.c.get("/settings/account").text)
 
     def test_guild_settings_sections(self):
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
         markers={"access":'name="kind"',"members":'name="slug"',"professions":'name="visible"',"discord":'id="discord"',"loot":'name="loot"',"events":"Einzelne Events"}
         for section,marker in markers.items():
@@ -825,9 +838,9 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn('name="slug"',general)
         self.assertNotIn('name="kind"',general)
         with connect() as db:
-            execute_portable(db, "UPDATE users SET admin=0 WHERE id=1")
-            execute_portable(db, "INSERT INTO users(id,username,password) VALUES (2,'newowner','unused')")
-            execute_portable(db, "UPDATE guilds SET owner=2 WHERE id='g1'")
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+            db.execute("INSERT INTO users(id,username,password) VALUES (2,'newowner','unused')")
+            db.execute("UPDATE guilds SET owner=2 WHERE id='g1'")
         for section in markers:
             self.assertEqual(self.c.get("/settings/guild/"+section).status_code,404)
 
@@ -836,7 +849,7 @@ class PortalTest(unittest.TestCase):
         from PIL import Image
         self.addCleanup(self.clear_setup_config)
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.assertEqual(self.c.get("/admin",follow_redirects=True).status_code,403)
         self.login()
         page=self.c.get("/admin",follow_redirects=True)
@@ -861,7 +874,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/admin",data={**data,"reset_logo":"1"}).status_code,302)
         self.assertEqual(guest.get("/site/logo.png").status_code,404)
         with connect() as db:
-            execute_portable(db, "UPDATE users SET admin=0 WHERE id=1")
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
         self.assertEqual(self.c.post("/admin",data=data).status_code,403)
 
     def test_discord_and_web_share_signup(self):
@@ -871,52 +884,52 @@ class PortalTest(unittest.TestCase):
         self.login()
         server="123456789012345678";channel="223456789012345678";message="323456789012345678";did="423456789012345678"
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
-            execute_portable(db, "INSERT INTO bnet_main VALUES ('g1',1,'main')")
-            execute_portable(db, "INSERT INTO bnet_characters VALUES (1,'eu',100,'main','Main',?)",(int(time.time()),))
-            execute_portable(db, "INSERT INTO bnet_character_classes VALUES (1,'eu',100,'SHAMAN')")
-            execute_portable(db, "INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
-            execute_portable(db, "INSERT INTO discord_config(guild_id,server_id,raid_channel,enabled) VALUES ('g1',?,?,1)",(server,channel))
-            execute_portable(db, "INSERT INTO discord_account_links VALUES ('fixture-leader',?,'example',0)",(did,))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
+            db.execute("INSERT INTO bnet_main VALUES ('g1',1,'main')")
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'main','Main',%s)",(int(time.time()),))
+            db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',100,'SHAMAN')")
+            db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
+            db.execute("INSERT INTO discord_config(guild_id,server_id,raid_channel,enabled) VALUES ('g1',%s,%s,1)",(server,channel))
+            db.execute("INSERT INTO discord_account_links VALUES ('fixture-leader',%s,'example',0)",(did,))
         page=self.c.get("/guild/g1",follow_redirects=True)
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
         self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00",capacity="1")).status_code,302)
         event=self.c.get("/api/v1/guilds/g1/events").json["events"][0];eid=event["id"]
-        with connect() as db:execute_portable(db, "INSERT INTO discord_raid_posts VALUES (?,?,?,?,?,?)",("g1",eid,server,channel,message,"1:fixture"))
+        with connect() as db:db.execute("INSERT INTO discord_raid_posts VALUES (%s,%s,%s,%s,%s,%s)",("g1",eid,server,channel,message,"1:fixture"))
         self.assertEqual(discord_respond(connect,server,channel,message,did,"6",class_token="SHAMAN",spec="shaman_restoration"),"6")
-        with connect() as db:self.assertEqual(tuple(execute_portable(db, "SELECT role,spec FROM event_signups").fetchone()),("H","shaman_restoration"))
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("H","shaman_restoration"))
         with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,did,"6","D",class_token="MAGE")
         self.assertIn("Main · Angemeldet",self.c.get("/guild/g1",follow_redirects=True).text)
         other="623456789012345678"
         with connect() as db:
-            execute_portable(db, "INSERT INTO users VALUES (2,'second','',1)")
-            execute_portable(db, "INSERT INTO bnet_identity VALUES ('second-subject',2)")
-            execute_portable(db, "INSERT INTO character_claims VALUES ('g1','second',2,'Second')")
-            execute_portable(db, "INSERT INTO discord_account_links VALUES ('second-subject',?,'second',0)",(other,))
+            db.execute("INSERT INTO users VALUES (2,'second','',1)")
+            db.execute("INSERT INTO bnet_identity VALUES ('second-subject',2)")
+            db.execute("INSERT INTO character_claims VALUES ('g1','second',2,'Second')")
+            db.execute("INSERT INTO discord_account_links VALUES ('second-subject',%s,'second',0)",(other,))
         self.assertEqual(discord_respond(connect,server,channel,message,other,"6","T"),"5")
         self.assertEqual(discord_respond(connect,server,channel,message,other,"remove"),"remove")
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(csrf=csrf,event=eid,character="main",role="T",status="8",revision="1")).status_code,302)
-        with connect() as db:self.assertEqual(tuple(execute_portable(db, "SELECT role,status FROM event_signups").fetchone()),("T",8))
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,status FROM event_signups").fetchone()),("T",8))
         # A stale Discord post or direct web POST cannot mutate frozen signups.
         from raid_signup import discord_choices
         with connect() as db:
-            frozen = [tuple(row) for row in execute_portable(db, "SELECT * FROM event_signups")]
-            execute_portable(db, "INSERT INTO disabled_modules VALUES ('g1','signups')")
+            frozen = [tuple(row) for row in db.execute("SELECT * FROM event_signups")]
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','signups')")
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(csrf=csrf,event=eid,character="main",role="T",status="6",revision="1")).status_code,404)
         for action in (lambda: discord_choices(connect,server,channel,message,did),
                        lambda: discord_respond(connect,server,channel,message,did,"remove")):
             with self.assertRaises(HTTPException):action()
         with connect() as db:
-            self.assertEqual([tuple(row) for row in execute_portable(db, "SELECT * FROM event_signups")],frozen)
-            execute_portable(db, "DELETE FROM disabled_modules WHERE guild_id='g1' AND module='signups'")
-            execute_portable(db, "INSERT INTO disabled_modules VALUES ('g1','discord')")
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM event_signups")],frozen)
+            db.execute("DELETE FROM disabled_modules WHERE guild_id='g1' AND module='signups'")
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','discord')")
         with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,did,"remove")
         with connect() as db:
-            self.assertEqual([tuple(row) for row in execute_portable(db, "SELECT * FROM event_signups")],frozen)
-            execute_portable(db, "DELETE FROM disabled_modules WHERE guild_id='g1' AND module='discord'")
+            self.assertEqual([tuple(row) for row in db.execute("SELECT * FROM event_signups")],frozen)
+            db.execute("DELETE FROM disabled_modules WHERE guild_id='g1' AND module='discord'")
         self.assertEqual(discord_respond(connect,server,channel,message,did,"remove"),"remove")
-        with connect() as db:self.assertEqual(execute_portable(db, "SELECT count(*) FROM event_signups").fetchone()[0],0)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
         with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,"523456789012345678","6","T")
         with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,did,"6","T",revision="2")
 
@@ -924,79 +937,79 @@ class PortalTest(unittest.TestCase):
         self.addCleanup(self.clear_setup_config)
         self.login()
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
         page=self.c.get("/guild/g1",follow_redirects=True)
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
         path="/guild/events/edit"
         data=dict(csrf=csrf,action="save",title="Weekly raid",event_type="raid",start="2099-12-11T20:00",repeat_count="3",repeat_days="7",limit_T="1",reminder_minutes="30")
         self.assertEqual(self.c.post(path,data=data).status_code,302)
         with connect() as db:
-            events=json.loads(execute_portable(db, "SELECT payload FROM snapshots").fetchone()[0])["events"]
+            events=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"]
             self.assertEqual([e["startTime"][:10] for e in events],["2099-12-11","2099-12-18","2099-12-25"])
             self.assertTrue(all(e["roleLimits"]["T"]==1 and e["reminderMinutes"]==30 for e in events))
             eid=events[0]["id"]
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(csrf=csrf,event=eid,character="main",role="T",status="6",revision="1")).status_code,302)
         self.assertEqual(self.c.post(path,data=dict(csrf=csrf,action="roster",id=eid,revision="1",participant="1",role="H",status="3")).status_code,302)
-        with connect() as db:self.assertEqual(tuple(execute_portable(db, "SELECT role,status FROM event_signups").fetchone()),("H",3))
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,status FROM event_signups").fetchone()),("H",3))
         self.assertEqual(self.c.post(path,data=dict(csrf=csrf,action="roster",id=eid,revision="1",participant="1",role="H",status="remove")).status_code,302)
-        with connect() as db:self.assertEqual(execute_portable(db, "SELECT count(*) FROM event_signups").fetchone()[0],0)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
 
     def test_raid_specialization_and_raidlead(self):
         self.addCleanup(self.clear_setup_config)
         self.login()
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
-            execute_portable(db, "INSERT INTO bnet_characters VALUES (1,'eu',100,'main','Main',?)",(int(time.time()),))
-            execute_portable(db, "INSERT INTO bnet_character_classes VALUES (1,'eu',100,'DRUID')")
-            execute_portable(db, "INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'main','Main',%s)",(int(time.time()),))
+            db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',100,'DRUID')")
+            db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
         csrf=re.search(r'name="csrf" value="([^"]+)"',self.c.get("/guild/g1",follow_redirects=True).text).group(1)
         self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",raid_lead="Main",event_type="raid",start="2099-12-11T20:00",limit_R="5")).status_code,302)
         event=self.c.get("/api/v1/guilds/g1/events").json["events"][0]
         self.assertEqual(event["raidLead"],"Main")
         args=dict(csrf=csrf,event=event["id"],character="main",spec="druid_balance",status="6",revision="1")
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=args).status_code,302)
-        with connect() as db:self.assertEqual(tuple(execute_portable(db, "SELECT role,spec FROM event_signups").fetchone()),("R","druid_balance"))
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("R","druid_balance"))
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="mage_fire")).status_code,400)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,role="T")).status_code,400)
         self.assertIn("Gleichgewicht (Eule)",self.c.get("/guild/g1",follow_redirects=True).text)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="druid_feral_t")).status_code,302)
-        with connect() as db:self.assertEqual(tuple(execute_portable(db, "SELECT role,spec FROM event_signups").fetchone()),("T","druid_feral_t"))
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("T","druid_feral_t"))
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="druid_feral_m")).status_code,302)
-        with connect() as db:self.assertEqual(tuple(execute_portable(db, "SELECT role,spec FROM event_signups").fetchone()),("M","druid_feral_m"))
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("M","druid_feral_m"))
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="")).status_code,409)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="druid_feral")).status_code,400)
         change=dict(args,action="spec",expected_spec="druid_feral_m",expected_status="6",spec="druid_restoration")
         change.pop("status",None)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=change).status_code,302)
-        with connect() as db:self.assertEqual(tuple(execute_portable(db, "SELECT role,spec,status FROM event_signups").fetchone()),("H","druid_restoration",6))
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec,status FROM event_signups").fetchone()),("H","druid_restoration",6))
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=change).status_code,409)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(change,expected_spec="druid_restoration",spec="mage_fire")).status_code,400)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,status="remove")).status_code,302)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=change).status_code,409)
-        with connect() as db:self.assertEqual(execute_portable(db, "SELECT count(*) FROM event_signups").fetchone()[0],0)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
 
     def test_raidlead_defaults_to_creator_and_preserves_override(self):
         self.addCleanup(self.clear_setup_config)
         self.login()
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
-            execute_portable(db, "INSERT INTO bnet_main VALUES ('g1',1,'main')")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
+            db.execute("INSERT INTO bnet_main VALUES ('g1',1,'main')")
         path="/guild/events/edit"
         page=self.c.get(path)
         self.assertIn('name="raid_lead" maxlength="100" value="Main"',page.text)
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
         data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00")
         self.assertEqual(self.c.post(path,data=data).status_code,302)
-        with connect() as db:event=json.loads(execute_portable(db, "SELECT payload FROM snapshots").fetchone()[0])["events"][0]
+        with connect() as db:event=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"][0]
         self.assertEqual(event["raidLead"],"Main")
         self.assertEqual(event["creatorName"],"Main")
         self.assertEqual(self.c.post(path,data=dict(data,id=event["id"],revision=1,raid_lead="Other")).status_code,302)
         self.assertIn('value="Other"',self.c.get(path+"?id="+event["id"]).text)
         self.assertEqual(self.c.post(path,data=dict(data,id=event["id"],revision=2,raid_lead="")).status_code,302)
-        with connect() as db:event=json.loads(execute_portable(db, "SELECT payload FROM snapshots").fetchone()[0])["events"][0]
+        with connect() as db:event=json.loads(db.execute("SELECT payload FROM snapshots").fetchone()[0])["events"][0]
         self.assertEqual(event["raidLead"],"Main")
         board=self.c.get("/guild/g1",follow_redirects=True).text
         self.assertIn("web-raid-roles",board)
@@ -1006,8 +1019,8 @@ class PortalTest(unittest.TestCase):
     def test_event_signup(self):
         self.addCleanup(self.clear_setup_config)
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_many(db, "INSERT INTO character_claims VALUES ('g1',?,1,?)",[("main","Main"),("alt","Alt")])
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            execute_many(db, "INSERT INTO character_claims VALUES ('g1',%s,1,%s)",[("main","Main"),("alt","Alt")])
         self.login()
         csrf=re.search(r'name="csrf" value="([^"]+)"',self.c.get("/guild/g1",follow_redirects=True).text).group(1)
         self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00"))
@@ -1021,11 +1034,11 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(reply(csrf="bad"),400)
         self.assertEqual(reply(character="unclaimed"),403)
         with connect() as db:
-            execute_portable(db, "INSERT INTO disabled_modules VALUES ('g1','signups')")
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','signups')")
         self.assertEqual(reply(),404)
         self.assertNotIn("/events/respond",self.c.get("/guild/g1",follow_redirects=True).text)
         with connect() as db:
-            execute_portable(db, "DELETE FROM disabled_modules WHERE module='signups'")
+            db.execute("DELETE FROM disabled_modules WHERE module='signups'")
         self.assertEqual(reply(revision="2"),409)
         self.assertEqual(reply(role="bad"),400)
         self.assertEqual(reply(),302)
@@ -1041,13 +1054,13 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("role",event()["participants"][0])
         self.assertIn("Main · Angemeldet",self.c.get("/guild/g1",follow_redirects=True).text)
         with connect() as db:
-            execute_portable(db, "UPDATE guilds SET owner=NULL WHERE id='g1'")
-            execute_portable(db, "UPDATE users SET admin=0 WHERE id=1")
-            execute_portable(db, "INSERT INTO raid_role_visibility VALUES ('g1',1)")
+            db.execute("UPDATE guilds SET owner=NULL WHERE id='g1'")
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+            db.execute("INSERT INTO raid_role_visibility VALUES ('g1',1)")
         self.assertEqual(reply(),403)
         with connect() as db:
-            key=execute_portable(db, "INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','test','viewer','test',0) RETURNING id").fetchone()[0]
-            execute_portable(db, "INSERT INTO members VALUES ('g1',1,?)",(key,))
+            key=db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','test','viewer','test',0) RETURNING id").fetchone()[0]
+            db.execute("INSERT INTO members VALUES ('g1',1,%s)",(key,))
         self.assertEqual(reply(character="alt",role="T",status="8"),302)
         self.assertEqual(event()["participants"],[dict(name="Alt",role="T",status=8)])
         self.assertEqual(event()["signedCount"],0)
@@ -1055,16 +1068,16 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(reply(status="remove"),302)
         self.assertEqual(event()["participants"],[])
         with connect() as db:
-            execute_portable(db, "INSERT INTO hidden_events VALUES ('g1',?)",(eid,))
+            db.execute("INSERT INTO hidden_events VALUES ('g1',%s)",(eid,))
         self.assertEqual(reply(),404)
         with connect() as db:
-            execute_portable(db, "UPDATE guild_keys SET revoked=1 WHERE id=?",(key,))
+            db.execute("UPDATE guild_keys SET revoked=1 WHERE id=%s",(key,))
         self.assertEqual(reply(),403)
 
     def test_native_calendar_crud(self):
         self.addCleanup(self.clear_setup_config)
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         path="/guild/events/edit"
         self.assertEqual(self.c.get(path).status_code,404)
         self.login()
@@ -1092,22 +1105,21 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post(path,data={**delete,"confirm":"1"}).status_code,302)
         self.assertEqual(self.c.get("/api/v1/guilds/g1/events").json["events"],[])
         with connect() as db:
-            self.assertIsNone(execute_portable(db, "SELECT 1 FROM hidden_events WHERE event_id=?",(event["id"],)).fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM hidden_events WHERE event_id=%s",(event["id"],)).fetchone())
         self.assertEqual(self.upload().status_code,410)
 
     def clear_setup_config(self):
         with connect() as db:
-            execute_portable(db, "DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences')")
-            if not isinstance(db, sqlite3.Connection):
-                execute_portable(db, "DELETE FROM site_binary_config")
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences')")
+            db.execute("DELETE FROM site_binary_config")
 
     def upload(self,key="upload-key",payload=None):
         return self.c.post("/api/v1/sync/calendar",json=payload or self.payload,headers={"Authorization":"Bearer "+key})
     def seed_events(self,payload=None):
         data = payload or self.payload
         with connect() as db:
-            realm = execute_portable(db, "SELECT realm FROM guilds WHERE id='g1'").fetchone()[0]
-            execute_portable(db, "INSERT INTO snapshots VALUES (?,?,?,?) ON CONFLICT(realm,guild) DO UPDATE SET exported=excluded.exported,payload=excluded.payload",(realm,data["guild"],data["exportedAt"],json.dumps(data)))
+            realm = db.execute("SELECT realm FROM guilds WHERE id='g1'").fetchone()[0]
+            db.execute("INSERT INTO snapshots VALUES (%s,%s,%s,%s) ON CONFLICT(realm,guild) DO UPDATE SET exported=excluded.exported,payload=excluded.payload",(realm,data["guild"],data["exportedAt"],json.dumps(data)))
 
     def login(self):
         with self.c.session_transaction() as s:s["sid"]=fixture_session()
@@ -1144,9 +1156,9 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.get("/guild/g2/calendar.ics").status_code,404)
         self.assertIn("Testmage",self.c.get("/guild/g1",follow_redirects=True).get_data(as_text=True))
         self.assertIn("Test raid",self.c.get("/guild/g1/calendar.ics").get_data(as_text=True))
-        with connect() as db: execute_portable(db, "UPDATE guilds SET names=0 WHERE id='g1'")
+        with connect() as db: db.execute("UPDATE guilds SET names=0 WHERE id='g1'")
         self.assertNotIn("Testmage",self.c.get("/api/v1/guilds/g1/events").get_data(as_text=True))
-        with connect() as db: execute_portable(db, "INSERT INTO hidden_events VALUES ('g1','1')")
+        with connect() as db: db.execute("INSERT INTO hidden_events VALUES ('g1','1')")
         self.assertNotIn("Test raid",self.c.get("/guild/g1/calendar.ics").get_data(as_text=True))
     def test_login_settings_and_csrf(self):
         self.assertEqual(self.c.get("/guild/g1/settings",follow_redirects=True).status_code,404)
@@ -1165,8 +1177,8 @@ class PortalTest(unittest.TestCase):
         legendary = dict(id=14,name="Legendärer Ring",quality=5,slot="Ring 1",slotType="FINGER_1")
         rare = dict(id=13,name="Seltener Stab",quality=3,slot="Waffe",slotType="MAIN_HAND")
         with connect() as db:
-            execute_portable(db, "UPDATE guilds SET realm=? WHERE id='g1'",(realm,))
-            execute_portable(db, "INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,0,?)",(now,json.dumps(roster)))
+            db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(now,json.dumps(roster)))
             record_equipment(db,"eu","test-mage",now-50,[baseline])
             record_equipment(db,"eu","test-mage",now-40,[epic,dict(baseline,slot="Ring 2",slotType="FINGER_2"),rare])
             record_equipment(db,"eu","test-mage",now-30,[legendary])
@@ -1197,8 +1209,8 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("Seltener Stab",html)
         self.assertNotIn("Private Fund",html)
         with connect() as db:
-            execute_portable(db, "INSERT INTO guild_view_visibility VALUES ('g1','loot',1)")
-            execute_portable(db, "INSERT INTO armory_visibility VALUES ('g1','[]')")
+            db.execute("INSERT INTO guild_view_visibility VALUES ('g1','loot',1)")
+            db.execute("INSERT INTO armory_visibility VALUES ('g1','[]')")
         guest = app.test_client()
         self.assertNotIn("Legendärer Ring",guest.get(path).text)
         self.assertIn("Legendärer Ring",self.c.get(path).text)
@@ -1207,15 +1219,15 @@ class PortalTest(unittest.TestCase):
         self.login()
         now = int(time.time())
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
             player = dict(id=101,name="Test Mage",slug="test-mage",classToken="MAGE")
-            execute_portable(db, "INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,0,?)",(now,json.dumps([player])))
-            execute_many(db, "INSERT INTO bnet_characters VALUES (1,'eu',?,?,?,?)",[
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(now,json.dumps([player])))
+            execute_many(db, "INSERT INTO bnet_characters VALUES (1,'eu',%s,%s,%s,%s)",[
                 (101,"test-mage","Test Mage",now),(102,"other-mage","Other Mage",now)])
-            execute_portable(db, "INSERT INTO character_claims VALUES ('g1','test mage',1,'Test Mage')")
-            execute_portable(db, "INSERT INTO bnet_claims VALUES ('g1','test mage',1,'eu',101)")
-            execute_portable(db, "INSERT INTO bnet_main VALUES ('g1',1,'test mage')")
+            db.execute("INSERT INTO character_claims VALUES ('g1','test mage',1,'Test Mage')")
+            db.execute("INSERT INTO bnet_claims VALUES ('g1','test mage',1,'eu',101)")
+            db.execute("INSERT INTO bnet_main VALUES ('g1',1,'test mage')")
         page = self.c.get("/my-characters",follow_redirects=True)
         self.assertIn('class="is-main ',page.text)
         self.assertIn('classicon_mage',page.text)
@@ -1228,8 +1240,44 @@ class PortalTest(unittest.TestCase):
         self.assertIn("Test Mage",dashboard)
         self.assertIn("classicon_mage",dashboard)
         self.assertNotIn("Other Mage",dashboard)
-        with connect() as db:execute_portable(db, "UPDATE bnet_characters SET verified=0 WHERE user_id=1")
+        with connect() as db:db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=1")
         self.assertNotIn("Test Mage",self.c.get("/dashboard").text)
+
+    def test_guild_recipe_pagination_bounds_large_crafter_lists(self):
+        self.addCleanup(self.clear_setup_config)
+        self.login()
+        now=int(time.time())
+        realm="Forever:EU:PvE:Alliance"
+        suffixes=[chr(97+i//26)+chr(97+i%26) for i in range(100)]
+        roster=[dict(id=1000+i,name="Fixture Crafter "+suffix.title(),slug="fixture-crafter-"+suffix,classToken="MAGE",level=60) for i,suffix in enumerate(suffixes)]
+        cache=dict(professions=[dict(id=171,name="Alchemie",skill=300,maximum=300,recipes=["Fixture Recipe %03d"%i for i in range(35)])])
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now,now,json.dumps(roster)))
+            execute_many(db,"INSERT INTO armory_sections VALUES ('eu',%s,'professions',%s,%s)",
+                         [(p["slug"],now,json.dumps(cache)) for p in roster])
+        path="/guild/recipes"
+        query=dict(profession="171",q="Fixture Recipe")
+        for page,count in ((1,15),(2,15),(3,5),(999,5),(-1,15)):
+            params=dict(query,page=page)
+            full=self.c.get(path,query_string=params)
+            self.assertEqual(full.status_code,200)
+            self.assertLess(len(full.data),2*1024*1024)
+            self.assertEqual(full.text.count('class="module-row profession-recipe"'),count)
+            fragment=self.c.get(path,query_string=dict(params,recipe_results="1"))
+            self.assertEqual(fragment.status_code,200)
+            self.assertIn(fragment.text.strip(),full.text)
+            self.assertIn("Fixture Crafter Dv",fragment.text)
+        first=self.c.get(path,query_string=query).text
+        second=self.c.get(path,query_string=dict(query,page=2)).text
+        self.assertIn('data-recipe-page="next"',first)
+        self.assertIn('data-recipe-page="previous"',second)
+        self.assertIn("Fixture Recipe 000",first)
+        self.assertNotIn("Fixture Recipe 000",second)
+        self.assertIn("Fixture Recipe 015",second)
+        self.assertIn("Fixture Recipe 034",self.c.get(path,query_string=dict(q="Fixture Recipe 034")).text)
+        self.assertEqual(app.test_client().get(path,query_string=dict(page=2,recipe_results="1")).status_code,404)
 
     def test_native_recipe_page_and_discord_use_blizzard_cache(self):
         from discord_bot import lookup
@@ -1241,10 +1289,10 @@ class PortalTest(unittest.TestCase):
                   dict(id=102,name="Other Mage",slug="other-mage",classToken="MAGE",level=60)]
         cache = dict(professions=[dict(id=171,name="Alchemie",skill=300,maximum=300,recipes=["Arkanitbarren"])])
         with connect() as db:
-            execute_portable(db, "UPDATE guilds SET realm=? WHERE id='g1'",(realm,))
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,?,?)",(now,now,json.dumps(roster)))
-            execute_portable(db, "INSERT INTO armory_sections VALUES ('eu','test-mage','professions',?,?)",(now,json.dumps(cache)))
+            db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now,now,json.dumps(roster)))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',%s,%s)",(now,json.dumps(cache)))
         path = "/guild/recipes"
         result = self.c.get(path,query_string=dict(profession="171")).text
         self.assertIn("Berufsdaten von 1 / 2",result)
@@ -1269,6 +1317,27 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(anon.get(path,query_string=dict(recipe_results="1")).status_code,404)
         self.assertEqual(lookup(dict(guild_id="g1",realm=realm),"Arkanitbarren")[0]["crafters"][0]["name"],"Test Mage")
 
+    def test_external_worker_roster_reads_do_not_refresh_upstream(self):
+        self.addCleanup(self.clear_setup_config)
+        self.login()
+        now=int(time.time())
+        realm="Forever:EU:PvE:Alliance"
+        roster=[dict(id=101,name="Test Mage",slug="test-mage",classToken="MAGE",level=60)]
+        cache=dict(professions=[dict(id=171,name="Alchemie",skill=300,maximum=300,recipes=["Arkanitbarren"])])
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(now-7*3600,json.dumps(roster)))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',%s,%s)",(now,json.dumps(cache)))
+        with patch("portal.worker_mode",return_value="external"), patch("battlenet.refresh_roster",side_effect=AssertionError("Page attempted upstream roster refresh")):
+            for path,expected in (("/guild/overview","Guild A"),("/guild/roster","Test Mage"),("/guild/recipes","Arkanitbarren")):
+                page=self.c.get(path)
+                self.assertEqual(page.status_code,200,path)
+                self.assertIn(expected,page.text,path)
+        with patch("portal.worker_mode",return_value="embedded"), patch("battlenet.refresh_roster",return_value="fresh") as refresh:
+            self.assertEqual(self.c.get("/guild/roster").status_code,200)
+            refresh.assert_called()
+
     def test_recipe_product_metadata_and_language(self):
         from recipe_assets import parse_catalog, load_resolver
         from armory_v2 import clean
@@ -1282,13 +1351,13 @@ class PortalTest(unittest.TestCase):
         cache=clean("professions",raw,"test-mage","eu")
         self.assertEqual(cache["professions"][0]["recipe_ids"],{"Transmute: Arcanite":12345})
         with connect() as db:
-            execute_portable(db, "UPDATE guilds SET realm=? WHERE id='g1'",(realm,))
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,?,?)",(now,now,json.dumps(roster)))
-            execute_portable(db, "INSERT INTO armory_sections VALUES ('eu','test-mage','professions',?,?)",(now,json.dumps(cache)))
-            execute_many(db, "INSERT INTO recipe_game_catalog VALUES (?,?,?,?,?,?)",parse_catalog({"recipes":[
+            db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now,now,json.dumps(roster)))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',%s,%s)",(now,json.dumps(cache)))
+            execute_many(db, "INSERT INTO recipe_game_catalog VALUES (%s,%s,%s,%s,%s,%s)",parse_catalog({"recipes":[
                 dict(recipe=12345,spell=17187,product=12360,profession="alchemy",name="Transmutieren: Arkanit",name_en="Transmute: Arcanite")]}))
-            execute_portable(db, "INSERT INTO item_catalog VALUES (12360,'Arkanitbarren','Arcanite Bar','inv_misc_stonetablet_05',2)")
+            db.execute("INSERT INTO item_catalog VALUES (12360,'Arkanitbarren','Arcanite Bar','inv_misc_stonetablet_05',2)")
         page=self.c.get("/guild/g1/recipes",follow_redirects=True).text
         self.assertIn("Arkanitbarren",page)
         self.assertIn('data-wow-item="12360"',page)
@@ -1325,7 +1394,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(r.status_code,200)
         path=re.search(r'(/personal-calendar/gsp_[A-Za-z0-9_-]+\.ics)',r.get_data(as_text=True)).group(1)
         self.assertIn("Test raid",self.c.get(path).get_data(as_text=True))
-        with connect() as db: execute_portable(db, "UPDATE guilds SET statuses=0 WHERE id='g1'")
+        with connect() as db: db.execute("UPDATE guilds SET statuses=0 WHERE id='g1'")
         self.assertEqual(self.c.get(path).status_code,404)
 
 if __name__=="__main__": unittest.main()
@@ -1348,8 +1417,8 @@ class SecurityRegressionTests(PortalTest):
         from discord_support import discord_event_user,account_link
         server="123456789012345678";discord_id="223456789012345678"
         with connect() as db:
-            execute_portable(db, "INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',?,1)",(server,))
-            execute_portable(db, "INSERT INTO portal_config VALUES ('discord_oauth',?)",(json.dumps(dict(client=server,secret="fixture",token="fixture",enabled=True,membership=True)),))
+            db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',%s,1)",(server,))
+            db.execute("INSERT INTO portal_config VALUES ('discord_oauth',%s)",(json.dumps(dict(client=server,secret="fixture",token="fixture",enabled=True,membership=True)),))
         with self.c.session_transaction(base_url=ORIGIN) as s:s["sid"]=fixture_session()
         self.assertIn("Mit Discord verbinden",self.c.get("/account",follow_redirects=True,base_url=ORIGIN).text)
         with self.c.session_transaction(base_url=ORIGIN) as s:csrf=s["csrf"]
@@ -1385,12 +1454,12 @@ class SecurityRegressionTests(PortalTest):
         server="123456789012345678";first="223456789012345678";second="323456789012345678"
         self.login()
         with connect() as db:
-            execute_portable(db, "INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',?,1)",(server,))
-            execute_portable(db, "INSERT INTO users VALUES (2,'second','',0)")
-            execute_portable(db, "INSERT INTO bnet_identity VALUES ('second-subject',2)")
+            db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',%s,1)",(server,))
+            db.execute("INSERT INTO users VALUES (2,'second','',0)")
+            db.execute("INSERT INTO bnet_identity VALUES ('second-subject',2)")
         _,expired=issue_link_code(connect,server,first,"first")
         with connect() as db:
-            execute_portable(db, "UPDATE discord_link_codes SET expires=0")
+            db.execute("UPDATE discord_link_codes SET expires=0")
             self.assertEqual(redeem_link(db,1,expired),"invalid")
         _,code=issue_link_code(connect,server,first,"first")
         with connect() as db:
@@ -1402,11 +1471,11 @@ class SecurityRegressionTests(PortalTest):
             begin_raid_write(db)
             self.assertEqual(redeem_link(db,1,code2),"conflict")
             self.assertEqual(account_link(db,1)["discord_id"],first)
-            execute_portable(db, "UPDATE discord_config SET enabled=0 WHERE guild_id='g1'")
+            db.execute("UPDATE discord_config SET enabled=0 WHERE guild_id='g1'")
             self.assertIsNone(discord_event_user(db,server,first,"g1"))
-            execute_portable(db, "UPDATE discord_config SET enabled=1 WHERE guild_id='g1'")
-            execute_portable(db, "DELETE FROM bnet_identity WHERE user_id=1")
-            execute_portable(db, "INSERT INTO bnet_identity VALUES ('recovered-subject',1)")
+            db.execute("UPDATE discord_config SET enabled=1 WHERE guild_id='g1'")
+            db.execute("DELETE FROM bnet_identity WHERE user_id=1")
+            db.execute("INSERT INTO bnet_identity VALUES ('recovered-subject',1)")
             self.assertIsNone(account_link(db,1))
             self.assertIsNone(discord_event_user(db,server,first,"g1"))
 
@@ -1423,8 +1492,8 @@ class SecurityRegressionTests(PortalTest):
     def test_oauth_registration_closed_and_existing_login(self):
         import json
         with connect() as db:
-            execute_portable(db, "INSERT INTO bnet_identity VALUES ('fixture-leader',1)")
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_preferences',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(dict(registration="closed")),))
+            db.execute("INSERT INTO bnet_identity VALUES ('fixture-leader',1)")
+            db.execute("INSERT INTO portal_config VALUES ('site_preferences',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(dict(registration="closed")),))
         self.oauth(self.c,subject="unknown",expected=403)
         self.oauth(app.test_client(),subject="fixture-leader",profile_error=True)
 
@@ -1435,9 +1504,9 @@ class SecurityRegressionTests(PortalTest):
         client=app.test_client()
         self.oauth(client,path="/recover",subject="recovered",data=dict(token=token))
         with connect() as db:
-            self.assertEqual(execute_portable(db, "SELECT user_id FROM bnet_identity WHERE subject='recovered'").fetchone()[0],1)
-            self.assertEqual(execute_portable(db, "SELECT admin FROM users WHERE id=1").fetchone()[0],1)
-            self.assertEqual(execute_portable(db, "SELECT count(*) FROM bnet_recovery").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT user_id FROM bnet_identity WHERE subject='recovered'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT admin FROM users WHERE id=1").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_recovery").fetchone()[0],0)
         self.assertEqual(self.c.get("/dashboard").status_code,403)
 
     def test_oauth_guild_only_and_rank_mapping(self):
@@ -1446,10 +1515,10 @@ class SecurityRegressionTests(PortalTest):
         person=dict(id=42,slug="test-mage",name="Test Mage",level=60,classToken="MAGE",rank=1)
         alt=dict(id=43,slug="test-alt",name="Test Alt",level=60,classToken="MAGE",rank=3)
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_preferences',?)",(json.dumps(dict(registration="guild",calendar_ranks=[1])),))
-            execute_portable(db, "UPDATE guilds SET realm='Forever:EU:PvE:Alliance',visibility='private' WHERE id='g1'")
-            execute_portable(db, "INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,int(time.time()),0,json.dumps([person,alt])))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO portal_config VALUES ('site_preferences',%s)",(json.dumps(dict(registration="guild",calendar_ranks=[1])),))
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance',visibility='private' WHERE id='g1'")
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,%s,%s,%s,%s,%s)",("g1","guild-a",1,int(time.time()),0,json.dumps([person,alt])))
         self.oauth(app.test_client(),subject="outsider",expected=403)
         outsider=dict(id=44,slug="other-rogue",name="Other Rogue",classToken="ROGUE")
         self.oauth(self.c,subject="member",people=[person,alt,outsider])
@@ -1478,8 +1547,8 @@ class SecurityRegressionTests(PortalTest):
         self.assertRegex(self.c.get("/my-characters",follow_redirects=True).text,r'(?s)value="test alt"[^>]*checked')
         self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test mage").status_code,302)
         with connect() as db:
-            self.assertEqual(execute_portable(db, "SELECT character_key FROM bnet_main").fetchone()[0],"test mage")
-            execute_portable(db, "UPDATE bnet_rosters SET payload=? WHERE guild_id='g1'",(json.dumps([dict(person,rank=0),dict(alt,rank=None)]),))
+            self.assertEqual(db.execute("SELECT character_key FROM bnet_main").fetchone()[0],"test mage")
+            db.execute("UPDATE bnet_rosters SET payload=%s WHERE guild_id='g1'",(json.dumps([dict(person,rank=0),dict(alt,rank=None)]),))
         page=self.c.get("/my-characters",follow_redirects=True).text
         self.assertIn('<span class="character-guild-name">Rang 0</span>',page)
         self.assertIn('<span class="character-guild-name">Rang unbekannt</span>',page)
@@ -1494,9 +1563,9 @@ class SecurityRegressionTests(PortalTest):
         alt=dict(id=43,slug="test-alt",name="Test Alt",level=60,classToken="MAGE",rank=3)
         now=int(time.time())
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
-            execute_portable(db, "UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
-            execute_portable(db, "INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,%s,%s,%s,%s,%s)",
                        ("g1","guild-a",1,now-120,now-120,json.dumps([main])))
         self.oauth(self.c,subject="member",people=[main,alt])
         self.assertIn("Nicht in der Gilde",self.c.get("/my-characters",follow_redirects=True).text)
@@ -1522,7 +1591,7 @@ class SecurityRegressionTests(PortalTest):
             self.assertTrue(refresh_call.call_args.kwargs["force"])
             self.assertEqual(reader.call_count,2)
             with connect() as db:
-                self.assertIsNotNone(execute_portable(db, "SELECT 1 FROM bnet_claims WHERE guild_id='g1' AND character_id=43").fetchone())
+                self.assertIsNotNone(db.execute("SELECT 1 FROM bnet_claims WHERE guild_id='g1' AND character_id=43").fetchone())
             page=self.c.get("/my-characters",follow_redirects=True,base_url=ORIGIN).text
             self.assertIn("Gildenmitgliederliste aktualisiert.",page)
             self.assertNotIn("Nicht in der Gilde",page)
@@ -1553,18 +1622,18 @@ class SecurityRegressionTests(PortalTest):
     def test_quota_rolls_back(self):
         app.config["GUILD_STORAGE_LIMIT"]=1
         with connect() as db:
-            execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
         with self.c.session_transaction() as session: csrf=session["csrf"]
         self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(
             csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00")).status_code,413)
-        with connect() as db:self.assertEqual(execute_portable(db, "SELECT count(*) FROM snapshots").fetchone()[0],0)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM snapshots").fetchone()[0],0)
     def test_owner_rechecked_inside_write(self):
         from unittest.mock import patch
         import secrets
         with connect() as db:
-            execute_portable(db, "INSERT INTO users(id,username,password) VALUES (2,'newowner','unused')")
-            execute_portable(db, "UPDATE users SET admin=0 WHERE id=1")
+            db.execute("INSERT INTO users(id,username,password) VALUES (2,'newowner','unused')")
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
         self.login()
         self.c.get("/dashboard")
         with self.c.session_transaction() as s:csrf=s["csrf"]
@@ -1574,22 +1643,22 @@ class SecurityRegressionTests(PortalTest):
             nonlocal transferred
             if not transferred:
                 transferred=True
-                with connect() as db:execute_portable(db, "UPDATE guilds SET owner=2 WHERE id='g1'")
+                with connect() as db:db.execute("UPDATE guilds SET owner=2 WHERE id='g1'")
             return original(*args,**kwargs)
         # Reassign between the initial manage() check and the write transaction.
         with patch("portal.secrets.token_urlsafe",side_effect=transfer):
             response=self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="viewer"))
         self.assertTrue(transferred)
         self.assertEqual(response.status_code,404)
-        with connect() as db:self.assertEqual(execute_portable(db, "SELECT count(*) FROM guild_keys").fetchone()[0],2)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM guild_keys").fetchone()[0],2)
 
 class CharacterProfileTests(PortalTest):
     def test_same_battletag_different_subject(self):
         self.oauth(self.c,subject="one")
         self.oauth(app.test_client(),subject="two")
         with connect() as db:
-            self.assertEqual(execute_portable(db, "SELECT count(*) FROM bnet_identity").fetchone()[0],2)
-            self.assertEqual(execute_portable(db, "SELECT count(DISTINCT username) FROM users").fetchone()[0],3)
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_identity").fetchone()[0],2)
+            self.assertEqual(db.execute("SELECT count(DISTINCT username) FROM users").fetchone()[0],3)
 
     def test_armory_parser(self):
         from armory import clean_equipment,character_slug
@@ -1623,10 +1692,10 @@ class CharacterProfileTests(PortalTest):
         import json
         stamp=int(time.time())
         with connect() as db:
-            execute_portable(db, "UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
-            execute_portable(db, "INSERT INTO roster_visibility VALUES ('g1',1)")
-            execute_portable(db, "INSERT INTO bnet_rosters VALUES (?,'guild-a',1,?,0,?)",("g1",stamp,json.dumps([dict(name="Test Mage",level=60,classToken="MAGE")])))
-            execute_portable(db, "INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu","test-mage","statistics",stamp,json.dumps(dict(rows=[dict(name="Intelligenz",value="314")]))))
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO roster_visibility VALUES ('g1',1)")
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,'guild-a',1,%s,0,%s)",("g1",stamp,json.dumps([dict(name="Test Mage",level=60,classToken="MAGE")])))
+            db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s)",("eu","test-mage","statistics",stamp,json.dumps(dict(rows=[dict(name="Intelligenz",value="314")]))))
         path="/guild/g1/character/Test%20Mage?tab=statistics"
         self.assertEqual(self.c.get(path).status_code,404)
         self.login()
@@ -1634,7 +1703,7 @@ class CharacterProfileTests(PortalTest):
         self.assertEqual(response.status_code,200)
         self.assertIn("314",response.get_data(as_text=True))
         self.assertEqual(self.c.get("/guild/g1/character/Test%20Mage?tab=unknown",follow_redirects=True).status_code,404)
-        with connect() as db:execute_portable(db, "INSERT INTO armory_visibility VALUES (?,?)",("g1",'["statistics"]'))
+        with connect() as db:db.execute("INSERT INTO armory_visibility VALUES (%s,%s)",("g1",'["statistics"]'))
         self.assertEqual(app.test_client().get(path).status_code,200)
         self.assertEqual(app.test_client().get("/guild/g1/character/Test%20Mage?tab=history",follow_redirects=True).status_code,404)
     def test_armory_v2_parsers(self):
@@ -1666,8 +1735,8 @@ class CharacterProfileTests(PortalTest):
         self.login()
         now=int(time.time())
         with connect() as db:
-            execute_portable(db, "INSERT INTO bnet_characters VALUES (1,'eu',999,'test-mage','Test Mage',?)",(now,))
-            execute_portable(db, "INSERT INTO bnet_character_classes VALUES (1,'eu',999,'MAGE')")
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',999,'test-mage','Test Mage',%s)",(now,))
+            db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',999,'MAGE')")
         with self.c.session_transaction() as s:csrf=s["csrf"]
         path="/my-characters/specializations"
         args=dict(csrf=csrf,region="eu",character_id=999,main_spec="mage_fire",off_spec="mage_frost",main_slot=2)
@@ -1750,9 +1819,9 @@ class CharacterProfileTests(PortalTest):
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
         person=dict(id=42,slug="test-mage",name="Test Mage",level=60,classToken="MAGE")
         with connect() as db:
-            execute_portable(db, "UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
-            execute_portable(db, "INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,int(time.time()),0,json.dumps([person])))
-            execute_portable(db, "INSERT INTO character_claims VALUES ('g1','manual',1,'Manual')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,%s,%s,%s,%s,%s)",("g1","guild-a",1,int(time.time()),0,json.dumps([person])))
+            db.execute("INSERT INTO character_claims VALUES ('g1','manual',1,'Manual')")
         with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret"):
             start=client.post("/account/battlenet/start",data=dict(csrf=csrf,region="eu"),base_url=origin)
         self.assertEqual(start.status_code,200)
@@ -1763,16 +1832,16 @@ class CharacterProfileTests(PortalTest):
             self.assertEqual(client.get(callback,base_url=origin).status_code,302)
             self.assertEqual(client.get(callback,base_url=origin).status_code,403)
         with connect() as db:
-            self.assertEqual(execute_portable(db, "SELECT character_id FROM bnet_characters").fetchone()[0],42)
-            self.assertEqual(execute_portable(db, "SELECT count(*) FROM bnet_claims").fetchone()[0],1)
-            self.assertEqual(execute_portable(db, "SELECT count(*) FROM character_claims").fetchone()[0],2)
+            self.assertEqual(db.execute("SELECT character_id FROM bnet_characters").fetchone()[0],42)
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_claims").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM character_claims").fetchone()[0],2)
         html=client.get("/my-characters",follow_redirects=True,base_url=origin).get_data(as_text=True)
         csrf=re.search(r'name="csrf" value="([^"]+)"',html).group(1)
         self.assertEqual(client.post("/account/battlenet/unlink",data=dict(csrf=csrf),base_url=origin).status_code,302)
         with connect() as db:
-            self.assertEqual(execute_portable(db, "SELECT count(*) FROM bnet_characters").fetchone()[0],0)
-            self.assertEqual(execute_portable(db, "SELECT count(*) FROM bnet_claims").fetchone()[0],0)
-            self.assertEqual(execute_portable(db, "SELECT name FROM character_claims").fetchone()[0],"Manual")
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_characters").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_claims").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT name FROM character_claims").fetchone()[0],"Manual")
 
     def test_completed_quests_separate_endpoint(self):
         from armory_v2 import clean
@@ -1799,7 +1868,7 @@ class CharacterProfileTests(PortalTest):
         from armory_ui import quest_records,grouped_quests,icon_url
         from armory_v2 import clean
         import json
-        with connect() as db:execute_portable(db, "INSERT INTO armory_quest_catalog VALUES (?,?,?,?,?)",(42,"Quest A","Westfall",10,json.dumps(["Objective"])))
+        with connect() as db:db.execute("INSERT INTO armory_quest_catalog VALUES (%s,%s,%s,%s,%s)",(42,"Quest A","Westfall",10,json.dumps(["Objective"])))
         qs=quest_records([dict(quest=dict(id=42,name="Quest A")),dict(id=43,name="Quest B")])
         self.assertEqual([x[0] for x in grouped_quests(connect,qs,True)],["Westfall","Zone unbekannt"])
         self.assertEqual(icon_url("https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg"),"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg")
@@ -1811,12 +1880,12 @@ class CharacterProfileTests(PortalTest):
     def test_character_links_respect_roster_visibility(self):
         import json
         with connect() as db:
-            execute_portable(db, "INSERT INTO roster_visibility VALUES ('g1',1)")
-            execute_portable(db, "INSERT INTO bnet_rosters VALUES (?,'guild-a',1,?,0,?)",("g1",int(time.time()),json.dumps([dict(name="Testmage",level=60,classToken="MAGE")])))
+            db.execute("INSERT INTO roster_visibility VALUES ('g1',1)")
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,'guild-a',1,%s,0,%s)",("g1",int(time.time()),json.dumps([dict(name="Testmage",level=60,classToken="MAGE")])))
         self.seed_events()
         html=self.c.get("/guild/g1",follow_redirects=True).get_data(as_text=True)
         self.assertIn('href="/guild/g1/character/Testmage"',html)
-        with connect() as db:execute_portable(db, "UPDATE roster_visibility SET visible=0 WHERE guild_id='g1'")
+        with connect() as db:db.execute("UPDATE roster_visibility SET visible=0 WHERE guild_id='g1'")
         html=self.c.get("/guild/g1",follow_redirects=True).get_data(as_text=True)
         self.assertNotIn('href="/guild/g1/character/Testmage"',html)
         self.assertEqual(self.c.get("/guild/g1/character/Testmage",follow_redirects=True).status_code,404)
@@ -1824,12 +1893,12 @@ class CharacterProfileTests(PortalTest):
         import json
         stamp=int(time.time())
         with connect() as db:
-            execute_portable(db, "UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
-            execute_portable(db, "INSERT INTO roster_visibility VALUES ('g1',1)")
-            execute_portable(db, "INSERT INTO bnet_rosters VALUES (?,'guild-a',1,?,0,?)",("g1",stamp,json.dumps([dict(name="Test Mage",level=60,classToken="MAGE")])))
-            execute_portable(db, "INSERT INTO armory_visibility VALUES (?,?)",("g1",'["quests","achievements","collections/mounts"]'))
-            execute_portable(db, "INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu","test-mage","quests",stamp,json.dumps(dict(active_count=1,active_records=[dict(id=42,name="Active Quest",zone="Westfall",level=10,status="")]))))
-            execute_portable(db, "INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu","test-mage","quests/completed",stamp,json.dumps(dict(total=1,records=[dict(id=43,name="Done Quest",zone="Westfall",level=10,status="")]))))
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO roster_visibility VALUES ('g1',1)")
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,'guild-a',1,%s,0,%s)",("g1",stamp,json.dumps([dict(name="Test Mage",level=60,classToken="MAGE")])))
+            db.execute("INSERT INTO armory_visibility VALUES (%s,%s)",("g1",'["quests","achievements","collections/mounts"]'))
+            db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s)",("eu","test-mage","quests",stamp,json.dumps(dict(active_count=1,active_records=[dict(id=42,name="Active Quest",zone="Westfall",level=10,status="")]))))
+            db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s)",("eu","test-mage","quests/completed",stamp,json.dumps(dict(total=1,records=[dict(id=43,name="Done Quest",zone="Westfall",level=10,status="")]))))
         path="/guild/g1/character/Test%20Mage"
         html=self.c.get(path+"?tab=quests").get_data(as_text=True)
         self.assertIn("Active Quest",html)

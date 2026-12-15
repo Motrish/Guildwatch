@@ -1,6 +1,5 @@
-from database import execute_portable, execute_many, begin_raid_write, named_rows, raid_write_lock, table_exists, json_array_select, database_errors
+from database import begin_raid_write, raid_write_lock
 from blizzard_config import configured_for, settings_for
-from database import execute_portable, raid_write_lock
 """Battle.net OAuth proof and opt-in guild roster import. Never store OAuth tokens."""
 import os, re, json, time, base64
 from urllib.parse import urlencode, quote, urlsplit
@@ -9,13 +8,6 @@ from blizzard_config import settings, configured
 from armory import credentials, read_json, character_slug, log
 from armory_v2 import obj, arr, label
 
-SCHEMA="""
-CREATE TABLE IF NOT EXISTS bnet_state(binding TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),state TEXT NOT NULL,region TEXT NOT NULL,expires INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS bnet_characters(user_id INTEGER NOT NULL REFERENCES users(id),region TEXT NOT NULL,character_id INTEGER NOT NULL,slug TEXT NOT NULL,name TEXT NOT NULL,verified INTEGER NOT NULL,PRIMARY KEY(user_id,region,character_id),UNIQUE(region,character_id));
-CREATE TABLE IF NOT EXISTS bnet_character_classes(user_id INTEGER NOT NULL,region TEXT NOT NULL,character_id INTEGER NOT NULL,class_token TEXT NOT NULL,PRIMARY KEY(user_id,region,character_id),FOREIGN KEY(user_id,region,character_id) REFERENCES bnet_characters(user_id,region,character_id) ON DELETE CASCADE);
-CREATE TABLE IF NOT EXISTS bnet_claims(guild_id TEXT NOT NULL,character_key TEXT NOT NULL,user_id INTEGER NOT NULL,region TEXT NOT NULL,character_id INTEGER NOT NULL,PRIMARY KEY(guild_id,character_key));
-CREATE TABLE IF NOT EXISTS bnet_rosters(guild_id TEXT PRIMARY KEY REFERENCES guilds(id),slug TEXT NOT NULL,enabled INTEGER NOT NULL DEFAULT 0,fetched INTEGER NOT NULL DEFAULT 0,attempted INTEGER NOT NULL DEFAULT 0,payload TEXT NOT NULL DEFAULT '[]');
-"""
 CLASSES={1:"WARRIOR",2:"PALADIN",3:"HUNTER",4:"ROGUE",5:"PRIEST",7:"SHAMAN",8:"MAGE",9:"WARLOCK",11:"DRUID"}
 def redirect_uri(origin):
     try:p=urlsplit(origin)
@@ -102,18 +94,18 @@ def refresh_roster(connect,guild,testing=False,force=False):
     region=parts[1].lower()
     with connect() as db:
         begin_raid_write(db)
-        row=execute_portable(db,"SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=?",(gid,)).fetchone()
+        row=db.execute("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=%s",(gid,)).fetchone()
         if not row or not row[1]:return "disabled"
         if not force and now-row[2]<21600:return "fresh"
         if now-row[3]<(60 if force else 900):return "cooldown"
         slug=guild_slug(row[0])
         if not slug:return "invalid"
         budget="armory-budget:"+str(now//60)
-        count=execute_portable(db,"SELECT value FROM portal_config WHERE name=?",(budget,)).fetchone()
+        count=db.execute("SELECT value FROM portal_config WHERE name=%s",(budget,)).fetchone()
         if count and int(count[0])>10:return "budget"
-        execute_portable(db,"DELETE FROM portal_config WHERE name LIKE ? AND name<>?",("armory-budget:%",budget,))
-        execute_portable(db,"INSERT INTO portal_config VALUES (?, '2') ON CONFLICT(name) DO UPDATE SET value=CAST(CAST(portal_config.value AS BIGINT)+2 AS TEXT)",(budget,))
-        execute_portable(db,"UPDATE bnet_rosters SET attempted=? WHERE guild_id=?",(now,gid))
+        db.execute("DELETE FROM portal_config WHERE name LIKE %s AND name<>%s",("armory-budget:%",budget,))
+        db.execute("INSERT INTO portal_config VALUES (%s, '2') ON CONFLICT(name) DO UPDATE SET value=CAST(CAST(portal_config.value AS BIGINT)+2 AS TEXT)",(budget,))
+        db.execute("UPDATE bnet_rosters SET attempted=%s WHERE guild_id=%s",(now,gid))
     try:
         token=credentials(settings_for(connect))
         if not token:return "unconfigured"
@@ -124,23 +116,23 @@ def refresh_roster(connect,guild,testing=False,force=False):
         people=clean_roster(read_json(Request(base+"/roster"+query,headers=headers)),guild,meta)
         with connect() as db:
             begin_raid_write(db)
-            current=execute_portable(db,"SELECT realm,name,approved,owner FROM guilds WHERE id=?",(gid,)).fetchone()
+            current=db.execute("SELECT realm,name,approved,owner FROM guilds WHERE id=%s",(gid,)).fetchone()
             if not current or current[0]!=guild["realm"] or current[1]!=guild["name"] or not current[2] or current[3]!=guild["owner"]:return "changed"
-            updated=execute_portable(db,"UPDATE bnet_rosters SET fetched=?,payload=? WHERE guild_id=? AND slug=? AND enabled=1 AND attempted=?",(now,json.dumps(people,ensure_ascii=False),gid,slug,now)).rowcount
+            updated=db.execute("UPDATE bnet_rosters SET fetched=%s,payload=%s WHERE guild_id=%s AND slug=%s AND enabled=1 AND attempted=%s",(now,json.dumps(people,ensure_ascii=False),gid,slug,now)).rowcount
             if not updated:return "changed"
             from bnet_auth import reconcile_roster
             reconcile_roster(db,gid,people)
             current_ids={(p["id"],p["name"].casefold()) for p in people}
-            for key,uid,cid in execute_portable(db,"SELECT character_key,user_id,character_id FROM bnet_claims WHERE guild_id=?",(gid,)).fetchall():
+            for key,uid,cid in db.execute("SELECT character_key,user_id,character_id FROM bnet_claims WHERE guild_id=%s",(gid,)).fetchall():
                 if (cid,key) not in current_ids:
-                    execute_portable(db,"DELETE FROM character_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,uid))
-                    execute_portable(db,"DELETE FROM bnet_claims WHERE guild_id=? AND character_key=?",(gid,key))
+                    db.execute("DELETE FROM character_claims WHERE guild_id=%s AND character_key=%s AND user_id=%s",(gid,key,uid))
+                    db.execute("DELETE FROM bnet_claims WHERE guild_id=%s AND character_key=%s",(gid,key))
         return "imported"
     except (OSError,ValueError,TypeError,KeyError,IndexError,OverflowError) as exc:
         log.warning("Blizzard roster refresh failed (%s)",type(exc).__name__)
         return "invalid" if isinstance(exc,ValueError) else "unavailable"
 def roster_snapshot(db,gid):
-    row=execute_portable(db,"SELECT fetched,payload FROM bnet_rosters WHERE guild_id=? AND enabled=1",(gid,)).fetchone()
+    row=db.execute("SELECT fetched,payload FROM bnet_rosters WHERE guild_id=%s AND enabled=1",(gid,)).fetchone()
     if not row or not row[0] or row[0]<=time.time()-7*86400:return None
     return dict(exportedAt=row[0],characters=json.loads(row[1]))
 
@@ -149,10 +141,10 @@ def cached_roster(db,gid):
     return snapshot["characters"] if snapshot else []
 def revoke_verified(db,uid,region=None):
     raid_write_lock(db)
-    where="user_id=?"+(" AND region=?" if region else "")
+    where="user_id=%s"+(" AND region=%s" if region else "")
     args=(uid,region) if region else (uid,)
-    for gid,key in execute_portable(db,"SELECT guild_id,character_key FROM bnet_claims WHERE "+where,args).fetchall():
-        execute_portable(db,"DELETE FROM character_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,uid))
-    execute_portable(db,"DELETE FROM bnet_claims WHERE "+where,args)
-    execute_portable(db,"DELETE FROM bnet_character_classes WHERE "+where,args)
-    execute_portable(db,"DELETE FROM bnet_characters WHERE "+where,args)
+    for gid,key in db.execute("SELECT guild_id,character_key FROM bnet_claims WHERE "+where,args).fetchall():
+        db.execute("DELETE FROM character_claims WHERE guild_id=%s AND character_key=%s AND user_id=%s",(gid,key,uid))
+    db.execute("DELETE FROM bnet_claims WHERE "+where,args)
+    db.execute("DELETE FROM bnet_character_classes WHERE "+where,args)
+    db.execute("DELETE FROM bnet_characters WHERE "+where,args)

@@ -5,43 +5,135 @@
 Use /health for database readability and Control Center system diagnostics for local worker and integration observations. Check service status and sanitized logs:
 
     docker compose ps
-    docker compose logs --tail=100 guildwatch
+    docker compose logs --tail=100 guildwatch worker postgres
     docker compose logs --tail=100 discord-bot
 
 Check HTTPS origin, exact OAuth callback, proxy forwarding, allowed hosts and API credentials for failed login. Never post raw OAuth callback URLs, tokens, private ICS URLs or database files. A healthy web process does not prove Discord or Blizzard connectivity.
 
 ## Backup
 
-Before upgrades, store a consistent SQLite online backup and separately protect .env, Compose project settings, reverse proxy and public verification key. The following command assumes the default DB path. Use a protected operator directory and umask 077:
+From the checkout, use a private directory outside the repository. The helper uses pg_dump in custom format and reads the archive through pg_restore before publishing the file with mode 0600. It exits on failure. Check restoration separately.
 
     umask 077
-    mkdir -p backups
-    backup=$(mktemp backups/calendar-XXXXXXXX.db)
-    if docker compose exec -T guildwatch python -c '
-    import sqlite3, tempfile, shutil, sys
-    from pathlib import Path
-    with tempfile.TemporaryDirectory() as d:
-        path = Path(d) / "backup.db"
-        src = sqlite3.connect("file:/data/calendar.db?mode=ro", uri=True)
-        dst = sqlite3.connect(path)
-        src.backup(dst)
-        assert dst.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        dst.close()
-        src.close()
-        with path.open("rb") as f:
-            shutil.copyfileobj(f, sys.stdout.buffer)
-    ' > "$backup" && test -s "$backup"; then
-        printf 'Backup saved: %s\n' "$backup"
-    else
-        rm -f -- "$backup"
-        exit 1
-    fi
+    install -d -m 0700 /var/backups/guildwatch
+    archive=$(bash scripts/backup-postgres.sh /var/backups/guildwatch) || exit 1
+    printf '%s\n' "$archive"
 
-Adapt for a custom GUILDWATCH_DB (legacy GUILDSYNC_DB). Keep an encrypted off-host copy, document retention and test restoration separately. Never copy a live SQLite file alone while WAL writes may be pending.
+Keep encrypted off-host copies. Protect .env, Compose settings, proxy configuration and the updater verification key separately. Dumps contain user data and secrets. Schedule regular backups in addition to pre-update backups.
 
-## Recovery
+## Scheduled PostgreSQL backups (systemd)
 
-Disable automatic updates first. Restore a copy to an isolated Compose project/volume on a separate host, with external integrations disabled or test-only credentials and a separate HTTPS origin. Stop all writers before replacing a database. Preserve current DB/WAL and configuration before any operator-approved recovery. Restore the backup with the container UID 10001 and private permissions, then validate integrity, application startup, guild/character counts, signups, permissions and privacy deletion obligations. Do not expose a restored production backup publicly. Measure RPO/RTO and document #48. Do not run docker compose down -v against production.
+### Automatic installation (recommended)
+
+On the Docker host, after the reviewed and approved application version including the backup-history reader is deployed, run as root from its trusted checkout:
+
+    cd /docker/Guildwatch
+    docker compose ls
+    python3 scripts/install-postgres-backup.py --project guildwatch --apply
+
+Replace the example project name with the actual existing Compose project. The explicit --apply authorizes installing/updating the host script, units and configuration, taking an initial verified backup if needed, and recreating **only** the web container with the already-running image if the status mount is absent. It never pulls, builds, fetches or signs an image, deploys another revision, stops/recreates the database, deletes volumes or restores data. Use the normal approved deployment process first if the running image lacks history support. Existing scheduled archive retention still applies on a newly required successful backup.
+
+The installer requires a local default Docker context, root-owned non-writable checkout/ancestors and canonical absolute paths without spaces or shell metacharacters, /usr/bin/python3 3.11+, systemd and working Compose. It validates the existing live web configuration hash and image identity, exact project/working directory and healthy PostgreSQL, then compares the actual before/after Compose models allowing only the dedicated web-only read-only mount. Shell-only overrides, remote Docker contexts, changed running configuration, unsupported multiline/duplicate dotenv syntax, customized systemd units/drop-ins and conflicting existing backup settings fail closed. Resolve the cause locally; do not bypass the checks. Existing .env contents/comments are preserved except the managed Compose file list and appended settings; the file is private (0600). Existing unit definitions that differ from the shipped version require separate operator review. The managed host wrapper is updated atomically.
+
+The installer takes both its own exclusive lock and the existing signed updater's lock. Use --updater-state-directory with the actual updater state directory if customized (default /var/lib/guildsync-auto-update); do not run manual deployments simultaneously. Optional --backup-directory and --status-directory must match any existing backup.env configuration, be distinct dedicated directories outside the checkout and updater state, and not overlap other installation paths. An existing archive collection without scheduled status or unexpected files in the status directory requires operator review; it is not automatically adopted. It creates private directories with mode 0700, the dedicated sanitized export directory with 0755, and checks existing permissions rather than recursively changing ownership. The default private/public paths are the same as the manual procedure below.
+
+On success the JSON summary identifies whether host files, Compose environment, initial backup or web recreation were necessary. Healthy reruns skip a new dump and web recreation, but revalidate the configuration, reload systemd, ensure both timers are enabled/active, refresh the monitor, and verify status inside the unprivileged web container. A persistent timer may independently run a due backup. No additional web access to Docker or host archives is granted.
+
+On failure the exit code is nonzero and the stage/reason is redacted. If a changed Compose environment leads to a failed web recreation, the installer restores the prior .env and attempts to recreate the prior web configuration using the same local image. Review service health; rollback is best-effort, not a transaction across systemd and Docker. Previously created backups and host files are retained. A crash or failed timer/monitor verification can leave a partial installation; inspect systemd and Compose locally before retrying. In particular, if the active web configuration hash differs from the checkout after an interrupted recreation, resolve it with the approved deployment procedure. No automatic external alert delivery or off-host backup is installed.
+
+Verify after installation:
+
+    systemctl list-timers --all 'guildwatch-backup*'
+    journalctl -u guildwatch-backup.service -u guildwatch-backup-monitor.service -n 50 --no-pager
+    docker compose ps
+
+Open platform administration → system diagnostics to verify the current backup and history. Actual target-host installation and recovery acceptance remain required.
+
+### Manual installation
+
+Run the backup on the Docker host, not inside the application container. The host needs Python 3.11+, systemd, Bash, GNU coreutils and working Docker Compose. Use the actual deployment project name (confirm with `docker compose ls`) and a trusted root-controlled checkout. The timer deliberately uses a separate directory for scheduled backups; never point it at the signed updater's pre-update backups or an unrelated archive collection.
+
+As root, from the reviewed Guildwatch checkout:
+
+    install -d -m 0700 /var/backups/guildwatch/scheduled /etc/guildwatch
+    install -d -m 0755 /usr/local/lib/guildwatch-backup
+    install -o root -g root -m 0755 scripts/scheduled-postgres-backup.py /usr/local/lib/guildwatch-backup/
+    install -o root -g root -m 0644 deploy/systemd/guildwatch-backup{,-monitor}.{service,timer} /etc/systemd/system/
+
+Create `/etc/guildwatch/backup.env` as root with mode 0600. Example for a deployment at /docker/Guildwatch with Compose project guildwatch:
+
+    GUILDWATCH_BACKUP_CHECKOUT=/docker/Guildwatch
+    GUILDWATCH_BACKUP_DIRECTORY=/var/backups/guildwatch/scheduled
+    COMPOSE_PROJECT_NAME=guildwatch
+
+Use absolute, canonical paths (no symlink aliases). The backup directory must already exist, be owned by the service user, have no group/other access and be outside the checkout. The config must contain no database credentials; the existing Compose helper uses the database container's local access. Verify the deployment project and paths before enabling the timer. Root has Docker privileges; neither unit grants them to the application. Do not let an untrusted user modify the checkout or service files.
+
+    chmod 600 /etc/guildwatch/backup.env
+    systemctl daemon-reload
+    systemctl start guildwatch-backup.service
+    systemctl start guildwatch-backup-monitor.service
+    systemctl enable --now guildwatch-backup.timer guildwatch-backup-monitor.timer
+    systemctl list-timers --all 'guildwatch-backup*'
+
+Backups run at 00:00, 06:00, 12:00 and 18:00 UTC. Persistent timers catch up after host downtime (one missed invocation, not every missed backup). A manual first backup is mandatory. The scheduler calls the existing custom-format pg_dump/pg_restore validation helper; it hashes and synchronizes the resulting private archive, atomically records successful backup metadata, and only then removes matching regular, private scheduled archives older than exactly 30 days by modification time. It never follows symlinks, traverses subdirectories or deletes the latest archive or hardlinked files. A process lock rejects overlapping scheduled runs. Failed backups preserve previous valid backups and skip retention. A failed cleanup is also reported as a failure. Interrupted temporary files may need a separate operator review; they are not automatically deleted by retention.
+
+The independent monitor runs every 15 minutes. It fails on missing/failed/overdue attempts, a missing or altered latest archive, invalid metadata or permissions, and a backup older than seven hours from its start. The seven-hour alert threshold allows one hour of operational grace; the scheduled interval is six hours, not a proven six-hour RPO. A check reads the latest archive to verify its SHA-256, so account for I/O on large installations. Neither the status file nor the checksum protects against a privileged attacker who can rewrite both. Copy archives and protected configuration to encrypted off-host storage under a separate retention policy. Local backups alone do not protect against host loss.
+
+    systemctl status guildwatch-backup.service guildwatch-backup-monitor.service
+    journalctl -u guildwatch-backup.service -u guildwatch-backup-monitor.service -n 50 --no-pager
+    python3 /usr/local/lib/guildwatch-backup/scheduled-postgres-backup.py check --directory /var/backups/guildwatch/scheduled
+
+The check emits a small JSON result and exits nonzero on failure, suitable for an existing external monitoring agent. The units enter a failed state on error and write redacted output to the journal. Configure external alert delivery or an operator-specific systemd OnFailure hook independently; there is no built-in mail, Discord or Prometheus endpoint and no automatic external notification. Monitor the timers themselves externally, too: a stopped host or disabled timer cannot report its own outage.
+
+Keep the private status file with the scheduled archives. If it is invalid, the wrapper fails closed rather than pruning any files. Investigate locally before moving it aside and running a new backup. Never share raw archives or the private metadata file. Review the systemd units and reinstall the script and unit files from a trusted updated checkout when changing backup automation; reload systemd afterwards. To disable scheduling without deleting any backups:
+
+    systemctl disable --now guildwatch-backup.timer guildwatch-backup-monitor.timer
+
+The signed updater's separate pre-update backups retain their existing policy and are not pruned by these timers. Database-only backups do not include .env, asset volumes, proxy configuration or the verification key. Test complete recovery and off-host retrieval before accepting RPO/RTO (#48/#176).
+
+### Optional backup status in system diagnostics
+
+The host monitor can publish only a bounded, allowlisted JSON observation in a dedicated directory. The web service reads it using a read-only bind mount; it has no backup archive access, Docker socket, systemd access, host credentials or write privilege. No new HTTP route or permission is introduced. Platform administrators see the card on the existing system diagnostics page. With no export configured, the card explicitly says so.
+
+After reviewing and deploying the corresponding commit, create a **dedicated empty** root-owned directory outside the backup directory and checkout (do not reuse a directory containing anything else):
+
+    install -d -o root -g root -m 0755 /var/lib/guildwatch-backup-status
+
+Add this line to the existing root-only /etc/guildwatch/backup.env (do not overwrite existing settings):
+
+    GUILDWATCH_BACKUP_STATUS_DIRECTORY=/var/lib/guildwatch-backup-status
+
+Reinstall the reviewed scheduled-postgres-backup.py into /usr/local/lib/guildwatch-backup/ using the installation instructions above. Run the monitor service once. Check its journal and the sanitized status file (mode 0644; archive names, paths, hashes and secrets are never exported).
+
+Enable the optional Compose override consistently for deployment, the updater and manual Compose operations. If no other COMPOSE_FILE configuration is used, add the following to the checkout's existing .env without overwriting other settings:
+
+    COMPOSE_FILE=compose.yaml:deploy/compose.backup-status.yaml
+
+If COMPOSE_FILE is already customized, append the override to the existing list using the host's Compose path separator; do not replace existing settings. Keep the same Compose project name and existing volumes. For a non-default host directory, also set GUILDWATCH_BACKUP_STATUS_DIRECTORY in the Compose environment to exactly the same absolute path. The optional bind mount is web-only and refuses to create a missing source directory. Verify the resulting configuration locally (it may contain secrets; do not share raw output). Recreate the web service through the normal approved deployment procedure to apply the mount. Do not mount the private archive directory, the private status file or any other host directory.
+
+The card displays the latest successful backup timestamp and size, last monitor observation, attempt state, and integrity outcome. The next displayed time is the next regular six-hour UTC boundary only when the host reports that guildwatch-backup.timer is active; a persistent catch-up or manual invocation may occur earlier. A stale observation (older than 20 minutes) or malformed/missing status cannot show current verified integrity. On backup failure the previous successful timestamp and size remain historical, while integrity is unknown unless currently verified. A SHA-256 observation is not a recovery test. The status bridge is optional and is not an external alarm delivery mechanism. Disable the override to remove the mount; the private backups and timers remain unaffected.
+
+### Backup history (rolling 30 days)
+
+The scheduled backup wrapper now atomically records admitted attempts together with its private status. Each completed record contains only start/end UTC epoch times, elapsed monotonic milliseconds (including verification and retention), verified archive size in bytes if available, outcome and a fixed failure-stage code. A failed retention step may still have produced a verified archive; it is counted as a failed operation, and its archive size is shown. Unknown sizes/durations are displayed as unavailable rather than zero. An interrupted history-aware run is recorded once the next invocation acquires the exclusive lock; duration is unknown. A current unfinished run is represented by the existing current-status card, not counted as a completed attempt. Monitor polls, missed timer invocations, overlapping rejected attempts, preflight failures before the private status can be written and failed metadata writes are not silently counted as successful or reconstructed from files.
+
+The same opt-in, read-only status export includes the history (public schema 2). The new web reader accepts legacy schema 1 with no history, and the host wrapper accepts existing private metadata with no history. No historical success or failure is fabricated for earlier versions. Deploy the new web image before installing the updated host wrapper; the previous web version does not understand schema 2. Reinstall the reviewed wrapper and run the monitor using the existing steps. Do not copy the private status file into the public directory. No additional Compose mount, host privilege, API route, or database migration is needed. A downgrade to the old host wrapper may reject the larger state file or discard history; preserve private state and archives, and use an explicitly reviewed recovery procedure rather than silently deleting or editing them.
+
+The history is limited to the last 30 x 24 hours by attempt start time and at most 256 records, enough for the normal 120 scheduled runs plus additional invocations. Each new attempt prunes expired history records (not backup archives), and both monitor export and web rendering filter the rolling window independently even when no new run completes. If the record cap is exceeded the recorded coverage start advances and the UI indicates incomplete coverage. Statistics refer to observed attempts only, not scheduled availability or guaranteed RPO. The success rate excludes neither failed nor interrupted recorded attempts; the average duration uses successful attempts only. Failure categories are dump, archive verification, retention cleanup and interruption. Archive sizes are historical, not proof that retained files still exist. Monitor staleness remains explicit. The status reader and writer have bounded JSON sizes and strict field/enum validation; raw errors, checksums, filenames, credentials and database content are not exported. The systemd journal and external alerts remain necessary for failures that cannot be recorded in private state.
+
+## Recovery rehearsal
+
+Use an isolated host, a new project name, the original application version and a trusted archive. Block outbound integrations before starting application processes. Set `archive` to the absolute path of the copied dump. Start only PostgreSQL so the destination database remains empty. Never point these commands at an existing installation.
+
+    export COMPOSE_PROJECT_NAME=gw-restore-test
+    export GUILDWATCH_BIND_ADDRESS=127.0.0.1
+    docker compose up -d --wait postgres
+    docker compose exec -T postgres pg_restore --single-transaction --exit-on-error -U guildwatch -d guildwatch < "$archive" || exit 1
+    docker compose up -d --build
+    docker compose ps
+    curl -fsS http://127.0.0.1:8080/health
+
+Verify account, guild, calendar and signup counts, permissions and privacy obligations. Measure recovery time and backup age for #48. A production recovery requires a separate decision about newer writes. Preserve the current database, stop writers and disable automatic updates before any approved cutover.
 
 ## Signed updates
 
@@ -50,3 +142,27 @@ The legacy host updater must require successful main push CI and detached RSA ap
 ## Acceptance
 
 Test backup/restore, unsigned update refusal, wrong signature, failed health, rollback and supported upgrade paths on a disposable instance. Record commit, environment and sanitized evidence in #47/#48/#107. No live test is claimed by this document.
+
+## Recovery measurement and target-host acceptance (#48, #176)
+
+CI restores a custom-format archive to a separate empty database in its disposable Compose project. It checks every public table's row count and canonical JSON row digest against the source with fixture writers stopped. It reports backup duration, restore-and-verification duration, archive size, table count and age since backup start, without printing table contents or digests. These are isolated database recovery measurements, not end-to-end RTO or a proven RPO for a live deployment.
+
+For operator acceptance use a separate host/project, a reviewed commit, a representative protected backup and blocked outbound integrations. Do not run restore commands against the live database. Record UTC backup start, last known committed transaction, restore start, database verification complete, application health and login/role/calendar checks complete. RTO is elapsed time from recovery start until the service is verified usable; observed data-loss window is measured from the recovered last committed data to the simulated incident, not merely from the archive modification time. Include off-host retrieval and any configuration/asset restore in the end-to-end rehearsal. Keep detailed counts and secrets private; share only sanitized outcomes, elapsed times, commit and host sizing. Agree maximum tolerable RPO/RTO with the operator before closing #48/#176. The existing read-only live QA tool can collect bounded target HTTP samples; opt-in guild pages may refresh application caches and require operator approval. Do not infer concurrent production performance from these samples.
+
+
+### Network-isolated database rehearsal
+
+On a trusted, preferably separate Linux recovery host with Docker, Python 3, GNU coreutils, sufficient free storage and a reviewed local `postgres:17` image, run:
+
+    bash scripts/rehearse-postgres-restore.sh /private/path/to/trusted-backup.dump
+
+The helper creates a new PostgreSQL container with no network, published ports, bind mounts or deployment volumes, restores as a newly created non-superuser application role, verifies schema metadata and readable tables, then removes only its own container and anonymous volume. It does not start the web app, worker or bot. It does not pull images or use deployment credentials. Invalid archives fail; only a stage and aggregate timing/size/table metrics are printed. A forced interruption can leave a disposable container: inspect its label `org.guildwatch.recovery=disposable` and remove only the identified rehearsal container and its own anonymous volume. Do not run generic Docker volume cleanup. Use only a trusted archive, and verify adequate storage and CPU headroom. The backup remains unchanged.
+
+This is a database-only test, not full #48/#176 acceptance. Compare source/restored data from a consistent backup-time reference where available, restore protected configuration/assets on a separate blocked-egress host, and verify application login, calendar, permissions and worker state before measuring end-to-end RTO. Record the last recovered committed data and simulated incident time for RPO. Do not share the archive, credentials, cookie values, raw logs or table contents.
+
+### Current host acceptance sequence
+
+1. Confirm the reviewed deployed main SHA and all five successful CI jobs. Check Compose service states and web health. The optional Discord bot must be healthy when configured, or intentionally not enabled; web health alone does not establish bot readiness. Check the first startup failure locally (missing token or public HTTPS origin, invalid token, gateway intents, connection/database failure); share only the exception class and redacted reason. Never print the token or a full environment dump.
+2. Open a fresh authenticated browser session for the actual HTTPS origin. Run the existing Live QA with the correct account role, `--guild-pages --samples 5 --compose-check`. A 403 at the dashboard probe is a failed session check, not a result for the later guild pages; renew the session or investigate server-side authorization before retrying. Check recipes, raid series, member/admin denial and all selected route timings. Review report for FAIL/SKIP/MANUAL rather than treating an exit code as release approval.
+3. Create a protected backup and transfer it securely to a recovery host. Run the database-only helper above, then complete application-level recovery and protected configuration verification on an isolated host. Agree RPO/RTO and document observed measurements. A separate signed update/rollback rehearsal remains mandatory under #47/#107.
+4. Record the deployed SHA, host sizing, redacted results and remaining exceptions in #48/#176/#86. Keep those issues open until their required real-host evidence and operator decisions exist.

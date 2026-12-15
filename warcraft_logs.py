@@ -1,4 +1,3 @@
-from database import execute_portable, execute_many, begin_raid_write, named_rows, raid_write_lock, table_exists, json_array_select, database_errors
 """Optional, public-only Warcraft Logs v2 client and control-center configuration."""
 import base64
 import json
@@ -58,7 +57,7 @@ def post_json(url, auth, body, content_type):
 
 
 def config(db):
-    row = execute_portable(db,"SELECT value FROM portal_config WHERE name=?", (CONFIG_KEY,)).fetchone()
+    row = db.execute("SELECT value FROM portal_config WHERE name=%s", (CONFIG_KEY,)).fetchone()
     return json.loads(row[0]) if row else dict(enabled=False, client="", secret="", verified_at=0)
 
 
@@ -187,7 +186,7 @@ def install(bp, connect, rate, write_user):
                 abort(403)
             if config(db) != previous:
                 abort(409)
-            execute_portable(db,"INSERT INTO portal_config VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+            db.execute("INSERT INTO portal_config VALUES (%s,%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
                        (CONFIG_KEY, json.dumps(candidate)))
             audit(db, user["id"], "warcraft_logs.settings", g.site_id)
             from diagnostics import record

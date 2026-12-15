@@ -5,13 +5,65 @@
 {% macro timestamp(value) %}{{value|stamp if value else '–'}}{% endmacro %}
 {% macro yesno(value) %}{{("Ja" if value else "Nein")|ui}}{% endmacro %}
 <div class="dashboard-grid">
-<section class="panel stack"><h2>Web / SQLite</h2><p>{{"Datenbank lesbar"|ui}}: {{yesno(diag.db_ok)}}</p><p>{{"Worker zuletzt aktiv"|ui}}: {{yesno(diag.worker_recent)}}</p><p>{{"Nächster frühestmöglicher Lauf"|ui}}: {{timestamp(diag.next_tick)}}</p></section>
+<section class="panel stack"><h2>Web / {{diag.backend}}</h2><p>{{"Datenbank lesbar"|ui}}: {{yesno(diag.db_ok)}}</p><p>{{"Worker zuletzt aktiv"|ui}}: {{yesno(diag.worker_recent)}}</p><p>{{"Nächster frühestmöglicher Lauf"|ui}}: {{timestamp(diag.next_tick)}}</p></section>
 <section class="panel stack"><h2>Blizzard Armory</h2><p>{{"Zugangsdaten vorhanden"|ui}}: {{yesno(diag.blizzard_ready)}}</p><p>{{"Gildenimport aktiviert"|ui}}: {{yesno(diag.roster_enabled)}}</p><p>{{"Letzter erfolgreicher Import:"|ui}} {{timestamp(diag.roster_success)}}</p><p>{{"Letzter Versuch:"|ui}} {{timestamp(diag.roster_attempt)}}</p>
 <p>{{"API-Budget dieser Minute"|ui}}: {{diag.budget_used}} / 12 ({{"Hintergrundprofile"|ui}}: 8) · {{timestamp(diag.budget_reset)}}</p>
 <form method="post">{{hidden_csrf()}}<button name="action" value="roster" {% if not diag.blizzard_ready or not diag.roster_enabled or diag.manual_after>diag.now %}disabled{% endif %}>{{action_icon('refresh')}}<span class="action-label">{{"Gildenimport jetzt anfordern"|ui}}</span></button></form>
 <p class="muted">{{"Mindestens 60 Sekunden Pause; bestehende API-Limits gelten."|ui}}</p></section>
 <section class="panel stack"><h2>Discord</h2><p>{{"Bot-Token vorhanden"|ui}}: {{yesno(diag.discord_configured)}}</p><p>OAuth: {{yesno(diag.discord_oauth)}}</p><p>{{"Aktiviert"|ui}}: {{yesno(diag.discord_enabled)}}</p><p>{{"Aktueller Gateway-Herzschlag"|ui}}: {{yesno(diag.discord_recent)}}</p></section>
 <section class="panel stack"><h2>Warcraft Logs</h2><p>{{"Zugangsdaten vorhanden"|ui}}: {{yesno(diag.wcl_configured)}}</p><p>{{"Aktiviert"|ui}}: {{yesno(diag.wcl_enabled)}}</p><p>{{"Letzte erfolgreiche Verifikation"|ui}}: {{timestamp(diag.wcl_verified)}}</p><p>{{"Kein periodischer Reportimport eingerichtet."|ui}}</p></section></div>
+
+<section class="panel stack" id="backup-diagnostics">
+<h2>{{"PostgreSQL-Sicherungen"|ui}}</h2>
+{% set b=diag.backup %}
+{% set attempts={'ok':'Erfolgreich','running':'Läuft','failed':'Fehler','unknown':'Unbekannt'} %}
+{% set integrity={'verified':'SHA-256 geprüft','failed':'Integritätsprüfung fehlgeschlagen','unknown':'Keine aktuelle Integritätsprüfung'} %}
+{% set errors={'not_configured':'Backup-Status nicht eingerichtet','invalid_status':'Backup-Status ungültig','monitor_stale':'Backup-Monitoring überfällig','no_successful_backup':'Noch keine erfolgreiche Sicherung','last_attempt_failed':'Letzter Sicherungsversuch fehlgeschlagen','invalid_backup_clock':'Ungültige Backup-Zeitangaben','backup_attempt_overdue':'Sicherung überfällig','backup_stale':'Backup zu alt','archive_integrity_failed':'Integritätsprüfung fehlgeschlagen','archive_missing':'Sicherungsdatei fehlt','archive_empty':'Sicherungsdatei leer','archive_changed':'Sicherungsdatei verändert','file_not_private':'Unsichere Backup-Berechtigungen','directory_not_private':'Unsichere Backup-Berechtigungen','invalid_state':'Private Backup-Metadaten ungültig','directory_must_be_absolute':'Backup-Status nicht verfügbar','directory_must_not_be_symlink':'Backup-Status nicht verfügbar','status_unavailable':'Backup-Status nicht verfügbar'} %}
+<p>{{"Letzte Sicherung"|ui}}: {{timestamp(b.last_success_at)}}</p>
+<p>{{"Nächste geplante Sicherung"|ui}}: {% if b.next_scheduled_at %}{{timestamp(b.next_scheduled_at)}}{% else %}{{"Kein aktiver Termin gemeldet"|ui}}{% endif %}</p>
+<p>{{"Archivgröße"|ui}}: {{b.size_label}}</p>
+<p>{{"Integritätsstatus"|ui}}: {{integrity[b.integrity]|ui}}</p>
+<p>{{"Backup-Versuch"|ui}}: {{attempts[b.attempt]|ui}}</p>
+<p>{{"Letzte Statusprüfung"|ui}}: {{timestamp(b.checked_at)}}</p>
+<p><strong>{{errors.get(b.error,"Backup-Status nicht verfügbar")|ui if b.error else "Kein Fehler gemeldet"|ui}}</strong></p>
+<p class="muted">{{"Regulärer UTC-Termin; Nachholungen und manuelle Sicherungen können abweichen."|ui}} {{"Integritätsprüfung ist kein vollständiger Wiederherstellungstest."|ui}}</p>
+</section>
+
+<section class="panel stack" id="backup-history">
+<h2>{{"Backup-Historie (30 Tage)"|ui}}</h2>
+{% set h=diag.backup_history %}
+{% set history_errors={'dump':'Datenbanksicherung','verify_archive':'Archivprüfung','retention':'Aufbewahrungsbereinigung','interrupted':'Unterbrochen'} %}
+{% if h.since %}
+<p class="muted">{{"Erfasster Zeitraum ab"|ui}} {{timestamp(h.since)}}{% if h.partial %} · {{"Noch keine vollständige 30-Tage-Historie"|ui}}{% endif %}</p>
+{% if b.error == "monitor_stale" %}<p>{{"Historie möglicherweise nicht aktuell"|ui}}</p>{% endif %}
+<div class="dashboard-grid">
+<div><strong>{{h.total}}</strong><div class="muted">{{"Erfasste Versuche"|ui}}</div></div>
+<div><strong>{{h.successes}}</strong><div class="muted">{{"Erfolgreiche Sicherungen"|ui}}</div></div>
+<div><strong>{{h.failures}}</strong><div class="muted">{{"Fehlgeschlagene oder unterbrochene Versuche"|ui}}</div></div>
+<div><strong>{{h.rate}}</strong><div class="muted">{{"Erfolgsquote"|ui}}</div></div>
+<div><strong>{{h.average_duration}}</strong><div class="muted">{{"Durchschnittliche Dauer erfolgreicher Sicherungen"|ui}}</div></div>
+</div>
+<p class="muted">{{"Nur tatsächlich erfasste Backup-Versuche; fehlende Zeitplanläufe und Monitorprüfungen zählen nicht als Versuche."|ui}}</p>
+{% if h.failures %}
+<h3>{{"Fehlerstatistik"|ui}}</h3>
+{% for key,count in h.errors.items() %}{% if count %}<div class="module-row"><div>{{history_errors[key]|ui}}</div><strong>{{count}}</strong></div>{% endif %}{% endfor %}
+{% endif %}
+{% if h.rows %}
+<div class="data-table-wrap" role="region" aria-label="{{'Backup-Verlauf'|ui}}" tabindex="0"><table>
+<thead><tr><th scope="col">{{"Start"|ui}}</th><th scope="col">{{"Dauer"|ui}}</th><th scope="col">{{"Archivgröße"|ui}}</th><th scope="col">{{"Status"|ui}}</th><th scope="col">{{"Fehlerursache"|ui}}</th></tr></thead>
+<tbody>{% for row in h.rows %}<tr><td>{{timestamp(row.started)}}</td><td>{{row.duration_label}}</td><td>{{row.size_label}}</td><td>{{({'ok':'Erfolgreich','failed':'Fehler','interrupted':'Unterbrochen'}[row.status])|ui}}</td><td>{{history_errors[row.error]|ui if row.error else '–'}}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% else %}<p>{{"Keine erfassten Backup-Versuche im Zeitraum"|ui}}</p>{% endif %}
+{% else %}<p>{{"Noch keine Backup-Historie verfügbar"|ui}}</p>{% endif %}
+<p class="muted">{{"Historische Archivgrößen und Ergebnisse belegen nicht, dass die Dateien heute noch vorhanden oder wiederherstellbar sind."|ui}}</p>
+</section>
+{% if diag.external_worker %}
+<section class="panel stack"><h2>{{"Hintergrundaufgaben"|ui}}</h2>
+{% set job_labels={'armory':'Armory','raid-series':'Raidserien','items':'Gegenstände','recipes':'Rezepte','quests':'Quests'} %}
+{% set job_states={'pending':'Ausstehend','running':'Läuft','stale':'Überfällig','retry':'Wartezeit','ok':'Bereit'} %}
+{% for job in diag.worker_jobs %}<div class="module-row"><div><strong>{{job_labels[job.name]|ui}}</strong> · {{job_states[job.state]|ui}}<div class="muted">{{"Letzter Erfolg"|ui}} {{timestamp(job.last_success)}}</div></div></div>{% endfor %}
+</section>
+{% endif %}
 <section class="panel stack"><h2>{{"Cache-Abdeckung"|ui}}</h2><p class="muted">{{"Nur regionale Standarddaten der zuletzt importierten Gildenliste. Versuche ohne neuere erfolgreiche Daten können noch laufen."|ui}}</p>
 {% set labels={'equipment':'Ausrüstung','professions':'Berufe','statistics':'Werte','specializations':'Spezialisierungen','character-media':'Charakterbild'} %}
 {% for c in diag.counts %}<div class="module-row"><div><strong>{{labels[c.name]|ui}}</strong> · {{c.cached}}/{{c.total}} {{'Im Cache'|ui}} · {{c.fresh}} {{'Aktuell'|ui}} · {{c.unresolved}} {{'Ohne neueren Erfolg'|ui}}<div class="muted">{{"Letzter Versuch:"|ui}} {{timestamp(c.last_attempt)}} · {{"Letzter Erfolg"|ui}} {{timestamp(c.last_success)}}</div></div></div>{% endfor %}</section>
