@@ -1,0 +1,13 @@
+<h2>{{"Berechtigungen nach Gildenrang"|ui}}</h2>
+<p class="muted">0 = Kein Zugriff · R = Lesen · W = Lesen und Schreiben</p>
+{% if policy_ranks %}
+<form method="post" action="{{url_for('portal.save_rank_permissions')}}" data-rank-matrix>
+{{hidden_csrf()}}<input type="hidden" name="revision" value="{{policy_revision}}">
+{% if not policy_revision %}<p class="notice">Die erste Speicherung aktiviert die Rangmatrix. Individuelle Altrollen und nicht ranggebundene Kalenderlinks werden für die konfigurierten Funktionen nicht mehr berücksichtigt.</p>{% endif %}
+<div class="rank-matrix-scroll"><table class="rank-matrix"><thead><tr><th>Berechtigung</th>{% for r in policy_ranks %}<th>{{rank_names.get(r,'Rang ' ~ r)}}<small> · {{r}}</small></th>{% endfor %}</tr></thead>
+<tbody>{% for group,items in permission_groups %}
+<tr class="rank-matrix-category"><th>{{group}} <select data-group-all="{{loop.index}}" aria-label="{{group}} alle"><option value="">–</option><option value="0">0</option><option value="1">R</option><option value="2">W</option></select></th>{% set group_index=loop.index %}{% for r in policy_ranks %}<td><select data-group-rank="{{group_index}}" data-rank="{{r}}" aria-label="{{group}} Rang {{r}}"><option value="">–</option><option value="0">0</option><option value="1">R</option><option value="2">W</option></select></td>{% endfor %}</tr>
+{% for key,label in items %}<tr><th>{{label}}</th>{% for r in policy_ranks %}<td><select name="perm_{{r}}_{{key}}" data-cell-group="{{group_index}}" data-rank="{{r}}" aria-label="{{label}} Rang {{r}}">{% for v,t in [(0,'0'),(1,'R'),(2,'W')] %}<option value="{{v}}" {% if policy[(r,key)]==v %}selected{% endif %}>{{t}}</option>{% endfor %}</select></td>{% endfor %}</tr>{% endfor %}
+{% endfor %}</tbody></table></div><button>{{"Speichern"|ui}}</button></form>
+<script src="{{url_for('static',filename='rank-permissions.js')}}" defer></script>
+{% endif %}

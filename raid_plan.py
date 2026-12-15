@@ -127,14 +127,14 @@ def install(bp,connect,manage,write_owner,read_data,find_event):
         if gid is None:
             if not g.site_id: abort(404)
             gid = g.site_id
-        obj=manage(gid,"events")
+        obj=manage(gid,"events_plan")
         if g.site_id!=gid or not obj["approved"] or "signups" in g.disabled:abort(404)
         eid=request.args.get("id","") if request.method=="GET" else request.form.get("id","")
         with connect() as db:
             if request.method=="POST":
                 action=request.form.get("action")
                 if action not in ("save","publish","unpublish"):abort(400)
-                obj=write_owner(db,gid,"event.plan."+action,permission="events")
+                obj=write_owner(db,gid,"event.plan."+action,permission="events_plan")
                 if not obj["approved"] or db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='signups'",(gid,)).fetchone():abort(404)
             else:db.execute("BEGIN")
             event=find_event(read_data(db,obj),eid)

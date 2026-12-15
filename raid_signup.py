@@ -21,6 +21,9 @@ def load_event(db,gid,eid,uid,revision,manager=False):
     if not site or site[0]!=gid or not obj:abort(404)
     if db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='signups'",(gid,)).fetchone():abort(404)
     if not manager and not link_member(db,gid,uid):abort(403)
+    if not manager:
+        from rank_permissions import allows
+        if allows(db,gid,uid,"events_read") is False or allows(db,gid,uid,"events_signup",2) is False:abort(403)
     row=db.execute("SELECT payload FROM snapshots WHERE realm=? COLLATE NOCASE AND guild=? COLLATE NOCASE",(obj["realm"],obj["name"])).fetchone()
     data=json.loads(row[0]) if row else {"events":[]}
     event=next((e for e in data["events"] if e["id"]==eid and eid.startswith("web-") and e.get("source")=="web"),None)

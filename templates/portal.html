@@ -282,6 +282,7 @@
 {% else %}<p class="muted">{{"Keine Gildenränge verfügbar. Bitte zuerst die Gildenmitglieder importieren."|ui}}</p>{% endif %}
 </section>
 <section class="panel">
+{% include "rank_permissions.html" %}
 <h1>{{ "Gildenrollen"|ui }}</h1>
 <p class="muted">{{"Gildenleitung und Plattformadministration vergeben Rollen. Ein aktiver Lesezugang ist Voraussetzung."|ui}}</p>
 <dl>{% for key,info in role_options.items() %}<dt><strong>{{ (info[0])|ui }}</strong></dt><dd class="muted">{{ (info[1])|ui }}</dd>{% endfor %}</dl>
