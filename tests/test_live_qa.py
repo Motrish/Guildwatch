@@ -200,3 +200,49 @@ class LiveQATests(unittest.TestCase):
                 qa.run_http(args,args.url,self.report(),"TEST_SESSION")
             expected=("/guild/events/series","/guild/g1/series") if extra else ("/guild/events/series",)
             self.assertIn(("Raid series",expected),calls)
+
+    def test_service_checks_report_restarts_and_database_exposure(self):
+        from subprocess import CompletedProcess
+        for db_ports, bot_state, expected in [
+            ({}, "running", ("PASS","PASS","PASS","PASS")),
+            ({"5432/tcp":[{"HostIp":"0.0.0.0","HostPort":"5432"}]}, "restarting",
+             ("FAIL","PASS","PASS","FAIL")),
+        ]:
+            with self.subTest(db_ports=db_ports, bot_state=bot_state):
+                report=self.report()
+                outputs=[]
+                for idx,fields in enumerate([
+                    ["running","healthy",0,0,db_ports],
+                    ["running",None,0,0,{}],
+                    ["running",None,0,0,{}],
+                    [bot_state,None,1 if bot_state=="restarting" else 0,7,{}],
+                ]):
+                    outputs.extend([str(idx+1)*64,"\n".join(json.dumps(x) for x in fields)])
+                with patch.object(qa.subprocess,"run",side_effect=[
+                    CompletedProcess([],0,stdout=o) for o in outputs
+                ]) as runner:
+                    qa.service_checks(argparse.Namespace(service_check=True,expect_discord=True),report)
+                self.assertEqual(tuple(x["status"] for x in report.data["results"]),expected)
+                self.assertEqual(report.data["results"][3]["restart_count"],7)
+                self.assertEqual(report.data["results"][0]["published_ports"],bool(db_ports))
+                self.assertNotIn("HostIp",json.dumps(report.data))
+                self.assertNotIn("HostPort",json.dumps(report.data))
+                for call in runner.call_args_list:
+                    self.assertIn(call.args[0][1],("compose","inspect"))
+
+    def test_service_checks_required_optional_and_duplicate_containers(self):
+        from subprocess import CompletedProcess
+        for required,expected in [(False,"SKIP"),(True,"FAIL")]:
+            report=self.report()
+            with patch.object(qa.subprocess,"run",side_effect=[
+                CompletedProcess([],0,stdout=o) for o in ["","a"*64+"\n"+"b"*64,"",""]
+            ]):
+                qa.service_checks(argparse.Namespace(service_check=True,expect_discord=required),report)
+            self.assertEqual([x["status"] for x in report.data["results"]],["FAIL","FAIL","FAIL",expected])
+        report=self.report()
+        with patch.object(qa.subprocess,"run") as runner:
+            qa.service_checks(argparse.Namespace(service_check=False,expect_discord=False),report)
+        runner.assert_not_called()
+        self.assertEqual(report.data["results"],[])
+        with patch("sys.stderr"), self.assertRaises(SystemExit):
+            qa.parse_args(["--url","https://example.org","--expect-discord"])
