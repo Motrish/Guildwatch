@@ -143,7 +143,7 @@ def install(bp,connect,write_user):
             execute_portable(db,"""INSERT INTO discord_dm_config VALUES (?,?,?) ON CONFLICT(guild_id)
               DO UPDATE SET server_id=excluded.server_id,enabled=excluded.enabled""",(g.site_id,c["server_id"],enabled))
             audit(db,user["id"],"discord.dm.settings",g.site_id)
-        return redirect(url_for("portal.control_center",_anchor="discord-dm-admin"),code=303)
+        return redirect(url_for("portal.admin_section", section="discord",_anchor="discord-dm-admin"),code=303)
     @bp.post("/account/discord/reminders")
     @bp.post("/settings/account/discord/reminders")
     def discord_dm_account():
