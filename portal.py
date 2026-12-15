@@ -1005,15 +1005,28 @@ def install(app, connect):
         profession_overview=sorted(overview.values(),key=lambda p:p["name"].casefold())
         profs = sorted(armory_professions.items(),key=lambda entry:entry[1].casefold())
         from armory_ui import group_guild_recipes
-        recipe_groups=group_guild_recipes(bnet_recipes,profession_overview,prof,bool(q or char))
+        # A collapsed crafter list is still fully rendered HTML. Bound the
+        # number of recipes per response while preserving the existing search
+        # across the complete cached inventory and its 500-result ceiling.
+        page_size=15
+        total=len(bnet_recipes)
+        pages=max(1,(total+page_size-1)//page_size)
+        page=max(1,min(pages,request.args.get("page",1,type=int)))
+        def page_href(number):
+            return url_for("portal.recipe_page",gid=gid,q=q,profession=prof,character=char,page=number)
+        recipe_pagination=dict(page=page,pages=pages,
+                               previous=page_href(page-1) if page>1 else "",
+                               next=page_href(page+1) if page<pages else "")
+        shown=bnet_recipes[(page-1)*page_size:page*page_size]
+        recipe_groups=group_guild_recipes(shown,profession_overview,prof,bool(q or char or pages>1))
         if fragment:
             return Response(render_template("guild_recipe_results.html",guild=obj,recipe_groups=recipe_groups,
-                                            bnet_recipes=bnet_recipes,q=q,profession=prof,character=char),
+                                            bnet_recipes=bnet_recipes,recipe_pagination=recipe_pagination,q=q,profession=prof,character=char),
                             mimetype="text/html",headers={"Cache-Control":"private, no-store"})
         return render_template("portal.html",view="recipes",bnet_recipes=bnet_recipes,recipe_groups=recipe_groups,
                                armory_coverage=(len(armory_profiles),len(metadata)) if show_armory else None,
                                guild=obj,professions=profs,q=q,profession=prof,character=char,
-                               profession_overview=profession_overview)
+                               profession_overview=profession_overview,recipe_pagination=recipe_pagination)
 
     @bp.post("/guild/<gid>/recipe-visibility")
     @bp.post("/settings/guild/recipe-visibility")
