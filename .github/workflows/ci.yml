@@ -116,11 +116,28 @@ jobs:
               db.execute("INSERT INTO portal_config VALUES ('ci_lifecycle_probe','persisted')")
               assert db.execute("SELECT value FROM portal_config WHERE name='session_secret'").fetchone()[0]
           PYTHON
+          backup_started=$(date +%s%3N)
           archive=$(bash scripts/backup-postgres.sh "$tmp")
+          backup_finished=$(date +%s%3N)
           test "$(stat -c %a "$archive")" = 600
+          restore_started=$(date +%s%3N)
           "${compose[@]}" exec -T postgres createdb -U postgres -O guildwatch gw_restore
           "${compose[@]}" exec -T postgres pg_restore --single-transaction --exit-on-error -U guildwatch -d gw_restore < "$archive"
           test "$("${compose[@]}" exec -T postgres psql -X -U guildwatch -d gw_restore -Atqc "SELECT value FROM portal_config WHERE name='ci_lifecycle_probe'")" = persisted
+          # With fixture writers stopped, compare every restored table and its content.
+          # Digests remain private; only the number of verified tables is reported.
+          for db in guildwatch gw_restore; do
+            "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U guildwatch -d "$db" -At <<'SQL' > "$tmp/$db.parity"
+          SELECT format('SELECT %L, count(*), md5(COALESCE(string_agg(to_jsonb(t)::text, '','' ORDER BY to_jsonb(t)::text COLLATE "C"), '''')) FROM %I.%I AS t', tablename, schemaname, tablename)
+          FROM pg_tables WHERE schemaname='public' ORDER BY tablename COLLATE "C"
+          \gexec
+          SQL
+          done
+          test -s "$tmp/guildwatch.parity"
+          cmp -s "$tmp/guildwatch.parity" "$tmp/gw_restore.parity"
+          restore_finished=$(date +%s%3N)
+          printf 'postgres_recovery_fixture backup_ms=%s restore_and_verify_ms=%s archive_bytes=%s tables_verified=%s backup_start_age_ms=%s\n' \
+            "$((backup_finished-backup_started))" "$((restore_finished-restore_started))" "$(stat -c %s "$archive")" "$(wc -l < "$tmp/gw_restore.parity")" "$((restore_finished-backup_started))"
           "${compose[@]}" stop postgres
           code=$(curl --max-time 20 -sS -o "$tmp/health" -w '%{http_code}' http://127.0.0.1:8081/health)
           echo "Health status with PostgreSQL stopped: $code"
