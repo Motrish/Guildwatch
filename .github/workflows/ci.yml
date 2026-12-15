@@ -40,7 +40,7 @@ jobs:
           GUILDWATCH_BIND_ADDRESS: 127.0.0.1
         run: |
           set -euo pipefail
-          trap 'docker compose down -v' EXIT
+          trap 'status=$?; if [ "$status" -ne 0 ]; then docker compose logs --no-color guildwatch || true; fi; docker compose down -v; exit "$status"' EXIT
           docker compose config --quiet
           docker compose up -d --build guildwatch
           for i in $(seq 1 30); do
