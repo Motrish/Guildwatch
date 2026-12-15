@@ -20,24 +20,30 @@ TARGET = "/run/guildwatch-backup-status"
 UNITS = ("guildwatch-backup.service", "guildwatch-backup.timer",
          "guildwatch-backup-monitor.service", "guildwatch-backup-monitor.timer",
          "guildwatch-recovery.service", "guildwatch-recovery.timer",
-         "guildwatch-recovery-monitor.service", "guildwatch-recovery-monitor.timer")
+         "guildwatch-recovery-monitor.service", "guildwatch-recovery-monitor.timer",
+         "guildwatch-offsite.service", "guildwatch-offsite.timer",
+         "guildwatch-backup-alerts.service", "guildwatch-backup-alerts.timer")
 TIMERS = tuple(name for name in UNITS if name.endswith(".timer"))
 HOST_FILES = {"scheduled-postgres-backup.py": "scripts/scheduled-postgres-backup.py",
               "scheduled-postgres-recovery.py": "scripts/scheduled-postgres-recovery.py",
               "rehearse-postgres-restore.sh": "scripts/rehearse-postgres-restore.sh",
-              "recovery_status.py": "recovery_status.py"}
+              "recovery_status.py": "recovery_status.py",
+              "backup_status.py": "backup_status.py",
+              "external_backup_status.py": "external_backup_status.py",
+              "external-postgres-backup.py": "scripts/external-postgres-backup.py"}
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]*")
 SAFE_PATH = re.compile(r"/[A-Za-z0-9_./-]+")
 MAX_CONFIG = 1024 * 1024
 HEALTH = ('import json,urllib.request; assert json.load(urllib.request.urlopen('
           '"http://127.0.0.1:8080/health",timeout=3))["status"]=="ok"')
 SUPPORT = ('import backup_status as b; assert b.HISTORY_LIMIT>=256 and '
-           'callable(b.summarize_history); import recovery_status as r; assert callable(r.read_recovery_status)')
+           'callable(b.summarize_history); import recovery_status as r; assert callable(r.read_recovery_status); import external_backup_status as e; assert callable(e.read_external_status)')
 VERIFY_STATUS = ('import os,backup_status as b; s=b.read_backup_status(); '
                  'assert os.getuid()==10001 and s["integrity"]=="verified" and '
                  'not s["error"] and s["next_scheduled_at"]>0; '
                  'import recovery_status as r; t=r.read_recovery_status(); '
-                 'assert t["health"] in ("ok","running") and t["next_at"]>0 and t["last"]["status"]=="ok" and t["last"]["tables"]>0')
+                 'assert t["health"] in ("ok","running") and t["next_at"]>0 and t["last"]["status"]=="ok" and t["last"]["tables"]>0; '
+                 'import external_backup_status as e; assert e.read_external_status()["observation"]=="current"')
 
 
 class InstallError(Exception):
@@ -377,7 +383,7 @@ class Installer:
             for mount in info.get("Mounts", []):
                 if mount.get("Type") == "bind" and mount.get("Destination") != TARGET:
                     source = Path(mount["Source"]).resolve()
-                    if overlap(source, self.private) or overlap(source, self.public):
+                    if overlap(source, self.private) or overlap(source, self.public) or overlap(source, self.config_dir):
                         raise InstallError("backup_directory_exposed")
                 elif mount.get("Destination") == TARGET and info is not web:
                     raise InstallError("unsafe_running_status_mount")
@@ -405,10 +411,14 @@ class Installer:
         if not (self.private / "backup-status.json").exists() and any(self.private.glob("guildwatch-*.dump")):
             raise InstallError("unmanaged_backup_collection")
         for p in self.public.iterdir():
-            if p.name not in ("status.json", "recovery.json"):
+            if p.name not in ("status.json", "recovery.json", "external.json"):
                 raise InstallError("status_directory_not_dedicated")
             read_file(p)
         without_status(before, self.private, self.public, False)
+        for service in before["services"].values():
+            for mount in service.get("volumes", []):
+                if mount.get("type") == "bind" and overlap(Path(mount["source"]).resolve(), self.config_dir):
+                    raise InstallError("backup_configuration_exposed")
         # Validate a candidate environment file without publishing it.
         self.stage = "compose_validation"
         fd, candidate = tempfile.mkstemp(prefix=".gw-install-", dir=self.checkout)
@@ -433,7 +443,7 @@ class Installer:
                 raise InstallError("custom_systemd_unit_requires_review")
         changed = atomic_write(host_env, new_host_env, 0o600)
         for name, data in scripts.items():
-            changed |= atomic_write(self.lib / name, data, 0o644 if name == "recovery_status.py" else 0o755)
+            changed |= atomic_write(self.lib / name, data, 0o644 if name.endswith("_status.py") else 0o755)
         for name, data in unit_data.items():
             changed |= atomic_write(self.units / name, data, 0o644)
         # Reload even on reruns after a previously interrupted installation.
@@ -459,6 +469,10 @@ class Installer:
             self.systemctl("start", "guildwatch-recovery.service", timeout=2500)
         self.run(["/usr/bin/python3", str(self.lib / "scheduled-postgres-recovery.py"),
                   "prepare-status", "--directory", str(self.private), "--status-directory", str(self.public)])
+        self.stage = "external_status_preparation"
+        self.run(["/usr/bin/python3", str(self.lib / "external-postgres-backup.py"),
+                  "prepare-status", "--directory", str(self.private), "--status-directory", str(self.public),
+                  "--config-directory", str(self.config_dir)])
         self.stage = "web_configuration"
         old_mode = stat.S_IMODE(self.envfile.stat().st_mode) if raw is not None else 0o600
         env_changed = atomic_write(self.envfile, new_env, 0o600)
@@ -490,11 +504,14 @@ class Installer:
         for timer in TIMERS:
             self.systemctl("is-active", "--quiet", timer)
             self.systemctl("is-enabled", "--quiet", timer)
+        # Optional external failures must not invalidate local backup installation.
+        external = self.systemctl("start", "guildwatch-backup-alerts.service", check=False, timeout=90)
         self.stage = "status_verification"
         self.compose("exec", "-T", "guildwatch", "python", "-c", VERIFY_STATUS)
         return {"status": "ok", "host_files_changed": bool(changed),
                 "compose_environment_changed": env_changed, "initial_backup_created": bool(local_check.returncode),
-                "web_recreated": not mounted, "initial_recovery_run": bool(recovery_check.returncode)}
+                "web_recreated": not mounted, "initial_recovery_run": bool(recovery_check.returncode),
+                "external_monitor_healthy": external.returncode == 0}
 
 
 def main(argv=None):

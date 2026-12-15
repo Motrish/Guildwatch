@@ -63,7 +63,10 @@ def private_json(path, limit=8192):
             raw = f.read(limit+1)
         if len(raw) > limit:
             raise ExternalError("invalid_private_file")
-        return json.loads(raw)
+        data = json.loads(raw)
+        if data is None:
+            raise ExternalError("invalid_private_file")
+        return data
     except FileNotFoundError:
         # A dangling symlink is rejected by O_NOFOLLOW.
         return None
@@ -462,6 +465,7 @@ def main():
             data=monitor(directory,Path(destination),args.config_directory,notify=args.action=="check")
             result={"status":"ok","offsite":data["offsite"],"alerts":data["alerts"]}
             if args.action=="check" and (data["offsite"] not in ("disabled","ok","running") or data["alerts"] not in ("disabled","ok","ready")):
+                result["status"]="failed"
                 print(json.dumps(result),file=sys.stderr)
                 return 1
         print(json.dumps(result,sort_keys=True))

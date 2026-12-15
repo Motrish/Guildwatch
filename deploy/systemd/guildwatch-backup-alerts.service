@@ -1,0 +1,11 @@
+[Unit]
+Description=Guildwatch backup and recovery external monitoring and ntfy alerts
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+NoNewPrivileges=true
+EnvironmentFile=/etc/guildwatch/backup.env
+ExecStart=/usr/bin/python3 /usr/local/lib/guildwatch-backup/external-postgres-backup.py check --directory ${GUILDWATCH_BACKUP_DIRECTORY}
+TimeoutStartSec=1min
