@@ -45,7 +45,8 @@ class FeatureTests(unittest.TestCase):
                                   mainContext=dict(name="VisibleMain",classToken="PALADIN"))])
         c=dict(guild_id="g1",timezone="Europe/Berlin",participant_names=1)
         result=raid_embed(e,c,{})
-        self.assertIn("VisibleMain",str(result.to_dict()))
+        self.assertNotIn("VisibleMain",str(result.to_dict()))
+        self.assertIn("(Alt)",str(result.to_dict()))
         self.assertIn("SignedAlt",str(result.to_dict()))
         self.assertIn("**1**",result.description)
         self.assertTrue(any("Ranged (1)" in f.name or "Ranged" in f.name and "(1)" in f.name for f in result.fields))
@@ -54,6 +55,7 @@ class FeatureTests(unittest.TestCase):
         self.assertNotIn("SignedAlt",str(raid_embed(e,c,{}).to_dict()))
         c["participant_names"]=1
         c["signup_disabled"]=1
+        self.assertNotIn("(Alt)",str(raid_embed(e,c,{}).to_dict()))
         self.assertNotIn("VisibleMain",str(raid_embed(e,c,{}).to_dict()))
         self.assertIn("SignedAlt",str(raid_embed(e,c,{}).to_dict()))
 
