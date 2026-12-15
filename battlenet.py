@@ -1,3 +1,4 @@
+from database import execute_portable, raid_write_lock
 """Battle.net OAuth proof and opt-in guild roster import. Never store OAuth tokens."""
 import os, re, json, time, base64
 from urllib.parse import urlencode, quote, urlsplit
@@ -145,10 +146,11 @@ def cached_roster(db,gid):
     snapshot=roster_snapshot(db,gid)
     return snapshot["characters"] if snapshot else []
 def revoke_verified(db,uid,region=None):
+    raid_write_lock(db)
     where="user_id=?"+(" AND region=?" if region else "")
     args=(uid,region) if region else (uid,)
-    for gid,key in db.execute("SELECT guild_id,character_key FROM bnet_claims WHERE "+where,args).fetchall():
-        db.execute("DELETE FROM character_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,uid))
-    db.execute("DELETE FROM bnet_claims WHERE "+where,args)
-    db.execute("DELETE FROM bnet_character_classes WHERE "+where,args)
-    db.execute("DELETE FROM bnet_characters WHERE "+where,args)
+    for gid,key in execute_portable(db,"SELECT guild_id,character_key FROM bnet_claims WHERE "+where,args).fetchall():
+        execute_portable(db,"DELETE FROM character_claims WHERE guild_id=? AND character_key=? AND user_id=?",(gid,key,uid))
+    execute_portable(db,"DELETE FROM bnet_claims WHERE "+where,args)
+    execute_portable(db,"DELETE FROM bnet_character_classes WHERE "+where,args)
+    execute_portable(db,"DELETE FROM bnet_characters WHERE "+where,args)

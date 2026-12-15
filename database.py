@@ -169,3 +169,23 @@ def update_snapshot(db, exported, payload, realm, guild):
     return db.execute("""UPDATE snapshots SET exported=%s,payload=%s WHERE
         translate(realm,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')=translate(%s,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')
         AND translate(guild,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')=translate(%s,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')""", (exported,payload,realm,guild))
+
+
+def execute_many(db, sql, rows):
+    if isinstance(db, sqlite3.Connection):
+        return db.executemany(sql, rows)
+    # Execute reviewed static statements within the caller's transaction.
+    for params in rows:
+        execute_portable(db, sql, params)
+
+
+def consume_bnet_flow(db, binding, state, now):
+    """Consume only a matching, unexpired flow; never release it twice."""
+    from hmac import compare_digest
+    raid_write_lock(db)
+    flow = execute_portable(db, "SELECT state,payload,expires FROM bnet_auth_flow WHERE binding=?", (binding,)).fetchone()
+    if not flow or flow[2] <= now or not compare_digest(flow[0], state):
+        return None
+    if execute_portable(db, "DELETE FROM bnet_auth_flow WHERE binding=? AND state=? AND expires>?", (binding,state,now)).rowcount != 1:
+        return None
+    return flow

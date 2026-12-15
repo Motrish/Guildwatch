@@ -1,5 +1,6 @@
 """Shared Blizzard client settings. GUI values are stored in the protected SQLite volume."""
 import json
+from database import execute_portable
 from env_compat import setting
 import os
 import sqlite3
@@ -18,7 +19,7 @@ def validate(client, secret, origin):
 
 def settings(db=None):
     if db is not None:
-        row=db.execute("SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
+        row=execute_portable(db,"SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
         if row:
             return json.loads(row[0])
     else:
@@ -39,7 +40,7 @@ def configured():
     return bool(s["client"] and s["secret"])
 
 def save(db, config):
-    db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(config),))
+    execute_portable(db,"INSERT INTO portal_config VALUES ('blizzard_settings',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(config),))
 
 
 def public_origin(config, environ=None):
