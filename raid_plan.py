@@ -1,5 +1,6 @@
 """Separate draft/published raid plan; never mutate event_signups."""
 import hashlib
+from raid_signup import guest_plan_key
 import json
 import sqlite3
 import time
@@ -22,13 +23,28 @@ CREATE TABLE IF NOT EXISTS raid_plan_positions (
  PRIMARY KEY(guild_id,event_id,stage,user_id),
  FOREIGN KEY(guild_id,event_id) REFERENCES raid_plans(guild_id,event_id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS raid_guest_plan_positions (
+ guild_id TEXT NOT NULL,event_id TEXT NOT NULL,stage TEXT NOT NULL CHECK(stage IN ('draft','published')),
+ server_id TEXT NOT NULL,discord_id TEXT NOT NULL,position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 40),
+ spec TEXT NOT NULL,role TEXT NOT NULL,
+ PRIMARY KEY(guild_id,event_id,stage,server_id,discord_id),
+ FOREIGN KEY(guild_id,event_id) REFERENCES raid_plans(guild_id,event_id) ON DELETE CASCADE,
+ FOREIGN KEY(guild_id,event_id,server_id,discord_id) REFERENCES discord_guest_signups(guild_id,event_id,server_id,discord_id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS raid_guest_plan_slot ON raid_guest_plan_positions(guild_id,event_id,stage,position) WHERE position>0;
 CREATE UNIQUE INDEX IF NOT EXISTS raid_plan_slot ON raid_plan_positions(guild_id,event_id,stage,position) WHERE position>0;
 """
 ELIGIBLE=(*ATTENDING,5)
 
 def signups(db,gid,eid):
     db.row_factory=sqlite3.Row
-    return [dict(r) for r in db.execute("SELECT user_id,character_key,name,role,status,spec FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY user_id",(gid,eid))]
+    result=[dict(r) for r in db.execute("SELECT user_id,character_key,name,role,status,spec FROM event_signups WHERE guild_id=? AND event_id=? ORDER BY user_id",(gid,eid))]
+    for row in db.execute("SELECT server_id,discord_id,character_key,name,role,status,spec,class_token FROM discord_guest_signups WHERE guild_id=? AND event_id=? ORDER BY server_id,discord_id",(gid,eid)):
+        s=dict(row)
+        s["user_id"]=guest_plan_key(gid,eid,s.pop("server_id"),s.pop("discord_id"))
+        s["guest"]=True
+        result.append(s)
+    return result
 
 def signature(event,answers):
     # Signup changes do not currently increment the event revision. Hash both.
@@ -41,7 +57,10 @@ def head(db,gid,eid):
     return dict(r) if r else dict(revision=0,draft_source="",published_source="",published_at=0)
 
 def positions(db,gid,eid,stage):
-    return [dict(r) for r in db.execute("SELECT user_id,position,spec,role FROM raid_plan_positions WHERE guild_id=? AND event_id=? AND stage=? ORDER BY position=0,position,user_id",(gid,eid,stage))]
+    result=[dict(r) for r in db.execute("SELECT user_id,position,spec,role FROM raid_plan_positions WHERE guild_id=? AND event_id=? AND stage=? ORDER BY position=0,position,user_id",(gid,eid,stage))]
+    for row in db.execute("SELECT server_id,discord_id,position,spec,role FROM raid_guest_plan_positions WHERE guild_id=? AND event_id=? AND stage=?",(gid,eid,stage)):
+        p=dict(row);p["user_id"]=guest_plan_key(gid,eid,p.pop("server_id"),p.pop("discord_id"));result.append(p)
+    return sorted(result,key=lambda p:(p["position"]==0,p["position"],str(p["user_id"])))
 
 def validate(db,gid,event,answers,form):
     plan=[]
@@ -60,7 +79,7 @@ def validate(db,gid,event,answers,form):
         spec=form.get("spec_"+str(uid),"") or actual
         role=s["role"]
         if spec!=actual:
-            person=next((x for x in choices(db,gid,uid) if x["character_key"]==s["character_key"]),None)
+            person=s if s.get("guest") else next((x for x in choices(db,gid,uid) if x["character_key"]==s["character_key"]),None)
             option=SELECTABLE_SPECS.get(spec)
             if not person or not option or option["class_token"]!=person["class_token"]:abort(400,"Spezialisierung passt nicht zur Klasse oder Rolle.")
             role=option["roles"]
@@ -86,12 +105,19 @@ def save(db,gid,event,answers,form,action):
     db.execute("INSERT OR IGNORE INTO raid_plans(guild_id,event_id) VALUES (?,?)",(gid,eid))
     if action=="unpublish":
         db.execute("DELETE FROM raid_plan_positions WHERE guild_id=? AND event_id=? AND stage='published'",(gid,eid))
+        db.execute("DELETE FROM raid_guest_plan_positions WHERE guild_id=? AND event_id=? AND stage='published'",(gid,eid))
         db.execute("UPDATE raid_plans SET revision=revision+1,published_source='',published_at=0 WHERE guild_id=? AND event_id=?",(gid,eid))
         return
     stages=("draft","published") if action=="publish" else ("draft",)
     for stage in stages:
         db.execute("DELETE FROM raid_plan_positions WHERE guild_id=? AND event_id=? AND stage=?",(gid,eid,stage))
-        db.executemany("INSERT INTO raid_plan_positions VALUES (?,?,?,?,?,?,?)",[(gid,eid,stage,p["user_id"],p["position"],p["spec"],p["role"]) for p in plan])
+        db.execute("DELETE FROM raid_guest_plan_positions WHERE guild_id=? AND event_id=? AND stage=?",(gid,eid,stage))
+        guests={guest_plan_key(gid,eid,r[0],r[1]):(r[0],r[1]) for r in db.execute("SELECT server_id,discord_id FROM discord_guest_signups WHERE guild_id=? AND event_id=?",(gid,eid))}
+        for p in plan:
+            if p["user_id"] in guests:
+                db.execute("INSERT INTO raid_guest_plan_positions VALUES (?,?,?,?,?,?,?,?)",(gid,eid,stage,*guests[p["user_id"]],p["position"],p["spec"],p["role"]))
+            else:
+                db.execute("INSERT INTO raid_plan_positions VALUES (?,?,?,?,?,?,?)",(gid,eid,stage,p["user_id"],p["position"],p["spec"],p["role"]))
     db.execute("UPDATE raid_plans SET revision=revision+1,draft_source=? WHERE guild_id=? AND event_id=?",(source,gid,eid))
     if action=="publish":
         db.execute("UPDATE raid_plans SET published_source=?,published_at=? WHERE guild_id=? AND event_id=?",(source,int(time.time()),gid,eid))
@@ -148,11 +174,10 @@ def install(bp,connect,manage,write_owner,read_data,find_event):
             draft={r["user_id"]:r for r in positions(db,gid,eid,"draft")}
             for s in answers:
                 s["planned"]=draft.get(s["user_id"],{})
-                person=next((p for p in choices(db,gid,s["user_id"]) if p["character_key"]==s["character_key"]),{})
+                person=s if s.get("guest") else next((p for p in choices(db,gid,s["user_id"]) if p["character_key"]==s["character_key"]),{})
                 s["classToken"]=person.get("class_token","")
                 s["options"]=[(key,sp["label"],sp["roles"]) for key,sp in SELECTABLE_SPECS.items() if sp["class_token"]==person.get("class_token")]
                 s["eligible"]=s["status"] in ELIGIBLE
-        # Release the read transaction before rendering helpers can open other connections.
         return render_template("portal.html",view="raid_plan",guild=obj,event=event,plan_head=h,plan_source=source,plan_answers=answers,
                                    plan_stale=bool(h["published_source"] and h["published_source"]!=source),
                                    plan_capacity=min(40,event.get("capacity",0) or 40))

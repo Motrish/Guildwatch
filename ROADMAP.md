@@ -104,3 +104,17 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 4. Commit/PR und Testergebnisse im Issue verlinken. Live-QA erfordert echte Testumgebung und anonymisierten Nachweis; Mock-CI ersetzt sie nicht.
 5. Issue erst bei erfüllten Kriterien schließen. Keine destruktive Migration, Produktionssignatur, Veröffentlichung oder Löschung ohne entsprechende Betreiberfreigabe.
 
+
+## PostgreSQL / Worker / optionaler Cache (15.12.2026)
+
+| Phase | Issue | Abhängigkeiten | Status |
+|---|---|---|---|
+| 1 Datenbankschicht | #170 | Baseline #81/#86 parallel | In Entwicklung |
+| 2 PostgreSQL/Compose und SQL-Portierung | #171 | #170 | Offen |
+| 3 Migration und Rollback | #172 | #171; #48/#107 koordinieren | Offen |
+| 4 Worker | #173 | #171 | Offen |
+| 5 Redis/Valkey optional | #174 | #171/#173/#175 | Offen |
+| 6 SQL/Frontend | #175 | #170; #86 | Offen |
+| 7 Lasttests/Betriebsfreigabe | #176 | #170–#173/#175; #174 optional | Offen |
+
+SQLite bleibt Standard, PostgreSQL erst nach Schema-/Transaktionsparität und Betreiberfreigabe aktivieren. Kein automatischer Cutover. Redis ist niemals Source of Truth. Details: [Datenbankarchitektur](docs/DATABASE_MIGRATION.md). Die obige historische Statusübersicht bleibt eine datierte Momentaufnahme.
