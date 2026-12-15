@@ -57,7 +57,15 @@ def trusted_path(path):
 
 def ensure_directory(path, mode):
     path = trusted_path(path)
-    path.mkdir(mode=mode, parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        path.mkdir(mode=mode)
+    except FileExistsError:
+        pass
+    else:
+        # umask 077 is intentional; only newly created dedicated directories
+        # are explicitly made traversable when the read-only export needs it.
+        path.chmod(mode)
     info = path.stat()
     if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != mode:
         raise InstallError("unexpected_directory_permissions")
@@ -344,6 +352,10 @@ class Installer:
         if pg["State"].get("Health", {}).get("Status") != "healthy":
             raise InstallError("postgres_not_healthy")
         self.image_matches(web, before)
+        config_hash = self.compose("config", "--hash", "guildwatch").stdout.split()
+        if (len(config_hash) != 2 or config_hash[0] != "guildwatch"
+                or config_hash[1] != web["Config"]["Labels"].get("com.docker.compose.config-hash")):
+            raise InstallError("running_web_config_differs_from_checkout")
         self.compose("exec", "-T", "guildwatch", "python", "-c", SUPPORT)
         self.healthy()
         mounted = self.mount_present(web)
@@ -401,12 +413,21 @@ class Installer:
             raise InstallError("systemd_unit_directory_missing")
         for p in (host_env, self.lib / "scheduled-postgres-backup.py", *(self.units / n for n in UNITS)):
             read_file(p, optional=True)
+        for name, data in unit_data.items():
+            existing = read_file(self.units / name, optional=True)
+            if existing is not None and existing != data:
+                raise InstallError("custom_systemd_unit_requires_review")
         changed = atomic_write(host_env, new_host_env, 0o600)
         changed |= atomic_write(self.lib / "scheduled-postgres-backup.py", script, 0o755)
         for name, data in unit_data.items():
             changed |= atomic_write(self.units / name, data, 0o644)
         # Reload even on reruns after a previously interrupted installation.
         self.systemctl("daemon-reload")
+        for name in UNITS:
+            if self.systemctl("show", "--property=DropInPaths", "--value", name).stdout.strip():
+                raise InstallError("custom_systemd_dropin_requires_review")
+            if self.systemctl("show", "--property=FragmentPath", "--value", name).stdout.strip() != str(self.units / name):
+                raise InstallError("unexpected_systemd_unit_path")
         self.stage = "initial_backup"
         # A healthy existing backup must not trigger an extra dump on reruns.
         local_check = self.run(["/usr/bin/python3", str(self.lib / "scheduled-postgres-backup.py"),
