@@ -11,7 +11,6 @@ import http.client
 import http.server
 import re
 import secrets
-import socket
 import ssl
 import threading
 import urllib.parse

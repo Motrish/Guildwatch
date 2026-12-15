@@ -64,7 +64,7 @@ def read_state(directory, now):
             raw = f.read(common.MAX_BYTES+1)
         if len(raw) > common.MAX_BYTES:
             raise RecoveryError("invalid_recovery_state")
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=backup.unique_object)
     except FileNotFoundError:
         return None
     if not common.valid_state(data, now):

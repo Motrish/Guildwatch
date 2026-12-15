@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import subprocess
 import time
 import unittest
 from unittest.mock import patch
@@ -252,3 +253,20 @@ class ScheduledBackupTests(unittest.TestCase):
         self.helper.chmod(0o666)
         with self.assertRaisesRegex(backup.BackupError,"untrusted_backup_helper"):
             self.run_backup()
+
+
+    def test_manual_backup_refuses_public_destination_before_docker(self):
+        self.directory.chmod(0o755)
+        result=subprocess.run(["bash",str(ROOT/"scripts/backup-postgres.sh"),str(self.directory)],
+                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn(b"Backup directory must be private",result.stderr)
+        self.assertEqual(list(self.directory.iterdir()),[])
+
+    def test_duplicate_private_metadata_rejected(self):
+        self.run_backup()
+        path=self.directory/backup.STATE
+        raw=path.read_text().rstrip()
+        path.write_text(raw[:-1]+',"status":"ok"}')
+        with self.assertRaisesRegex(backup.BackupError,"invalid_state"):
+            backup.read_state(self.directory)

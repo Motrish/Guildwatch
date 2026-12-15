@@ -139,6 +139,15 @@ def record_attempt(data, started, finished, duration_ms, size, status, error, no
     trim_history(data, now)
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate state key")
+        result[key] = value
+    return result
+
+
 def read_state(directory):
     try:
         with private_file(directory / STATE) as (file, info):
@@ -147,7 +156,7 @@ def read_state(directory):
             raw = file.read(STATE_MAX_BYTES + 1)
             if len(raw) > STATE_MAX_BYTES:
                 raise BackupError("invalid_state")
-            data = json.loads(raw)
+            data = json.loads(raw, object_pairs_hook=unique_object)
     except FileNotFoundError:
         return None
     except (ValueError, UnicodeError, RecursionError) as exc:
@@ -398,6 +407,7 @@ def public_directory(path, private):
     if (not path.is_absolute() or path.resolve() != path or path == private
             or path in private.parents or private in path.parents):
         raise BackupError("unsafe_status_directory")
+    trusted_ancestors(path)
     info = path.stat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
         raise BackupError("unsafe_status_directory")
@@ -504,6 +514,10 @@ def main(argv=None):
     if args.action == "run" and args.checkout is None:
         parser.error("--checkout required for run")
     os.umask(0o077)
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
     try:
         destination = os.environ.get("GUILDWATCH_BACKUP_STATUS_DIRECTORY")
         if args.action == "check" and destination:
@@ -511,6 +525,9 @@ def main(argv=None):
         else:
             directory = private_directory(args.directory)
             result = backup(directory, args.checkout) if args.action == "run" else monitor(directory)
+    except KeyboardInterrupt:
+        print('{"status":"failed","reason":"interrupted"}', file=sys.stderr)
+        return 130
     except (BackupError, OSError, ValueError, RuntimeError) as exc:
         # Only known constant error codes or exception classes; never raw paths or SQL.
         reason = str(exc) if isinstance(exc, BackupError) else type(exc).__name__
