@@ -10,7 +10,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from collections import Counter
-from threading import Barrier
+from threading import Barrier, Event
 
 
 def summarize(samples):
@@ -49,7 +49,7 @@ def isolated(dsn):
         admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(name)))
         try:
             options = "-c search_path="+name
-            scoped = make_conninfo(dsn, options=options)
+            scoped = make_conninfo(dsn, options=options, application_name=name)
             @contextmanager
             def connect():
                 with psycopg.connect(scoped, connect_timeout=5) as db:
@@ -57,6 +57,45 @@ def isolated(dsn):
             yield connect, str(admin.info.server_version)
         finally:
             admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
+
+
+def client_peak_rss_bytes():
+    """Process lifetime high-water RSS (client only, not PostgreSQL server RAM)."""
+    try:
+        import resource
+    except ImportError:
+        return None
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return int(peak if platform.system() == "Darwin" else peak*1024)
+
+
+def observe_locks(connect, stop, ready, interval=0.02):
+    """Sample only this benchmark's connections; never collect SQL or user data."""
+    samples = waiting_samples = max_waiters = 0
+    max_wait_ms = 0.0
+    with connect() as db:
+        db.autocommit = True
+        db.execute("SET statement_timeout = '5s'")
+        while True:
+            count, age = db.execute("""
+                SELECT count(DISTINCT l.pid),
+                       COALESCE(max(extract(epoch FROM (clock_timestamp()-l.waitstart))*1000),0)
+                FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid
+                WHERE NOT l.granted AND l.waitstart IS NOT NULL
+                  AND a.datname=current_database()
+                  AND a.application_name=current_setting('application_name')
+                  AND l.pid<>pg_backend_pid()
+            """).fetchone()
+            samples += 1
+            waiting_samples += bool(count)
+            max_waiters = max(max_waiters, count)
+            max_wait_ms = max(max_wait_ms, float(age))
+            ready.set()
+            if stop.wait(interval):
+                break
+    return {"sample_interval_ms": interval*1000, "samples": samples,
+            "samples_with_waiters": waiting_samples, "max_waiting_connections": max_waiters,
+            "max_observed_wait_age_ms": round(max_wait_ms,3)}
 
 
 def run(members=500, operations=100, events=100, dsn=None):
@@ -111,8 +150,18 @@ def run(members=500, operations=100, events=100, dsn=None):
                           "error_types":sorted(set(errors))}, acknowledged
         wall = time.perf_counter()
         cpu = time.process_time()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            runs = list(pool.map(workload, ("read","web-write","bot-write","worker")))
+        stop, ready = Event(), Event()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+            observer = pool.submit(observe_locks, connect, stop, ready)
+            try:
+                if not ready.wait(10):
+                    if observer.done():
+                        observer.result()
+                    raise RuntimeError("Lock observer did not start")
+                runs = list(pool.map(workload, ("read","web-write","bot-write","worker")))
+            finally:
+                stop.set()
+            lock_observations = observer.result(timeout=10)
         result = {kind: metrics for kind, metrics, _ in runs}
         acknowledged = {kind: keys for kind, _, keys in runs}
         wall_ms = round((time.perf_counter()-wall)*1000,3)
@@ -133,6 +182,8 @@ def run(members=500, operations=100, events=100, dsn=None):
                 "processor":platform.processor(),"logical_cpus":os.cpu_count(),
                 "python":platform.python_version(),"wall_ms":wall_ms,"client_cpu_ms":cpu_ms,
                 "workloads":result,"query_plan":plan,
+                "client_peak_rss_bytes":client_peak_rss_bytes(),
+                "lock_observations":lock_observations,
                 "writes":{"signup_expected":expected_signup,"signup_actual":int(signup),
                           "cache_expected":expected_cache,"cache_actual":int(cache),
                           "lost":signup_check["missing"]+cache_check["missing"],
