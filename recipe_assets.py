@@ -1,3 +1,4 @@
+from database import execute_portable, execute_many, begin_raid_write, named_rows, raid_write_lock, table_exists, json_array_select, database_errors
 """Join learned Blizzard recipes to Forever's public recipe and product catalog."""
 import json
 import time
@@ -49,34 +50,35 @@ def parse_catalog(data):
 def refresh_catalog(connect):
     now=int(time.time())
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        row=db.execute("SELECT value FROM portal_config WHERE name='recipe_game_catalog_attempt'").fetchone()
+        begin_raid_write(db)
+        row=execute_portable(db,"SELECT value FROM portal_config WHERE name='recipe_game_catalog_attempt'").fetchone()
         if row and now-int(row[0])<3600:return
-        db.execute("INSERT INTO portal_config VALUES ('recipe_game_catalog_attempt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(now),))
+        execute_portable(db,"INSERT INTO portal_config VALUES ('recipe_game_catalog_attempt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(now),))
     try:
         with urlopen(Request(CATALOG_URL,headers={"User-Agent":"Guildwatch recipe catalog","Accept":"application/json"}),timeout=8) as response:
             raw=response.read(12*1024*1024+1)
         if len(raw)>12*1024*1024:raise ValueError("Catalog too large")
         records=parse_catalog(json.loads(raw))
         with connect() as db:
-            db.execute("DELETE FROM recipe_game_catalog")
-            db.executemany("INSERT OR REPLACE INTO recipe_game_catalog VALUES (?,?,?,?,?,?)",records)
+            execute_portable(db,"DELETE FROM recipe_game_catalog")
+            execute_many(db,"INSERT INTO recipe_game_catalog VALUES (?,?,?,?,?,?) ON CONFLICT(recipe_id,spell_id,item_id,profession) DO UPDATE SET name=excluded.name,english=excluded.english",records)
     except (OSError,ValueError,TypeError,KeyError):return
 
 def refresh_recipe_products(connect,limit=2):
     """Fill products missing from the auction house catalog, in bounded batches."""
     from wow_assets import fetch_item_tooltip, SAFE, QUALITY
+    from public_catalog_cache import advance_item_generation
     now=int(time.time())
     with connect() as db:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='recipe_game_catalog'").fetchone():return
-        db.execute("BEGIN IMMEDIATE")
-        rows=db.execute("""SELECT DISTINCT r.item_id FROM recipe_game_catalog r
+        if not table_exists(db,"recipe_game_catalog"):return
+        begin_raid_write(db)
+        rows=execute_portable(db,"""SELECT DISTINCT r.item_id FROM recipe_game_catalog r
             LEFT JOIN item_catalog i ON i.id=r.item_id
             LEFT JOIN recipe_product_attempt a ON a.item_id=r.item_id
             WHERE r.item_id>0 AND (i.id IS NULL OR i.english='')
             AND (a.attempted IS NULL OR a.attempted<?)
             ORDER BY r.item_id LIMIT ?""",(now-86400,limit)).fetchall()
-        db.executemany("INSERT INTO recipe_product_attempt VALUES (?,?) ON CONFLICT(item_id) DO UPDATE SET attempted=excluded.attempted",[(r[0],now) for r in rows])
+        execute_many(db,"INSERT INTO recipe_product_attempt VALUES (?,?) ON CONFLICT(item_id) DO UPDATE SET attempted=excluded.attempted",[(r[0],now) for r in rows])
     for (item_id,) in rows:
         try:
             de=fetch_item_tooltip(item_id,"de")
@@ -84,10 +86,11 @@ def refresh_recipe_products(connect,limit=2):
             icon=de.get("icon") or en.get("icon")
             if not icon or not SAFE.fullmatch(icon) or de["quality"] not in QUALITY:continue
             with connect() as db:
-                db.execute("INSERT INTO item_catalog VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,english=excluded.english,icon=excluded.icon,quality=excluded.quality",
+                execute_portable(db,"INSERT INTO item_catalog VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,english=excluded.english,icon=excluded.icon,quality=excluded.quality",
                            (item_id,de["name"],en["name"],icon,de["quality"]))
+                advance_item_generation(db)
                 for table,data in (("item_tooltips",de),("item_tooltips_en",en)):
-                    db.execute("INSERT INTO "+table+" VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(data,ensure_ascii=False)))
+                    execute_portable(db,"INSERT INTO "+table+" VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(data,ensure_ascii=False)))
         except (OSError,ValueError,TypeError,KeyError):continue
 
 class RecipeResolver:
@@ -125,8 +128,9 @@ class RecipeResolver:
 
 def load_resolver(connect,language=None):
     with connect() as db:
-        catalog=db.execute("SELECT recipe_id,spell_id,item_id,profession,name,english FROM recipe_game_catalog").fetchall()
-        items={i:dict(name=name,english=en,icon=icon,quality=q) for i,name,en,icon,q in db.execute("SELECT id,name,english,icon,quality FROM item_catalog")}
+        catalog=execute_portable(db,"SELECT recipe_id,spell_id,item_id,profession,name,english FROM recipe_game_catalog").fetchall()
+        items={i:dict(name=name,english=en,icon=icon,quality=q) for i,name,en,icon,q in execute_portable(db,"""SELECT id,name,english,icon,quality FROM item_catalog
+            WHERE id IN (SELECT item_id FROM recipe_game_catalog)""")}
     return RecipeResolver(catalog,items,language or data_language())
 
 def learned_recipes(profession):

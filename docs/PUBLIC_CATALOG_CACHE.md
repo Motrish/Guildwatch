@@ -1,24 +1,16 @@
-# Optional public catalog cache (phase 5, #174)
+# Optional public catalog cache (#174)
 
-This draft provides a cache-aside primitive only for public item metadata
-(id, localized name, icon and quality). It is not connected to application
-routes or enabled by the production Docker image. Optional redis-py dependency
-is separate. CI uses Valkey 8.1.13 to exercise real GET/SET/TTL.
+The item tooltip route can read public item metadata from an optional Redis-compatible cache. The application defaults to direct database reads. For an isolated trial, set `GUILDWATCH_PUBLIC_CACHE=1`, `GUILDWATCH_CACHE_URL`, a deployment-specific `GUILDWATCH_CACHE_NAMESPACE` and an independent 64-character hexadecimal `GUILDWATCH_CACHE_SIGNING_KEY`. Use a private, authenticated Redis or Valkey instance with a configured memory limit and eviction policy. CI exercises Valkey GET, SET and TTL.
 
-Keys include deployment namespace, committed catalog generation, locale and
-item ID. No generation means bypass. TTL is bounded, entries are bounded to
-4 KiB, signatures authenticate the exact key and payload, and Redis failures
-fall back to the authoritative database. There is no negative caching and no
-session, guild, signup or permission API. Metrics expose counts, not keys.
-A separate signing key is required; do not reuse authentication secrets.
+Cache keys include deployment, committed item catalog generation, locale and item ID. The two item catalog writers update the generation in the same transaction as the item data. The cache reads only public item metadata. Entries expire after five minutes, are limited to 4 KiB and carry a signature bound to their key. Missing, invalid and unavailable cache entries fall back to the database. Test coverage includes locale and deployment isolation, replay, rollback, invalidation and Redis outages.
 
-Before integration: version catalog writes transactionally, obtain generation
-and metadata from consistent committed state, verify cross-guild/role behavior
-of all callers (public cache only), configure a private authenticated cache
-with bounded maxmemory/eviction and no published port, and compare p95/hit
-rate with cache disabled. Require the #174 improvement criterion before
-enabling. Production remains disabled. No private guild views added.
+## Isolated application measurement
 
-Dependencies: #171, #173, #175. No production service or data changes.
-Client reference: https://pypi.org/project/redis/8.2.0/
-Test service: https://valkey.io/download/releases/v8-1-13/
+The fixture used the actual tooltip endpoint with local PostgreSQL 16.2 and Redis 6.2. It ran 750 requests with Redis disabled and 750 with Redis enabled, alternating three measurement rounds after warmup.
+
+| Tooltip metadata source | p50 (ms) | p95 (ms) |
+|---|---:|---:|
+| PostgreSQL | 1.104 | 2.475 |
+| PostgreSQL and Redis | 1.251 | 3.297 |
+
+The Redis hit rate was 99.9% and p95 was 33% higher. This did not meet the 20% p95 improvement required by #174. Keep the optional cache disabled in production.

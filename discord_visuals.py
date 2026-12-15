@@ -1,3 +1,4 @@
+from database import execute_portable, begin_raid_write, named_rows, database_errors, json_array_select, snapshot_payload
 """Discord class emojis and Forever loot tooltips; no guild-specific data leaves the bot."""
 import asyncio
 import io
@@ -116,7 +117,7 @@ def get_tooltip(connect, item_id, item):
     fallback = dict(id=item_id,name=item["name"] if item else "Item #"+str(item_id),
                     quality=item["quality"] if item else 1,lines=[],notes=[])
     with connect() as db:
-        cached = db.execute("SELECT fetched,payload FROM item_tooltips WHERE id=?",(item_id,)).fetchone()
+        cached = execute_portable(db,"SELECT fetched,payload FROM item_tooltips WHERE id=?",(item_id,)).fetchone()
     previous = json.loads(cached[1]) if cached else None
     now = int(time.time())
     if previous and now-cached[0]<(86400 if previous.get("lines") else 300):
@@ -135,7 +136,7 @@ def get_tooltip(connect, item_id, item):
     # Cache only known catalog items, matching the website's allowlist.
     if item:
         with connect() as db:
-            db.execute("INSERT INTO item_tooltips VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(result,ensure_ascii=False)))
+            execute_portable(db,"INSERT INTO item_tooltips VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(result,ensure_ascii=False)))
     return result
 
 def render_tooltip(data, icon=None):

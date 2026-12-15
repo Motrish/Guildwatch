@@ -1,5 +1,7 @@
 """Versioned, per-account dashboard preferences. No authorization decisions here."""
 import json
+import sqlite3
+from database import execute_portable
 
 VERSION = 1
 # Stable IDs; new widgets are visible by default unless explicitly hidden.
@@ -38,7 +40,7 @@ def reorder_available(order, submitted, available):
     return [next(values) if key in available else key for key in order]
 
 def load(db, user_id):
-    row = db.execute("SELECT version,payload FROM dashboard_layout WHERE user_id=?", (user_id,)).fetchone()
+    row = execute_portable(db,"SELECT version,payload FROM dashboard_layout WHERE user_id=?", (user_id,)).fetchone()
     if row and row[0] == VERSION:
         try:
             return normalize(json.loads(row[1]))
@@ -48,19 +50,20 @@ def load(db, user_id):
 
 def save(db, user_id, payload):
     layout = normalize(payload)
-    db.execute("INSERT OR REPLACE INTO dashboard_layout VALUES (?,?,?)",
+    execute_portable(db,"INSERT INTO dashboard_layout(user_id,version,payload) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,payload=excluded.payload",
                (user_id, VERSION, json.dumps(layout, separators=(",", ":"))))
     return layout
 
 def reset(db, user_id):
-    db.execute("DELETE FROM dashboard_layout WHERE user_id=?", (user_id,))
+    execute_portable(db,"DELETE FROM dashboard_layout WHERE user_id=?", (user_id,))
     # The pre-layout calendar filter is independent, but reset must reveal the calendar.
-    db.execute("DELETE FROM dashboard_calendar WHERE user_id=?", (user_id,))
+    execute_portable(db,"DELETE FROM dashboard_calendar WHERE user_id=?", (user_id,))
 
 def migrate(db):
-    db.executescript(SCHEMA)
+    if isinstance(db, sqlite3.Connection):
+        db.executescript(SCHEMA)
     # Preserve the old calendar filter, including off; the new visibility control
     # initially mirrors off. Never overwrite an existing personal layout.
-    for row in db.execute("SELECT user_id FROM dashboard_calendar WHERE mode='off'").fetchall():
-        db.execute("INSERT OR IGNORE INTO dashboard_layout VALUES (?,?,?)",
+    for row in execute_portable(db, "SELECT user_id FROM dashboard_calendar WHERE mode='off'").fetchall():
+        execute_portable(db,"INSERT INTO dashboard_layout(user_id,version,payload) VALUES (?,?,?) ON CONFLICT(user_id) DO NOTHING",
                    (row[0], VERSION, json.dumps(normalize({"hidden": ["calendar"]}))))

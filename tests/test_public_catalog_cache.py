@@ -75,3 +75,37 @@ class NativePublicCacheTests(unittest.TestCase):
         self.assertTrue(0<client.ttl(keys[0])<=60)
         self.assertEqual(cache.lookup(42,"de","v2",lambda:item("Changed")),item("Changed"))
         self.assertEqual(cache.metrics()["hits"],1)
+
+
+class ApplicationCatalogCacheTests(unittest.TestCase):
+    setUp = PublicCacheTests.setUp
+
+    def test_committed_generation_invalidates_and_rollback_preserves_cache(self):
+        import tempfile
+        from pathlib import Path
+        from database import SQLiteBackend
+        from public_catalog_cache import advance_item_generation, item_generation, lookup_item_metadata
+        with tempfile.TemporaryDirectory() as directory:
+            backend = SQLiteBackend(Path(directory) / "cache.db")
+            with backend.connect() as db:
+                db.execute("CREATE TABLE portal_config(name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+                db.execute("CREATE TABLE item_catalog(id INTEGER PRIMARY KEY,name TEXT,english TEXT,icon TEXT,quality INTEGER)")
+                db.execute("INSERT INTO item_catalog VALUES (42,'Trank','Potion','inv_potion_01',2)")
+                advance_item_generation(db)
+                first = item_generation(db)
+            self.assertEqual(lookup_item_metadata(backend.connect, self.cache, 42, "de", first), item("Trank"))
+            self.assertEqual(lookup_item_metadata(backend.connect, self.cache, 42, "en", first), item())
+            with self.assertRaises(RuntimeError):
+                with backend.connect() as db:
+                    db.execute("UPDATE item_catalog SET name='Uncommitted'")
+                    advance_item_generation(db)
+                    raise RuntimeError("Injected rollback")
+            with backend.connect() as db:
+                self.assertEqual(item_generation(db), first)
+                db.execute("UPDATE item_catalog SET name='Neu'")
+                advance_item_generation(db)
+                second = item_generation(db)
+            self.assertNotEqual(first, second)
+            self.assertEqual(lookup_item_metadata(backend.connect, self.cache, 42, "de", second), item("Neu"))
+            self.client.get.side_effect = TimeoutError
+            self.assertEqual(lookup_item_metadata(backend.connect, self.cache, 42, "de", second), item("Neu"))

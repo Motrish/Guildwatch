@@ -1,13 +1,15 @@
 """Optional cache-aside for public, versioned item metadata only.
 
 No account, guild, permission, session, signup or secret data may be cached.
-Not wired to application routes until committed catalog generations exist.
+Catalogue generations change in the transaction that updates public item metadata.
 """
 import hashlib
 import hmac
 import json
 import os
 import re
+import secrets
+from database import begin_consistent_read, execute_portable
 from threading import Lock
 from urllib.parse import urlsplit
 
@@ -133,3 +135,43 @@ def from_environment(environ=None):
         raise ValueError("Invalid public cache namespace or signing key")
     client = redis_client(env.get("GUILDWATCH_CACHE_URL",""))
     return PublicItemCache(client,namespace=namespace,signing_key=bytes.fromhex(raw))
+
+
+GENERATION = "item_catalog_generation"
+
+
+def advance_item_generation(db):
+    execute_portable(db, """
+        INSERT INTO portal_config VALUES (?,?)
+        ON CONFLICT(name) DO UPDATE SET value=excluded.value
+    """, (GENERATION, secrets.token_urlsafe(18)))
+
+
+def item_generation(db):
+    row = execute_portable(db, "SELECT value FROM portal_config WHERE name=?", (GENERATION,)).fetchone()
+    return row[0] if row else None
+
+
+def read_item_metadata(db, item_id, locale):
+    name = "COALESCE(NULLIF(english,''),name)" if locale == "en" else "name"
+    row = execute_portable(db, f"SELECT {name},icon,quality FROM item_catalog WHERE id=?", (item_id,)).fetchone()
+    return dict(zip(("id", "name", "icon", "quality"), (item_id, *row))) if row else None
+
+
+class CatalogGenerationChanged(Exception):
+    pass
+
+
+def lookup_item_metadata(connect, cache, item_id, locale, generation):
+    def load():
+        with connect() as db:
+            begin_consistent_read(db)
+            if item_generation(db) != generation:
+                raise CatalogGenerationChanged
+            return read_item_metadata(db, item_id, locale)
+
+    try:
+        return cache.lookup(item_id, locale, generation, load)
+    except (CatalogGenerationChanged, ValueError):
+        with connect() as db:
+            return read_item_metadata(db, item_id, locale)
