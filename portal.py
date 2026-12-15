@@ -248,7 +248,7 @@ def install(app, connect):
         return Response(logo[0], mimetype="image/png")
 
     admin_sections = {"appearance": "Portal & Design", "blizzard": "Battle.net & Blizzard-API",
-                      "warcraft-logs": "Warcraft Logs", "discord": "Discord",
+                      "warcraft-logs": "Warcraft Logs", "discord": "Discord-API",
                       "landing": "Öffentliche Startseite", "modules": "Module"}
 
     @bp.route("/admin", methods=["GET", "POST"])
