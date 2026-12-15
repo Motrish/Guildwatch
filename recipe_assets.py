@@ -126,7 +126,8 @@ class RecipeResolver:
 def load_resolver(connect,language=None):
     with connect() as db:
         catalog=db.execute("SELECT recipe_id,spell_id,item_id,profession,name,english FROM recipe_game_catalog").fetchall()
-        items={i:dict(name=name,english=en,icon=icon,quality=q) for i,name,en,icon,q in db.execute("SELECT id,name,english,icon,quality FROM item_catalog")}
+        items={i:dict(name=name,english=en,icon=icon,quality=q) for i,name,en,icon,q in db.execute("""SELECT id,name,english,icon,quality FROM item_catalog
+            WHERE id IN (SELECT item_id FROM recipe_game_catalog)""")}
     return RecipeResolver(catalog,items,language or data_language())
 
 def learned_recipes(profession):
