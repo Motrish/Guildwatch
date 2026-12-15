@@ -12,6 +12,22 @@
 <p class="muted">{{"Mindestens 60 Sekunden Pause; bestehende API-Limits gelten."|ui}}</p></section>
 <section class="panel stack"><h2>Discord</h2><p>{{"Bot-Token vorhanden"|ui}}: {{yesno(diag.discord_configured)}}</p><p>OAuth: {{yesno(diag.discord_oauth)}}</p><p>{{"Aktiviert"|ui}}: {{yesno(diag.discord_enabled)}}</p><p>{{"Aktueller Gateway-Herzschlag"|ui}}: {{yesno(diag.discord_recent)}}</p></section>
 <section class="panel stack"><h2>Warcraft Logs</h2><p>{{"Zugangsdaten vorhanden"|ui}}: {{yesno(diag.wcl_configured)}}</p><p>{{"Aktiviert"|ui}}: {{yesno(diag.wcl_enabled)}}</p><p>{{"Letzte erfolgreiche Verifikation"|ui}}: {{timestamp(diag.wcl_verified)}}</p><p>{{"Kein periodischer Reportimport eingerichtet."|ui}}</p></section></div>
+
+<section class="panel stack" id="backup-diagnostics">
+<h2>{{"PostgreSQL-Sicherungen"|ui}}</h2>
+{% set b=diag.backup %}
+{% set attempts={'ok':'Erfolgreich','running':'Läuft','failed':'Fehler','unknown':'Unbekannt'} %}
+{% set integrity={'verified':'SHA-256 geprüft','failed':'Integritätsprüfung fehlgeschlagen','unknown':'Keine aktuelle Integritätsprüfung'} %}
+{% set errors={'not_configured':'Backup-Status nicht eingerichtet','invalid_status':'Backup-Status ungültig','monitor_stale':'Backup-Monitoring überfällig','no_successful_backup':'Noch keine erfolgreiche Sicherung','last_attempt_failed':'Letzter Sicherungsversuch fehlgeschlagen','invalid_backup_clock':'Ungültige Backup-Zeitangaben','backup_attempt_overdue':'Sicherung überfällig','backup_stale':'Backup zu alt','archive_integrity_failed':'Integritätsprüfung fehlgeschlagen','archive_missing':'Sicherungsdatei fehlt','archive_empty':'Sicherungsdatei leer','archive_changed':'Sicherungsdatei verändert','file_not_private':'Unsichere Backup-Berechtigungen','directory_not_private':'Unsichere Backup-Berechtigungen','invalid_state':'Private Backup-Metadaten ungültig','directory_must_be_absolute':'Backup-Status nicht verfügbar','directory_must_not_be_symlink':'Backup-Status nicht verfügbar','status_unavailable':'Backup-Status nicht verfügbar'} %}
+<p>{{"Letzte Sicherung"|ui}}: {{timestamp(b.last_success_at)}}</p>
+<p>{{"Nächste geplante Sicherung"|ui}}: {% if b.next_scheduled_at %}{{timestamp(b.next_scheduled_at)}}{% else %}{{"Kein aktiver Termin gemeldet"|ui}}{% endif %}</p>
+<p>{{"Archivgröße"|ui}}: {{b.size_label}}</p>
+<p>{{"Integritätsstatus"|ui}}: {{integrity[b.integrity]|ui}}</p>
+<p>{{"Backup-Versuch"|ui}}: {{attempts[b.attempt]|ui}}</p>
+<p>{{"Letzte Statusprüfung"|ui}}: {{timestamp(b.checked_at)}}</p>
+<p><strong>{{errors.get(b.error,"Backup-Status nicht verfügbar")|ui if b.error else "Kein Fehler gemeldet"|ui}}</strong></p>
+<p class="muted">{{"Regulärer UTC-Termin; Nachholungen und manuelle Sicherungen können abweichen."|ui}} {{"Integritätsprüfung ist kein vollständiger Wiederherstellungstest."|ui}}</p>
+</section>
 {% if diag.external_worker %}
 <section class="panel stack"><h2>{{"Hintergrundaufgaben"|ui}}</h2>
 {% set job_labels={'armory':'Armory','raid-series':'Raidserien','items':'Gegenstände','recipes':'Rezepte','quests':'Quests'} %}

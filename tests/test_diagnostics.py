@@ -42,3 +42,20 @@ class DiagnosticTests(unittest.TestCase):
         with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
         self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
         self.assertEqual(self.c.post("/settings/admin/diagnostics",data=dict(csrf=csrf,action="roster")).status_code,403)
+
+    def test_backup_card_admin_only(self):
+        now=int(time.time())
+        payload=dict(checked_at=now,last_success_at=now-60,last_started_at=now-90,
+                     archive_bytes=1048576,next_scheduled_at=now+3600,
+                     attempt="ok",integrity="verified",error="")
+        with patch("diagnostics.read_backup_status",return_value=payload) as reader:
+            page=self.c.get("/settings/admin/diagnostics")
+            self.assertEqual(page.status_code,200)
+            self.assertIn('id="backup-diagnostics"',page.text)
+            self.assertIn("1.0 MiB",page.text)
+            self.assertIn("SHA-256 geprüft",page.text)
+            reader.assert_called_once()
+            self.assertEqual(app.test_client().get("/settings/admin/diagnostics").status_code,403)
+            with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
+            self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
+            self.assertEqual(reader.call_count,1)
