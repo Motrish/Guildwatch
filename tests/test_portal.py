@@ -1203,7 +1203,8 @@ class PortalTest(unittest.TestCase):
         self.login()
         now=int(time.time())
         realm="Forever:EU:PvE:Alliance"
-        roster=[dict(id=1000+i,name="Fixture Crafter %03d"%i,slug="fixture-crafter-%03d"%i,classToken="MAGE",level=60) for i in range(100)]
+        suffixes=[chr(97+i//26)+chr(97+i%26) for i in range(100)]
+        roster=[dict(id=1000+i,name="Fixture Crafter "+suffix.title(),slug="fixture-crafter-"+suffix,classToken="MAGE",level=60) for i,suffix in enumerate(suffixes)]
         cache=dict(professions=[dict(id=171,name="Alchemie",skill=300,maximum=300,recipes=["Fixture Recipe %03d"%i for i in range(35)])])
         with connect() as db:
             db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
@@ -1222,7 +1223,7 @@ class PortalTest(unittest.TestCase):
             fragment=self.c.get(path,query_string=dict(params,recipe_results="1"))
             self.assertEqual(fragment.status_code,200)
             self.assertIn(fragment.text.strip(),full.text)
-            self.assertIn("Fixture Crafter 099",fragment.text)
+            self.assertIn("Fixture Crafter Dv",fragment.text)
         first=self.c.get(path,query_string=query).text
         second=self.c.get(path,query_string=dict(query,page=2)).text
         self.assertIn('data-recipe-page="next"',first)
