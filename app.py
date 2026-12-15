@@ -1,7 +1,6 @@
-import os, sqlite3, datetime
-from atexit import register
-from pathlib import Path
 from env_compat import setting
+import os, datetime
+from atexit import register
 from flask import Flask, request, jsonify, render_template_string, abort
 
 app = Flask(__name__)
@@ -10,22 +9,16 @@ app.jinja_env.globals['guildwatch_version'] = VERSION
 app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 if os.environ.get("GUILDWATCH_TRUSTED_HOSTS"):
     app.config["TRUSTED_HOSTS"]=os.environ["GUILDWATCH_TRUSTED_HOSTS"].split(",")
-DB = Path(setting("GUILDWATCH_DB", "/data/calendar.db"))
-from database import PostgreSQLBackend, application_backend, database_errors, database_unavailable_errors
-_backend = application_backend(DB)
-if isinstance(_backend, PostgreSQLBackend):
-    from postgres_schema import initialize
-    register(_backend.close)
-    initialize(_backend)
+from database import application_backend, database_errors, database_unavailable_errors
+from postgres_schema import initialize
+_backend = application_backend()
+register(_backend.close)
+initialize(_backend)
 
 
 def connect():
     return _backend.connect()
 
-
-with connect() as db:
-    if isinstance(db, sqlite3.Connection):
-        db.execute("CREATE TABLE IF NOT EXISTS snapshots (realm TEXT, guild TEXT, exported INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(realm,guild))")
 
 @app.get("/health")
 def health():

@@ -1,10 +1,7 @@
 """Shared Blizzard settings. Explicit connections are authoritative."""
 import json
-from database import execute_portable
 from env_compat import setting
 import os
-import sqlite3
-from pathlib import Path
 from urllib.parse import urlsplit
 
 def validate(client, secret, origin):
@@ -19,22 +16,11 @@ def validate(client, secret, origin):
 
 def settings(db=None):
     if db is not None:
-        row=execute_portable(db,"SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
+        row=db.execute("SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
         if row:
             return json.loads(row[0])
     else:
-        if setting("GUILDWATCH_DB_BACKEND","sqlite") != "sqlite" or setting("GUILDWATCH_DATABASE_URL") or setting("GUILDWATCH_DATABASE_URL_FILE"):
-            raise RuntimeError("Explicit database connection required for Blizzard settings")
-        path=Path(setting("GUILDWATCH_DB","/data/calendar.db"))
-        if path.is_file():
-            try:
-                with sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=4) as connection:
-                    row=connection.execute("SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
-                    if row:return json.loads(row[0])
-            except sqlite3.Error:
-                pass
-            finally:
-                if 'connection' in locals():connection.close()
+        raise RuntimeError("Explicit database connection required for Blizzard settings")
     return dict(client=os.getenv("BLIZZARD_CLIENT_ID",""),secret=os.getenv("BLIZZARD_CLIENT_SECRET",""),origin=os.getenv("GUILDWATCH_PUBLIC_ORIGIN") or os.getenv("GUILDWATCH_PASSKEY_ORIGIN",""))
 
 def configured():
@@ -42,7 +28,7 @@ def configured():
     return bool(s["client"] and s["secret"])
 
 def save(db, config):
-    execute_portable(db,"INSERT INTO portal_config VALUES ('blizzard_settings',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(config),))
+    db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(config),))
 
 
 def public_origin(config, environ=None):

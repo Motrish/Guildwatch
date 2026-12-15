@@ -65,7 +65,7 @@ if ! openssl dgst -sha256 -verify "$key" -signature "$signature_dir/server.sig" 
   die "Invalid release approval signature."
 fi
 compose=(docker compose --profile discord)
-services=(guildwatch)
+services=(guildwatch worker)
 [[ -n "$("${compose[@]}" ps --status running -q guildwatch)" ]] || die "Web service not running; initial deployment must be manual."
 if [[ -n "$("${compose[@]}" ps --status running -q discord-bot)" ]]; then services+=(discord-bot); fi
 
@@ -80,28 +80,7 @@ for service in "${services[@]}"; do
   old_images+=("$iid"); old_tags+=("$tag")
 done
 
-# SQLite online backup is consistent even when web/bot are writing.
-backup=$(mktemp "$state/backups/.calendar-XXXXXXXX")
-if ! "${compose[@]}" exec -T guildwatch python -c '
-import sqlite3,tempfile,os,sys,shutil
-path=os.environ.get("GUILDWATCH_DB") or os.environ.get("GUILDSYNC_DB") or "/data/calendar.db"
-with tempfile.TemporaryDirectory() as d:
-    name=os.path.join(d,"calendar.db")
-    src=sqlite3.connect(path)
-    dst=sqlite3.connect(name)
-    src.backup(dst)
-    result=dst.execute("PRAGMA quick_check").fetchone()[0]
-    dst.close()
-    src.close()
-    if result!="ok": raise RuntimeError(result)
-    with open(name,"rb") as f: shutil.copyfileobj(f,sys.stdout.buffer)
-' > "$backup"; then
-  rm -f "$backup"
-  die "Database backup failed; update cancelled."
-fi
-[[ -s "$backup" ]] || { rm -f "$backup"; die "Empty database backup."; }
-backup_final="$state/backups/calendar-$(date -u +%Y%m%dT%H%M%SZ)-${old:0:12}.db"
-mv -- "$backup" "$backup_final"
+backup_final=$(bash scripts/backup-postgres.sh "$state/backups") || die "PostgreSQL backup failed; update cancelled."
 log "Database backup: $backup_final"
 
 healthy(){
@@ -129,16 +108,16 @@ rollback(){
   for i in "${!old_images[@]}"; do
     docker image tag "${old_images[i]}" "${old_tags[i]}" || return 1
   done
-  "${compose[@]}" up -d --no-build --force-recreate "${services[@]}" || return 1
+  "${compose[@]}" up -d --no-build --no-deps --force-recreate "${services[@]}" || return 1
   healthy || { log "Rollback health check failed. Backup: $backup_final"; return 1; }
   log "Previous version restored; database backup retained."
 }
 log "Deploying $candidate after successful CI."
 if ! git -c core.hooksPath=/dev/null -c merge.autoStash=false merge --ff-only "$candidate"; then die "Fast-forward failed."; fi
-if "${compose[@]}" build "${services[@]}" && "${compose[@]}" up -d --no-build --force-recreate "${services[@]}" && healthy; then
+if "${compose[@]}" build "${services[@]}" && "${compose[@]}" up -d --no-build --no-deps --force-recreate "${services[@]}" && healthy; then
   rm -f "$state/failed"
   # Retain recent consistent backups; never touch .env or Docker volumes.
-  find "$state/backups" -maxdepth 1 -type f -name 'calendar-*.db' -mtime +14 -delete
+  find "$state/backups" -maxdepth 1 -type f -name 'guildwatch-*.dump' -mtime +14 -delete
   log "Deployment successful: $candidate"
 else
   rollback || true

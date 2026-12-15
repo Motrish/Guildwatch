@@ -1,7 +1,6 @@
 import argparse
 import email.message
 import json
-import sqlite3
 import tempfile
 import threading
 import unittest
@@ -127,27 +126,10 @@ class LiveQATests(unittest.TestCase):
         qa.calendar(report,qa.Reply(200,h,body.replace(b"UID:a",b"X:a"),1))
         self.assertEqual(report.summary()["FAIL"],1)
 
-    def test_closed_copy_only(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path=Path(temp)/"copy.db"
-            with sqlite3.connect(path) as db:
-                for name in ("snapshots","guilds","guild_keys","discord_config","portal_config"):
-                    db.execute("CREATE TABLE "+name+" (id INTEGER PRIMARY KEY)")
-            before=path.read_bytes()
-            args=argparse.Namespace(backup_copy=str(path),benchmark=False,compose_check=False)
-            report=self.report()
-            qa.local_checks(args,report)
-            self.assertEqual(report.summary()["PASS"],1)
-            self.assertEqual(path.read_bytes(),before)
-            Path(str(path)+"-wal").touch()
-            report=self.report()
-            qa.local_checks(args,report)
-            self.assertEqual(report.summary()["FAIL"],1)
-
     def test_private_expectations_and_defaults(self):
         args=qa.parse_args(["--url","https://example.org"])
         self.assertEqual(args.role,"anonymous")
-        self.assertFalse(args.browser or args.guild_pages or args.benchmark or args.compose_check)
+        self.assertFalse(args.browser or args.guild_pages or args.compose_check)
         with patch("sys.stderr"):
             with self.assertRaises(SystemExit):
                 qa.parse_args(["--url","https://example.org","--expect-private"])

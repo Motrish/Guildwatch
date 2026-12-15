@@ -2,34 +2,30 @@
 import os
 import subprocess
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 
 from psycopg import connect, sql
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 ROOT = Path(__file__).resolve().parents[1]
-SUITES = (
-    "portal", "character_history", "diagnostics", "discord_dm_reminders", "discord_guests",
-    "discord_main_context", "discord_nickname_sync", "discord_rank_sync", "features",
-    "raid_main_context", "raid_plan", "raid_series", "theme_contrast", "wishlist",
-)
-
-
 def main():
     dsn = os.environ["GUILDWATCH_TEST_POSTGRES_DSN"]
+    if conninfo_to_dict(dsn).get("dbname") != "guildwatch_test":
+        raise SystemExit("Use a dedicated guildwatch_test database")
     schema = "gw_app_" + uuid.uuid4().hex
-    with connect(dsn, autocommit=True) as db:
+    with tempfile.TemporaryDirectory(prefix="gw-assets-") as assets, connect(dsn, autocommit=True) as db:
         db.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         try:
-            env = dict(os.environ, GUILDWATCH_DB_BACKEND="postgresql", PYTHONPATH=os.pathsep.join((str(ROOT), str(ROOT / "tests"))))
+            env = dict(os.environ, GUILDWATCH_ASSET_DIR=assets, PYTHONPATH=os.pathsep.join((str(ROOT), str(ROOT / "tests"))))
             env.pop("GUILDWATCH_DATABASE_URL_FILE", None)
             env["GUILDWATCH_DATABASE_URL"] = make_conninfo(dsn, options="-c search_path=" + schema)
             if sys.argv[1:] == ["--browser"]:
                 command = [sys.executable, str(ROOT / "tests" / "browser_mobile.py")]
             else:
-                arguments = sys.argv[1:] or ["test_" + suite for suite in SUITES]
-                command = [sys.executable, "-m", "unittest", "-v", *arguments]
+                arguments = ["-v", *sys.argv[1:]] if sys.argv[1:] else ["discover", "-s", "tests", "-v"]
+                command = [sys.executable, "-m", "unittest", *arguments]
             return subprocess.call(command, cwd=ROOT, env=env)
         finally:
             db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))

@@ -28,8 +28,6 @@ Optional initial-load browser checks: install Playwright in a virtual environmen
 
 Optional local checks (explicit opt-in; no live DB access):
 - --compose-check: run from the actual deployment checkout with Docker access; only compose config --quiet, compose ps -q guildwatch and a formatted docker inspect. No logs, environment dump, exec, restart, build or deployment.
-- --backup-copy /secure/path/closed-copy.db: only a standalone SQLite online-backup copy, no WAL/SHM/journal files; read-only immutable quick_check, foreign-key check and table existence. Not a restore or a substitute for checking a separate restored host. Do not supply an active production database or edit the copy during the check.
-- --benchmark: run existing temporary synthetic SQLite workload at 100/500/1000 members in DELETE and WAL modes. No existing database path, no production journal changes. Run on a test/representative host because it consumes CPU and disk.
 - --samples 1–5: small sequential latency smoke sample on up to five selected pages; no concurrency, cache flush or performance SLA assertion.
 - --expected-version 0.9.0-dev.1 and --commit YOUR_SHA: compare health version and record operator-supplied deployed SHA, not a cryptographic attestation.
 - --allow-loopback-http: only explicit anonymous local CI/test use. No insecure TLS override.
@@ -47,7 +45,7 @@ A new guildwatch-qa-UTC directory (or --output NEW_DIRECTORY) contains report.md
 | #41–#44, #61–#66, #68 | account/calendar/series pages where applicable | real OAuth, Discord posts/roles/DMs, signup/plan/series writes and concurrency |
 | #45–#46, #85 | security headers, invalid signed-asset URL, initial browser network and overflow | full interaction, real devices, security audit and controlled negative write tests |
 | #54–#60, #67 | no automatic WCL credential use | #54 authenticated Forever probe; dependent development remains open |
-| #47–#48, #75–#81, #107 | health, retired API, optional Compose inspection, public ICS structure, standalone backup copy, synthetic timings | separate host restore/upgrade, signed deployment/rollback, migrations, UID stability across changes |
+| #47–#48, #75–#81, #107 | health, retired API, optional Compose inspection, public ICS structure | separate host restore/upgrade, signed deployment/rollback, migrations, UID stability across changes |
 | #105–#106 | account/admin route status | export/delete and module toggles/worker effects on disposable fixtures |
 | #82–#84, #86–#87, #102, #108–#109 | version and optional smoke latency | release artifact, branch protection, full performance, docs and operator approval |
 
