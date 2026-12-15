@@ -256,6 +256,10 @@ try:
                 visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab="+tab)
             tracker_path="/guild/g1/character/VeryLongTwinkCharacterName%20Example?tab="
             visit(tracker_path+"legendary")
+            assert page.locator(".tracker-subtabs a[aria-current=page]").inner_text()=="Legendäre Questreihen"
+            page.locator(".tracker-switch summary").click()
+            assert page.locator(".tracker-switch-options a").count()==2
+            page.locator(".tracker-switch summary").click()
             assert page.locator(".tracker-step.tracker-done").count()==3
             assert page.locator(".tracker-step.tracker-active").count()==1
             assert page.locator(".tracker-step.tracker-open").count()==1

@@ -8,8 +8,9 @@
 <div class="quest-tracker tracker-page">
 <header class="tracker-page-heading">
 <div><h1>{{('Legendäre Questreihen' if legendary else 'Raidzugänge')|ui}}</h1><p class="muted">{{'Verfolge den Fortschritt deiner legendären Questreihen und wichtigen Raidzugänge.'|ui}}</p></div>
-<div class="tracker-character-context"><span class="muted">{{'Charakter'|ui}}</span><strong>{{person.name}}</strong></div>
+<div class="tracker-character-context"><span class="muted">{{'Charakter'|ui}}</span><details class="tracker-switch"><summary><strong>{{person.name}}</strong><span aria-hidden="true">⌄</span></summary><div class="tracker-switch-options">{% for name in tracker_switch %}<a href="{{url_for('portal.character_page',gid=guild.id,name=name,tab=armory_tab)}}" {% if name==person.name %}aria-current="page"{% endif %}>{{name}}</a>{% endfor %}</div></details></div>
 </header>
+<nav class="tracker-subtabs" aria-label="{{'Questfortschritt'|ui}}"><a href="{{url_for('portal.character_page',gid=guild.id,name=person.name,tab='legendary')}}" {% if legendary %}aria-current="page"{% endif %}>{{'Legendäre Questreihen'|ui}}</a><a href="{{url_for('portal.character_page',gid=guild.id,name=person.name,tab='attunement')}}" {% if not legendary %}aria-current="page"{% endif %}>{{'Raidzugänge'|ui}}</a></nav>
 <details class="tracker-expander" open>
 <summary class="panel tracker-banner">
 <div class="tracker-heading">{{tracker_icon(icon)}}<div><h2>{{title}}</h2><span class="muted">{{('Legendäre Questreihe' if legendary else 'Raidzugang')|ui}}</span></div></div>
