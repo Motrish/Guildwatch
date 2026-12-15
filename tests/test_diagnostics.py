@@ -104,3 +104,21 @@ class DiagnosticTests(unittest.TestCase):
             with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
             self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
             reader.assert_called_once()
+
+
+    def test_external_backup_admin_only(self):
+        from external_backup_status import blank
+        now=int(time.time())
+        payload=dict(blank(),observation="current",checked_at=now,offsite="ok",
+                     verified_at=now-20,backup_at=now-100,attempt_at=now-30,
+                     archive_bytes=1048576,duration_ms=20000,alerts="failed",pending=1)
+        with patch("diagnostics.read_external_status",return_value=payload) as reader:
+            page=self.c.get("/settings/admin/diagnostics")
+            self.assertEqual(page.status_code,200)
+            self.assertIn('id="external-backup-diagnostics"',page.text)
+            self.assertIn("Benachrichtigung fehlgeschlagen",page.text)
+            self.assertIn("1.0 MiB",page.text)
+            self.assertEqual(app.test_client().get("/settings/admin/diagnostics").status_code,403)
+            with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
+            self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
+            reader.assert_called_once()
