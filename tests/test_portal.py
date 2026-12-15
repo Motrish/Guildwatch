@@ -798,14 +798,14 @@ class PortalTest(unittest.TestCase):
             self.assertIn("admin-setting",page.text)
             self.assertNotIn("<h1>Control Center</h1>",page.text)
             self.assertEqual(app.test_client().get(path).status_code,403)
-            if section!="appearance": self.assertNotIn(\'name="logo"\',page.text)
-            if section!="warcraft-logs": self.assertNotIn(\'name="wcl_client"\',page.text)
+            if section!="appearance": self.assertNotIn('name="logo"',page.text)
+            if section!="warcraft-logs": self.assertNotIn('name="wcl_client"',page.text)
         self.assertEqual(self.c.get("/settings/admin/unknown").status_code,404)
         with connect() as db:
             execute_portable(db, "UPDATE users SET admin=0 WHERE id=1")
         for section in sections:
             self.assertEqual(self.c.get("/settings/admin/"+section).status_code,403)
-        self.assertNotIn(\'href="/settings/admin/appearance"\',self.c.get("/settings/account").text)
+        self.assertNotIn('href="/settings/admin/appearance"',self.c.get("/settings/account").text)
 
     def test_control_center(self):
         import io
