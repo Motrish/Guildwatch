@@ -15,6 +15,7 @@ import tempfile
 import time
 import uuid
 from contextlib import contextmanager, closing
+from collections import Counter
 from pathlib import Path
 from threading import Barrier
 
@@ -27,6 +28,16 @@ def summarize(samples):
         return round(ordered[max(0, math.ceil(len(ordered)*p)-1)], 3)
     return {"count": len(ordered), "p50_ms": round(statistics.median(ordered), 3),
             "p95_ms": percentile(.95), "p99_ms": percentile(.99)}
+
+
+def revision_parity(expected, actual):
+    """Compare every logical row, not just totals; offsetting errors must fail."""
+    mismatched = set(expected) | set(actual)
+    return {
+        "missing": sum(max(0, expected.get(key, 0)-actual.get(key, 0)) for key in mismatched),
+        "extra": sum(max(0, actual.get(key, 0)-expected.get(key, 0)) for key in mismatched),
+        "mismatched_rows": sum(expected.get(key, 0)!=actual.get(key, 0) for key in mismatched),
+    }
 
 
 @contextmanager
@@ -90,6 +101,7 @@ def run(engine, members=500, operations=100, events=100, dsn=None):
         def workload(kind):
             samples = []
             errors = []
+            acknowledged = Counter()
             with connect() as db:
                 start_barrier.wait(timeout=30)
                 for i in range(operations):
@@ -109,20 +121,32 @@ def run(engine, members=500, operations=100, events=100, dsn=None):
                                            (5+i%2,i%events,i%min(members,40)))
                         db.commit()
                         samples.append((time.perf_counter()-start)*1000)
+                        if kind=="worker":
+                            acknowledged[(i%members,)] += 1
+                        elif kind!="read":
+                            acknowledged[(i%events,i%min(members,40))] += 1
                     except Exception as exc:
                         db.rollback()
                         errors.append(type(exc).__name__)
             return kind, {**summarize(samples), "errors":len(errors),
-                          "error_types":sorted(set(errors))}
+                          "error_types":sorted(set(errors))}, acknowledged
         wall = time.perf_counter()
         cpu = time.process_time()
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            result = dict(pool.map(workload, ("read","web-write","bot-write","worker")))
+            runs = list(pool.map(workload, ("read","web-write","bot-write","worker")))
+        result = {kind: metrics for kind, metrics, _ in runs}
+        acknowledged = {kind: keys for kind, _, keys in runs}
         wall_ms = round((time.perf_counter()-wall)*1000,3)
         cpu_ms = round((time.process_time()-cpu)*1000,3)
         with connect() as db:
-            signup = db.execute("SELECT COALESCE(SUM(revision),0) FROM bench_signup").fetchone()[0]
-            cache = db.execute("SELECT COALESCE(SUM(revision),0) FROM bench_cache").fetchone()[0]
+            signup_rows = {(e,u):r for e,u,r in db.execute("SELECT event_id,user_id,revision FROM bench_signup")}
+            cache_rows = {(u,):r for u,r in db.execute("SELECT user_id,revision FROM bench_cache")}
+            signup = sum(signup_rows.values())
+            cache = sum(cache_rows.values())
+        signup_expected = acknowledged["web-write"] + acknowledged["bot-write"]
+        cache_expected = acknowledged["worker"]
+        signup_check = revision_parity(signup_expected, signup_rows)
+        cache_check = revision_parity(cache_expected, cache_rows)
         expected_signup = result["web-write"]["count"]+result["bot-write"]["count"]
         expected_cache = result["worker"]["count"]
         return {"engine":engine,"database_version":version,"members":members,"events":events,
@@ -132,7 +156,11 @@ def run(engine, members=500, operations=100, events=100, dsn=None):
                 "workloads":result,"query_plan":plan,
                 "writes":{"signup_expected":expected_signup,"signup_actual":int(signup),
                           "cache_expected":expected_cache,"cache_actual":int(cache),
-                          "lost":expected_signup+expected_cache-int(signup)-int(cache)},
+                          "lost":signup_check["missing"]+cache_check["missing"],
+                          "extra":signup_check["extra"]+cache_check["extra"],
+                          "mismatched_rows":signup_check["mismatched_rows"]+cache_check["mismatched_rows"],
+                          "row_parity":len(signup_rows)==events*min(members,40) and len(cache_rows)==members
+                                       and not signup_check["mismatched_rows"] and not cache_check["mismatched_rows"]},
                 "all_operations_succeeded":all(not v["errors"] for v in result.values())}
 
 
@@ -149,7 +177,7 @@ def main():
         parser.error("Set GUILDWATCH_BENCH_POSTGRES_DSN to an isolated benchmark database")
     results = [run(engine,n,args.operations,args.events,dsn) for engine in engines for n in args.members]
     print(json.dumps(results,indent=2))
-    if any(not r["all_operations_succeeded"] or r["writes"]["lost"] for r in results):
+    if any(not r["all_operations_succeeded"] or not r["writes"]["row_parity"] for r in results):
         raise SystemExit(1)
 
 

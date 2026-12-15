@@ -73,3 +73,7 @@ matched. A separate write committed after import survived the archive restore.
 The final two recovery times overlap. These are isolated synthetic samples.
 See [the offline runbook](SQLITE_OFFLINE_PREFLIGHT.md) to repeat the test
 on the target machine with a representative copy.
+
+## CI release acceptance matrix
+
+The integrated workflow now repeats all twelve synthetic cases with 1,000 operations per client on every candidate run. It records individual acknowledged logical row revisions, verifies the persisted revisions per key, and rejects offsetting lost and extra writes instead of relying only on aggregate totals. The report is emitted in the CI log. This is separate from application/target-host performance and operator-defined recovery objectives. Previous measurements above are retained as historical samples, not replaced by unexecuted CI results.

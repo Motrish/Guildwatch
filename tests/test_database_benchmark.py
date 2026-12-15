@@ -1,12 +1,14 @@
 import os
 import unittest
-from scripts.benchmark_database import run, summarize, isolated
+from scripts.benchmark_database import run, summarize, isolated, revision_parity
 
 
 class DatabaseBenchmarkTests(unittest.TestCase):
     def assert_result(self, result):
         self.assertTrue(result["all_operations_succeeded"], result)
         self.assertEqual(result["writes"]["lost"], 0)
+        self.assertEqual(result["writes"]["extra"], 0)
+        self.assertTrue(result["writes"]["row_parity"])
         self.assertEqual(result["writes"]["signup_actual"], 10)
         self.assertEqual(result["writes"]["cache_actual"], 5)
         for record in result["workloads"].values():
@@ -17,6 +19,14 @@ class DatabaseBenchmarkTests(unittest.TestCase):
         for engine in ("sqlite-delete","sqlite-wal"):
             with self.subTest(engine=engine):
                 self.assert_result(run(engine, members=4, operations=5, events=3))
+
+    def test_offsetting_revision_errors_cannot_pass(self):
+        expected = {(1,2):2,(1,3):1}
+        actual = {(1,2):1,(1,3):2}
+        self.assertEqual(sum(expected.values()),sum(actual.values()))
+        self.assertEqual(revision_parity(expected,actual),
+                         {"missing":1,"extra":1,"mismatched_rows":2})
+        self.assertEqual(revision_parity(expected,dict(expected))["mismatched_rows"],0)
 
     def test_percentiles(self):
         self.assertEqual(summarize(list(range(1,101)))["p99_ms"],99)

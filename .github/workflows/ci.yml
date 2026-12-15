@@ -43,6 +43,11 @@ jobs:
         env:
           GUILDWATCH_TEST_CACHE_URL: redis://127.0.0.1:${{ job.services.cache.ports[6379] }}/0
           GUILDWATCH_TEST_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
+      - name: Full isolated database benchmark matrix
+        timeout-minutes: 10
+        run: python scripts/benchmark_database.py --engine all --members 100 500 1000 5000 --operations 1000
+        env:
+          GUILDWATCH_BENCH_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
       - name: Run application regressions on PostgreSQL
         run: python tests/postgres_application.py
         env:
