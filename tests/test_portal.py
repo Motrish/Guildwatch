@@ -42,7 +42,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,int(time.time()),0,json.dumps([{"id":1,"slug":"leader","name":"Leader","rank":0},{"id":2,"slug":"member","name":"Member","rank":5}])))
         self.login()
-        token=csrf(self.c,"/settings/roles")
+        token=re.search(r'name="csrf" value="([^"]+)"',self.c.get("/settings/roles").text).group(1)
         data=dict(csrf=token,revision="0",rank_0="Leitung",rank_5="<Mitglied>")
         self.assertEqual(self.c.post("/settings/roles/rank-names",data=data).status_code,303)
         page=self.c.get("/settings/roles").text
@@ -54,6 +54,63 @@ class PortalTest(unittest.TestCase):
             self.assertIsNone(db.execute("SELECT name FROM guild_rank_names WHERE guild_id='g2'").fetchone())
         data.update(revision="1",rank_9="Injected")
         self.assertEqual(self.c.post("/settings/roles/rank-names",data=data).status_code,400)
+
+    def test_rank_matrix_http_authorization(self):
+        from rank_permissions import KEYS
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+            db.execute("INSERT INTO users VALUES (2,'helper','unused',0)")
+            db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,int(time.time()),0,json.dumps([{"id":1,"slug":"leader","name":"Leader","rank":0},{"id":2,"slug":"member","name":"Member","rank":5}])))
+            key=db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','member-key','viewer','helper',0)").lastrowid
+            db.execute("INSERT INTO members VALUES ('g1',2,?)",(key,))
+            db.execute("INSERT INTO guild_roles VALUES ('g1',2,'raid_leader')")
+        self.seed_events()
+        self.login()
+        member=app.test_client()
+        with member.session_transaction() as session:session["sid"]=fixture_session("helper")
+        def token(client,path):
+            return re.search(r'name="csrf" value="([^"]+)"',client.get(path).text).group(1)
+        owner_csrf=token(self.c,"/settings/roles")
+        member_csrf=token(member,"/dashboard")
+        path="/settings/roles/permissions"
+        values={f"perm_{r}_{k}":"0" for r in (0,5) for k in KEYS}
+        data=dict(values,csrf=owner_csrf,revision="0",confirm_migration="1")
+        self.assertEqual(self.c.post(path,data=dict(data,csrf="invalid")).status_code,400)
+        self.assertEqual(member.post(path,data=dict(data,csrf=member_csrf)).status_code,404)
+        self.assertEqual(self.c.post(path,data=dict(data,confirm_migration="")).status_code,400)
+        self.assertEqual(self.c.post(path,data=dict(data,perm_5_unknown="2")).status_code,400)
+        self.assertEqual(self.c.post(path,data=data).status_code,303)
+        self.assertEqual(self.c.post(path,data=data).status_code,409)
+        self.assertEqual(self.c.get("/settings/roles").status_code,200)
+        for endpoint in ("/guild","/guild/month","/api/v1/guilds/g1/events","/guild/roster","/guild/events/edit"):
+            self.assertEqual(member.get(endpoint).status_code,404,endpoint)
+        self.assertEqual(app.test_client().get("/api/v1/guilds/g1/events").status_code,404)
+        self.assertEqual(self.c.get("/guild/g1/calendar.ics").status_code,404)
+        self.assertEqual(self.c.get("/calendar/read-key.ics").status_code,404)
+        self.assertEqual(self.c.get("/api/v1/guilds/g1/events").status_code,200)
+        self.assertEqual(self.c.post("/settings/roles/2",data=dict(csrf=owner_csrf,role="member",previous="raid_leader")).status_code,409)
+        edit="/guild/events/edit"
+        create=dict(csrf=member_csrf,action="save",title="Matrix raid",event_type="raid",start="2099-12-11T20:00")
+        with patch("rank_permissions.auto_access",return_value=(5,)):
+            self.assertEqual(member.post(edit,data=create).status_code,404)
+            data.update(revision="1",perm_5_events_read="1",perm_5_events_create="1")
+            self.assertEqual(self.c.post(path,data=data).status_code,303)
+            self.assertEqual(member.get("/api/v1/guilds/g1/events").status_code,200)
+            self.assertEqual(member.post(edit,data=create).status_code,404)
+            data.update(revision="2",perm_5_events_create="2")
+            self.assertEqual(self.c.post(path,data=data).status_code,303)
+            self.assertEqual(member.get(edit).status_code,200)
+            self.assertEqual(member.post(edit,data=create).status_code,302)
+            event=next(e for e in self.c.get("/api/v1/guilds/g1/events").json["events"] if e["title"]=="Matrix raid")
+            self.assertEqual(member.post(edit,data=dict(csrf=member_csrf,action="delete",id=event["id"],revision=event["revision"],confirm="1")).status_code,404)
+            self.assertEqual(member.post("/guild/event-visibility",data=dict(csrf=member_csrf,event_id=event["id"],hidden="1")).status_code,404)
+            self.assertEqual(member.get("/api/v1/guilds/g2/events").status_code,404)
+        with patch("rank_permissions.auto_access",return_value=None):
+            self.assertEqual(member.get("/api/v1/guilds/g1/events").status_code,404)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT revision FROM rank_permission_revisions WHERE guild_id='g1'").fetchone()[0],3)
+            self.assertIsNone(db.execute("SELECT revision FROM rank_permission_revisions WHERE guild_id='g2'").fetchone())
 
     def test_single_guild_navigation_and_settings_aliases(self):
         with connect() as db:
