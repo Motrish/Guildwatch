@@ -55,6 +55,15 @@ class ExternalError(Exception):
     pass
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ExternalError("invalid_private_file")
+        result[key] = value
+    return result
+
+
 def private_json(path, limit=8192):
     try:
         with backup.private_file(path) as (f, info):
@@ -63,7 +72,7 @@ def private_json(path, limit=8192):
             raw = f.read(limit+1)
         if len(raw) > limit:
             raise ExternalError("invalid_private_file")
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=unique_object)
         if data is None:
             raise ExternalError("invalid_private_file")
         return data
@@ -384,7 +393,7 @@ def health_inputs(destination, offsite, now):
     if not active("guildwatch-backup.timer") or not active("guildwatch-backup-monitor.timer"):
         backup_health=True
     recovery_health=None if r["health"]=="running" else r["health"]!="ok"
-    if not active("guildwatch-recovery-monitor.timer"):
+    if not active("guildwatch-recovery.timer") or not active("guildwatch-recovery-monitor.timer"):
         recovery_health=True
     return dict(backup=backup_health,recovery=recovery_health,
                 offsite=None if offsite in ("disabled","running") else offsite!="ok")
