@@ -184,9 +184,11 @@ class ScheduledBackupTests(unittest.TestCase):
         state = backup.read_state(self.directory)
         self.assertEqual(len(state["history"]), 1)  # No invented legacy success.
         state["status"] = "running"
+        state["attempt_started"] += 1
         backup.write_state(self.directory, state)
-        with self.assertRaisesRegex(backup.BackupError, "dump_failed"):
-            self.run_backup()
+        with patch.object(backup.time, "time", return_value=state["attempt_started"]+1):
+            with self.assertRaisesRegex(backup.BackupError, "dump_failed"):
+                self.run_backup()
         rows = backup.read_state(self.directory)["history"]
         self.assertEqual([r["status"] for r in rows], ["failed", "interrupted", "failed"])
         self.assertIsNone(rows[1]["duration_ms"])

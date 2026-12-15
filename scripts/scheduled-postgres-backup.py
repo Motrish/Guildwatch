@@ -218,7 +218,9 @@ def backup(directory, checkout):
         started = int(time.time())
         monotonic_started = time.monotonic_ns()
         old = previous or {}
-        if old.get("attempt_started", 0) > started or old.get("history_since", 0) > started + 1:
+        if (old.get("attempt_started", 0) > started or old.get("history_since", 0) > started + 1
+                or any(row["started"] > started or row["finished"] > started
+                       for row in old.get("history", []))):
             raise BackupError("invalid_backup_clock")
         data = {"schema": 1, "status": "running", "attempt_started": started,
                 "last_success": old.get("last_success"),

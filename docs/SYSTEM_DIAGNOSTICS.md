@@ -4,3 +4,6 @@ Platform admins only, Control Center → System diagnostics. Read-only GET: Post
 ## Scheduled PostgreSQL backups
 
 Optional host monitor exports a strictly allowlisted status observation via a dedicated read-only web-only mount. No archive access, host commands, Docker socket, database schema changes or additional route. Platform-admin authorization is unchanged. Displays last successful backup, archive size, next regular UTC schedule when active, integrity, last observation and sanitized error. Observations older than 20 minutes cannot show current verification. See [Operations](OPERATIONS.md#optional-backup-status-in-system-diagnostics) for opt-in deployment and limitations.
+
+
+The Backup history (30 days) section shows recorded attempt counts, success/failure counts and rate, average successful duration, failure-stage counts and newest-first per-attempt start, elapsed time, verified archive size and outcome. History starts when the updated wrapper records its first attempt; legacy status has no fabricated history. An interrupted run is recorded on the next admitted invocation. Bounded rolling 30-day window, maximum 256 records, incomplete coverage and stale export are labeled. No new permission, endpoint or mount. See [Operations](OPERATIONS.md#backup-history-rolling-30-days).
