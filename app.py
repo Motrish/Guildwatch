@@ -1,4 +1,5 @@
 import os, sqlite3, datetime
+from atexit import register
 from pathlib import Path
 from env_compat import setting
 from flask import Flask, request, jsonify, render_template_string, abort
@@ -10,13 +11,21 @@ app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 if os.environ.get("GUILDWATCH_TRUSTED_HOSTS"):
     app.config["TRUSTED_HOSTS"]=os.environ["GUILDWATCH_TRUSTED_HOSTS"].split(",")
 DB = Path(setting("GUILDWATCH_DB", "/data/calendar.db"))
-from database import SQLiteBackend, require_sqlite_application
-require_sqlite_application()
-_backend = SQLiteBackend(DB)
+from database import PostgreSQLBackend, application_backend, database_errors, database_unavailable_errors
+_backend = application_backend(DB)
+if isinstance(_backend, PostgreSQLBackend):
+    from postgres_schema import initialize
+    register(_backend.close)
+    initialize(_backend)
+
+
 def connect():
     return _backend.connect()
+
+
 with connect() as db:
-    db.execute("CREATE TABLE IF NOT EXISTS snapshots (realm TEXT, guild TEXT, exported INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(realm,guild))")
+    if isinstance(db, sqlite3.Connection):
+        db.execute("CREATE TABLE IF NOT EXISTS snapshots (realm TEXT, guild TEXT, exported INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(realm,guild))")
 
 @app.get("/health")
 def health():
@@ -25,9 +34,20 @@ def health():
             for table in ("snapshots","guilds","guild_keys","discord_config","portal_config"):
                 db.execute("SELECT 1 FROM "+table+" LIMIT 1").fetchone()
         return jsonify(status="ok", version=VERSION)
-    except sqlite3.Error:
-        app.logger.exception("Database health check failed")
+    except database_errors() as exc:
+        app.logger.warning("Database health check failed (%s)", type(exc).__name__)
         return jsonify(status="unavailable"),503
+
+# A request may fail before the endpoint while loading account/portal state.
+# Do not render the normal portal error template: it also queries the database.
+def unavailable(error):
+    app.logger.warning("Database unavailable (%s)", type(error).__name__)
+    return jsonify(status="unavailable"), 503
+
+
+for error_type in database_unavailable_errors():
+    app.register_error_handler(error_type, unavailable)
+
 
 CLASS_COLORS = {"WARRIOR":"#C79C6E","PALADIN":"#F58CBA","HUNTER":"#ABD473","ROGUE":"#FFF569","PRIEST":"#FFFFFF","SHAMAN":"#0070DE","MAGE":"#69CCF0","WARLOCK":"#9482C9","DRUID":"#FF7D0A","DEATHKNIGHT":"#C41F3B","MONK":"#00FF96","DEMONHUNTER":"#A330C9","EVOKER":"#33937F"}
 STATUS = {0:"Eingeladen",1:"Verfügbar",2:"Abgelehnt",3:"Bestätigt",4:"Nicht dabei",5:"Ersatzbank",6:"Angemeldet",7:"Nicht angemeldet",8:"Unsicher",9:"Verspätet"}

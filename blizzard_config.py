@@ -1,5 +1,6 @@
-"""Shared Blizzard client settings. GUI values are stored in the protected SQLite volume."""
+"""Shared Blizzard settings. Explicit connections are authoritative."""
 import json
+from database import execute_portable
 from env_compat import setting
 import os
 import sqlite3
@@ -18,10 +19,12 @@ def validate(client, secret, origin):
 
 def settings(db=None):
     if db is not None:
-        row=db.execute("SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
+        row=execute_portable(db,"SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
         if row:
             return json.loads(row[0])
     else:
+        if setting("GUILDWATCH_DB_BACKEND","sqlite") != "sqlite" or setting("GUILDWATCH_DATABASE_URL") or setting("GUILDWATCH_DATABASE_URL_FILE"):
+            raise RuntimeError("Explicit database connection required for Blizzard settings")
         path=Path(setting("GUILDWATCH_DB","/data/calendar.db"))
         if path.is_file():
             try:
@@ -39,7 +42,7 @@ def configured():
     return bool(s["client"] and s["secret"])
 
 def save(db, config):
-    db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(config),))
+    execute_portable(db,"INSERT INTO portal_config VALUES ('blizzard_settings',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(config),))
 
 
 def public_origin(config, environ=None):
@@ -48,3 +51,13 @@ def public_origin(config, environ=None):
     if not origin:
         return ""
     return validate("origin-check", "origin-check", origin)["origin"]
+
+
+def settings_for(connect):
+    with connect() as db:
+        return settings(db)
+
+
+def configured_for(connect):
+    cfg = settings_for(connect)
+    return bool(cfg["client"] and cfg["secret"])

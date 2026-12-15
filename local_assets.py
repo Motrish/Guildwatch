@@ -1,3 +1,4 @@
+from database import execute_portable, execute_many, begin_raid_write, named_rows, raid_write_lock, table_exists, json_array_select, database_errors
 """Same-origin, signed, bounded image cache. No upstream redirects reach the browser."""
 import base64
 import hashlib
@@ -163,7 +164,7 @@ def install_local_assets(app,connect):
             if not match or not allowed_source(url):
                 return Response(status=404)
             with connect() as db:
-                if not db.execute("SELECT 1 FROM discord_oauth_profiles WHERE discord_id=? AND avatar=?",match.groups()).fetchone():
+                if not execute_portable(db,"SELECT 1 FROM discord_oauth_profiles WHERE discord_id=? AND avatar=?",match.groups()).fetchone():
                     return Response(status=404)
             result=serve_image(app,url)
             result.headers["Cache-Control"]="private, no-store"

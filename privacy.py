@@ -1,4 +1,6 @@
 """Account-scoped export and deletion. Call deletion inside a verified write transaction."""
+from database import execute_portable, begin_raid_write, raid_write_lock, named_rows
+import sqlite3
 import json
 import time
 
@@ -32,9 +34,10 @@ EXPORT = {
 }
 
 def protected_account(db, user):
-    return bool(user["admin"] or db.execute("SELECT 1 FROM guilds WHERE owner=?", (user["id"],)).fetchone())
+    return bool(user["admin"] or execute_portable(db,"SELECT 1 FROM guilds WHERE owner=?", (user["id"],)).fetchone())
 
 def export_account(db, user):
+    named_rows(db)
     uid = user["id"]
     result = {
         "schema_version": 1, "exported_at": int(time.time()),
@@ -42,25 +45,25 @@ def export_account(db, user):
                     "battle_net_subject": user["subject"]},
     }
     for key, (table, columns) in EXPORT.items():
-        result[key] = [dict(row) for row in db.execute(
+        result[key] = [dict(row) for row in execute_portable(db,
             f"SELECT {columns} FROM {table} WHERE user_id=?", (uid,))]
-    result["owned_guilds"] = [dict(row) for row in db.execute(
+    result["owned_guilds"] = [dict(row) for row in execute_portable(db,
         "SELECT id,realm,name FROM guilds WHERE owner=?", (uid,))]
-    result["discord"] = [dict(row) for row in db.execute(
+    result["discord"] = [dict(row) for row in execute_portable(db,
         """SELECT l.discord_id,l.username,l.linked,p.avatar,p.server_id,p.verified
         FROM discord_account_links l LEFT JOIN discord_oauth_profiles p USING(discord_id)
         WHERE l.subject=?""", (user["subject"],))]
     from raid_signup import guest_export
     result["discord_guest_data"]=[guest_export(db,row["discord_id"]) for row in result["discord"]]
-    result["sessions"] = [dict(row) for row in db.execute(
+    result["sessions"] = [dict(row) for row in execute_portable(db,
         "SELECT expires,verified FROM web_sessions WHERE user_id=?", (uid,))]
     result["security_activity"] = [
         {"stamp": row["stamp"], "action": row["action"].rsplit(".", 1)[0] if row["action"].startswith("role.assign.") else row["action"], "guild_id": row["guild_id"]}
-        for row in db.execute("SELECT stamp,action,guild_id FROM security_audit WHERE actor=? ORDER BY stamp", (uid,))]
+        for row in execute_portable(db,"SELECT stamp,action,guild_id FROM security_audit WHERE actor=? ORDER BY stamp", (uid,))]
     # Only structured creator provenance is attributable; no other people's roster
     # or unstructured guild descriptions are copied into an account export.
     result["created_events"] = []
-    for row in db.execute("SELECT realm,guild,payload FROM snapshots"):
+    for row in execute_portable(db,"SELECT realm,guild,payload FROM snapshots"):
         for event in json.loads(row["payload"]).get("events", []):
             if event.get("source") == "web" and event.get("creatorUserId") == uid:
                 result["created_events"].append({"realm": row["realm"], "guild": row["guild"],
@@ -69,11 +72,13 @@ def export_account(db, user):
 
 def remove_event_references(db, uid):
     """Remove only proven native signup rows and explicit creator provenance."""
+    raid_write_lock(db)
+    named_rows(db)
     signups = {}
-    for row in db.execute("SELECT guild_id,event_id,name FROM event_signups WHERE user_id=?", (uid,)):
+    for row in execute_portable(db,"SELECT guild_id,event_id,name FROM event_signups WHERE user_id=?", (uid,)):
         signups.setdefault((row["guild_id"], row["event_id"]), set()).add(row["name"].casefold())
-    for row in db.execute("""SELECT s.realm,s.guild,s.payload,g.id AS gid FROM snapshots s
-            JOIN guilds g ON g.realm=s.realm COLLATE NOCASE AND g.name=s.guild COLLATE NOCASE""").fetchall():
+    match = "g.realm=s.realm COLLATE NOCASE AND g.name=s.guild COLLATE NOCASE" if isinstance(db,sqlite3.Connection) else "translate(g.realm,\'ABCDEFGHIJKLMNOPQRSTUVWXYZ\',\'abcdefghijklmnopqrstuvwxyz\')=translate(s.realm,\'ABCDEFGHIJKLMNOPQRSTUVWXYZ\',\'abcdefghijklmnopqrstuvwxyz\') AND translate(g.name,\'ABCDEFGHIJKLMNOPQRSTUVWXYZ\',\'abcdefghijklmnopqrstuvwxyz\')=translate(s.guild,\'ABCDEFGHIJKLMNOPQRSTUVWXYZ\',\'abcdefghijklmnopqrstuvwxyz\')"
+    for row in execute_portable(db,"SELECT s.realm,s.guild,s.payload,g.id AS gid FROM snapshots s JOIN guilds g ON "+match).fetchall():
         data = json.loads(row["payload"])
         changed = False
         for event in data.get("events", []):
@@ -97,29 +102,31 @@ def remove_event_references(db, uid):
                 changed = True
         if changed:
             data["exportedAt"] = int(time.time())
-            db.execute("UPDATE snapshots SET payload=?,exported=? WHERE realm=? AND guild=?",
+            execute_portable(db,"UPDATE snapshots SET payload=?,exported=? WHERE realm=? AND guild=?",
                        (json.dumps(data, ensure_ascii=False), data["exportedAt"], row["realm"], row["guild"]))
 
 def delete_account(db, user):
+    raid_write_lock(db)
+    named_rows(db)
     uid, subject = user["id"], user["subject"]
     if protected_account(db, user):
         abort(409, "Administrators and guild owners require an operator-managed transfer before deletion.")
     remove_event_references(db, uid)
-    sessions = {r[0] for r in db.execute("SELECT digest FROM web_sessions WHERE user_id=?", (uid,))}
-    recovery = {r[0] for r in db.execute("SELECT digest FROM bnet_recovery WHERE user_id=?", (uid,))}
-    for row in db.execute("SELECT binding,payload FROM bnet_auth_flow").fetchall():
+    sessions = {r[0] for r in execute_portable(db,"SELECT digest FROM web_sessions WHERE user_id=?", (uid,))}
+    recovery = {r[0] for r in execute_portable(db,"SELECT digest FROM bnet_recovery WHERE user_id=?", (uid,))}
+    for row in execute_portable(db,"SELECT binding,payload FROM bnet_auth_flow").fetchall():
         payload = json.loads(row["payload"])
         if payload.get("session") in sessions or payload.get("token") in recovery:
-            db.execute("DELETE FROM bnet_auth_flow WHERE binding=?", (row["binding"],))
-    link = db.execute("""SELECT l.discord_id,p.avatar FROM discord_account_links l
+            execute_portable(db,"DELETE FROM bnet_auth_flow WHERE binding=?", (row["binding"],))
+    link = execute_portable(db,"""SELECT l.discord_id,p.avatar FROM discord_account_links l
         LEFT JOIN discord_oauth_profiles p USING(discord_id) WHERE l.subject=?""", (subject,)).fetchone()
     if link:
         from raid_signup import guest_cleanup
         guest_cleanup(db,link["discord_id"])
-        db.execute("DELETE FROM discord_link_codes WHERE discord_id=?", (link["discord_id"],))
-        db.execute("DELETE FROM discord_oauth_profiles WHERE discord_id=?", (link["discord_id"],))
-    db.execute("DELETE FROM discord_oauth_flows WHERE subject=?", (subject,))
-    db.execute("DELETE FROM discord_account_links WHERE subject=?", (subject,))
+        execute_portable(db,"DELETE FROM discord_link_codes WHERE discord_id=?", (link["discord_id"],))
+        execute_portable(db,"DELETE FROM discord_oauth_profiles WHERE discord_id=?", (link["discord_id"],))
+    execute_portable(db,"DELETE FROM discord_oauth_flows WHERE subject=?", (subject,))
+    execute_portable(db,"DELETE FROM discord_account_links WHERE subject=?", (subject,))
     # Delete both FK and legacy non-FK account rows, in dependency order.
     for table in ("event_signups", "members", "personal_feeds", "account_calendars",
                   "character_claims", "archived_character_links", "bnet_claims",
@@ -127,14 +134,14 @@ def delete_account(db, user):
                   "bnet_state", "bnet_main", "bnet_access", "guild_roles",
                   "dashboard_layout", "dashboard_calendar", "user_languages",
                   "bnet_recovery", "web_sessions", "bnet_identity"):
-        db.execute(f"DELETE FROM {table} WHERE user_id=?", (uid,))
+        execute_portable(db,f"DELETE FROM {table} WHERE user_id=?", (uid,))
     for prefix in ("guild", "join", "personal", "discord-admin", "discord-oauth", "blizzard-config"):
-        db.execute("DELETE FROM attempts WHERE bucket=?", (f"{prefix}:{uid}",))
+        execute_portable(db,"DELETE FROM attempts WHERE bucket=?", (f"{prefix}:{uid}",))
     # Keep a non-identifying security event, not an orphan numeric account ID.
-    db.execute("UPDATE security_audit SET actor=NULL WHERE actor=?", (uid,))
+    execute_portable(db,"UPDATE security_audit SET actor=NULL WHERE actor=?", (uid,))
     for role in ("member", "officer", "raid_leader"):
-        db.execute("UPDATE security_audit SET action=? WHERE action=?",
+        execute_portable(db,"UPDATE security_audit SET action=? WHERE action=?",
                    ("role.assign."+role, f"role.assign.{role}.{uid}"))
-    db.execute("DELETE FROM users WHERE id=?", (uid,))
+    execute_portable(db,"DELETE FROM users WHERE id=?", (uid,))
     audit(db, None, "account.delete")
     return (link["discord_id"], link["avatar"]) if link and link["avatar"] else None
