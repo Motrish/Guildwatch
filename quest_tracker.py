@@ -31,6 +31,20 @@ TALDRAMIR = (
     ((94915,), "Undying Leaves"),
 )
 LEGENDARY_CLASSES = frozenset(("DRUID", "PRIEST", "SHAMAN"))
+# Curated presentation icons, not evidence that an item has been acquired.
+QUEST_ICONS = {
+    94859: "spell_nature_lightning",
+    94874: "spell_nature_sleep",
+    95013: "inv_misc_book_09",
+    95249: "inv_scroll_03",
+    94915: "inv_misc_herb_03",
+    6502: "inv_jewelry_amulet_05",
+    6602: "inv_misc_head_dragon_01",
+}
+TRACKER_ICONS = frozenset(QUEST_ICONS.values()) | {
+    "inv_scroll_03", "inv_staff_13", "inv_misc_head_dragon_01",
+    "inv_misc_head_dragon_black", "spell_shadow_raisedead"
+}
 MAX_SELECTED = 20
 CACHE_TTL = 7 * 86400
 
@@ -58,7 +72,7 @@ def progress(steps, completed=None, active=None, *, terminal=False, provisional=
         state = ("done" if done.intersection(qids) else
                  "active" if active_ids.intersection(qids) else
                  "open" if known else "unknown")
-        rows.append(dict(id=qids[0],name=name,state=state))
+        rows.append(dict(id=qids[0],name=name,state=state,icon=QUEST_ICONS.get(qids[0],"inv_scroll_03")))
     count = sum(r["state"] == "done" for r in rows)
     # Do not mark individual prerequisites complete without evidence.
     return dict(steps=rows,done=count,total=len(rows),known=known,finished=finished,

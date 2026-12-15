@@ -1,29 +1,67 @@
-<section class="panel quest-tracker">
 {% set t=quest_tracker %}
-<div class="section-title"><h2>{{ "Onyxias Hort" if armory_tab=='attunement' else 'Taldramir, the Whispering Wood' }}</h2><span class="muted">{% if t.stamp %}Blizzard · {{t.stamp|stamp}}{% else %}{{'Keine Cache-Daten'|ui}}{% endif %}</span></div>
-{% if armory_tab=='legendary' %}
-<p class="muted">{{"Bestätigte Questschritte – weitere Abschnitte sind noch nicht vollständig bekannt."|ui}}</p>
-{% if person.classToken not in ('DRUID','PRIEST','SHAMAN') %}<p class="muted">{{"Für diese Klasse ist Taldramir derzeit nicht bestätigt."|ui}}</p>{% endif %}
+{% set legendary=armory_tab=='legendary' %}
+{% set title='Taldramir, the Whispering Wood' if legendary else 'Onyxias Hort' %}
+{% set icon='inv_staff_13' if legendary else 'inv_misc_head_dragon_01' %}
+{% set status_names={'done':'Abgeschlossen','active':'Aktiv','open':'Offen','unknown':'Unbekannt'} %}
+{% macro tracker_icon(name,extra='') %}<img class="tracker-art {{extra}}" src="{{url_for('wow_icon',name=name)}}" alt="" loading="lazy" width="56" height="56">{% endmacro %}
+{% macro bar(p) %}{% if p.percent is not none %}<progress value="{{p.done}}" max="{{p.total}}" aria-label="{{'Questfortschritt'|ui}}"></progress>{% endif %}{% endmacro %}
+<div class="quest-tracker tracker-page">
+<details class="tracker-expander" open>
+<summary class="panel tracker-banner">
+<div class="tracker-heading">{{tracker_icon(icon)}}<div><h2>{{title}}</h2><span class="muted">{{('Legendäre Questreihe' if legendary else 'Raidzugang')|ui}}</span></div></div>
+<div class="tracker-banner-progress"><span class="muted">{{t.done}} / {{t.total}} {{'nachgewiesene Schritte'|ui}}</span><div class="tracker-meter">{{bar(t)}}<strong>{{t.percent ~ ' %' if t.percent is not none else ('Unbekannt'|ui)}}</strong></div></div>
+<span class="tracker-chevron" aria-hidden="true">⌄</span>
+</summary>
+<section class="panel tracker-path-panel">
+<div class="tracker-panel-heading"><h2>{{title}} – {{'Questfortschritt'|ui}}</h2><small class="muted">{% if t.stamp %}Blizzard · {{t.stamp|stamp}}{% else %}{{'Keine Cache-Daten'|ui}}{% endif %}</small></div>
+{% if legendary %}
+<p class="muted">{{'Bestätigte Questschritte – weitere Abschnitte sind noch nicht vollständig bekannt.'|ui}} {{'Parallele Schritte sind unabhängig voneinander.'|ui}}</p>
+{% if person.classToken not in ('DRUID','PRIEST','SHAMAN') %}<p class="muted">{{'Für diese Klasse ist Taldramir derzeit nicht bestätigt.'|ui}}</p>{% endif %}
 {% else %}
-<p class="muted">{{"Questabschluss belegt nicht, dass sich das Amulett im Inventar befindet."|ui}}</p>
+<p class="muted">{{'Questabschluss belegt nicht, dass sich das Amulett im Inventar befindet.'|ui}}</p>
 {% endif %}
-{% if t.finished %}<strong class="tracker-done">{{"Zugangsquest abgeschlossen"|ui}}</strong>{% endif %}
-{% if not t.known %}<p class="muted">{{"Questdaten fehlen oder sind unvollständig."|ui}}</p>{% endif %}
-{% if t.total %}
-<div class="tracker-progress"><span>{{t.done}} / {{t.total}} {{'nachgewiesene Schritte'|ui}}</span>{% if t.percent is not none %}<progress value="{{t.done}}" max="{{t.total}}" aria-label="{{'Questfortschritt'|ui}}"></progress>{% endif %}</div>
+{% if t.finished %}<strong class="tracker-complete">{{'Zugangsquest abgeschlossen'|ui}}</strong>{% endif %}
+{% if not t.known %}<p class="muted">{{'Questdaten fehlen oder sind unvollständig.'|ui}}</p>{% endif %}
+{% if t.steps %}
+<div class="tracker-path-scroll" tabindex="0" aria-label="{{'Questfortschritt'|ui}}">
 <ol class="tracker-path">
 {% for step in t.steps %}
 <li class="tracker-step tracker-{{step.state}}">
-<span class="tracker-node" aria-hidden="true">{{'✓' if step.state=='done' else '•' if step.state=='active' else '?' if step.state=='unknown' else loop.index}}</span>
-<div><a href="https://www.wowhead.com/forever/quest={{step.id}}" target="_blank" rel="noopener noreferrer">{{step.name}}</a>
-<small>{{ {'done':'Abgeschlossen','active':'Aktiv','open':'Offen','unknown':'Unbekannt'}[step.state]|ui }}</small></div>
-</li>{% endfor %}
+<div class="tracker-node">
+<a href="https://www.wowhead.com/forever/quest={{step.id}}" target="_blank" rel="noopener noreferrer" aria-label="{{step.name}} – {{status_names[step.state]|ui}}">{{tracker_icon(step.icon)}}</a>
+<span class="tracker-state-mark" aria-hidden="true">{{'✓' if step.state=='done' else '•' if step.state=='active' else '?' if step.state=='unknown' else '–'}}</span>
+</div>
+<a class="tracker-step-label" href="https://www.wowhead.com/forever/quest={{step.id}}" target="_blank" rel="noopener noreferrer">{{loop.index}}. {{step.name}}</a>
+<small>{{status_names[step.state]|ui}}</small>
+</li>
+{% endfor %}
 </ol>
+</div>
 {% else %}<p class="muted">{{'Fraktion nicht verfügbar'|ui}}</p>{% endif %}
-{% if armory_tab=='legendary' %}
-<div class="tracker-future"><strong>{{'Weitere Abschnitte'|ui}}</strong><p>{{'Sechs Ritualgefäße · Ritual · weitere Raid-Schritte'|ui}}</p><small>{{'Noch nicht vollständig verifiziert; nicht in der Fortschrittsberechnung enthalten.'|ui}}</small></div>
-{% endif %}
 </section>
-{% if armory_tab=='attunement' %}
-<div class="tracker-future-grid">{% for raid in ['Blackwing Lair','Naxxramas'] %}<section class="panel"><h2>{{raid}}</h2><p class="muted">{{'Questreihe für Forever noch nicht verifiziert.'|ui}}</p></section>{% endfor %}</div>
-{% endif %}
+<div class="tracker-detail-grid">
+<section class="panel tracker-detail-panel">
+{% set active=t.steps|selectattr('state','equalto','active')|list %}
+{% set remaining=t.steps|selectattr('state','equalto','open')|list %}
+{% set focus=(active|first) if active else ((remaining|first) if remaining else none) %}
+<div class="tracker-panel-heading"><div class="tracker-heading">{{tracker_icon(focus.icon if focus else 'inv_scroll_03')}}<div><h2>{{focus.name if focus else ('Questdetails'|ui)}}</h2><span class="muted">{{('Aktive Quest' if active else 'Offener Questschritt' if focus else 'Questfortschritt')|ui}}</span></div></div>{% if focus %}<span class="tracker-status">{{status_names[focus.state]|ui}}</span>{% endif %}</div>
+{% if focus %}
+<div class="tracker-detail-row"><span>{{'Quest-ID'|ui}}</span><a href="https://www.wowhead.com/forever/quest={{focus.id}}" target="_blank" rel="noopener noreferrer">#{{focus.id}} · Wowhead ↗</a></div>
+{% elif t.known and t.done==t.total and t.total %}<p class="tracker-complete">{{'Alle erfassten Schritte abgeschlossen.'|ui}}</p>
+{% else %}<p class="muted">{{'Keine verlässlichen offenen Questschritte bekannt.'|ui}}</p>{% endif %}
+{% if legendary %}<div class="tracker-materials"><h3>{{'Weitere Abschnitte'|ui}}</h3><p>{{'Sechs Ritualgefäße · Ritual · weitere Raid-Schritte'|ui}}</p><small class="muted">{{'Noch nicht vollständig verifiziert; nicht in der Fortschrittsberechnung enthalten.'|ui}}</small><div class="tracker-detail-row"><strong>{{'Materialfortschritt'|ui}}</strong><span class="muted">{{'Keine Inventardaten verfügbar.'|ui}}</span></div></div>{% endif %}
+</section>
+<section class="panel tracker-raid-panel">
+<h2>{{'Raidzugänge'|ui}}</h2>
+{% set raids=[('Onyxia','inv_misc_head_dragon_01',tracker_raids),('BWL (Blackwing Lair)','inv_misc_head_dragon_black',none),('Naxxramas','spell_shadow_raisedead',none)] %}
+{% for name,art,raid in raids %}
+<div class="tracker-raid-row">
+{{tracker_icon(art,'tracker-art-small')}}
+<div><strong>{{name}}</strong><small class="muted">{% if raid and raid.finished %}{{'Zugangsquest abgeschlossen'|ui}}{% elif raid and raid.known %}{{raid.done}} / {{raid.total}} {{'nachgewiesene Schritte'|ui}}{% elif raid %}{{'Unbekannt'|ui}}{% else %}{{'Questreihe für Forever noch nicht verifiziert.'|ui}}{% endif %}</small></div>
+<div class="tracker-raid-meter">{% if raid and raid.finished %}<strong class="tracker-complete">✓</strong>{% elif raid and raid.percent is not none %}{{bar(raid)}}<small>{{raid.percent}} %</small>{% else %}<span class="muted">—</span>{% endif %}</div>
+</div>
+{% endfor %}
+</section>
+</div>
+</details>
+</div>

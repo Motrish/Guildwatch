@@ -1,5 +1,5 @@
 <section class="panel quest-tracker" data-dashboard-widget="legendary">
-<div class="section-title"><h2>{{widget_labels[widget]|ui}}</h2><span class="muted">Taldramir</span></div>
+<div class="tracker-panel-heading"><div class="tracker-heading"><img class="tracker-art" src="{{url_for('wow_icon',name='inv_staff_13')}}" alt="" width="56" height="56"><div><h2>{{widget_labels[widget]|ui}}</h2><span class="muted">Taldramir, the Whispering Wood</span></div></div></div>
 <p class="muted">{{'Bestätigte Questschritte – keine vollständige Legendary-Questreihe.'|ui}}</p>
 <details><summary>{{'Charaktere auswählen'|ui}} ({{legendary_dashboard.selected|length}} / 20)</summary>
 <form method="post" action="{{url_for('portal.dashboard_legendary')}}">{{hidden_csrf()}}
@@ -9,8 +9,8 @@
 <button type="submit">{{'Speichern'|ui}}</button></form></details>
 {% for p in legendary_dashboard.people %}{% set t=p.progress %}
 <article class="tracker-summary">
-<div class="section-title"><a href="{{p.href}}" style="color:{{p.classToken|class_color}}">{{p.name}}</a><strong>{% if t.known or t.done %}{{t.done}} / {{t.total}}{% else %}{{'Unbekannt'|ui}}{% endif %}</strong></div>
-{% if t.percent is not none %}<progress value="{{t.done}}" max="{{t.total}}" aria-label="{{'Questfortschritt'|ui}}"></progress>{% endif %}
+<div class="tracker-panel-heading"><div class="tracker-heading"><img class="tracker-art" src="{{url_for('wow_icon',name=p.classToken|class_icon)}}" alt="" width="36" height="36" loading="lazy"><a href="{{p.href}}" style="color:{{p.classToken|class_color}}">{{p.name}}</a></div><strong>{% if t.known or t.done %}{{t.done}} / {{t.total}}{% else %}{{'Unbekannt'|ui}}{% endif %}</strong></div>
+{% if t.percent is not none %}<div class="tracker-meter"><progress value="{{t.done}}" max="{{t.total}}" aria-label="{{'Questfortschritt'|ui}}"></progress><strong>{{t.percent}} %</strong></div>{% endif %}
 <small class="muted">{% if t.stamp %}Blizzard · {{t.stamp|stamp}}{% else %}{{'Keine Cache-Daten'|ui}}{% endif %}{% if not t.known %} · {{'Questdaten fehlen oder sind unvollständig.'|ui}}{% endif %}</small>
 </article>{% else %}<p class="muted">{{'Wähle Charaktere für dieses Dashboard-Modul aus.'|ui}}</p>{% endfor %}
 </section>

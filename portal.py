@@ -1211,10 +1211,12 @@ def install(app, connect):
         else:merged_profs=[];character_professions=[]
         quest_completed=section_data(connect,obj["realm"],person["name"],"quests/completed",app.testing) if tab in ("quests","attunement","legendary") else None
         tracker = None
+        tracker_raids = None
         if tab in ("attunement","legendary"):
             active = section_data(connect,obj["realm"],person["name"],"quests",app.testing)
             tracker = (quest_tracker.attunement(obj["realm"],quest_completed,active) if tab=="attunement"
                        else quest_tracker.legendary(quest_completed,active))
+            tracker_raids = quest_tracker.attunement(obj["realm"],quest_completed,active)
         active_quests=grouped_quests(connect,d.get("active_records",[]),app.testing) if tab=="quests" else []
         completed_quests=grouped_quests(connect,quest_completed["data"].get("records",[]),app.testing) if quest_completed else []
         if tab=="specializations":
@@ -1229,7 +1231,7 @@ def install(app, connect):
         if tab=="history":
             from character_history import compare
             gear_history,stats_history=compare(connect,obj["realm"],person["name"])
-        return render_template("portal.html",view="character",quest_tracker=tracker,compact_stats=compact_stats,reputation_groups=reputations,merged_profs=merged_profs,character_professions=character_professions,quest_completed=quest_completed,active_quests=active_quests,completed_quests=completed_quests,armory_tab=tab,armory_tabs=tabs,armory_detail=detail,armory_media=media,gear_history=gear_history,stats_history=stats_history,gear_layout=equipment_layout(gear["items"]),guild=obj,person=person,group=group,character_loot=sorted(loot_rows,key=lambda v:-v["timestamp"])[:30],gear=gear,own_claim=own,manage=privileged)
+        return render_template("portal.html",view="character",quest_tracker=tracker,tracker_raids=tracker_raids,compact_stats=compact_stats,reputation_groups=reputations,merged_profs=merged_profs,character_professions=character_professions,quest_completed=quest_completed,active_quests=active_quests,completed_quests=completed_quests,armory_tab=tab,armory_tabs=tabs,armory_detail=detail,armory_media=media,gear_history=gear_history,stats_history=stats_history,gear_layout=equipment_layout(gear["items"]),guild=obj,person=person,group=group,character_loot=sorted(loot_rows,key=lambda v:-v["timestamp"])[:30],gear=gear,own_claim=own,manage=privileged)
     @bp.get("/guild/<gid>/roles")
     @bp.get("/settings/roles")
     def roles(gid=None):

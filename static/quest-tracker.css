@@ -1,13 +1,61 @@
-.quest-tracker progress{width:100%;height:.65rem;accent-color:#c89142}
-.tracker-progress{display:grid;gap:.45rem;margin:1rem 0}
-.tracker-path{list-style:none;padding:0;margin:1rem 0;display:grid;gap:0}
-.tracker-step{position:relative;display:grid;grid-template-columns:2.5rem minmax(0,1fr);align-items:center;gap:.85rem;min-height:4rem;padding:.45rem 0}
-.tracker-step:not(:last-child)::after{content:"";position:absolute;left:1.2rem;top:calc(50% + 1rem);height:calc(100% - 2rem);width:2px;background:currentColor;opacity:.22}
-.tracker-node{position:relative;z-index:1;display:grid;place-items:center;width:2.4rem;height:2.4rem;border:1px solid currentColor;border-radius:50%;font-weight:700}
-.tracker-step small{display:block;opacity:.8;margin-top:.25rem}
-.tracker-done .tracker-node{color:#56bd87}.tracker-active .tracker-node{color:#d39b49}.tracker-unknown .tracker-node{opacity:.55}
-.tracker-future{border:1px dashed currentColor;border-radius:.65rem;padding:1rem;margin-top:1rem}
-.tracker-future-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:1rem}
+/* Guildwatch progression: full-width summary, horizontal icon path, split detail panels.
+   Theme variables preserve every existing theme, including light parchment. */
+.quest-tracker{--tracker-accent:var(--gold);--tracker-success:var(--green);min-width:0}
+.quest-tracker progress{display:block;width:100%;height:.65rem;appearance:none;border:0;border-radius:999px;overflow:hidden;background:var(--border-strong);accent-color:var(--tracker-accent)}
+.quest-tracker progress::-webkit-progress-bar{background:var(--border-strong);border-radius:999px}
+.quest-tracker progress::-webkit-progress-value{background:var(--tracker-accent);border-radius:999px}
+.quest-tracker progress::-moz-progress-bar{background:var(--tracker-accent);border-radius:999px}
+.tracker-expander{display:grid;gap:1rem}
+.tracker-expander>.panel,.tracker-detail-grid>.panel{margin:0}
+.tracker-expander[open]>.tracker-banner{margin-bottom:1rem}
+.tracker-expander[open]>.tracker-path-panel{margin-bottom:1rem}
+.tracker-banner{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;align-items:center;gap:1.5rem;cursor:pointer;background:linear-gradient(120deg,var(--surface-raised),var(--panel-end));border-color:var(--border-strong)}
+.tracker-banner::-webkit-details-marker{display:none}
+.tracker-banner::marker{content:""}
+.tracker-heading{display:flex;align-items:center;gap:1rem;min-width:0}
+.tracker-heading h2{margin:0;overflow-wrap:anywhere}
+.tracker-heading .muted{display:block;margin-top:.25rem}
+.tracker-art{display:block;width:3.5rem;height:3.5rem;object-fit:cover;border:1px solid var(--tracker-accent);border-radius:.5rem;background:var(--surface-inset);flex:none}
+.tracker-art-small{width:3rem;height:3rem;border-color:var(--border-strong)}
+.tracker-banner-progress{min-width:0;display:grid;gap:.45rem}
+.tracker-meter{display:flex;gap:1rem;align-items:center}
+.tracker-meter strong{color:var(--tracker-accent);white-space:nowrap;font-size:1.15rem}
+.tracker-chevron{font-size:1.5rem;line-height:1;align-self:center}
+.tracker-expander:not([open]) .tracker-chevron{transform:rotate(-90deg)}
+.tracker-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.tracker-panel-heading h2{margin:0}
+.tracker-path-scroll{overflow-x:auto;max-width:100%;padding:.85rem 0 .4rem;scrollbar-color:var(--border-strong) var(--surface-inset)}
+.tracker-path{list-style:none;padding:.75rem 0;margin:0;display:flex;align-items:flex-start;min-width:max-content;gap:0}
+.tracker-step{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;flex:1 0 8.5rem;max-width:none;min-width:0;padding:0 .45rem;gap:.4rem}
+.tracker-step:not(:last-child)::after{content:"";position:absolute;left:50%;width:100%;height:4px;top:calc(1.75rem - 2px);background:var(--border-strong)}
+.tracker-step.tracker-done:not(:last-child)::after{background:var(--tracker-success)}
+.tracker-step.tracker-active:not(:last-child)::after{background:var(--tracker-accent)}
+.tracker-node{position:relative;z-index:1;flex:none;width:3.5rem;height:3.5rem}
+.tracker-node .tracker-art{border:2px solid var(--border-strong)}
+.tracker-done .tracker-art{border-color:var(--tracker-success)}
+.tracker-active .tracker-art{border-color:var(--tracker-accent);box-shadow:0 0 .75rem color-mix(in srgb,var(--tracker-accent) 45%,transparent)}
+.tracker-state-mark{position:absolute;top:-.35rem;right:-.35rem;width:1.35rem;height:1.35rem;display:grid;place-items:center;border-radius:50%;background:var(--surface-inset);border:1px solid var(--border-strong);font-size:.85rem;font-weight:700;pointer-events:none}
+.tracker-done .tracker-state-mark{color:var(--accent-ink);background:var(--tracker-success);border-color:var(--tracker-success)}
+.tracker-active .tracker-state-mark{color:var(--accent-ink);background:var(--tracker-accent);border-color:var(--tracker-accent)}
+.tracker-step-label{font-weight:600;line-height:1.25;color:var(--text);max-width:8rem;overflow-wrap:anywhere}
+.tracker-active .tracker-step-label{color:var(--tracker-accent)}
+.tracker-step small{color:var(--muted)}
+.tracker-complete{color:var(--tracker-success)}
+.tracker-detail-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:1rem;align-items:stretch}
+.tracker-detail-panel,.tracker-raid-panel{min-width:0}
+.tracker-status{padding:.25rem .8rem;border:1px solid var(--tracker-accent);border-radius:.5rem;color:var(--tracker-accent)}
+.tracker-detail-row{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:.8rem 0;border-top:1px solid var(--line);margin-top:.75rem}
+.tracker-materials{border-top:1px solid var(--line);margin-top:.8rem;padding-top:.8rem}
+.tracker-materials h3{margin:0 0 .4rem}
+.tracker-raid-panel h2{margin:0 0 .8rem}
+.tracker-raid-row{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(2rem,4rem);gap:.65rem;align-items:center;border-top:1px solid var(--line);padding:.65rem 0}
+.tracker-raid-row small{display:block;overflow-wrap:anywhere}
+.tracker-raid-meter{text-align:right;min-width:0}
 .tracker-selection{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.5rem;max-height:18rem;overflow:auto;margin:.75rem 0}
 .tracker-selection label{display:flex;align-items:center;gap:.4rem;min-width:0;overflow-wrap:anywhere}
-.tracker-summary{padding:.8rem 0;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
+.tracker-summary{padding:.8rem 0;border-top:1px solid var(--line);display:grid;gap:.45rem}
+.tracker-summary .tracker-heading{gap:.65rem}
+.tracker-summary .tracker-art{width:2.25rem;height:2.25rem;border-color:var(--border-strong)}
+.tracker-summary .tracker-meter strong{font-size:1rem}
+@media(max-width:850px){.tracker-detail-grid{grid-template-columns:1fr}.tracker-banner{grid-template-columns:minmax(0,1fr) auto;gap:.85rem}.tracker-banner-progress{grid-column:1/-1;grid-row:2}.tracker-chevron{grid-column:2;grid-row:1}}
+@media(max-width:480px){.tracker-step{flex-basis:7rem}.tracker-step-label{max-width:6.5rem}.tracker-heading{gap:.65rem}.tracker-art{width:3rem;height:3rem}.tracker-node,.tracker-node .tracker-art{width:3.5rem;height:3.5rem}}

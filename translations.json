@@ -1003,5 +1003,17 @@
   "Bestätigte Questschritte – keine vollständige Legendary-Questreihe.": "Confirmed quest steps – not the entire legendary questline.",
   "Charaktere auswählen": "Select characters",
   "Keine passenden Gildencharaktere verfügbar.": "No eligible guild characters available.",
-  "Wähle Charaktere für dieses Dashboard-Modul aus.": "Select characters for this dashboard widget."
+  "Wähle Charaktere für dieses Dashboard-Modul aus.": "Select characters for this dashboard widget.",
+  "Legendäre Questreihe": "Legendary questline",
+  "Raidzugang": "Raid access",
+  "Raidzugänge": "Raid access",
+  "Parallele Schritte sind unabhängig voneinander.": "Parallel steps are independent.",
+  "Questdetails": "Quest details",
+  "Aktive Quest": "Active quest",
+  "Offener Questschritt": "Open quest step",
+  "Quest-ID": "Quest ID",
+  "Alle erfassten Schritte abgeschlossen.": "All tracked steps completed.",
+  "Keine verlässlichen offenen Questschritte bekannt.": "No reliably known open quest steps.",
+  "Materialfortschritt": "Material progress",
+  "Keine Inventardaten verfügbar.": "No inventory data available."
 }
