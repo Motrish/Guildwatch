@@ -25,8 +25,12 @@ def main():
             env = dict(os.environ, GUILDWATCH_DB_BACKEND="postgresql", PYTHONPATH=os.pathsep.join((str(ROOT), str(ROOT / "tests"))))
             env.pop("GUILDWATCH_DATABASE_URL_FILE", None)
             env["GUILDWATCH_DATABASE_URL"] = make_conninfo(dsn, options="-c search_path=" + schema)
-            arguments = sys.argv[1:] or ["test_" + suite for suite in SUITES]
-            return subprocess.call([sys.executable, "-m", "unittest", "-v", *arguments], cwd=ROOT, env=env)
+            if sys.argv[1:] == ["--browser"]:
+                command = [sys.executable, str(ROOT / "tests" / "browser_mobile.py")]
+            else:
+                arguments = sys.argv[1:] or ["test_" + suite for suite in SUITES]
+                command = [sys.executable, "-m", "unittest", "-v", *arguments]
+            return subprocess.call(command, cwd=ROOT, env=env)
         finally:
             db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
 
