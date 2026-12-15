@@ -7,3 +7,6 @@
 !static/
 !static/**
 !VERSION
+!migrations/
+!migrations/postgresql/
+!migrations/postgresql/*.sql
