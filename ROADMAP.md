@@ -109,8 +109,8 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 
 | Phase | Issue | Abhängigkeiten | Status |
 |---|---|---|---|
-| 1 Datenbankschicht | #170 | Baseline #81/#86 parallel | In Entwicklung |
-| 2 PostgreSQL/Compose und SQL-Portierung | #171 | #170 | Offen |
+| 1 Datenbankschicht | #170 | Baseline #81/#86 parallel | Abgenommen: #177, Main-CI 49420278154 |
+| 2 PostgreSQL/Compose und SQL-Portierung | #171 | #170 | In Entwicklung |
 | 3 Migration und Rollback | #172 | #171; #48/#107 koordinieren | Offen |
 | 4 Worker | #173 | #171 | Offen |
 | 5 Redis/Valkey optional | #174 | #171/#173/#175 | Offen |

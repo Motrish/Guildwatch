@@ -1,4 +1,5 @@
 """Discord OAuth account linking and administrator-managed bot configuration."""
+from database import execute_portable, begin_raid_write, raid_write_lock, named_rows
 import base64
 import hashlib
 import hmac
@@ -32,7 +33,7 @@ def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 def config(db):
-    row = db.execute("SELECT value FROM portal_config WHERE name='discord_oauth'").fetchone()
+    row = execute_portable(db,"SELECT value FROM portal_config WHERE name='discord_oauth'").fetchone()
     return json.loads(row[0]) if row else dict(client="", secret="", token=os.getenv("DISCORD_BOT_TOKEN",""), enabled=False, membership=True)
 
 def ready(cfg):
@@ -71,12 +72,12 @@ def bot_invite(cfg, server_id=""):
     return AUTHORIZE+"?"+urlencode(args)
 
 def eligible_servers(db, uid):
-    return [r[0] for r in db.execute("SELECT server_id FROM discord_config WHERE enabled=1") if link_guild(db,r[0]) and link_member(db,link_guild(db,r[0]),uid)]
+    return [r[0] for r in execute_portable(db,"SELECT server_id FROM discord_config WHERE enabled=1") if link_guild(db,r[0]) and link_member(db,link_guild(db,r[0]),uid)]
 
 def profile(db, link):
     if not link:
         return None
-    row = db.execute("SELECT avatar,server_id,verified FROM discord_oauth_profiles WHERE discord_id=?", (link["discord_id"],)).fetchone()
+    row = execute_portable(db,"SELECT avatar,server_id,verified FROM discord_oauth_profiles WHERE discord_id=?", (link["discord_id"],)).fetchone()
     return dict(avatar=row[0], server_id=row[1], verified=row[2]) if row else None
 
 def catalog(cfg, server_id=""):
@@ -89,10 +90,21 @@ def catalog(cfg, server_id=""):
     except (OSError,ValueError,TypeError,KeyError):
         return dict(servers=[],channels=[],error=True)
 
+def consume_flow(db,state,sid,subject,expected_fingerprint,now):
+    raid_write_lock(db)
+    named_rows(db)
+    flow=execute_portable(db,"SELECT * FROM discord_oauth_flows WHERE state=?",(state,)).fetchone()
+    if not flow or flow["sid"]!=sid or flow["subject"]!=subject or flow["expires"]<=now or not hmac.compare_digest(flow["fingerprint"],expected_fingerprint):
+        return None
+    if execute_portable(db,"DELETE FROM discord_oauth_flows WHERE state=? AND sid=? AND subject=? AND expires>?",(state,sid,subject,now)).rowcount!=1:
+        return None
+    return flow
+
 def install(bp, app, connect, rate, write_user, require_login):
     def origin():
         from blizzard_config import settings
-        value=settings()["origin"] or app.config.get("BNET_ORIGIN")
+        with connect() as db:
+            value=settings(db)["origin"] or app.config.get("BNET_ORIGIN")
         if not value or not value.startswith("https://") or request.host_url.rstrip("/")!=value:
             abort(400,"Discord benötigt die konfigurierte öffentliche HTTPS-Adresse.")
         return value
@@ -125,9 +137,9 @@ def install(bp, app, connect, rate, write_user, require_login):
             user=write_user(db)
             if not user["admin"]:abort(403)
             if config(db)!=old:abort(409,"Discord-Konfiguration wurde geändert.")
-            db.execute("INSERT OR REPLACE INTO portal_config VALUES ('discord_oauth',?)",(json.dumps(cfg),))
-            db.execute("DELETE FROM discord_oauth_flows")
-            db.execute("DELETE FROM discord_link_codes")
+            execute_portable(db,"INSERT INTO portal_config VALUES ('discord_oauth',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(cfg),))
+            execute_portable(db,"DELETE FROM discord_oauth_flows")
+            execute_portable(db,"DELETE FROM discord_link_codes")
             audit(db,user["id"],"discord.oauth.settings")
         flash("Discord-Konfiguration gespeichert. Bei geändertem Bot-Token den Bot-Dienst neu starten.")
         return redirect(url_for("portal.control_center",_anchor="discord-integration"))
@@ -149,8 +161,8 @@ def install(bp, app, connect, rate, write_user, require_login):
             if account_link(db,user["id"]):
                 return back("Trenne zunächst die bestehende Discord-Verknüpfung.")
             sid=digest(session["sid"])
-            db.execute("DELETE FROM discord_oauth_flows WHERE expires<=? OR sid=?",(int(time.time()),sid))
-            db.execute("INSERT INTO discord_oauth_flows VALUES (?,?,?,?,?,?)",(digest(state),sid,user["subject"],verifier,fingerprint(cfg),int(time.time())+600))
+            execute_portable(db,"DELETE FROM discord_oauth_flows WHERE expires<=? OR sid=?",(int(time.time()),sid))
+            execute_portable(db,"INSERT INTO discord_oauth_flows VALUES (?,?,?,?,?,?)",(digest(state),sid,user["subject"],verifier,fingerprint(cfg),int(time.time())+600))
         scope="identify guilds.members.read" if cfg["membership"] else "identify"
         url=AUTHORIZE+"?"+urlencode(dict(client_id=cfg["client"],response_type="code",redirect_uri=redirect_uri,scope=scope,state=state,code_challenge=challenge,code_challenge_method="S256",prompt="consent"))
         return render_template("discord_continue.html",authorization_url=url)
@@ -165,10 +177,9 @@ def install(bp, app, connect, rate, write_user, require_login):
         with connect() as db:
             user=write_user(db)
             cfg=config(db)
-            flow=db.execute("SELECT * FROM discord_oauth_flows WHERE state=?",(digest(state),)).fetchone()
-            if not flow or flow["sid"]!=digest(session["sid"]) or flow["subject"]!=user["subject"] or flow["expires"]<=time.time() or not hmac.compare_digest(flow["fingerprint"],fingerprint(cfg)) or not ready(cfg):
+            flow=consume_flow(db,digest(state),digest(session["sid"]),user["subject"],fingerprint(cfg),time.time())
+            if not flow or not ready(cfg):
                 abort(400,"Discord-Anfrage ungültig oder abgelaufen.")
-            db.execute("DELETE FROM discord_oauth_flows WHERE state=?",(digest(state),))
             servers=eligible_servers(db,user["id"])
             subject=user["subject"]
         if request.args.get("error"):
@@ -200,13 +211,13 @@ def install(bp, app, connect, rate, write_user, require_login):
                 current=eligible_servers(db,user["id"])
                 if user["subject"]!=subject or config(db)!=cfg or not current or (cfg["membership"] and verified not in current):
                     return back("Gildenzugang oder Konfiguration wurde geändert.")
-                if db.execute("SELECT 1 FROM discord_account_links WHERE subject=? OR discord_id=?",(subject,did)).fetchone():
+                if execute_portable(db,"SELECT 1 FROM discord_account_links WHERE subject=? OR discord_id=?",(subject,did)).fetchone():
                     return back("Dieses Discord- oder Battle.net-Konto ist bereits verknüpft.")
                 from raid_signup import guest_cleanup
                 guest_cleanup(db,did,uid=user["id"],limit=app.config["GUILD_STORAGE_LIMIT"])
-                db.execute("INSERT INTO discord_account_links VALUES (?,?,?,?)",(subject,did,username,int(time.time())))
-                db.execute("INSERT INTO discord_oauth_profiles VALUES (?,?,?,?)",(did,avatar,verified,int(time.time())))
-                db.execute("DELETE FROM discord_link_codes WHERE discord_id=?",(did,))
+                execute_portable(db,"INSERT INTO discord_account_links VALUES (?,?,?,?)",(subject,did,username,int(time.time())))
+                execute_portable(db,"INSERT INTO discord_oauth_profiles VALUES (?,?,?,?)",(did,avatar,verified,int(time.time())))
+                execute_portable(db,"DELETE FROM discord_link_codes WHERE discord_id=?",(did,))
                 audit(db,user["id"],"discord.oauth.link",link_guild(db,verified) if verified else None)
         except (OSError,ValueError,KeyError,TypeError):
             return back("Discord-Verbindung fehlgeschlagen. Bitte erneut versuchen.")
