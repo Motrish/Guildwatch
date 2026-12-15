@@ -226,7 +226,7 @@ def transfer(conf, file, size, digest):
     env = restic_env(conf)
     # Stream exactly the already-open verified archive; never pass a directory,
     # credentials, original filenames or production paths as backup arguments.
-    result = subprocess.run([RESTIC,"--no-cache","--json","--quiet","backup","--stdin",
+    result = subprocess.run([RESTIC,"--no-cache","--json","backup","--stdin",
                              "--stdin-filename","guildwatch.dump","--host","guildwatch",
                              "--tag","guildwatch-postgres"], env=env, stdin=file,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
