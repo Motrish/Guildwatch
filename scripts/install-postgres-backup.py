@@ -30,6 +30,7 @@ HOST_FILES = {"scheduled-postgres-backup.py": "scripts/scheduled-postgres-backup
               "recovery_status.py": "recovery_status.py",
               "backup_status.py": "backup_status.py",
               "external_backup_status.py": "external_backup_status.py",
+              "restic_transport.py": "restic_transport.py",
               "external-postgres-backup.py": "scripts/external-postgres-backup.py"}
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]*")
 SAFE_PATH = re.compile(r"/[A-Za-z0-9_./-]+")
@@ -96,7 +97,8 @@ def read_file(path, optional=False):
         raise
     with os.fdopen(fd, "rb") as f:
         info = os.fstat(f.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_CONFIG:
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_CONFIG
+                or info.st_uid != os.geteuid() or info.st_mode & 0o022):
             raise InstallError("unsafe_configuration_file")
         data = f.read(MAX_CONFIG + 1)
         if len(data) > MAX_CONFIG:
@@ -277,6 +279,38 @@ def validate_configs(before, after, private, public, project):
         raise InstallError("unexpected_compose_configuration_change")
 
 
+def validate_declared_storage(config, private, public, config_dir, lib):
+    protected = (private, public, config_dir, lib)
+    def protected_source(source):
+        if not isinstance(source, str) or not Path(source).is_absolute():
+            raise InstallError("unresolved_storage_source")
+        if any(overlap(Path(source).resolve(), path) for path in protected):
+            raise InstallError("backup_configuration_exposed")
+    for volume in config.get("volumes", {}).values():
+        # A local named volume with driver_opts can hide a host bind mount.
+        if volume.get("driver", "local") != "local" or volume.get("driver_opts"):
+            raise InstallError("custom_volume_driver_requires_review")
+    for group in ("configs", "secrets"):
+        for item in config.get(group, {}).values():
+            if item.get("file"):
+                protected_source(item["file"])
+    for name, service in config["services"].items():
+        if (service.get("privileged") or service.get("pid") == "host"
+                or service.get("devices") or service.get("volumes_from")
+                or set(service.get("cap_add", [])) & {"ALL", "SYS_ADMIN", "SYS_PTRACE", "DAC_READ_SEARCH"}):
+            raise InstallError("unsafe_container_privileges")
+        for mount in service.get("volumes", []):
+            target = Path(mount["target"])
+            if overlap(target, Path(TARGET)) and not (name == "guildwatch" and expected_mount(mount, public)):
+                raise InstallError("unsafe_status_mount")
+            if mount.get("type") == "bind" and mount.get("target") != TARGET:
+                protected_source(mount["source"])
+                if overlap(Path(mount["source"]).resolve(), Path("/var/run/docker.sock").resolve()):
+                    raise InstallError("unsafe_docker_socket_mount")
+        for item in service.get("env_file", []):
+            protected_source(item["path"] if isinstance(item, dict) else item)
+
+
 class Installer:
     def __init__(self, checkout, project, private, public, updater,
                  config_dir=Path("/etc/guildwatch"), lib=Path("/usr/local/lib/guildwatch-backup"),
@@ -327,6 +361,45 @@ class Installer:
                 or not info["State"]["Running"]):
             raise InstallError("wrong_running_deployment")
         return info
+
+    def validate_live_storage(self, web, pg):
+        # Include stopped containers, orphans and optional-profile containers
+        # belonging to this project, not just the two required services.
+        ids = self.run(["docker", "ps", "-aq", "--filter",
+                        "label=com.docker.compose.project=" + self.project]).stdout.split()
+        if not all(re.fullmatch(r"[a-f0-9]{12,64}", cid) for cid in ids):
+            raise InstallError("invalid_container_id")
+        if not all(any(info["Id"].startswith(cid) for cid in ids) for info in (web, pg)):
+            raise InstallError("incomplete_running_deployment")
+        volumes = set()
+        for cid in ids:
+            info = json.loads(self.run(["docker", "inspect", cid]).stdout)[0]
+            labels = info["Config"]["Labels"]
+            if labels.get("com.docker.compose.project") != self.project or not info["Id"].startswith(cid):
+                raise InstallError("wrong_running_deployment")
+            host = info.get("HostConfig", {})
+            if (host.get("Privileged") or host.get("PidMode") == "host" or host.get("Devices")
+                    or set(host.get("CapAdd") or []) & {"ALL", "SYS_ADMIN", "SYS_PTRACE", "DAC_READ_SEARCH"}):
+                raise InstallError("unsafe_container_privileges")
+            for mount in info.get("Mounts", []):
+                destination = Path(mount["Destination"])
+                if overlap(destination, Path(TARGET)):
+                    if info["Id"] != web["Id"] or destination != Path(TARGET) or not self.mount_present(info):
+                        raise InstallError("unsafe_running_status_mount")
+                    continue
+                source = Path(mount["Source"]).resolve() if mount.get("Source") else None
+                if source and any(overlap(source, path) for path in (self.private, self.public, self.config_dir, self.lib)):
+                    raise InstallError("backup_directory_exposed")
+                if mount.get("Type") == "bind" and source and overlap(source, Path("/var/run/docker.sock").resolve()):
+                    raise InstallError("unsafe_docker_socket_mount")
+                if mount.get("Type") == "volume":
+                    if not mount.get("Name"):
+                        raise InstallError("unresolved_volume")
+                    volumes.add(mount["Name"])
+        for name in sorted(volumes):
+            info = json.loads(self.run(["docker", "volume", "inspect", name]).stdout)[0]
+            if info.get("Name") != name or info.get("Driver") != "local" or info.get("Options"):
+                raise InstallError("custom_volume_driver_requires_review")
 
     def image_matches(self, info, config):
         tag = config["services"]["guildwatch"].get("image") or self.project + "-guildwatch"
@@ -379,14 +452,8 @@ class Installer:
         self.compose("exec", "-T", "guildwatch", "python", "-c", SUPPORT)
         self.healthy()
         mounted = self.mount_present(web)
-        for info in (web, pg):
-            for mount in info.get("Mounts", []):
-                if mount.get("Type") == "bind" and mount.get("Destination") != TARGET:
-                    source = Path(mount["Source"]).resolve()
-                    if overlap(source, self.private) or overlap(source, self.public) or overlap(source, self.config_dir):
-                        raise InstallError("backup_directory_exposed")
-                elif mount.get("Destination") == TARGET and info is not web:
-                    raise InstallError("unsafe_running_status_mount")
+        validate_declared_storage(before, self.private, self.public, self.config_dir, self.lib)
+        self.validate_live_storage(web, pg)
         labels = web["Config"]["Labels"]
         # Explicit COMPOSE_FILE entries take precedence. Otherwise preserve
         # the file set recorded on the deployed container; config comparison
@@ -415,10 +482,6 @@ class Installer:
                 raise InstallError("status_directory_not_dedicated")
             read_file(p)
         without_status(before, self.private, self.public, False)
-        for service in before["services"].values():
-            for mount in service.get("volumes", []):
-                if mount.get("type") == "bind" and overlap(Path(mount["source"]).resolve(), self.config_dir):
-                    raise InstallError("backup_configuration_exposed")
         # Validate a candidate environment file without publishing it.
         self.stage = "compose_validation"
         fd, candidate = tempfile.mkstemp(prefix=".gw-install-", dir=self.checkout)
@@ -427,6 +490,7 @@ class Installer:
                 f.write(new_env)
             after = json.loads(self.compose("config", "--format", "json", candidate=candidate).stdout)
             validate_configs(before, after, self.private, self.public, self.project)
+            validate_declared_storage(after, self.private, self.public, self.config_dir, self.lib)
             self.image_matches(web, after)
         finally:
             os.unlink(candidate)
@@ -443,7 +507,7 @@ class Installer:
                 raise InstallError("custom_systemd_unit_requires_review")
         changed = atomic_write(host_env, new_host_env, 0o600)
         for name, data in scripts.items():
-            changed |= atomic_write(self.lib / name, data, 0o644 if name.endswith("_status.py") else 0o755)
+            changed |= atomic_write(self.lib / name, data, 0o644 if name.endswith("_status.py") or name == "restic_transport.py" else 0o755)
         for name, data in unit_data.items():
             changed |= atomic_write(self.units / name, data, 0o644)
         # Reload even on reruns after a previously interrupted installation.
@@ -484,6 +548,7 @@ class Installer:
                 raise InstallError("unexpected_web_recreation")
             if self.container("postgres")["Id"] != pg["Id"]:
                 raise InstallError("postgres_container_changed")
+            self.validate_live_storage(running, pg)
             self.healthy()
         except (InstallError, OSError, ValueError, KeyError, subprocess.SubprocessError):
             if env_changed:
@@ -505,13 +570,16 @@ class Installer:
             self.systemctl("is-active", "--quiet", timer)
             self.systemctl("is-enabled", "--quiet", timer)
         # Optional external failures must not invalidate local backup installation.
-        external = self.systemctl("start", "guildwatch-backup-alerts.service", check=False, timeout=120)
+        try:
+            external_healthy = self.systemctl("start", "guildwatch-backup-alerts.service", check=False, timeout=120).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            external_healthy = False
         self.stage = "status_verification"
         self.compose("exec", "-T", "guildwatch", "python", "-c", VERIFY_STATUS)
         return {"status": "ok", "host_files_changed": bool(changed),
                 "compose_environment_changed": env_changed, "initial_backup_created": bool(local_check.returncode),
                 "web_recreated": not mounted, "initial_recovery_run": bool(recovery_check.returncode),
-                "external_monitor_healthy": external.returncode == 0}
+                "external_monitor_healthy": external_healthy}
 
 
 def main(argv=None):

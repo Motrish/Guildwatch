@@ -314,6 +314,20 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn('data-dashboard-widget="professions"',html)
         self.assertNotIn('data-dashboard-widget="guild_activity"',html)
 
+    def test_legendary_dashboard_media_with_legacy_and_forever_realm(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        response=self.c.get("/dashboard")
+        self.assertEqual(response.status_code,200)
+        self.assertIn('data-dashboard-widget="legendary"',response.text)
+        self.assertIn('src="/static/icon-fallback.svg"',response.text)
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+        response=self.c.get("/dashboard")
+        self.assertEqual(response.status_code,200)
+        self.assertIn('/assets/armory/eu/item/266153/',response.text)
+
     def test_dashboard_widget_order(self):
         with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()

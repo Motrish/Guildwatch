@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import signal
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,18 @@ class BackupError(Exception):
     pass
 
 
+def trusted_ancestors(path):
+    # A writable non-sticky ancestor permits replacing a private directory
+    # after validation. The ordinary root-owned sticky /tmp is safe for an
+    # owned child; other writable or foreign-owned ancestors are rejected.
+    for parent in path.parents:
+        info = parent.lstat()
+        sticky_root = (info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX))
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.geteuid())
+                or (info.st_mode & 0o022 and not sticky_root)):
+            raise BackupError("directory_not_private")
+
+
 def private_directory(path):
     path = Path(path)
     if not path.is_absolute():
@@ -37,6 +50,7 @@ def private_directory(path):
     # Reject symlink aliases, including parent components.
     if path.resolve() != path:
         raise BackupError("directory_must_not_be_symlink")
+    trusted_ancestors(path)
     info = path.stat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise BackupError("directory_not_private")
@@ -48,7 +62,7 @@ def private_file(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as file:
         info = os.fstat(file.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 or info.st_nlink != 1:
             raise BackupError("file_not_private")
         yield file, info
 
@@ -68,9 +82,10 @@ def valid_success(value):
     return (
         isinstance(value, dict)
         and isinstance(value.get("archive"), str) and ARCHIVE.fullmatch(value["archive"])
+        and set(value) == {"archive", "started", "finished", "bytes", "sha256"}
         and type(value.get("started")) is int and type(value.get("finished")) is int
-        and 0 < value["started"] <= value["finished"]
-        and type(value.get("bytes")) is int and value["bytes"] > 0
+        and 0 < value["started"] <= value["finished"] <= 253402300799
+        and type(value.get("bytes")) is int and 0 < value["bytes"] <= 2**63-1
         and isinstance(value.get("sha256"), str) and re.fullmatch(r"[a-f0-9]{64}", value["sha256"])
     )
 
@@ -124,6 +139,15 @@ def record_attempt(data, started, finished, duration_ms, size, status, error, no
     trim_history(data, now)
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate state key")
+        result[key] = value
+    return result
+
+
 def read_state(directory):
     try:
         with private_file(directory / STATE) as (file, info):
@@ -132,13 +156,13 @@ def read_state(directory):
             raw = file.read(STATE_MAX_BYTES + 1)
             if len(raw) > STATE_MAX_BYTES:
                 raise BackupError("invalid_state")
-            data = json.loads(raw)
+            data = json.loads(raw, object_pairs_hook=unique_object)
     except FileNotFoundError:
         return None
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise BackupError("invalid_state") from exc
     if (
-        not isinstance(data, dict) or data.get("schema") != 1
+        not isinstance(data, dict) or type(data.get("schema")) is not int or data.get("schema") != 1
         or data.get("status") not in ("ok", "running", "failed")
         or type(data.get("attempt_started")) is not int or data["attempt_started"] <= 0
         or ("last_success" not in data)
@@ -178,7 +202,8 @@ def lock(directory):
     fd = os.open(directory / LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
             raise BackupError("lock_not_private")
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -207,12 +232,23 @@ def prune(directory, keep, now):
 
 
 def backup(directory, checkout):
-    checkout = Path(checkout).resolve(strict=True)
+    checkout = Path(checkout)
+    if not checkout.is_absolute() or checkout.resolve(strict=True) != checkout:
+        raise BackupError("untrusted_checkout")
+    trusted_ancestors(checkout)
+    checkout_info = checkout.stat()
+    if checkout_info.st_uid != os.geteuid() or checkout_info.st_mode & 0o022:
+        raise BackupError("untrusted_checkout")
     if not checkout.is_dir() or directory == checkout or checkout in directory.parents:
         raise BackupError("backup_directory_inside_checkout")
     helper = checkout / "scripts" / "backup-postgres.sh"
     if not helper.is_file():
         raise BackupError("backup_helper_missing")
+    trusted_ancestors(helper)
+    info = helper.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_nlink != 1 or info.st_mode & 0o022):
+        raise BackupError("untrusted_backup_helper")
     with lock(directory):
         previous = read_state(directory)
         started = int(time.time())
@@ -249,13 +285,33 @@ def backup(directory, checkout):
         try:
             # The existing helper validates the pg_restore stream before publishing.
             # Do not log stdout (private path) or stderr (potential database data).
-            result = subprocess.run(
+            with subprocess.Popen(
                 ["bash", str(helper), str(directory)], cwd=checkout,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                text=True, timeout=TIMEOUT, check=True,
-            )
+                text=True, start_new_session=True,
+            ) as process:
+                try:
+                    output, _ = process.communicate(timeout=TIMEOUT)
+                except BaseException:
+                    # Terminate the entire helper process group, not just
+                    # the Bash parent (which may have a live Docker child).
+                    try:
+                        os.killpg(process.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        process.communicate(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        process.communicate()
+                    raise
+                if process.returncode:
+                    raise BackupError("dump_failed")
             stage = "verify_archive"
-            archive = Path(result.stdout.strip())
+            archive = Path(output.strip())
             if (archive.parent != directory or not ARCHIVE.fullmatch(archive.name)
                     or archive.name == (data["last_success"] or {}).get("archive")):
                 raise BackupError("unexpected_archive")
@@ -284,6 +340,26 @@ def backup(directory, checkout):
                 "duration_seconds": finished - started, "expired_removed": removed}
 
 
+def operation_running(directory, name):
+    """Probe the exact operation lock without creating a lock or changing state."""
+    try:
+        fd = os.open(directory / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return False
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            raise BackupError("file_not_private")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
 def monitor(directory, data=...):
     if data is ...:
         data = read_state(directory)
@@ -298,6 +374,13 @@ def monitor(directory, data=...):
         raise BackupError("invalid_backup_clock")
     if data["status"] == "running" and now - data["attempt_started"] > TIMEOUT:
         raise BackupError("backup_attempt_overdue")
+    if data["status"] == "running" and not operation_running(directory, LOCK):
+        # Re-read after probing: a normal completion may have committed between
+        # reading metadata and observing an unlocked lock.
+        latest = read_state(directory)
+        if latest and latest["status"] != "running":
+            return monitor(directory, latest)
+        raise BackupError("last_attempt_failed")
     if age > MAX_AGE:
         raise BackupError("backup_stale")
     size, digest = fingerprint(directory / success["archive"])
@@ -325,6 +408,7 @@ def public_directory(path, private):
     if (not path.is_absolute() or path.resolve() != path or path == private
             or path in private.parents or private in path.parents):
         raise BackupError("unsafe_status_directory")
+    trusted_ancestors(path)
     info = path.stat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
         raise BackupError("unsafe_status_directory")
@@ -380,6 +464,13 @@ def check_and_publish(private, destination):
         directory = private_directory(private)
         data = read_state(directory)
         result = monitor(directory, data)
+        # A concurrent completion can change the private observation; publish
+        # only a single consistent verified snapshot, otherwise retry next poll.
+        if read_state(directory) != data:
+            data = read_state(directory)
+            result = monitor(directory, data)
+            if read_state(directory) != data:
+                raise BackupError("status_unavailable")
         integrity = "verified"
     except (BackupError, OSError, ValueError, RuntimeError) as exc:
         reason = str(exc) if isinstance(exc, BackupError) else (
@@ -391,6 +482,11 @@ def check_and_publish(private, destination):
             integrity = "failed"
     now = int(time.time())
     success = (data or {}).get("last_success") or {}
+    if success and success["finished"] > now:
+        success = {}
+    since = (data or {}).get("history_since", 0)
+    if since > now + 1:
+        since = 0
     # Construct an explicit projection. Never serialize private state or exception text.
     payload = {
         "schema": 2, "checked_at": now,
@@ -400,9 +496,9 @@ def check_and_publish(private, destination):
         "next_scheduled_at": next_regular(now),
         "attempt": (data or {}).get("status", "unknown"),
         "integrity": integrity, "error": reason,
-        "history_since": (data or {}).get("history_since", 0),
+        "history_since": since,
         "history": [row for row in (data or {}).get("history", [])
-                    if row["started"] >= now - RETENTION],
+                    if since and now - RETENTION <= row["started"] <= now and row["finished"] <= now],
     }
     write_public(destination, payload)
     if reason:
@@ -419,6 +515,10 @@ def main(argv=None):
     if args.action == "run" and args.checkout is None:
         parser.error("--checkout required for run")
     os.umask(0o077)
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
     try:
         destination = os.environ.get("GUILDWATCH_BACKUP_STATUS_DIRECTORY")
         if args.action == "check" and destination:
@@ -426,6 +526,9 @@ def main(argv=None):
         else:
             directory = private_directory(args.directory)
             result = backup(directory, args.checkout) if args.action == "run" else monitor(directory)
+    except KeyboardInterrupt:
+        print('{"status":"failed","reason":"interrupted"}', file=sys.stderr)
+        return 130
     except (BackupError, OSError, ValueError, RuntimeError) as exc:
         # Only known constant error codes or exception classes; never raw paths or SQL.
         reason = str(exc) if isinstance(exc, BackupError) else type(exc).__name__

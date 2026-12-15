@@ -222,6 +222,8 @@ jobs:
           cmd=["docker","compose","--profile","discord"]
           before=json.loads(subprocess.check_output(cmd+["config","--format","json"]))
           after=json.loads(subprocess.check_output(cmd+["-f","compose.yaml","-f",installer.OVERRIDE,"config","--format","json"]))
+          public=Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"])
+          installer.validate_declared_storage(after,public.parent/"scheduled",public,public.parent/"external-config",public.parent/"host-lib")
           installer.validate_configs(before,after,Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"]).parent/"scheduled",
                                      Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"]),os.environ["COMPOSE_PROJECT_NAME"])
           cid=subprocess.check_output(cmd+["ps","--status","running","-q","guildwatch"],text=True).strip()

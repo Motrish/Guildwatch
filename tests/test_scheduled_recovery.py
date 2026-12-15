@@ -187,3 +187,28 @@ class RecoveryTests(unittest.TestCase):
             self.publish()
         self.assertEqual(web.read_recovery_status(self.now)["health"], "invalid")
         self.assertNotIn("secret", self.path.read_text())
+
+
+    def test_interrupted_runner_is_not_reported_as_healthy_running(self):
+        self.successful()
+        data=host.read_state(self.private,self.now)
+        data["running"]=self.now
+        host.write_json(self.private,host.STATE,data,0o600)
+        with host.lock(self.private):
+            self.assertEqual(self.publish()["status"],"running")
+        with self.assertRaisesRegex(host.RecoveryError,"failed"):
+            self.publish()
+        public=web.read_recovery_status(self.now)
+        self.assertEqual(public["last"]["status"],"interrupted")
+        self.assertEqual(public["health"],"failed")
+        self.assertEqual(host.read_state(self.private,self.now)["running"],self.now)
+
+    def test_cleanup_uses_verified_immutable_container_id(self):
+        name="guildwatch-recovery-"+"a"*32
+        cid="b"*64
+        with patch.object(host.subprocess,"run",side_effect=[
+            Mock(returncode=0,stdout=cid+" disposable\n"),
+            Mock(returncode=0),
+        ]) as command:
+            host.cleanup_container(name)
+            self.assertEqual(command.call_args.args[0],["docker","rm","-fv",cid])

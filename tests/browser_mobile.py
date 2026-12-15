@@ -60,17 +60,28 @@ with connect() as db:
     db.execute("INSERT INTO item_tooltips VALUES (%s,%s,%s)",(2840,stamp,json.dumps(dict(id=2840,name="Kupferbarren",quality=1,lines=[dict(t="Handwerksmaterial",r="",c="",k="")],notes=[]))))
     # Separate quest snapshots preserve the existing quest-log count assertions.
     tracker_slug="verylongtwinkcharactername-example"
-    completed=[dict(id=q) for q in (94859,94874,95013,6502)]
+    completed=[dict(id=q,name="Quest "+str(q),zone="",status="") for q in (94859,94874,95013,6502)]
     for section,payload in (("quests/completed",dict(total=len(completed),records=completed)),
-                            ("quests",dict(active_count=1,active_records=[dict(id=95249)]))):
+                            ("quests",dict(active_count=1,active_records=[dict(id=95249,name="Make a Deal",zone="",status="")]))):
         db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s)",("eu",tracker_slug,section,stamp,json.dumps(payload)))
 # Seed valid local image bytes; test render URLs and cached image delivery without external network.
 import hashlib
 from PIL import Image
 from local_assets import cache_dir
 cache_dir().mkdir(parents=True,exist_ok=True)
-from quest_tracker import TRACKER_ICONS
+from quest_tracker import TRACKER_ICONS, TALDRAMIR_MEDIA, VESSELS, LATER_STAGES
 from wow_assets import ICON_ROOT
+# Exercise signed media URLs using local fixture art; no network or Blizzard credentials.
+media_ids=set(TALDRAMIR_MEDIA.values())|{("item",266153),("item",266436)}
+media_ids.update((kind,id) for _,kind,id in LATER_STAGES)
+for _,id,_,_,letter,materials in VESSELS:
+    media_ids.update((("item",id),("item",letter)))
+    media_ids.update(("item",mid) for mid,_,_ in materials)
+with connect() as db:
+    for kind,id in sorted(media_ids):
+        url=f"https://render.worldofwarcraft.com/forever/icons/56/gw_fixture_{kind}_{id}.jpg"
+        db.execute("INSERT INTO armory_static VALUES (%s,%s,%s,%s)",("eu",f"ui-{kind}-{id}",stamp,json.dumps(dict(url=url))))
+        Image.new("RGBA",(56,56),(30+id%180,40+id%120,70+id%150,255)).save(cache_dir()/(hashlib.sha256(url.encode()).hexdigest()+".png"))
 for source in (render,avatar,"https://render.worldofwarcraft.com/forever/icons/56/inv_ingot_02.jpg",*(ICON_ROOT+name+".jpg" for name in TRACKER_ICONS)):
     Image.new("RGBA",(32,32),(30,40,50,255)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
 server=make_server("127.0.0.1",0,app,threaded=True)

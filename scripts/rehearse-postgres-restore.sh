@@ -31,7 +31,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 # No database URL, production volume, bind mount, host port, or network access.
 # Use the locally reviewed major version; do not silently pull an image.
-docker image inspect postgres:17 >/dev/null 2>&1
+image=$(docker image inspect --format '{{.Id}}' postgres:17 2>/dev/null)
+[[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]]
 started=$(date +%s%3N)
 utc=$(date -u +%FT%TZ)
 stage=create
@@ -39,9 +40,9 @@ stage=create
 # Export only for the docker create invocation; never print the password.
 password=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
 container=$(POSTGRES_PASSWORD="$password" docker create --pull=never --network none "${name_args[@]}" \
-    --memory 512m --memory-swap 512m --cpus 0.5 --pids-limit 128 \
+    --memory 512m --memory-swap 512m --cpus 0.5 --pids-limit 128 --log-driver none \
     --label org.guildwatch.recovery=disposable --env POSTGRES_PASSWORD \
-    postgres:17 2>/dev/null)
+    "$image" 2>/dev/null)
 unset password
 [[ "$container" =~ ^[0-9a-f]{64}$ ]]
 stage=start

@@ -698,7 +698,7 @@ def install(app, connect):
         people = [p for p in candidates if p["name"].casefold() in names]
         with connect() as db:
             cache = quest_tracker.cached(db,obj["realm"],[p["name"] for p in people])
-        return dict(candidates=candidates,selected=names,people=[
+        return dict(realm=obj["realm"],candidates=candidates,selected=names,people=[
             dict(name=p["name"],classToken=p["classToken"],
                  progress=quest_tracker.legendary(cache.get(p["name"])),
                  href=url_for("portal.character_page",gid=obj["id"],name=p["name"],tab="legendary"))

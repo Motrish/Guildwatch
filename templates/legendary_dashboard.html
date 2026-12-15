@@ -1,5 +1,5 @@
 <section class="panel quest-tracker" data-dashboard-widget="legendary">
-<div class="tracker-panel-heading"><div class="tracker-heading"><img class="tracker-art" src="{{armory_asset_url(site.realm,'item',266153) or url_for('static',filename='icon-fallback.svg')}}" alt="" width="56" height="56"><div><h2>{{widget_labels[widget]|ui}}</h2><span class="muted">Taldramir, the Whispering Wood</span></div></div></div>
+<div class="tracker-panel-heading"><div class="tracker-heading"><img class="tracker-art" src="{{armory_asset_url(legendary_dashboard.realm,'item',266153) or url_for('static',filename='icon-fallback.svg')}}" alt="" width="56" height="56"><div><h2>{{widget_labels[widget]|ui}}</h2><span class="muted">Taldramir, the Whispering Wood</span></div></div></div>
 <p class="muted">{{'Bestätigte Questschritte – keine vollständige Legendary-Questreihe.'|ui}}</p>
 <details><summary>{{'Charaktere auswählen'|ui}} ({{legendary_dashboard.selected|length}} / 20)</summary>
 <form method="post" action="{{url_for('portal.dashboard_legendary')}}">{{hidden_csrf()}}

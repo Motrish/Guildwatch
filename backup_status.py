@@ -23,6 +23,15 @@ KEYS = frozenset({"schema", "checked_at", "last_success_at", "last_started_at",
                   "archive_bytes", "next_scheduled_at", "attempt", "integrity", "error"})
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate observation key")
+        result[key] = value
+    return result
+
+
 def unavailable(reason="not_configured"):
     return dict(checked_at=0, last_success_at=0, last_started_at=0, archive_bytes=0,
                 next_scheduled_at=0, attempt="unknown", integrity="unknown", error=reason,
@@ -54,12 +63,12 @@ def read_backup_status(now=None):
         fd = os.open(STATUS_PATH, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as file:
             info = os.fstat(file.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022 or info.st_size > MAX_BYTES:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o022 or info.st_size > MAX_BYTES:
                 return unavailable("invalid_status")
             raw = file.read(MAX_BYTES + 1)
             if len(raw) > MAX_BYTES:
                 return unavailable("invalid_status")
-            data = json.loads(raw)
+            data = json.loads(raw, object_pairs_hook=unique_object)
     except FileNotFoundError:
         return unavailable()
     except (OSError, ValueError, RecursionError):
