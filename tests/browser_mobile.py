@@ -285,6 +285,13 @@ try:
                 try:
                     visit("/guild/g1/recipes")
                     assert not page.get_by_text("Verborgene Legierung",exact=True).count()
+                    assert page.locator(".profession-recipe").count()<=15
+                    with page.expect_response(lambda response: "recipe_results=1" in response.url) as reply:
+                        page.locator('[data-recipe-page="next"]').click()
+                    assert reply.value.ok
+                    page.locator('[data-recipe-page="previous"]').wait_for(state="visible")
+                    assert "page=2" in page.url
+                    assert page.locator(".profession-recipe").count()<=15
                     field=page.locator('[data-recipe-search] input[name=q]')
                     with page.expect_response(lambda response: "recipe_results=1" in response.url) as reply:
                         field.press_sequentially("Verborgene Legierung")
@@ -293,6 +300,7 @@ try:
                     page.get_by_text("Verborgene Legierung",exact=True).wait_for(state="visible")
                     assert field.evaluate("(element)=>document.activeElement===element")
                     assert "recipe_results" not in page.url
+                    assert "page=2" not in page.url
                 finally:
                     with connect() as db:
                         db.execute("DELETE FROM armory_sections WHERE region='eu' AND slug=%s AND section='professions'",
