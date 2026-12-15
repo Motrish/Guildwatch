@@ -186,3 +186,15 @@ class LiveQATests(unittest.TestCase):
                     qa.local_checks(argparse.Namespace(compose_check=True),report)
                     self.assertEqual(runner.call_args.args[0],("docker","exec","a"*64,"id","-u"))
                 self.assertEqual(report.data["results"][0]["status"],expected)
+
+    def test_single_guild_raid_series_uses_canonical_route(self):
+        for extra in ([],["--guild-id","g1"]):
+            args=qa.parse_args(["--url","https://example.org","--guild-pages","--role","admin",*extra])
+            calls=[]
+            def checked(report, client, issues, name, paths, *a, **kw):
+                calls.append((name,paths))
+                return None
+            with patch.object(qa,"check",side_effect=checked):
+                qa.run_http(args,args.url,self.report(),"")
+            expected=("/guild/events/series","/guild/g1/series") if extra else ("/guild/events/series",)
+            self.assertIn(("Raid series",expected),calls)
