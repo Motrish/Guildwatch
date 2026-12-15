@@ -9,10 +9,12 @@ GROUPS = (
     ("Berufe & Rezepte", (("recipes_read","Berufe und Rezepte sehen"),)),
     ("Raid & Loot", (("loot_read","Loot sehen"),)),
     ("Discord", (("discord_recipe","Discord-Rezeptabfrage"),("discord_reminders","Persönliche Raid-Erinnerungen"))),
-    ("Gildenverwaltung", (("guild_visibility","Modulfreigaben verwalten"),)),
+    ("Gildenverwaltung", (("guild_visibility","Modulfreigaben verwalten"),("settings_members","Mitgliedereinstellungen"),("settings_professions","Berufseinstellungen"),("settings_loot","Loot-Einstellungen"),("settings_discord","Discord-Einstellungen"),)),
 )
 KEYS = frozenset(k for _, items in GROUPS for k,_ in items)
 EVENT_WRITES = frozenset(("events_create","events_edit","events_delete","events_visibility","events_roster","events_plan","events_series"))
+
+SETTINGS_WRITES = frozenset(("guild_visibility","settings_members","settings_professions","settings_loot","settings_discord"))
 
 def revision(db,gid):
     row=db.execute("SELECT revision FROM rank_permission_revisions WHERE guild_id=%s",(gid,)).fetchone()

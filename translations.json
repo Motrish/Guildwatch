@@ -936,5 +936,18 @@
   "Warcraft Logs": "Warcraft Logs",
   "Discord-Katalog nicht verfügbar. Bot-Konfiguration in den Discord-Einstellungen prüfen.": "Discord catalog unavailable. Check bot configuration in Discord settings.",
   "Mitglieder & Armory": "Members & Armory",
-  "Gilden-Discord": "Guild Discord"
+  "Gilden-Discord": "Guild Discord",
+  "Berechtigungen gespeichert.": "Permissions saved.",
+  "Rangmatrix noch nicht freigegeben.": "Rank matrix is not enabled yet.",
+  "Berechtigungen wurden inzwischen geändert. Bitte neu laden.": "Permissions changed. Please reload.",
+  "Ungültige Berechtigungsmatrix.": "Invalid permission matrix.",
+  "Gildenränge wurden inzwischen geändert. Bitte neu laden.": "Guild ranks changed. Please reload.",
+  "Ungültige Rangzuordnung oder veraltete Rangliste.": "Invalid rank mapping or outdated ranks.",
+  "Gildenränge gespeichert.": "Guild ranks saved.",
+  "Rangmatrix ist aktiv.": "Rank matrix is active.",
+  "Berechtigungen nach Gildenrang": "Permissions by guild rank",
+  "Gemischt": "Mixed",
+  "Keine ungespeicherten Änderungen": "No unsaved changes",
+  "Geänderte Berechtigungen:": "Changed permissions:",
+  "Änderungen zurücksetzen": "Reset changes"
 }

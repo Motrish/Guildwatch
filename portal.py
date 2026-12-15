@@ -112,8 +112,8 @@ def install(app, connect):
             decision=rank_permissions.allows(db,obj["id"],user["id"],permission,2)
             if decision is not None:return decision
             permission="events"
-        elif permission=="guild_visibility":
-            return rank_permissions.allows(db,obj["id"],user["id"],permission,2) is True
+        elif permission in rank_permissions.SETTINGS_WRITES:
+            return obj["id"]==g.site_id and rank_permissions.allows(db,obj["id"],user["id"],permission,2) is True
         if rank_permissions.revision(db,obj["id"]):return False
         required_role = delegated_roles.get(permission)
         if not required_role or not obj["approved"]:
@@ -443,21 +443,24 @@ def install(app, connect):
         }:detail=error.description
         return render_template("portal.html",view="error",error_code=code,error_title=ui(labels[code]),error_detail=ui(detail)),code
 
-    def raid_roles_visible(obj):
-        row=one("SELECT visible FROM raid_role_visibility WHERE guild_id=%s",(obj["id"],))
+    def raid_roles_visible(obj, *, db=None):
+        sql="SELECT visible FROM raid_role_visibility WHERE guild_id=%s"
+        row=db.execute(sql,(obj["id"],)).fetchone() if db is not None else one(sql,(obj["id"],))
         return bool(row and row["visible"])
-    def snapshot(obj, privileged=False, *, manage_web_events=False):
-        with connect() as db:
-            row=snapshot_payload(db,obj["realm"],obj["name"])
+    def snapshot(obj, privileged=False, *, manage_web_events=False, db=None):
+        if db is None:
+            with connect() as conn:
+                begin_consistent_read(conn)
+                named_rows(conn)
+                return snapshot(obj,privileged,manage_web_events=manage_web_events,db=conn)
+        row=snapshot_payload(db,obj["realm"],obj["name"])
         data=json.loads(row[0]) if row else {"events":[],"exportedAt":0}
-        hidden={r["event_id"] for r in rows("SELECT event_id FROM hidden_events WHERE guild_id=%s",(obj["id"],))}
+        hidden={r["event_id"] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=%s",(obj["id"],))}
         now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None)
         events=[]
-        roster_roles_visible = privileged or (obj["names"] and raid_roles_visible(obj))
+        roster_roles_visible = privileged or (obj["names"] and raid_roles_visible(obj,db=db))
         if request.endpoint=="portal.guild_page" and (privileged or manage_web_events or (obj["names"] and obj["statuses"] and roster_roles_visible)):
-            with connect() as db:
-                begin_consistent_read(db)
-                raid_plan.attach(db,obj["id"],data["events"])
+            raid_plan.attach(db,obj["id"],data["events"])
         for e in data["events"]:
             native = e.get("source")=="web" and e["id"].startswith("web-")
             detail_access = privileged or (manage_web_events and native)
@@ -815,6 +818,15 @@ def install(app, connect):
 
     guild_settings_sections = {"access":"Keys und Zugänge","members":"Mitglieder & Armory","professions":"Rezepte & Berufe","discord":"Gilden-Discord","loot":"Raid & Loot","events":"Einzelne Events"}
 
+    section_permissions={"members":"settings_members","professions":"settings_professions","loot":"settings_loot","discord":"settings_discord","events":"events_visibility"}
+
+    def section_access(obj,section,minimum=1):
+        if owner(obj):return True
+        key=section_permissions.get(section)
+        if not key or not g.user or obj["id"]!=g.site_id:return False
+        with connect() as db:
+            return rank_permissions.allows(db,obj["id"],g.user["id"],key,minimum) is True and (section!="events" or rank_permissions.allows(db,obj["id"],g.user["id"],"events_read") is True)
+
     def settings_nav(obj=None):
         if not g.user: return []
         tabs = [("account","Account",url_for("portal.account")),
@@ -823,10 +835,10 @@ def install(app, connect):
             obj = guild(g.site_id) if g.site_id else obj
             if owner(obj):
                 tabs.append(("settings","Gilde",url_for("portal.settings",gid=obj["id"])))
-                tabs.extend(("guild-"+key,title,url_for("portal.guild_settings_section",gid=obj["id"],section=key))
-                            for key,title in guild_settings_sections.items() if key not in g.disabled)
                 if obj["approved"]:
                     tabs.append(("roles","Rollen",url_for("portal.roles",gid=obj["id"])))
+            tabs.extend(("guild-"+key,title,url_for("portal.guild_settings_section",gid=obj["id"],section=key))
+                        for key,title in guild_settings_sections.items() if key not in g.disabled and section_access(obj,key))
             if g.site_id and g.user["admin"]:
                 tabs.extend(("admin-"+key, title, url_for("portal.admin_section",section=key)) for key,title in admin_sections.items())
                 tabs.extend([("diagnostics","Systemdiagnose",url_for("portal.system_diagnostics")),
@@ -922,7 +934,8 @@ def install(app, connect):
             if not g.site_id: abort(404)
             gid = g.site_id
         if "discord" in g.disabled: abort(404)
-        obj=manage(gid)
+        obj=guild(gid)
+        if not section_access(obj,"discord",2):abort(404)
         if not obj["approved"]:abort(403)
         if request.form.get("action")=="bind":
             if not g.user["admin"]:abort(403)
@@ -951,7 +964,7 @@ def install(app, connect):
                 if any(c and c not in available for c in channels):abort(400,"Discord-Kanal nicht verfügbar oder falscher Server.")
             flags=[int(k in request.form) for k in ("enabled","event_news","loot_news","participant_names")]
             with connect() as db:
-                current=write_owner(db,gid,"discord.settings")
+                current=write_owner(db,gid,"discord.settings",permission="settings_discord")
                 disabled = disabled_modules(db,gid)
                 if "discord" in disabled: abort(404)
                 if "loot" in disabled:
@@ -967,9 +980,8 @@ def install(app, connect):
         if gid is None:
             if not g.site_id: abort(404)
             gid = g.site_id
-        manage(gid)
         with connect() as db:
-            write_owner(db,gid,"module.settings")
+            write_owner(db,gid,"module.settings",permission="settings_loot")
             if "loot" in disabled_modules(db,gid): abort(404)
             db.execute("INSERT INTO guild_view_visibility VALUES (%s,'loot',%s) ON CONFLICT(guild_id,module) DO UPDATE SET visible=excluded.visible",
                        (gid,int("loot" in request.form)))
@@ -1070,9 +1082,8 @@ def install(app, connect):
         if gid is None:
             if not g.site_id: abort(404)
             gid = g.site_id
-        manage(gid)
         with connect() as db:
-            write_owner(db,gid,"recipe.settings")
+            write_owner(db,gid,"recipe.settings",permission="settings_professions")
             db.execute("INSERT INTO recipe_visibility VALUES (%s,%s) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("visible" in request.form)))
         return redirect(url_for("portal.guild_settings_section",gid=gid,section="professions"))
     def roster_visible(obj):
@@ -1303,36 +1314,38 @@ def install(app, connect):
         return redirect(url_for("portal.roles", gid=gid, q=request.form.get("q","")[:100],
                                 page=request.form.get("page",1,type=int)))
 
-    def personal_events(uid,mode,limit=5000):
+    def personal_events(uid,mode,limit=5000,*,db=None):
         """Read claims, membership and calendar visibility in the same transaction."""
+        if db is None:
+            with connect() as conn:
+                begin_consistent_read(conn)
+                named_rows(conn)
+                return personal_events(uid,mode,limit,db=conn)
         result=[]
-        with connect() as db:
-            begin_consistent_read(db)
-            named_rows(db)
-            groups={}
-            for row in db.execute("""SELECT c.guild_id,c.character_key,g.realm,g.name,g.timezone FROM character_claims c
-              JOIN guilds g ON g.id=c.guild_id
-              WHERE c.user_id=%s AND g.approved=1 AND g.calendar=1 AND g.names=1 AND g.statuses=1
-              ORDER BY g.id,c.character_key""",(uid,)):
-                if not member_of(db,row["guild_id"],uid) or rank_permissions.allows(db,row["guild_id"],uid,"events_read") is False:continue
-                if rank_permissions.revision(db,row["guild_id"]) and not rank_permissions.verified_character(db,row["guild_id"],uid,row["character_key"]):continue
-                if row["guild_id"] not in groups:groups[row["guild_id"]]=(row,set())
-                groups[row["guild_id"]][1].add(row["character_key"])
-            for gid,(obj,keys) in groups.items():
-                snap=snapshot_payload(db,obj["realm"],obj["name"])
-                if not snap:continue
-                data=json.loads(snap[0])
-                hidden={r[0] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=%s",(gid,))}
-                tz=ZoneInfo(obj["timezone"])
-                now=dt.datetime.now(tz).date()
-                stamp=dt.datetime.fromtimestamp(data["exportedAt"],dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                for e in data["events"]:
-                    local=dt.datetime.fromisoformat(e["startTime"])
-                    if e["id"] in hidden or local.date()<now or not e.get("participantsComplete"):continue
-                    matched=[p for p in e.get("participants",[]) if p["name"].casefold() in keys and (mode=="all" or p.get("status") in (1,3,6,9))]
-                    if not matched:continue
-                    start=local.replace(tzinfo=tz).astimezone(dt.timezone.utc)
-                    result.append(dict(guild_id=gid,guild=obj["name"],id=e["id"],title=e["title"],start=start.strftime("%Y%m%dT%H%M%SZ"),display_start=local.strftime("%d.%m.%Y %H:%M")+" · "+obj["timezone"],stamp=stamp,people=matched))
+        groups={}
+        for row in db.execute("""SELECT c.guild_id,c.character_key,g.realm,g.name,g.timezone FROM character_claims c
+          JOIN guilds g ON g.id=c.guild_id
+          WHERE c.user_id=%s AND g.approved=1 AND g.calendar=1 AND g.names=1 AND g.statuses=1
+          ORDER BY g.id,c.character_key""",(uid,)):
+            if not member_of(db,row["guild_id"],uid) or rank_permissions.allows(db,row["guild_id"],uid,"events_read") is False:continue
+            if rank_permissions.revision(db,row["guild_id"]) and not rank_permissions.verified_character(db,row["guild_id"],uid,row["character_key"]):continue
+            if row["guild_id"] not in groups:groups[row["guild_id"]]=(row,set())
+            groups[row["guild_id"]][1].add(row["character_key"])
+        for gid,(obj,keys) in groups.items():
+            snap=snapshot_payload(db,obj["realm"],obj["name"])
+            if not snap:continue
+            data=json.loads(snap[0])
+            hidden={r[0] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=%s",(gid,))}
+            tz=ZoneInfo(obj["timezone"])
+            now=dt.datetime.now(tz).date()
+            stamp=dt.datetime.fromtimestamp(data["exportedAt"],dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            for e in data["events"]:
+                local=dt.datetime.fromisoformat(e["startTime"])
+                if e["id"] in hidden or local.date()<now or not e.get("participantsComplete"):continue
+                matched=[p for p in e.get("participants",[]) if p["name"].casefold() in keys and (mode=="all" or p.get("status") in (1,3,6,9))]
+                if not matched:continue
+                start=local.replace(tzinfo=tz).astimezone(dt.timezone.utc)
+                result.append(dict(guild_id=gid,guild=obj["name"],id=e["id"],title=e["title"],start=start.strftime("%Y%m%dT%H%M%SZ"),display_start=local.strftime("%d.%m.%Y %H:%M")+" · "+obj["timezone"],stamp=stamp,people=matched))
         result.sort(key=lambda e:(e["start"],e["guild_id"],e["id"]))
         return result[:limit]
     @bp.post("/guild/<gid>/blizzard-roster")
@@ -1429,10 +1442,14 @@ def install(app, connect):
     def account_calendar(token):
         if len(token)>100:abort(404)
         rate("account-calendar-ip:"+str(request.remote_addr),120,60)
-        row=one("SELECT * FROM account_calendars WHERE digest=%s",(digest(token),))
-        if not row:abort(404)
+        with connect() as db:
+            begin_consistent_read(db)
+            named_rows(db)
+            row=db.execute("SELECT * FROM account_calendars WHERE digest=%s",(digest(token),)).fetchone()
+            if not row:abort(404)
+            events=personal_events(row["user_id"],row["mode"],db=db)
         lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Guildwatch//Personal Calendar//DE","CALSCALE:GREGORIAN","X-WR-CALNAME:Guildwatch"]
-        for e in personal_events(row["user_id"],row["mode"]):
+        for e in events:
             uid=hashlib.sha256((e["guild_id"]+":"+e["id"]).encode()).hexdigest()+"@guildwatch"
             lines+=["BEGIN:VEVENT","UID:"+uid,"DTSTAMP:"+e["stamp"],"DTSTART:"+e["start"],"SUMMARY:"+escape_ics(e["title"]),"DESCRIPTION:"+escape_ics(e["guild"]+" · "+", ".join(p["name"] for p in e["people"])),"END:VEVENT"]
         lines.append("END:VCALENDAR")
@@ -1450,9 +1467,8 @@ def install(app, connect):
         if gid is None:
             if not g.site_id: abort(404)
             gid = g.site_id
-        manage(gid)
         with connect() as db:
-            write_owner(db,gid,"roster.settings")
+            write_owner(db,gid,"roster.settings",permission="settings_members")
             db.execute("INSERT INTO roster_visibility VALUES (%s,%s) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("visible" in request.form)))
         return redirect(url_for("portal.guild_settings_section",gid=gid,section="members"))
     def read_data(db, obj):
@@ -1683,7 +1699,8 @@ def install(app, connect):
 
     def render_guild_settings(gid,section):
         gid = current_guild_id(gid)
-        obj=manage(gid)
+        obj=guild(gid)
+        if not section_access(obj,section,2 if request.method=="POST" else 1):abort(404)
         if request.method=="POST":
             visibility=request.form.get("visibility","private")
             timezone=request.form.get("timezone","Europe/Berlin")
@@ -1706,7 +1723,7 @@ def install(app, connect):
             dc=discord_oauth.config(db)
             bound=db.execute("SELECT server_id FROM discord_config WHERE guild_id=%s",(gid,)).fetchone()
         discord_catalog=discord_oauth.catalog(dc,bound[0] if bound else "") if section=="discord" and dc["token"] and "discord" not in g.disabled else dict(servers=[],channels=[],error=True)
-        return render_template("portal.html",view="settings",guild_section=section,guild_section_title=guild_settings_sections.get(section,"Gilde"),discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured_for(connect),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=%s",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True) if section=="events" else {},roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=%s",(gid,)),loot_visible=module_visible(obj,"loot"),keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=%s AND kind<>'upload' ORDER BY id DESC",(gid,)))
+        return render_template("portal.html",view="settings",settings_write=section_access(obj,section,2),settings_owner=owner(obj),guild_section=section,guild_section_title=guild_settings_sections.get(section,"Gilde"),discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured_for(connect),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=%s",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True) if section=="events" else {},roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=%s",(gid,)),loot_visible=module_visible(obj,"loot"),keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=%s AND kind<>'upload' ORDER BY id DESC",(gid,)))
     @bp.post("/guild/<gid>/keys")
     @bp.post("/settings/guild/keys")
     def create_key(gid=None):
@@ -1793,9 +1810,9 @@ def install(app, connect):
             part+=ch
         lines.append(part)
         return "\r\n".join(lines)
-    def feed(obj, character=None):
-        if not obj["approved"] or not obj["calendar"]: abort(404)
-        data=snapshot(obj,False)
+    def feed(obj, character=None, *, db=None):
+        if not obj or not obj["approved"] or not obj["calendar"]: abort(404)
+        data=snapshot(obj,False,db=db)
         tz=ZoneInfo(obj["timezone"])
         stamp=dt.datetime.fromtimestamp(data["exportedAt"],dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Guildsync//WoW Guild Calendar//DE","CALSCALE:GREGORIAN","X-WR-CALNAME:"+escape_ics(obj["name"])]
@@ -1810,18 +1827,23 @@ def install(app, connect):
         return Response("\r\n".join(fold(line) for line in lines)+"\r\n",mimetype="text/calendar",headers={"Content-Disposition":"inline; filename=guildsync.ics"})
     @bp.get("/guild/<gid>/calendar.ics")
     def public_feed(gid):
-        obj=guild(gid)
-        if obj["visibility"] not in ("public","unlisted"): abort(404)
         with connect() as db:
+            begin_consistent_read(db)
+            named_rows(db)
+            obj=db.execute("SELECT * FROM guilds WHERE id=%s",(gid,)).fetchone()
+            if not obj or obj["visibility"] not in ("public","unlisted"):abort(404)
             if not rank_permissions.publication_allowed(db,gid,"events_read"):abort(404)
-        return feed(obj)
+            return feed(obj,db=db)
     @bp.get("/calendar/<token>.ics")
     def private_feed(token):
-        k=key_for(token,"calendar")
-        if not k: abort(404)
+        if len(token)>160:abort(404)
         with connect() as db:
-            if not rank_permissions.publication_allowed(db,k["guild_id"],"events_read"):abort(404)
-        return feed(guild(k["guild_id"]))
+            begin_consistent_read(db)
+            named_rows(db)
+            obj=db.execute("SELECT g.* FROM guilds g JOIN guild_keys k ON k.guild_id=g.id WHERE k.digest=%s AND k.kind='calendar' AND k.revoked=0 AND g.approved=1",(digest(token),)).fetchone()
+            if not obj or not rank_permissions.publication_allowed(db,obj["id"],"events_read"):abort(404)
+            return feed(obj,db=db)
+
     def personal_allowed(obj,uid):
         if not obj["approved"] or not obj["calendar"] or not obj["names"] or not obj["statuses"]:return False
         with connect() as db:return rank_permissions.allows(db,obj["id"],uid,"events_read") is not False and (obj["visibility"] in ("public","unlisted") or member_of(db,obj["id"],uid))
@@ -1852,13 +1874,18 @@ def install(app, connect):
     @bp.get("/personal-calendar/<token>.ics")
     def personal_feed(token):
         if len(token)>160: abort(404)
-        row=one("SELECT * FROM personal_feeds WHERE digest=%s",(digest(token),))
-        if not row: abort(404)
-        obj=guild(row["guild_id"])
-        if not personal_allowed(obj,row["user_id"]): abort(404)
         with connect() as db:
-            if rank_permissions.revision(db,obj["id"]) and not rank_permissions.verified_character(db,obj["id"],row["user_id"],row["character"].casefold()):abort(404)
-        return feed(obj,row["character"])
+            begin_consistent_read(db)
+            named_rows(db)
+            row=db.execute("SELECT * FROM personal_feeds WHERE digest=%s",(digest(token),)).fetchone()
+            if not row:abort(404)
+            obj=db.execute("SELECT * FROM guilds WHERE id=%s",(row["guild_id"],)).fetchone()
+            uid=row["user_id"]
+            if not obj or not all(obj[k] for k in ("approved","calendar","names","statuses")):abort(404)
+            if rank_permissions.allows(db,obj["id"],uid,"events_read") is False:abort(404)
+            if obj["visibility"]=="private" and not member_of(db,obj["id"],uid):abort(404)
+            if rank_permissions.revision(db,obj["id"]) and not rank_permissions.verified_character(db,obj["id"],uid,row["character"].casefold()):abort(404)
+            return feed(obj,row["character"],db=db)
     @bp.post("/account/revoke-calendar")
     @bp.post("/settings/account/revoke-calendar")
     def personal_revoke():

@@ -641,7 +641,7 @@ class GuildsyncBot(discord.Client):
                 if sent>=3:break
                 if one("SELECT 1 FROM discord_seen WHERE guild_id=%s AND kind=%s AND channel=%s AND event_key=%s",(gid,kind,channel_id,key)):continue
                 latest=current_config(gid)
-                if not active(latest) or latest["news_channel"]!=channel_id or latest["server_id"]!=c["server_id"] or not latest["event_news" if kind=="event" else "loot_news"]:return
+                if not active(latest) or not publication_allowed(latest,"events_read" if kind=="event" else "loot_read") or latest["news_channel"]!=channel_id or latest["server_id"]!=c["server_id"] or not latest["event_news" if kind=="event" else "loot_news"]:return
                 attachment=None
                 if kind=="event":
                     # Recheck hidden events before publication.
@@ -655,7 +655,7 @@ class GuildsyncBot(discord.Client):
                     embed,attachment=await asyncio.to_thread(loot_embed,connect,e,item,class_map,self.class_icons,BASE)
                 try:
                     latest=current_config(gid)
-                    if not active(latest) or latest["news_channel"]!=channel_id or latest["server_id"]!=c["server_id"] or not latest["event_news" if kind=="event" else "loot_news"]:return
+                    if not active(latest) or not publication_allowed(latest,"events_read" if kind=="event" else "loot_read") or latest["news_channel"]!=channel_id or latest["server_id"]!=c["server_id"] or not latest["event_news" if kind=="event" else "loot_news"]:return
                     me=channel.guild.me
                     if attachment and me is not None and channel.permissions_for(me).attach_files:
                         try:
