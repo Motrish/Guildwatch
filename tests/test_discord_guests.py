@@ -195,3 +195,37 @@ class DiscordGuestTests(unittest.TestCase):
             db.execute("BEGIN IMMEDIATE")
             guest_cleanup(db,self.actor,self.server)
         with self.assertRaises(HTTPException):self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration",ticket=ticket)
+
+    def test_unlink_and_relink_invalidates_verified_and_guest_dialogs(self):
+        from discord_support import issue_link_code, redeem_link, unlink_account, unlink_discord
+        from raid_signup import discord_choices
+        context=(connect,self.server,self.channel,self.message,self.actor)
+        with connect() as db:
+            db.execute("INSERT INTO discord_account_links VALUES ('fixture-leader',?,'example',0)",(self.actor,))
+        verified=discord_choices(*context,with_ticket=True)[4]
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.assertTrue(unlink_account(db,1))
+            self.assertEqual(db.execute("SELECT count(*) FROM raid_dialog_tickets").fetchone()[0],0)
+        guest=guest_context(*context,with_ticket=True)["ticket"]
+        status,code=issue_link_code(connect,self.server,self.actor,"example")
+        self.assertEqual(status,"created")
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.assertEqual(redeem_link(db,1,code),"linked")
+        with self.assertRaises(HTTPException):
+            discord_respond(*context,"6",role="H",key="main",revision="1",ticket=verified)
+        fresh=discord_choices(*context,with_ticket=True)[4]
+        self.assertEqual(discord_respond(*context,"6",role="H",key="main",revision="1",ticket=fresh),"6")
+        self.assertEqual(unlink_discord(connect,self.server,self.actor),"unlinked")
+        with self.assertRaises(HTTPException):
+            self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration",ticket=guest)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT status FROM event_signups").fetchone()[0],6)
+    def test_unlinked_discord_command_invalidates_guest_dialog(self):
+        from discord_support import unlink_discord
+        ticket=guest_context(connect,self.server,self.channel,self.message,self.actor,with_ticket=True)["ticket"]
+        self.assertEqual(unlink_discord(connect,self.server,self.actor),"unlinked")
+        with self.assertRaises(HTTPException):
+            self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration",ticket=ticket)
