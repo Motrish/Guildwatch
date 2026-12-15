@@ -90,6 +90,20 @@ try:
                 assert not external_assets,(width,path,external_assets)
             for path in ("/","/guild/g1/overview","/guild/g1","/guild/g1/roster","/guild/g1/recipes","/guild/g1/month?month=2099-12","/guild/g1/modules/loot"):
                 visit(path)
+            visit("/guild/g1")
+            assert page.locator("header.compact-page-heading").count()==1
+            assert page.locator(".hero.guild-hero").count()==0
+            assert page.locator(".calendar-facts").count()==1
+            assert page.locator(".event-card .date-block[datetime]").count()==page.locator(".event-card").count()
+            assert page.locator(".event-card .raid-meta").locator("span").filter(has_text="20:00 Uhr").count()==0
+            visit("/guild/g1/roster")
+            assert page.locator("header.compact-page-heading").count()==1
+            assert page.locator(".hero.guild-hero").count()==0
+            assert page.locator(".member-table").is_visible()
+            assert page.locator(".member-table").evaluate("(e)=>getComputedStyle(e).fontSize")=="13px"
+            assert page.locator(".panel").first.evaluate("(e)=>getComputedStyle(e).borderRadius")=="12px"
+            if not mobile:
+                assert page.locator(".member-table th").first.evaluate("(e)=>getComputedStyle(e).backgroundColor") == page.evaluate("()=>{const e=document.createElement('span');e.style.backgroundColor='var(--surface-inset)';document.body.append(e);const c=getComputedStyle(e).backgroundColor;e.remove();return c}")
             visit("/guild/g1/month?month=2099-12")
             assert page.locator(".month-agenda").is_visible()==mobile
             assert page.locator(".calendar-scroll").is_visible()!=mobile
@@ -308,6 +322,12 @@ try:
         with page.expect_navigation():
             tabs.get_by_role("link",name="Control Center",exact=True).click()
         assert page.url==origin+"/settings/admin"
+        # Audit records share the table component; scrolling stays inside its wrapper.
+        with page.expect_navigation():
+            page.goto(origin+"/settings/admin/security-audit")
+        assert page.locator(".data-table-wrap .audit-table").count()==1
+        assert page.locator(".data-table-wrap").evaluate("(e)=>getComputedStyle(e).overflowX")=="auto"
+        page.goto(origin+"/settings/admin")
         for width in (375,1280):
             page.set_viewport_size({"width":width,"height":812})
             save=page.get_by_role("button",name="Änderungen speichern",exact=True)
@@ -322,6 +342,14 @@ try:
         page.locator('[name="theme"]').select_option("light")
         page.locator('[name="accent"]').evaluate("""e=>{e.value='#111111';e.dispatchEvent(new Event('input',{bubbles:true}));}""")
         assert page.locator("html").get_attribute("data-theme")=="light"
+        # Shared component geometry and color tokens must also work in the live theme preview.
+        assert page.locator(".panel").first.evaluate("(e)=>getComputedStyle(e).borderRadius")=="12px"
+        assert page.locator(".theme-sample .btn").evaluate("(e)=>getComputedStyle(e).minHeight")=="42px"
+        assert page.locator(".theme-sample .btn").evaluate("(e)=>getComputedStyle(e).borderRadius")=="8px"
+        page.set_viewport_size({"width":375,"height":812})
+        assert page.locator(".theme-sample .btn").evaluate("(e)=>getComputedStyle(e).minHeight")=="44px"
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1")
+        page.set_viewport_size({"width":1280,"height":812})
         assert page.evaluate("document.documentElement.style.getPropertyValue('--gold')").strip()=="#111111"
         with page.expect_navigation():
             page.get_by_role("button",name="Änderungen speichern").click()

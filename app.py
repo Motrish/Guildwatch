@@ -10,15 +10,11 @@ app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 if os.environ.get("GUILDWATCH_TRUSTED_HOSTS"):
     app.config["TRUSTED_HOSTS"]=os.environ["GUILDWATCH_TRUSTED_HOSTS"].split(",")
 DB = Path(setting("GUILDWATCH_DB", "/data/calendar.db"))
-DB.parent.mkdir(parents=True, exist_ok=True)
-class ClosingConnection(sqlite3.Connection):
-    def __exit__(self,exc_type,exc_value,traceback):
-        try:return super().__exit__(exc_type,exc_value,traceback)
-        finally:self.close()
+from database import SQLiteBackend, require_sqlite_application
+require_sqlite_application()
+_backend = SQLiteBackend(DB)
 def connect():
-    db = sqlite3.connect(DB, timeout=15,factory=ClosingConnection)
-    db.execute("PRAGMA foreign_keys=ON")
-    return db
+    return _backend.connect()
 with connect() as db:
     db.execute("CREATE TABLE IF NOT EXISTS snapshots (realm TEXT, guild TEXT, exported INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(realm,guild))")
 

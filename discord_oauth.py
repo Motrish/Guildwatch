@@ -202,6 +202,8 @@ def install(bp, app, connect, rate, write_user, require_login):
                     return back("Gildenzugang oder Konfiguration wurde geändert.")
                 if db.execute("SELECT 1 FROM discord_account_links WHERE subject=? OR discord_id=?",(subject,did)).fetchone():
                     return back("Dieses Discord- oder Battle.net-Konto ist bereits verknüpft.")
+                from raid_signup import guest_cleanup
+                guest_cleanup(db,did,uid=user["id"],limit=app.config["GUILD_STORAGE_LIMIT"])
                 db.execute("INSERT INTO discord_account_links VALUES (?,?,?,?)",(subject,did,username,int(time.time())))
                 db.execute("INSERT INTO discord_oauth_profiles VALUES (?,?,?,?)",(did,avatar,verified,int(time.time())))
                 db.execute("DELETE FROM discord_link_codes WHERE discord_id=?",(did,))
