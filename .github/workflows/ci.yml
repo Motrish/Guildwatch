@@ -33,6 +33,11 @@ jobs:
           python-version: '3.13'
       - run: pip install -r requirements.txt -r requirements-cache.txt
       - run: for file in scripts/*.sh; do bash -n "$file" || exit 1; done
+      - name: Verify systemd backup unit syntax and schedules
+        run: |
+          systemd-analyze verify deploy/systemd/guildwatch-backup{,-monitor}.{service,timer}
+          systemd-analyze calendar --iterations=4 '*-*-* 00,06,12,18:00:00 UTC'
+          systemd-analyze calendar --iterations=4 '*-*-* *:00,15,30,45:00 UTC'
       - name: Run all tests in an isolated PostgreSQL schema
         run: python tests/postgres_application.py
         env:
@@ -149,7 +154,30 @@ jobs:
             exit 1
           fi
           test -z "$(docker ps -aq --filter label=org.guildwatch.recovery=disposable)"
+          # Real scheduled backup and integrity monitoring in a private directory.
+          scheduled="$tmp/scheduled"
+          install -d -m 0700 "$scheduled"
+          old="$scheduled/guildwatch-20200101T000000Z-OLD12345.dump"
+          cp "$archive" "$old"
+          chmod 600 "$old"
+          touch -d '31 days ago' "$old"
+          python scripts/scheduled-postgres-backup.py run --checkout "$PWD" --directory "$scheduled"
+          test ! -e "$old"
+          python scripts/scheduled-postgres-backup.py check --directory "$scheduled"
+          # Preserve an expired archive when the next backup fails.
+          cp "$archive" "$old"
+          chmod 600 "$old"
+          touch -d '31 days ago' "$old"
           "${compose[@]}" stop postgres
+          if python scripts/scheduled-postgres-backup.py run --checkout "$PWD" --directory "$scheduled"; then
+            echo "Scheduled backup unexpectedly succeeded with PostgreSQL stopped" >&2
+            exit 1
+          fi
+          test -s "$old"
+          if python scripts/scheduled-postgres-backup.py check --directory "$scheduled"; then
+            echo "Failed backup was not detected" >&2
+            exit 1
+          fi
           code=$(curl --max-time 20 -sS -o "$tmp/health" -w '%{http_code}' http://127.0.0.1:8081/health)
           echo "Health status with PostgreSQL stopped: $code"
           test "$code" = 503
