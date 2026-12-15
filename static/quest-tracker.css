@@ -122,3 +122,5 @@ main.wrap.tracker-wide{width:min(1440px,calc(100% - 64px))}
 .tracker-material-line .tracker-art,.tracker-item .tracker-art,.tracker-stage-list .tracker-art{width:2rem;height:2rem}
 .tracker-stage-list>div>span{flex:1}
 .tracker-crafter-quests{display:grid;gap:.4rem;border-top:1px solid var(--line);padding-top:.6rem;font-size:.85rem}
+
+.tracker-access-confirmed{display:block;font-size:1.05rem;overflow-wrap:anywhere;line-height:1.4}

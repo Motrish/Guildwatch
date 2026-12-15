@@ -16,7 +16,7 @@
 <details class="tracker-expander" open>
 <summary class="panel tracker-banner">
 <div class="tracker-heading">{% if legendary %}{{original_icon('item',266153)}}{% else %}{{tracker_icon(icon)}}{% endif %}<div><h2>{{title}}</h2><span class="muted">{{('Legendäre Questreihe' if legendary else 'Raidzugang')|ui}}</span></div></div>
-<div class="tracker-banner-progress"><span class="muted">{% if t.known or t.done %}{{t.done}} / {{t.total}} {{'nachgewiesene Schritte'|ui}}{% else %}{{'Questdaten fehlen oder sind unvollständig.'|ui}}{% endif %}</span><div class="tracker-meter">{{bar(t)}}<strong>{{t.percent ~ ' %' if t.percent is not none else ('Unbekannt'|ui)}}</strong></div></div>
+<div class="tracker-banner-progress"><span class="muted">{% if t.known or t.done %}{{t.done}} / {{t.total}} {{'nachgewiesene Schritte'|ui}}{% else %}{{'Questdaten fehlen oder sind unvollständig.'|ui}}{% endif %}</span>{% if t.finished %}<strong class="tracker-access-confirmed tracker-complete">✓ {{'Zugangsquest abgeschlossen'|ui}}</strong>{% else %}<div class="tracker-meter">{{bar(t)}}<strong>{{t.percent ~ ' %' if t.percent is not none else ('Unbekannt'|ui)}}</strong></div>{% endif %}</div>
 <span class="tracker-chevron" aria-hidden="true">⌄</span>
 </summary>
 <section class="panel tracker-path-panel">
@@ -50,10 +50,11 @@
 <section class="panel tracker-detail-panel">
 {% set active=t.steps|selectattr('state','equalto','active')|list %}
 {% set remaining=t.steps|selectattr('state','equalto','open')|list %}
-{% set focus=(active|first) if active else ((remaining|first) if remaining else none) %}
-<div class="tracker-panel-heading"><div class="tracker-heading">{% if legendary and focus %}{{original_icon(focus.media_kind,focus.media_id)}}{% else %}{{tracker_icon(focus.icon if focus else 'inv_scroll_03')}}{% endif %}<div><h2>{{focus.name if focus else ('Questdetails'|ui)}}</h2><span class="muted">{{('Aktive Quest' if active else 'Offener Questschritt' if focus else 'Questfortschritt')|ui}}</span></div></div>{% if focus %}<span class="tracker-status">{{status_names[focus.state]|ui}}</span>{% endif %}</div>
+{% set focus=none if t.finished else ((active|first) if active else ((remaining|first) if remaining else none)) %}
+<div class="tracker-panel-heading"><div class="tracker-heading">{% if legendary and focus %}{{original_icon(focus.media_kind,focus.media_id)}}{% else %}{{tracker_icon(focus.icon if focus else 'inv_scroll_03')}}{% endif %}<div><h2>{{focus.name if focus else ('Questdetails'|ui)}}</h2><span class="muted">{{('Raidzugang' if t.finished else 'Aktive Quest' if active else 'Offener Questschritt' if focus else 'Questfortschritt')|ui}}</span></div></div>{% if focus %}<span class="tracker-status">{{status_names[focus.state]|ui}}</span>{% endif %}</div>
 {% if focus %}
 <div class="tracker-detail-row"><span>{{'Quest-ID'|ui}}</span><a href="https://www.wowhead.com/forever/quest={{focus.id}}" target="_blank" rel="noopener noreferrer">#{{focus.id}} · Wowhead ↗</a></div>
+{% elif t.finished %}<p class="tracker-complete">{{'Zugangsquest abgeschlossen'|ui}}</p><p class="muted">{{'Weitere Questabschlüsse sind nicht erforderlich, um den bereits nachgewiesenen Zugang anzuzeigen.'|ui}}</p>
 {% elif t.known and t.done==t.total and t.total %}<p class="tracker-complete">{{'Alle erfassten Schritte abgeschlossen.'|ui}}</p>
 {% else %}<p class="muted">{{'Keine verlässlichen offenen Questschritte bekannt.'|ui}}</p>{% endif %}
 {% if legendary %}

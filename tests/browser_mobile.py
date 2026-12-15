@@ -294,6 +294,10 @@ try:
             visit(tracker_path+"attunement")
             assert page.locator(".tracker-step").count()==16
             assert page.locator(".tracker-step.tracker-done").count()==1
+            assert page.locator(".tracker-banner .tracker-access-confirmed").is_visible()
+            assert page.locator(".tracker-banner progress").count()==0
+            assert page.locator(".tracker-detail-panel .tracker-status").count()==0
+            assert page.locator(".tracker-detail-panel .tracker-complete").is_visible()
             if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"attunement-{width}.png"),full_page=True,animations="disabled")
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=quests")
             assert page.locator(".quest-active .quest-entry").count()==1
