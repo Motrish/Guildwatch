@@ -10,6 +10,7 @@ from discord_oauth import config as discord_config
 from warcraft_logs import config as wcl_config
 from armory_v2 import identity
 from security import audit
+from backup_status import read_backup_status, format_archive_size
 
 COMPONENTS={"armory_worker","discord_gateway","discord_board","discord_news","discord_reminders","roster_manual","wcl_probe"}
 STATES={"ok","error","skipped","pending","imported","fresh","cooldown","budget","disabled","unconfigured","invalid","unavailable","changed","unsupported","testing","disconnected"}
@@ -106,4 +107,6 @@ def install(bp,app,connect,write_owner):
             return redirect(url_for("portal.system_diagnostics"),code=303)
         with connect() as db:
             data=collect(db,g.site_id)
+        data["backup"]=read_backup_status(data["now"])
+        data["backup"]["size_label"]=format_archive_size(data["backup"]["archive_bytes"])
         return render_template("portal.html",view="diagnostics",diag=data)

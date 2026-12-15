@@ -201,8 +201,9 @@ def backup(directory, checkout):
             raise BackupError(stage + "_failed") from exc
 
 
-def monitor(directory):
-    data = read_state(directory)
+def monitor(directory, data=...):
+    if data is ...:
+        data = read_state(directory)
     if data is None or data["last_success"] is None:
         raise BackupError("no_successful_backup")
     if data["status"] == "failed":
@@ -223,6 +224,99 @@ def monitor(directory):
             "attempt_status": data["status"]}
 
 
+
+PUBLIC_STATE = "status.json"
+INTERVAL = 6 * 3600
+PUBLIC_ERRORS = frozenset({
+    "no_successful_backup", "last_attempt_failed", "invalid_backup_clock",
+    "backup_attempt_overdue", "backup_stale", "archive_integrity_failed",
+    "archive_missing", "archive_empty", "archive_changed", "file_not_private",
+    "invalid_state", "directory_must_be_absolute", "directory_must_not_be_symlink",
+    "directory_not_private", "status_unavailable",
+})
+
+
+def public_directory(path, private):
+    path = Path(path)
+    private = Path(private).resolve()
+    if (not path.is_absolute() or path.resolve() != path or path == private
+            or path in private.parents or private in path.parents):
+        raise BackupError("unsafe_status_directory")
+    info = path.stat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise BackupError("unsafe_status_directory")
+    # Dedicated metadata directory only. Never expose an existing collection of files.
+    for entry in path.iterdir():
+        if entry.name != PUBLIC_STATE and not entry.name.startswith(".status-"):
+            raise BackupError("status_directory_not_dedicated")
+    return path
+
+
+def next_regular(now):
+    # Host-only query. No systemd access from the web application.
+    try:
+        active = subprocess.run(
+            ["systemctl", "is-active", "--quiet", "guildwatch-backup.timer"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+        ).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        active = False
+    return (now // INTERVAL + 1) * INTERVAL if active else 0
+
+
+def write_public(directory, payload):
+    fd, temp = tempfile.mkstemp(prefix=".status-", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(payload, file, sort_keys=True)
+            file.write("\n")
+            file.flush()
+            os.fchmod(file.fileno(), 0o644)
+            os.fsync(file.fileno())
+        os.replace(temp, directory / PUBLIC_STATE)
+        sync_directory(directory)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def check_and_publish(private, destination):
+    destination = public_directory(destination, private)
+    data = None
+    result = None
+    reason = ""
+    integrity = "unknown"
+    try:
+        directory = private_directory(private)
+        data = read_state(directory)
+        result = monitor(directory, data)
+        integrity = "verified"
+    except (BackupError, OSError, ValueError, RuntimeError) as exc:
+        reason = str(exc) if isinstance(exc, BackupError) else (
+            "archive_missing" if isinstance(exc, FileNotFoundError) and data else "status_unavailable"
+        )
+        if reason not in PUBLIC_ERRORS:
+            reason = "status_unavailable"
+        if reason in ("archive_missing", "archive_integrity_failed", "archive_empty", "archive_changed", "file_not_private"):
+            integrity = "failed"
+    now = int(time.time())
+    success = (data or {}).get("last_success") or {}
+    # Construct an explicit projection. Never serialize private state or exception text.
+    payload = {
+        "schema": 1, "checked_at": now,
+        "last_success_at": success.get("finished", 0),
+        "last_started_at": success.get("started", 0),
+        "archive_bytes": success.get("bytes", 0),
+        "next_scheduled_at": next_regular(now),
+        "attempt": (data or {}).get("status", "unknown"),
+        "integrity": integrity, "error": reason,
+    }
+    write_public(destination, payload)
+    if reason:
+        raise BackupError(reason)
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("run", "check"))
@@ -233,8 +327,12 @@ def main(argv=None):
         parser.error("--checkout required for run")
     os.umask(0o077)
     try:
-        directory = private_directory(args.directory)
-        result = backup(directory, args.checkout) if args.action == "run" else monitor(directory)
+        destination = os.environ.get("GUILDWATCH_BACKUP_STATUS_DIRECTORY")
+        if args.action == "check" and destination:
+            result = check_and_publish(args.directory, destination)
+        else:
+            directory = private_directory(args.directory)
+            result = backup(directory, args.checkout) if args.action == "run" else monitor(directory)
     except (BackupError, OSError, ValueError, RuntimeError) as exc:
         # Only known constant error codes or exception classes; never raw paths or SQL.
         reason = str(exc) if isinstance(exc, BackupError) else type(exc).__name__
