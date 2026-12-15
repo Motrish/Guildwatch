@@ -106,6 +106,32 @@ jobs:
           with connect() as db:
               assert claim(db, "armory")
           PYTHON
+          # Start the actual external service, stop it, and verify independent web/bot reads.
+          "${compose[@]}" up -d --build worker
+          worker_id=$("${compose[@]}" ps -q worker)
+          test -n "$worker_id"
+          for i in $(seq 1 30); do
+            if "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
+          from worker_jobs import status
+          with connect() as db:
+              assert any(job["last_success"] > 0 for job in status(db))
+          PYTHON
+            then break; fi
+            sleep 2
+          done
+          "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
+          from worker_jobs import status
+          with connect() as db:
+              assert any(job["last_success"] > 0 for job in status(db))
+          PYTHON
+          "${compose[@]}" stop worker
+          wait_health
+          "${compose[@]}" --profile discord run -T --no-deps --rm discord-bot python -c 'from discord_bot import configs; assert configs() == []'
+          "${compose[@]}" up -d worker
+          test "$(docker inspect "$("${compose[@]}" ps -q worker)" --format '{{.State.Running}}')" = true
+          "${compose[@]}" stop worker
           test "$(docker inspect "$("${compose[@]}" ps -q postgres)" --format '{{len .HostConfig.PortBindings}}')" = 0
           echo "Checking native persistence before outage"
           "${compose[@]}" exec -T guildwatch python - <<'PYTHON'

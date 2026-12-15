@@ -20,3 +20,5 @@ The importer validates integrity and foreign keys in SQLite and writes all Postg
 ## Rollback
 
 Before PostgreSQL accepts new writes, stop the new services and start the previous configuration against the preserved SQLite volume. Validate health, a known login, one raid and a feed before reopening. If PostgreSQL has accepted writes, preserve a PostgreSQL backup and use a verified PostgreSQL restore or a deliberate reconciliation of the new writes before switching back. Restoring the old SQLite snapshot would otherwise lose those changes.
+
+The importer rejects additional target relations even if they are empty: only tables defined by the versioned PostgreSQL schema are accepted. CI reports synthetic backup and import/start elapsed time and rehearses reopening a separate SQLite copy. These timings and row-parity checks are not a target-host RPO/RTO guarantee; the representative restore and operator objectives are still required.

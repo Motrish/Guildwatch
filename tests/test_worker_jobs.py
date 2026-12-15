@@ -124,3 +124,15 @@ class PostgreSQLLeaseTests(LeaseContract, unittest.TestCase):
         self.addCleanup(self.backend.close)
         from postgres_schema import initialize
         initialize(self.backend)
+
+
+class EmbeddedSchedulerGuardTests(unittest.TestCase):
+    def test_external_mode_starts_no_gunicorn_background_threads(self):
+        import runpy
+        from unittest.mock import Mock, patch
+        config = runpy.run_path(str(Path(__file__).resolve().parents[1]/"gunicorn.conf.py"))
+        with patch.dict(os.environ, {"GUILDWATCH_WORKER_MODE":"external"}):
+            thread = Mock(side_effect=AssertionError("Embedded thread started"))
+            config["post_worker_init"].__globals__["Thread"] = thread
+            config["post_worker_init"](Mock())
+            thread.assert_not_called()

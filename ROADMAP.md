@@ -110,7 +110,7 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 | Phase | Issue | Abhängigkeiten | Status |
 |---|---|---|---|
 | 1 Datenbankschicht | #170 | Baseline #81/#86 parallel | In `main` über #177. |
-| 2 PostgreSQL/Compose und SQL-Portierung | #171 | #170 | #178 mit produktionsnahen Startpfaden, Schema-Upgrade und Regressionen auf beiden Datenbanken. |
+| 2 PostgreSQL/Compose und SQL-Portierung | #171 | #170 | In `main` über #178, CI #649; produktive Umschaltung weiterhin gesperrt. |
 | 3 Migration und Rollback | #172 | #171; #48/#107 | #181 mit Postgres-Import, Datenparität, Fehler-Injektion und isoliertem Restore. |
 | 4 Worker | #173 | #171 | #182 mit Leases, PostgreSQL-Compose und Staleness-Diagnose. |
 | 5 Redis/Valkey optional | #174 | #171/#173/#175 | #185. Der Cache bleibt nach der Latenzmessung deaktiviert. |

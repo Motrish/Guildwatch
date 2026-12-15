@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -60,7 +61,9 @@ class SQLiteToPostgresTests(unittest.TestCase):
             offline = Path(tmp) / "offline.db"
             env = dict(os.environ, GUILDWATCH_DB_BACKEND="sqlite", GUILDWATCH_DB=str(source))
             subprocess.run([sys.executable, "-c", SEED], env=env, cwd=ROOT, timeout=30, check=True)
+            start = time.monotonic()
             backup(source, offline)
+            backup_ms = (time.monotonic()-start)*1000
             original = offline.read_bytes()
             dsn = os.environ["GUILDWATCH_TEST_POSTGRES_DSN"]
             schema = "gw_restore_" + uuid.uuid4().hex
@@ -68,6 +71,16 @@ class SQLiteToPostgresTests(unittest.TestCase):
                 admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
                 try:
                     target = make_conninfo(dsn, options="-c search_path=" + schema)
+                    # A foreign empty table must not be accepted, even if a
+                    # matching source table happens to exist.
+                    with psycopg.connect(target) as db:
+                        db.execute("CREATE TABLE unrelated_fixture(id BIGINT)")
+                    with self.assertRaisesRegex(ValueError, "unexpected or missing relations"):
+                        migration.migrate(offline, target, apply=True)
+                    with psycopg.connect(target) as db:
+                        self.assertIsNone(db.execute("SELECT to_regclass('guilds')").fetchone()[0])
+                        self.assertIsNotNone(db.execute("SELECT to_regclass('unrelated_fixture')").fetchone()[0])
+                        db.execute("DROP TABLE unrelated_fixture")
                     before = migration.migrate(offline, target)
                     self.assertEqual(before["users"]["rows"], 1)
                     self.assertEqual(before["site_binary_config"]["rows"], 1)
@@ -84,11 +97,35 @@ class SQLiteToPostgresTests(unittest.TestCase):
                             migration.migrate(offline, target, apply=True)
                     with psycopg.connect(target) as db:
                         self.assertIsNone(db.execute("SELECT to_regclass('guilds')").fetchone()[0])
+                    start = time.monotonic()
                     self.assertEqual(migration.migrate(offline, target, apply=True), before)
                     with self.assertRaisesRegex(ValueError, "Target is not empty"):
                         migration.migrate(offline, target, apply=True)
                     env.update(GUILDWATCH_DB_BACKEND="postgresql", GUILDWATCH_DATABASE_URL=target)
                     subprocess.run([sys.executable, "-c", RESTORE], env=env, cwd=ROOT, timeout=30, check=True)
+                    recovery_ms = (time.monotonic()-start)*1000
                     self.assertEqual(offline.read_bytes(), original)
+                    print(f"Isolated synthetic recovery: backup_ms={backup_ms:.1f}, import_and_start_ms={recovery_ms:.1f}, missing_rows=0")
+                    # Rehearse the pre-new-writes rollback on a separate copy.
+                    # RESTORE's new user was a test write in the disposable
+                    # target; never imply that reversing real new writes is safe.
+                    import shutil
+                    restored = Path(tmp) / "restored-sqlite.db"
+                    shutil.copyfile(offline, restored)
+                    rollback_env = dict(env, GUILDWATCH_DB_BACKEND="sqlite", GUILDWATCH_DB=str(restored))
+                    rollback_env.pop("GUILDWATCH_DATABASE_URL", None)
+                    rollback_env.pop("GUILDWATCH_DATABASE_URL_FILE", None)
+                    subprocess.run([sys.executable, "-c", """
+from app import app,connect
+app.config.update(TESTING=True, SESSION_COOKIE_SECURE=False)
+client=app.test_client()
+with client.session_transaction() as session:
+    session['sid']='fixture-session'
+assert client.get('/settings/account').status_code==200
+assert 'Prüfraid' in client.get('/guild/g/calendar.ics').get_data(as_text=True)
+with connect() as db:
+    assert db.execute("SELECT value FROM portal_config WHERE name='site_logo'").fetchone()[0]==bytes([0,255,42])
+    assert db.execute('SELECT count(*) FROM users').fetchone()[0]==1
+"""], env=rollback_env, cwd=ROOT, timeout=30, check=True)
                 finally:
                     admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
