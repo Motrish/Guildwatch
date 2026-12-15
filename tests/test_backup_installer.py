@@ -16,6 +16,8 @@ spec.loader.exec_module(installer)
 
 class InstallerTests(unittest.TestCase):
     def setUp(self):
+        old_umask = os.umask(0o077)
+        self.addCleanup(os.umask, old_umask)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
@@ -73,6 +75,7 @@ class InstallerTests(unittest.TestCase):
                 "Id": args[-1], "Image": self.image,
                 "Config": {"Labels": {
                     "com.docker.compose.project": "guildwatch",
+                    "com.docker.compose.config-hash": "fixture-hash",
                     "com.docker.compose.service": "guildwatch" if web else "postgres",
                     "com.docker.compose.project.working_dir": str(self.checkout),
                     "com.docker.compose.project.config_files": str(self.checkout / "compose.yaml")+","+str(self.checkout / "custom.yaml"),
@@ -84,7 +87,9 @@ class InstallerTests(unittest.TestCase):
         elif args[:3] == ["docker", "image", "inspect"]:
             output = self.image
         elif args[:2] == ["docker", "compose"]:
-            if "config" in args:
+            if "config" in args and "--hash" in args:
+                output = "guildwatch fixture-hash\n"
+            elif "config" in args:
                 candidate = "--env-file" in args
                 config = self.after if candidate or self.mounted else self.before
                 if candidate and self.bad_config:
@@ -106,6 +111,8 @@ class InstallerTests(unittest.TestCase):
         elif args[0] == "/usr/bin/python3":
             if "check" in args:
                 code = 0 if self.backup_valid else 1
+        elif args[:3] == ["systemctl", "show", "--property=FragmentPath"]:
+            output = str(self.units / args[-1]) + "\n"
         elif args[:3] == ["systemctl", "start", "guildwatch-backup.service"]:
             self.backup_valid = True
         elif args[0] != "systemctl":
@@ -167,7 +174,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(env.read_bytes(), b"COMPOSE_PROJECT_NAME=other\n")
 
     def test_refuse_unrelated_status_files_and_unmanaged_archives(self):
-        self.public.mkdir(mode=0o755)
+        installer.ensure_directory(self.public, 0o755)
         (self.public / "private.txt").write_text("fixture")
         with self.assertRaisesRegex(installer.InstallError, "status_directory_not_dedicated"):
             self.i.install()
@@ -218,3 +225,12 @@ class InstallerTests(unittest.TestCase):
                 installer.trusted_path(self.checkout)
         finally:
             self.trust.start()
+
+
+    def test_existing_custom_unit_is_not_overwritten(self):
+        unit = self.units / installer.UNITS[0]
+        unit.write_text("# local customization\n")
+        with self.assertRaisesRegex(installer.InstallError, "custom_systemd_unit_requires_review"):
+            self.i.install()
+        self.assertEqual(unit.read_text(), "# local customization\n")
+        self.assertEqual((self.checkout / ".env").read_bytes(), self.raw)
