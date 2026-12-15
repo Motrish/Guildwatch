@@ -191,6 +191,7 @@ def install(app, connect):
             permission="events"
         elif permission=="guild_visibility":
             return rank_permissions.allows(db,obj["id"],user["id"],permission,2) is True
+        if rank_permissions.revision(db,obj["id"]):return False
         required_role = delegated_roles.get(permission)
         if not required_role or not obj["approved"]:
             return False
@@ -729,7 +730,7 @@ def install(app, connect):
         available = dashboard_layout.available(
             calendar=calendar, characters=bool(obj and obj["approved"]),
             gear=bool(roster and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
-            professions=bool(roster), raid_activity=bool(calendar and "signups" not in g.disabled),
+            professions=bool(roster and rank_read(obj,"recipes_read")), raid_activity=bool(calendar and "signups" not in g.disabled),
             guild_activity=bool(view and event_access(obj)))
         return available, []
 
@@ -1175,7 +1176,7 @@ def install(app, connect):
         from armory_v2 import SECTIONS, section_data, history, attach_layouts, record_stats, stat_history, equipment_layout
         visibility=one("SELECT public_sections FROM armory_visibility WHERE guild_id=?",(gid,))
         permitted=set(SECTIONS)|{"gear"} if privileged or own else set(json.loads(visibility["public_sections"])) if visibility else {"gear","character-media"}
-        if not (privileged or own or recipes_visible(obj)):permitted.discard("professions")
+        if not (privileged or recipes_visible(obj) or (own and rank_read(obj,"recipes_read"))):permitted.discard("professions")
         # Completed quest data is controlled by the same quest visibility setting.
         if "quests" in permitted:permitted.add("quests/completed")
         else:permitted.discard("quests/completed")
@@ -1336,6 +1337,7 @@ def install(app, connect):
               WHERE c.user_id=? AND g.approved=1 AND g.calendar=1 AND g.names=1 AND g.statuses=1
               ORDER BY g.id,c.character_key""",(uid,)):
                 if not member_of(db,row["guild_id"],uid) or rank_permissions.allows(db,row["guild_id"],uid,"events_read") is False:continue
+                if rank_permissions.revision(db,row["guild_id"]) and not db.execute("SELECT 1 FROM bnet_claims WHERE guild_id=? AND user_id=? AND character_key=?",(row["guild_id"],uid,row["character_key"])).fetchone():continue
                 if row["guild_id"] not in groups:groups[row["guild_id"]]=(row,set())
                 groups[row["guild_id"]][1].add(row["character_key"])
             for gid,(obj,keys) in groups.items():
@@ -1491,7 +1493,7 @@ def install(app, connect):
 
     def signup_access(db,obj,user):
         decision=rank_permissions.allows(db,obj["id"],user["id"],"events_signup",2)
-        return bool((decision is None or decision) and (user["admin"] or member_of(db,obj["id"],user["id"])))
+        return bool((decision is None or decision) and rank_permissions.allows(db,obj["id"],user["id"],"events_read") is not False and (user["admin"] or member_of(db,obj["id"],user["id"])))
 
     @bp.post("/guild/<gid>/events/respond")
     @bp.post("/guild/events/respond")
@@ -1622,6 +1624,7 @@ def install(app, connect):
                 event.update(title=title, description=description, eventType=kind,raidLead=lead,
                              startTime=local.isoformat(timespec="seconds"), revision=event["revision"]+1, capacity=capacity, signupDeadline=deadline,roleLimits=limits,reminderMinutes=reminder)
                 if repeats>1:
+                    if not has_guild_permission(db,obj,session_record(db),"events_series"):abort(404)
                     for n in range(1,repeats):
                         try:
                             occurrence=local+dt.timedelta(days=n*interval)
@@ -1839,6 +1842,7 @@ def install(app, connect):
             obj=db.execute("SELECT * FROM guilds WHERE id=?",(gid,)).fetchone()
             if not obj or not obj["approved"] or not obj["calendar"] or not obj["names"] or not obj["statuses"]:abort(404)
             if rank_permissions.allows(db,gid,current["id"],"events_read") is False:abort(404)
+            if rank_permissions.revision(db,gid) and not db.execute("SELECT 1 FROM bnet_claims WHERE guild_id=? AND user_id=? AND character_key=?",(gid,current["id"],character.casefold())).fetchone():abort(404)
             if obj["visibility"]=="private" and not member_of(db,gid,current["id"]):abort(404)
             if db.execute("SELECT count(*) FROM personal_feeds WHERE user_id=?",(current["id"],)).fetchone()[0]>=100:abort(429)
             db.execute("INSERT INTO personal_feeds VALUES (?,?,?,?,?)",(digest(token),gid,g.user["id"],character,int(time.time())))
@@ -1850,6 +1854,8 @@ def install(app, connect):
         if not row: abort(404)
         obj=guild(row["guild_id"])
         if not personal_allowed(obj,row["user_id"]): abort(404)
+        with connect() as db:
+            if rank_permissions.revision(db,obj["id"]) and not db.execute("SELECT 1 FROM bnet_claims WHERE guild_id=? AND user_id=? AND character_key=?",(obj["id"],row["user_id"],row["character"].casefold())).fetchone():abort(404)
         return feed(obj,row["character"])
     @bp.post("/account/revoke-calendar")
     @bp.post("/settings/account/revoke-calendar")

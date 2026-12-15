@@ -139,10 +139,13 @@ class PortalTest(unittest.TestCase):
             data.update(revision="1",perm_5_events_read="1",perm_5_events_create="1")
             self.assertEqual(self.c.post(path,data=data).status_code,303)
             self.assertEqual(member.get("/api/v1/guilds/g1/events").status_code,200)
+            self.assertEqual(member.get("/guild/recipes").status_code,404)
+            self.assertEqual(member.get("/guild/modules/loot").status_code,404)
             self.assertEqual(member.post(edit,data=create).status_code,404)
             data.update(revision="2",perm_5_events_create="2")
             self.assertEqual(self.c.post(path,data=data).status_code,303)
             self.assertEqual(member.get(edit).status_code,200)
+            self.assertEqual(member.post(edit,data=dict(create,repeat_count="2")).status_code,404)
             self.assertEqual(member.post(edit,data=create).status_code,302)
             event=next(e for e in self.c.get("/api/v1/guilds/g1/events").json["events"] if e["title"]=="Matrix raid")
             with connect() as db:

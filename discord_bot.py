@@ -391,6 +391,7 @@ class GuildsyncBot(discord.Client):
             await interaction.response.defer(ephemeral=private)
             result=await self.search(c,suche)
             if private and not self.recipe_actor_allowed(c,interaction.user.id):result="Kein Zugriff."
+            if not self.recipe_config(interaction.guild_id,interaction.channel_id):result="Kein Zugriff."
             if not private and not channel_publication(c,"recipes_read"):result="Kein Zugriff."
             await interaction.followup.send(result,ephemeral=private,allowed_mentions=MENTIONS)
         @self.tree.command(name="guildwatch-verknuepfen",description="Discord mit deinem Guildwatch-Konto verknüpfen")
