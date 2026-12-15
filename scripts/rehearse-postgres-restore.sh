@@ -83,6 +83,6 @@ stage=cleanup
 docker rm -fv "$container" >/dev/null 2>&1
 container=
 printf 'PASS: isolated PostgreSQL database restore utc=%s archive_bytes=%s tables_read=%s restore_ms=%s database_recovery_ms=%s\n' \
-    "$utc" "$(stat -c %s -- "$archive")" "$tables" \
+    "$utc" "$(stat -Lc %s -- "$archive")" "$tables" \
     "$((restore_finished-restore_started))" "$((finished-started))"
 echo 'Database-only rehearsal; application usability, source parity, off-host retrieval and incident RPO/RTO are not established.'
