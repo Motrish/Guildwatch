@@ -36,6 +36,27 @@ class RankPermissionTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):policy.save(self.db,"a",0,values)
         with self.assertRaises(ValueError):policy.save(self.db,"a",1,{})
 
+    def test_legacy_delegation_is_not_promoted_to_rank_grants(self):
+        self.db.executescript("""
+            CREATE TABLE portal_config(name TEXT PRIMARY KEY,value TEXT);
+            INSERT INTO portal_config VALUES ('site_preferences','{"calendar_ranks":[0,5]}');
+            CREATE TABLE guild_roles(guild_id TEXT,user_id INTEGER,role TEXT);
+            INSERT INTO guild_roles VALUES ('a',2,'raid_leader');
+            CREATE TABLE roster_visibility(guild_id TEXT,visible INTEGER);
+            CREATE TABLE recipe_visibility(guild_id TEXT,visible INTEGER);
+            CREATE TABLE guild_view_visibility(guild_id TEXT,module TEXT,visible INTEGER);
+        """)
+        initial=policy.matrix(self.db,"a")
+        for rank in (0,5):
+            for key in policy.EVENT_WRITES | {"events_signup","guild_visibility","discord_recipe","discord_reminders"}:
+                self.assertEqual(initial[rank,key],0,(rank,key))
+        with patch("rank_permissions.authoritative_rank",return_value=(5,)):
+            self.assertEqual(policy.migration_losses(self.db,"a",initial),[2])
+            policy.save(self.db,"a",0,initial)
+            self.assertFalse(policy.allows(self.db,"a",2,"events_create",2))
+            self.assertTrue(policy.allows(self.db,"a",1,"events_create",2))
+        self.assertFalse(policy.publication_allowed(self.db,"a","events_read"))
+
     def test_publication_stops_after_activation(self):
         self.assertTrue(policy.publication_allowed(self.db,"a","events_read"))
         values={(r,k):2 for r in (0,5) for k in policy.KEYS}

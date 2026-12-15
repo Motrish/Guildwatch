@@ -8,7 +8,7 @@ Discord shared channels cannot enforce per-user rank checks. Once active, tracke
 
 Warcraft Logs currently only implements a platform-admin credential test/configuration endpoint, not guild report browsing. Do not delegate OAuth secrets or platform settings to guild ranks. Guild ownership, identity-source configuration, key issuance and rank policy administration remain separate privileged operations.
 
-Draft limitations: legacy migration parity is not automatic, delegated module visibility is not exposed yet, and CI and end-to-end authorization coverage require completion.
+Rollout limitations: legacy migration parity is not automatic. Review live Discord channel history and verify Battle.net roster synchronization before activating the policy. Guest adoption after activation requires both current signup permission and a fresh proof of the specific character.
 
 ## Authoritative ranks
 

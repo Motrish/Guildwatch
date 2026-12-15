@@ -335,7 +335,12 @@ def guest_cleanup(db,discord_id,server=None,uid=None,limit=16*1024*1024):
         existing=db.execute("SELECT 1 FROM event_signups WHERE guild_id=? AND event_id=? AND (user_id=? OR character_key=?)",(gid,eid,uid,s["character_key"])).fetchone()
         person=next((p for p in choices(db,gid,uid) if p["character_key"]==s["character_key"]),None) if proof else None
         selected=SELECTABLE_SPECS.get(s["spec"])
-        if (event and proof and person and selected and selected["class_token"]==person["class_token"] and selected["roles"]==s["role"]
+        from rank_permissions import allows, revision as policy_revision, verified_character
+        permitted=not policy_revision(db,gid) or (
+            uid is not None and allows(db,gid,uid,"events_read") is True
+            and allows(db,gid,uid,"events_signup",2) is True
+            and verified_character(db,gid,uid,s["character_key"]))
+        if (permitted and event and proof and person and selected and selected["class_token"]==person["class_token"] and selected["roles"]==s["role"]
                 and not existing and link_member(db,gid,uid) and link_guild(db,s["server_id"])==gid
                 and not db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=? AND module='signups'",(gid,)).fetchone()
                 and not db.execute("SELECT 1 FROM hidden_events WHERE guild_id=? AND event_id=?",(gid,eid)).fetchone()

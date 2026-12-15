@@ -114,6 +114,23 @@ class DiscordGuestTests(unittest.TestCase):
             self.assertEqual(guest_cleanup(db,self.actor,uid=1)["adopted"],1)
             self.assertEqual(tuple(db.execute("SELECT user_id,name,status,spec FROM event_signups").fetchone()),(1,"Guestfixture",6,"shaman_restoration"))
             self.assertEqual(db.execute("SELECT count(*) FROM discord_raid_guests").fetchone()[0],0)
+    def test_active_policy_rejects_guest_adoption_without_fresh_character(self):
+        import time
+        from raid_signup import guest_cleanup
+        self.assertEqual(self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration"),"6")
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO character_claims VALUES ('g1','guestfixture',1,'Guestfixture')")
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'guestfixture','Guestfixture',?)",(int(time.time()),))
+            db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',100,'SHAMAN')")
+            db.execute("INSERT INTO bnet_claims VALUES ('g1','guestfixture',1,'eu',100)")
+            db.execute("INSERT INTO rank_permission_revisions VALUES ('g1',1)")
+            result=guest_cleanup(db,self.actor,uid=1)
+            self.assertEqual(result["adopted"],0)
+            self.assertEqual(result["withdrawn"],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],0)
+
     def test_link_preserves_existing_verified_signup(self):
         from raid_signup import guest_cleanup
         self.assertEqual(self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration"),"6")
