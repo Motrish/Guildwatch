@@ -193,8 +193,10 @@ class LiveQATests(unittest.TestCase):
             calls=[]
             def checked(report, client, issues, name, paths, *a, **kw):
                 calls.append((name,paths))
+                if name=="Existing authenticated session":
+                    return qa.Reply(200,email.message.Message(),b"",1)
                 return None
             with patch.object(qa,"check",side_effect=checked):
-                qa.run_http(args,args.url,self.report(),"")
+                qa.run_http(args,args.url,self.report(),"TEST_SESSION")
             expected=("/guild/events/series","/guild/g1/series") if extra else ("/guild/events/series",)
             self.assertIn(("Raid series",expected),calls)
