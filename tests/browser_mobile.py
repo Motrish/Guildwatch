@@ -363,6 +363,9 @@ try:
             page.get_by_role("button",name="Änderungen speichern").click()
         assert page.locator("html").get_attribute("data-theme")=="violet"
         assert not page.locator('[name="use_accent"]').is_checked()
+        with page.expect_navigation():
+            page.locator('nav.desktop-guild-tabs a[href="/settings/admin/modules"]').click()
+        assert page.url==origin+"/settings/admin/modules"
         page.locator('#modules input[type="checkbox"][value="loot"]').uncheck()
         with page.expect_navigation():
             page.get_by_role("button",name="Module speichern").click()
