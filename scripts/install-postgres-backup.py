@@ -6,6 +6,7 @@ import copy
 import fcntl
 import json
 import os
+import pwd
 from pathlib import Path
 import re
 import stat
@@ -174,6 +175,20 @@ def set_env(raw, changes, replace_keys=()):
     return "".join(lines).encode("utf-8")
 
 
+def host_environment(raw, values):
+    _, entries = env_lines(raw)
+    if set(entries) - set(values):
+        raise InstallError("unsupported_backup_environment")
+    # systemd EnvironmentFile is not shell/Compose dotenv syntax.
+    # Require exact plain assignments for existing managed values.
+    for line in (raw or b"").decode("utf-8").splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            key = line.split("=", 1)[0]
+            if key not in values or line != key + "=" + entries[key][1]:
+                raise InstallError("unsupported_backup_environment")
+    return set_env(raw, values)
+
+
 def compose_env(raw, files, checkout, project, public):
     _, entries = env_lines(raw)
     if "COMPOSE_PATH_SEPARATOR" in entries and entries["COMPOSE_PATH_SEPARATOR"][1] != ":":
@@ -251,7 +266,7 @@ class Installer:
         self.envfile = self.checkout / ".env"
         # Match the root systemd service's normal local Docker context.
         self.env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-                    "HOME": str(Path.home()), "LANG": "C.UTF-8"}
+                    "HOME": pwd.getpwuid(os.geteuid()).pw_dir, "LANG": "C.UTF-8"}
         self.stage = "preflight"
 
     def run(self, args, check=True, timeout=60):
@@ -331,6 +346,14 @@ class Installer:
         self.compose("exec", "-T", "guildwatch", "python", "-c", SUPPORT)
         self.healthy()
         mounted = self.mount_present(web)
+        for info in (web, pg):
+            for mount in info.get("Mounts", []):
+                if mount.get("Type") == "bind" and mount.get("Destination") != TARGET:
+                    source = Path(mount["Source"]).resolve()
+                    if overlap(source, self.private) or overlap(source, self.public):
+                        raise InstallError("backup_directory_exposed")
+                elif mount.get("Destination") == TARGET and info is not web:
+                    raise InstallError("unsafe_running_status_mount")
         labels = web["Config"]["Labels"]
         # Explicit COMPOSE_FILE entries take precedence. Otherwise preserve
         # the file set recorded on the deployed container; config comparison
@@ -341,14 +364,11 @@ class Installer:
         new_env = compose_env(raw, files, self.checkout, self.project, self.public)
         host_env = self.config_dir / "backup.env"
         old_host_env = read_file(host_env, optional=True)
-        _, host_entries = env_lines(old_host_env)
         host_values = {"GUILDWATCH_BACKUP_CHECKOUT": str(self.checkout),
                        "GUILDWATCH_BACKUP_DIRECTORY": str(self.private),
                        "GUILDWATCH_BACKUP_STATUS_DIRECTORY": str(self.public),
                        "COMPOSE_PROJECT_NAME": self.project}
-        if set(host_entries) - set(host_values):
-            raise InstallError("unsupported_backup_environment")
-        new_host_env = set_env(old_host_env, host_values)
+        new_host_env = host_environment(old_host_env, host_values)
         # Read and validate all installation sources before replacing anything.
         script = read_file(self.checkout / "scripts/scheduled-postgres-backup.py")
         unit_data = {name: read_file(self.checkout / "deploy/systemd" / name) for name in UNITS}
@@ -382,8 +402,8 @@ class Installer:
         changed |= atomic_write(self.lib / "scheduled-postgres-backup.py", script, 0o755)
         for name, data in unit_data.items():
             changed |= atomic_write(self.units / name, data, 0o644)
-        if changed:
-            self.systemctl("daemon-reload")
+        # Reload even on reruns after a previously interrupted installation.
+        self.systemctl("daemon-reload")
         self.stage = "initial_backup"
         # A healthy existing backup must not trigger an extra dump on reruns.
         local_check = self.run(["/usr/bin/python3", str(self.lib / "scheduled-postgres-backup.py"),
@@ -417,8 +437,8 @@ class Installer:
         self.stage = "timer_activation"
         self.systemctl("enable", "--now", *TIMERS)
         self.systemctl("start", "guildwatch-backup-monitor.service", timeout=650)
-        self.systemctl("is-active", "--quiet", *TIMERS)
         for timer in TIMERS:
+            self.systemctl("is-active", "--quiet", timer)
             self.systemctl("is-enabled", "--quiet", timer)
         self.stage = "status_verification"
         self.compose("exec", "-T", "guildwatch", "python", "-c", VERIFY_STATUS)
