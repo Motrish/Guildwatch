@@ -112,3 +112,65 @@ class BackupStatusTests(unittest.TestCase):
     def test_size(self):
         self.assertEqual(web.format_archive_size(0), "–")
         self.assertEqual(web.format_archive_size(1024), "1.0 KiB")
+
+
+    def test_history_projection_statistics_and_legacy(self):
+        self.state["history_since"] = self.now-host.RETENTION
+        self.state["history"] = [
+            dict(started=self.now-host.RETENTION-1, finished=self.now-host.RETENTION,
+                 duration_ms=1, bytes=100, status="ok", error=""),
+            dict(started=self.now-300, finished=self.now-299,
+                 duration_ms=1000, bytes=1024, status="ok", error=""),
+            dict(started=self.now-200, finished=self.now-199,
+                 duration_ms=2000, bytes=0, status="failed", error="dump"),
+            dict(started=self.now-150, finished=0,
+                 duration_ms=None, bytes=0, status="interrupted", error="interrupted"),
+        ]
+        host.write_state(self.private, self.state)
+        self.publish()
+        raw = json.loads(self.path.read_text())
+        self.assertEqual(raw["schema"], 2)
+        self.assertEqual(len(raw["history"]), 3)
+        self.assertTrue(all(set(r) == host.HISTORY_KEYS for r in raw["history"]))
+        data = web.read_backup_status(self.now)
+        summary = web.summarize_history(data, self.now)
+        self.assertEqual((summary["total"], summary["successes"], summary["failures"]), (3, 1, 2))
+        self.assertEqual(summary["rate"], "33.3%")
+        self.assertEqual(summary["average_duration"], "1.0 s")
+        self.assertEqual(summary["errors"]["dump"], 1)
+        self.assertEqual(summary["errors"]["interrupted"], 1)
+        self.assertEqual(summary["rows"][0]["duration_label"], "–")
+        self.assertFalse(summary["partial"])
+        # The reader also enforces a rolling window when the exporter stops.
+        later = web.read_backup_status(self.now+web.HISTORY_WINDOW)
+        self.assertEqual(later["history"], [])
+        self.assertEqual(later["error"], "monitor_stale")
+        raw.pop("history")
+        raw.pop("history_since")
+        raw["schema"] = 1
+        self.path.write_text(json.dumps(raw))
+        legacy = web.read_backup_status(self.now)
+        self.assertEqual(legacy["integrity"], "verified")
+        self.assertEqual(legacy["history"], [])
+        self.assertEqual(legacy["history_since"], 0)
+
+    def test_history_rejects_untrusted_fields_and_excess_records(self):
+        self.publish()
+        raw = json.loads(self.path.read_text())
+        row = dict(started=self.now-60, finished=self.now-59, duration_ms=1000,
+                   bytes=1024, status="ok", error="")
+        raw["history_since"] = self.now-60
+        raw["history"] = [row]
+        self.path.write_text(json.dumps(raw))
+        self.assertTrue(web.summarize_history(web.read_backup_status(self.now), self.now)["partial"])
+        for invalid in (dict(row, error="token=secret"), dict(row, archive="/private"),
+                        dict(row, bytes=True), dict(row, duration_ms=-1),
+                        dict(row, finished=self.now+1), dict(row, status="interrupted")):
+            raw["history"] = [invalid]
+            self.path.write_text(json.dumps(raw))
+            self.assertEqual(web.read_backup_status(self.now)["error"], "invalid_status")
+        raw["history"] = [row]*(web.HISTORY_LIMIT+1)
+        self.path.write_text(json.dumps(raw))
+        self.assertEqual(web.read_backup_status(self.now)["error"], "invalid_status")
+        self.path.write_bytes(b" "* (web.MAX_BYTES+1))
+        self.assertEqual(web.read_backup_status(self.now)["error"], "invalid_status")

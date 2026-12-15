@@ -59,3 +59,27 @@ class DiagnosticTests(unittest.TestCase):
             with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
             self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
             self.assertEqual(reader.call_count,1)
+
+
+    def test_backup_history_statistics_admin_only(self):
+        now=int(time.time())
+        payload=dict(checked_at=now,last_success_at=now-60,last_started_at=now-90,
+                     archive_bytes=1048576,next_scheduled_at=now+3600,
+                     attempt="failed",integrity="unknown",error="last_attempt_failed",
+                     history_since=now-90,history=[
+                         dict(started=now-90,finished=now-60,duration_ms=30000,
+                              bytes=1048576,status="ok",error=""),
+                         dict(started=now-10,finished=now-9,duration_ms=1000,
+                              bytes=0,status="failed",error="dump")])
+        with patch("diagnostics.read_backup_status",return_value=payload) as reader:
+            page=self.c.get("/settings/admin/diagnostics")
+            self.assertEqual(page.status_code,200)
+            self.assertIn('id="backup-history"',page.text)
+            self.assertIn("50.0%",page.text)
+            self.assertIn("Datenbanksicherung",page.text)
+            self.assertIn("30.0 s",page.text)
+            self.assertIn("1.0 MiB",page.text)
+            self.assertIn("Noch keine vollständige 30-Tage-Historie",page.text)
+            with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
+            self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
+            reader.assert_called_once()
