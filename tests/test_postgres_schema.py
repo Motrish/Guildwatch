@@ -240,6 +240,29 @@ class NativeSchemaTests(unittest.TestCase):
                             return consume_flow(db,"state","sid","subject-one","fingerprint",1) is not None
                     self.assertEqual(sorted(race(bnet_consume,bnet_consume)),[False,True])
                     self.assertEqual(sorted(race(discord_consume,discord_consume)),[False,True])
+                    # Bootstrap is repeatable and stable across independent connections.
+                    from postgres_schema import bootstrap_portal
+                    from blizzard_config import save, settings
+                    def bootstrap():
+                        with backend.connect() as db:
+                            return bootstrap_portal(db)
+                    secrets_seen=race(bootstrap,bootstrap)
+                    self.assertEqual(secrets_seen[0],secrets_seen[1])
+                    self.assertEqual(len(secrets_seen[0]),64)
+                    with backend.connect() as db:
+                        self.assertEqual(bootstrap_portal(db),secrets_seen[0])
+                        self.assertEqual(db.execute("SELECT value FROM portal_config WHERE name='bnet_auth_migrated'").fetchone()[0],"1")
+                        self.assertEqual(db.execute("SELECT count(*) FROM guilds WHERE id='g'").fetchone()[0],1)
+                        cfg=dict(client="fixture-client",secret="fixture-value",origin="https://example.invalid")
+                        save(db,cfg)
+                    with backend.connect() as db:
+                        self.assertEqual(settings(db),cfg)
+                    from unittest.mock import patch
+                    import os
+                    with patch.dict(os.environ,{"GUILDWATCH_DB_BACKEND":"postgresql"}):
+                        with self.assertRaises(RuntimeError):
+                            settings()
+
 
 
 
