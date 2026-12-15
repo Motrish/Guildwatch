@@ -6,58 +6,59 @@ import json,threading,time
 from playwright.sync_api import sync_playwright
 from werkzeug.serving import make_server
 from test_portal import PortalTest,app,connect,fixture_session
+from database import execute_portable
 
 fixture=PortalTest()
 fixture.setUp()
 stamp=int(time.time())
 with connect() as db:
-    db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+    execute_portable(db,"UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
 fixture.seed_events()
 with connect() as db:
-    db.execute("INSERT INTO roster_visibility VALUES ('g1',1)")
-    db.execute("INSERT INTO recipe_visibility VALUES ('g1',1)")
-    db.execute("INSERT INTO guild_view_visibility VALUES ('g1','loot',1)")
+    execute_portable(db,"INSERT INTO roster_visibility VALUES ('g1',1)")
+    execute_portable(db,"INSERT INTO recipe_visibility VALUES ('g1',1)")
+    execute_portable(db,"INSERT INTO guild_view_visibility VALUES ('g1','loot',1)")
     entry=dict(title="Eintrag",character="VeryLongMainCharacterName Example",detail="",timestamp=stamp,itemId=2840,classToken="PALADIN",value=1)
-    db.execute("INSERT INTO guild_view_data VALUES ('g1','loot',?,?)",(stamp,json.dumps([entry])))
+    execute_portable(db,"INSERT INTO guild_view_data VALUES ('g1','loot',?,?)",(stamp,json.dumps([entry])))
     roster=[
         dict(id=42,slug="verylongmaincharactername-example",name="VeryLongMainCharacterName Example",level=60,classToken="PALADIN"),
         dict(id=43,slug="verylongtwinkcharactername-example",name="VeryLongTwinkCharacterName Example",level=42,classToken="MAGE"),
     ]
-    db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,0,?)",(stamp,json.dumps(roster)))
+    execute_portable(db,"INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,0,?)",(stamp,json.dumps(roster)))
     for player in roster:
         key=player["name"].casefold()
-        db.execute("INSERT INTO character_claims VALUES ('g1',?,1,?)",(key,player["name"]))
-        db.execute("INSERT INTO bnet_claims VALUES ('g1',?,1,'eu',?)",(key,player["id"]))
-        db.execute("INSERT INTO bnet_characters VALUES (1,'eu',?,?,?,?)",(player["id"],player["slug"],player["name"],stamp))
-    db.execute("INSERT INTO bnet_main VALUES ('g1',1,'verylongmaincharactername example')")
+        execute_portable(db,"INSERT INTO character_claims VALUES ('g1',?,1,?)",(key,player["name"]))
+        execute_portable(db,"INSERT INTO bnet_claims VALUES ('g1',?,1,'eu',?)",(key,player["id"]))
+        execute_portable(db,"INSERT INTO bnet_characters VALUES (1,'eu',?,?,?,?)",(player["id"],player["slug"],player["name"],stamp))
+    execute_portable(db,"INSERT INTO bnet_main VALUES ('g1',1,'verylongmaincharactername example')")
     data=dict(professions=[dict(id=186,name="Bergbau",skill=300,maximum=300,recipes=["Kupfer verhütten","Bronze verhütten"])])
-    db.execute("INSERT INTO armory_sections VALUES ('eu','verylongmaincharactername-example','professions',?,?)",(stamp,json.dumps(data)))
-    db.execute("INSERT INTO armory_visibility VALUES (?,?)",("g1",json.dumps(["gear","character-media","statistics","specializations","professions","quests","reputations","pvp-summary"])))
+    execute_portable(db,"INSERT INTO armory_sections VALUES ('eu','verylongmaincharactername-example','professions',?,?)",(stamp,json.dumps(data)))
+    execute_portable(db,"INSERT INTO armory_visibility VALUES (?,?)",("g1",json.dumps(["gear","character-media","statistics","specializations","professions","quests","reputations","pvp-summary"])))
     slug="verylongmaincharactername-example"
     render="https://render.worldofwarcraft.com/forever-eu/character/20/123-main-raw.png"
     avatar="https://render.worldofwarcraft.com/forever-eu/character/20/123-avatar.jpg"
-    db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"character-media",stamp,json.dumps(dict(render=render,avatar=avatar,fallbacks=[avatar]))))
-    db.execute("INSERT INTO armory_static VALUES (?,?,?,?)",("eu","ui-item-2840",stamp,json.dumps(dict(url="https://render.worldofwarcraft.com/forever/icons/56/inv_ingot_02.jpg"))))
-    db.execute("INSERT INTO armory_cache VALUES (?,?,?,?)",("eu",slug,stamp,json.dumps([dict(id=2840,name="Sehr langer Ausrüstungsgegenstand mit Testwerten",slot="Kopf",slotType="HEAD",quality=3,level=60,tooltip=["+19 Intelligenz","Setbonus: Test"])])))
-    db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"statistics",stamp,json.dumps(dict(rows=[dict(name="Intelligenz",value="314")]))))
+    execute_portable(db,"INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"character-media",stamp,json.dumps(dict(render=render,avatar=avatar,fallbacks=[avatar]))))
+    execute_portable(db,"INSERT INTO armory_static VALUES (?,?,?,?)",("eu","ui-item-2840",stamp,json.dumps(dict(url="https://render.worldofwarcraft.com/forever/icons/56/inv_ingot_02.jpg"))))
+    execute_portable(db,"INSERT INTO armory_cache VALUES (?,?,?,?)",("eu",slug,stamp,json.dumps([dict(id=2840,name="Sehr langer Ausrüstungsgegenstand mit Testwerten",slot="Kopf",slotType="HEAD",quality=3,level=60,tooltip=["+19 Intelligenz","Setbonus: Test"])])))
+    execute_portable(db,"INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"statistics",stamp,json.dumps(dict(rows=[dict(name="Intelligenz",value="314")]))))
     from armory_v2 import tree_nodes
     specs=[(650,"Heilig"),(651,"Schutz"),(652,"Vergeltung")]
     def test_tree(sid,name,rank):
         return dict(spec_id=sid,name=name,points=rank,talents=[dict(id=sid*10+1,name="Testtalent "+name,rank=rank,spell_id=2840,description="Talentbeschreibung")] if rank else [])
     groups=[dict(active=True,trees=[test_tree(sid,name,2 if i==0 else 0) for i,(sid,name) in enumerate(specs)]),dict(active=False,trees=[test_tree(sid,name,1 if i==2 else 0) for i,(sid,name) in enumerate(specs)])]
-    db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"specializations",stamp,json.dumps(dict(groups=groups,layout_version=3))))
-    db.execute("INSERT INTO armory_static VALUES (?,?,?,?)",("eu","tree-index-v3",stamp,json.dumps({str(sid):123 for sid,_ in specs})))
+    execute_portable(db,"INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"specializations",stamp,json.dumps(dict(groups=groups,layout_version=3))))
+    execute_portable(db,"INSERT INTO armory_static VALUES (?,?,?,?)",("eu","tree-index-v3",stamp,json.dumps({str(sid):123 for sid,_ in specs})))
     for sid,name in specs:
         def tip(tid,rank):
             return dict(rank=rank,tooltip=dict(talent=dict(id=tid,name="Testtalent "+name),spell_tooltip=dict(spell=dict(id=2840),description="Talentbeschreibung")))
         nodes=tree_nodes(dict(spec_talent_nodes=[dict(id=sid*10,display_row=1,display_col=2,ranks=[tip(sid*10+1,1),tip(sid*10+1,2)],unlocks=[sid*10+9]),dict(id=sid*10+9,display_row=3,display_col=2,ranks=[tip(sid*10+2,1)],locked_by=[sid*10])]))
-        db.execute("INSERT INTO armory_static VALUES (?,?,?,?)",("eu","tree-v4-"+str(sid),stamp,json.dumps(nodes)))
-    db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"quests",stamp,json.dumps(dict(active_count=1,active_records=[dict(id=42,name="Eine sehr lange aktive Quest im Testgebiet",zone="Testgebiet",level=60,status="")]))))
-    db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"quests/completed",stamp,json.dumps(dict(total=1,records=[dict(id=43,name="Erledigte Quest",zone="Testgebiet",level=60,status="")]))))
-    db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"reputations",stamp,json.dumps(dict(reputations=[dict(id=21,name="Beutebucht",standing="Wohlwollend",value=50,maximum=100,percent=50)]))))
-    db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"pvp-summary",stamp,json.dumps(dict(rank=5,rank_name="Test Rang",rows=[dict(name="Ehrenhafte Siege",value="10")],maps=[]))))
-    db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
-    db.execute("INSERT INTO item_tooltips VALUES (?,?,?)",(2840,stamp,json.dumps(dict(id=2840,name="Kupferbarren",quality=1,lines=[dict(t="Handwerksmaterial",r="",c="",k="")],notes=[]))))
+        execute_portable(db,"INSERT INTO armory_static VALUES (?,?,?,?)",("eu","tree-v4-"+str(sid),stamp,json.dumps(nodes)))
+    execute_portable(db,"INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"quests",stamp,json.dumps(dict(active_count=1,active_records=[dict(id=42,name="Eine sehr lange aktive Quest im Testgebiet",zone="Testgebiet",level=60,status="")]))))
+    execute_portable(db,"INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"quests/completed",stamp,json.dumps(dict(total=1,records=[dict(id=43,name="Erledigte Quest",zone="Testgebiet",level=60,status="")]))))
+    execute_portable(db,"INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"reputations",stamp,json.dumps(dict(reputations=[dict(id=21,name="Beutebucht",standing="Wohlwollend",value=50,maximum=100,percent=50)]))))
+    execute_portable(db,"INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu",slug,"pvp-summary",stamp,json.dumps(dict(rank=5,rank_name="Test Rang",rows=[dict(name="Ehrenhafte Siege",value="10")],maps=[]))))
+    execute_portable(db,"INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
+    execute_portable(db,"INSERT INTO item_tooltips VALUES (?,?,?)",(2840,stamp,json.dumps(dict(id=2840,name="Kupferbarren",quality=1,lines=[dict(t="Handwerksmaterial",r="",c="",k="")],notes=[]))))
 # Seed valid local image bytes; test render URLs and cached image delivery without external network.
 import hashlib
 from PIL import Image
@@ -117,15 +118,15 @@ try:
             assert page.locator(".armory-render img").evaluate("(e)=>e.complete && e.naturalWidth>0")
             # Public image visibility must not leak cached character media.
             with connect() as db:
-                original=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id='g1'").fetchone()[0]
-                db.execute("UPDATE armory_visibility SET public_sections=? WHERE guild_id='g1'",(json.dumps([v for v in json.loads(original) if v!="character-media"]),))
+                original=execute_portable(db,"SELECT public_sections FROM armory_visibility WHERE guild_id='g1'").fetchone()[0]
+                execute_portable(db,"UPDATE armory_visibility SET public_sections=? WHERE guild_id='g1'",(json.dumps([v for v in json.loads(original) if v!="character-media"]),))
             try:
                 visit("/guild/g1/character/VeryLongMainCharacterName%20Example")
                 assert page.locator(".armory-render img").count()==0
                 assert page.locator(".armory-render").is_visible()
             finally:
                 with connect() as db:
-                    db.execute("UPDATE armory_visibility SET public_sections=? WHERE guild_id='g1'",(original,))
+                    execute_portable(db,"UPDATE armory_visibility SET public_sections=? WHERE guild_id='g1'",(original,))
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=statistics")
             assert page.get_by_text("314",exact=True).is_visible()
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=specializations")
@@ -184,7 +185,7 @@ try:
                 many=["Handwerksmaterial %03d"%n for n in range(510)]+["Verborgene Legierung"]
                 payload=dict(professions=[dict(id=186,name="Bergbau",skill=200,maximum=300,recipes=many)])
                 with connect() as db:
-                    db.execute("INSERT INTO armory_sections VALUES ('eu',?,'professions',?,?)",
+                    execute_portable(db,"INSERT INTO armory_sections VALUES ('eu',?,'professions',?,?)",
                                ("verylongtwinkcharactername-example",stamp,json.dumps(payload)))
                 try:
                     visit("/guild/g1/recipes")
@@ -199,7 +200,7 @@ try:
                     assert "recipe_results" not in page.url
                 finally:
                     with connect() as db:
-                        db.execute("DELETE FROM armory_sections WHERE region='eu' AND slug=? AND section='professions'",
+                        execute_portable(db,"DELETE FROM armory_sections WHERE region='eu' AND slug=? AND section='professions'",
                                    ("verylongtwinkcharactername-example",))
             visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab=professions")
             assert page.locator(".profession-heading").count()==1
@@ -233,7 +234,7 @@ try:
         page=context.new_page()
         browser_login(context)
         with connect() as db:
-            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            execute_portable(db,"INSERT INTO portal_config VALUES ('site_guild','g1')")
         page.goto(origin+"/dashboard")
         for width in (375,1280):
             page.set_viewport_size({"width":width,"height":812})
@@ -252,13 +253,13 @@ try:
             page.locator('.dashboard-editor button[value=reset]').click()
         # Exercise the actual persisted lineup form, drag/swap and mobile select fallback.
         with connect() as db:
-            db.execute("INSERT INTO users VALUES (2,'plan-fixture-member','',0)")
-            db.execute("INSERT INTO event_signups VALUES ('g1','web-board-fixture',1,'verylongmaincharactername example','VeryLongMainCharacterName Example','T',6,'paladin_protection')")
-            db.execute("INSERT INTO event_signups VALUES ('g1','web-board-fixture',2,'fixture-healer','Fixture Healer','H',6,'')")
-            row=db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()
+            execute_portable(db,"INSERT INTO users VALUES (2,'plan-fixture-member','',0)")
+            execute_portable(db,"INSERT INTO event_signups VALUES ('g1','web-board-fixture',1,'verylongmaincharactername example','VeryLongMainCharacterName Example','T',6,'paladin_protection')")
+            execute_portable(db,"INSERT INTO event_signups VALUES ('g1','web-board-fixture',2,'fixture-healer','Fixture Healer','H',6,'')")
+            row=execute_portable(db,"SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()
             payload=json.loads(row[0])
             payload["events"].append(dict(id="web-board-fixture",source="web",revision=1,title="Board fixture",startTime="2099-12-11T20:00:00",eventType="raid",capacity=10,roleLimits={},participantsComplete=True,participants=[]))
-            db.execute("UPDATE snapshots SET payload=? WHERE guild='Guild A'",(json.dumps(payload),))
+            execute_portable(db,"UPDATE snapshots SET payload=? WHERE guild='Guild A'",(json.dumps(payload),))
         plan_path=origin+"/guild/events/plan?id=web-board-fixture"
         for width in (375,1280):
             page.set_viewport_size({"width":width,"height":812})
@@ -285,7 +286,7 @@ try:
             assert a.input_value()=="2" and z.input_value()=="0"
             assert page.locator('[data-plan-drop="2"] [data-plan-card="1"]').count()==1
         with connect() as db:
-            assert [tuple(x) for x in db.execute("SELECT role,status FROM event_signups WHERE event_id='web-board-fixture' ORDER BY user_id")]==[("T",6),("H",6)]
+            assert [tuple(x) for x in execute_portable(db,"SELECT role,status FROM event_signups WHERE event_id='web-board-fixture' ORDER BY user_id")]==[("T",6),("H",6)]
         # Settings are reachable from the single main navigation, not the profile.
         menu=page.locator("#profile-menu")
         assert menu.locator('a[href="/settings"]').count()==0
@@ -373,8 +374,8 @@ try:
         context.close()
         # Public landing: explicit opt-in, language, responsive layout and no external assets.
         with connect() as db:
-            db.execute("UPDATE guilds SET visibility='public' WHERE id='g1'")
-            db.execute("INSERT OR REPLACE INTO portal_config VALUES ('landing_preferences',?)",(json.dumps(dict(enabled=True,show_about=True,about_de="Gildenbeschreibung",about_en="Guild description",show_events=True,show_overview=True)),))
+            execute_portable(db,"UPDATE guilds SET visibility='public' WHERE id='g1'")
+            execute_portable(db,"INSERT INTO portal_config VALUES ('landing_preferences',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(dict(enabled=True,show_about=True,about_de="Gildenbeschreibung",about_en="Guild description",show_events=True,show_overview=True)),))
         for width in (375,1280):
             guest_context=browser.new_context(viewport={"width":width,"height":812})
             guest=guest_context.new_page()
@@ -417,9 +418,9 @@ try:
             from hashlib import sha256
             fixture.setUp()
             with connect() as db:
-                db.execute("DELETE FROM guild_keys")
-                db.execute("DELETE FROM guilds")
-                db.execute("DELETE FROM users")
+                execute_portable(db,"DELETE FROM guild_keys")
+                execute_portable(db,"DELETE FROM guilds")
+                execute_portable(db,"DELETE FROM users")
             origin_https=base.replace("http://","https://",1)
             with patch.dict(os.environ,BLIZZARD_CLIENT_ID="",BLIZZARD_CLIENT_SECRET="",GUILDWATCH_PUBLIC_ORIGIN=origin_https), patch("bnet_portal.credentials",return_value="fixture-app-token"):
                 context=browser.new_context(extra_http_headers={"X-Forwarded-Proto":"https"})
@@ -430,7 +431,7 @@ try:
                 assert page.locator("#setup-blocked").is_visible()
                 assert "Setup-Code" in page.locator("#setup-blocked").inner_text()
                 with connect() as db:
-                    db.execute("INSERT INTO portal_config VALUES ('setup_token',?)",(sha256(b"fixture-setup").hexdigest(),))
+                    execute_portable(db,"INSERT INTO portal_config VALUES ('setup_token',?)",(sha256(b"fixture-setup").hexdigest(),))
                 page.reload()
                 assert button.is_enabled()
                 button.click()
@@ -457,8 +458,8 @@ try:
                     assert page.get_by_role("heading",name="Mock Blizzard setup").is_visible()
                     assert not violations,violations
                     with connect() as db:
-                        assert db.execute("SELECT count(*) FROM users").fetchone()[0]==0
-                        assert db.execute("SELECT count(*) FROM portal_config WHERE name='setup_token'").fetchone()[0]==1
+                        assert execute_portable(db,"SELECT count(*) FROM users").fetchone()[0]==0
+                        assert execute_portable(db,"SELECT count(*) FROM portal_config WHERE name='setup_token'").fetchone()[0]==1
                     context.close()
         finally:
             app.wsgi_app=previous_wsgi

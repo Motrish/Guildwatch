@@ -45,6 +45,10 @@ jobs:
       - run: pip install playwright
       - run: python -m playwright install --with-deps chromium
       - run: python tests/browser_mobile.py
+      - name: Responsive Chromium regressions on PostgreSQL
+        run: python tests/postgres_application.py --browser
+        env:
+          GUILDWATCH_TEST_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
       - run: docker build -t guildsync:test .
       - name: Hardened container smoke test
         env:
@@ -62,6 +66,73 @@ jobs:
           if docker compose logs --no-color guildwatch | grep -q 'Control server error'; then exit 1; fi
           docker compose exec -T guildwatch python -c 'import os; assert os.getuid()!=0'
           test "$(docker inspect "$(docker compose ps -q guildwatch)" --format '{{.HostConfig.ReadonlyRootfs}}')" = true
+
+      - name: PostgreSQL Compose lifecycle and health regression
+        env:
+          GUILDWATCH_BIND_ADDRESS: 127.0.0.1
+          GUILDWATCH_BIND_PORT: '8081'
+        run: |
+          set -euo pipefail
+          compose=(docker compose -p gw-phase2-ci -f compose.yaml -f compose.postgres.yaml -f compose.postgres-app.yaml)
+          tmp=$(mktemp -d)
+          trap '"${compose[@]}" --profile discord down -v; rm -rf "$tmp"' EXIT
+          export GUILDWATCH_POSTGRES_PASSWORD_FILE="$tmp/password"
+          export GUILDWATCH_POSTGRES_URL_FILE="$tmp/url"
+          password=$(python -c 'import secrets; print(secrets.token_hex(16))')
+          echo "::add-mask::$password"
+          printf '%s\n' "$password" > "$GUILDWATCH_POSTGRES_PASSWORD_FILE"
+          printf 'postgresql://guildwatch:%s@postgres/guildwatch\n' "$password" > "$GUILDWATCH_POSTGRES_URL_FILE"
+          chmod 644 "$GUILDWATCH_POSTGRES_PASSWORD_FILE" "$GUILDWATCH_POSTGRES_URL_FILE"
+          "${compose[@]}" --profile discord config --quiet
+          "${compose[@]}" up -d --build guildwatch
+          wait_health() {
+            for i in $(seq 1 30); do
+              if curl --max-time 10 -fsS http://127.0.0.1:8081/health; then return; fi
+              sleep 2
+            done
+            return 1
+          }
+          wait_health
+          "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
+          import psycopg
+          with connect() as db:
+              assert isinstance(db, psycopg.Connection)
+              assert db.execute("SELECT count(*) FROM guildwatch_schema_versions").fetchone()[0] >= 2
+          PYTHON
+          "${compose[@]}" --profile discord run -T --build --no-deps --rm discord-bot python -c 'from discord_bot import configs; assert configs() == []'
+          test "$(docker inspect "$("${compose[@]}" ps -q postgres)" --format '{{len .HostConfig.PortBindings}}')" = 0
+          echo "Checking native persistence before outage"
+          "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
+          from database import execute_portable
+          from pathlib import Path
+          with connect() as db:
+              execute_portable(db,"INSERT INTO portal_config VALUES ('ci_lifecycle_probe','persisted')")
+              assert db.execute("SELECT value FROM portal_config WHERE name='session_secret'").fetchone()[0]
+          assert not Path("/data/calendar.db").exists(), "Unexpected SQLite fallback"
+          PYTHON
+          "${compose[@]}" stop postgres
+          code=$(curl --max-time 20 -sS -o "$tmp/health" -w '%{http_code}' http://127.0.0.1:8081/health)
+          echo "Health status with PostgreSQL stopped: $code"
+          test "$code" = 503
+          python -c 'import json,sys; assert json.load(open(sys.argv[1])) == {"status":"unavailable"}' "$tmp/health"
+          "${compose[@]}" up -d postgres
+          wait_health
+          "${compose[@]}" restart guildwatch
+          wait_health
+          "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
+          from pathlib import Path
+          with connect() as db:
+              assert db.execute("SELECT value FROM portal_config WHERE name='ci_lifecycle_probe'").fetchone()[0] == "persisted"
+          assert not Path("/data/calendar.db").exists(), "Unexpected SQLite fallback"
+          PYTHON
+          "${compose[@]}" logs --no-color > "$tmp/logs"
+          if grep -Fq -- "$password" "$tmp/logs"; then
+            echo "Database credential leaked into container logs" >&2
+            exit 1
+          fi
 
   secret-scan:
     runs-on: ubuntu-latest

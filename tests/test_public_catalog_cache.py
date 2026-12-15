@@ -109,3 +109,71 @@ class ApplicationCatalogCacheTests(unittest.TestCase):
             self.assertEqual(lookup_item_metadata(backend.connect, self.cache, 42, "de", second), item("Neu"))
             self.client.get.side_effect = TimeoutError
             self.assertEqual(lookup_item_metadata(backend.connect, self.cache, 42, "de", second), item("Neu"))
+
+
+@unittest.skipUnless(os.environ.get("GUILDWATCH_TEST_POSTGRES_DSN") and os.environ.get("GUILDWATCH_TEST_CACHE_URL"),
+                     "isolated PostgreSQL and cache services required")
+class NativeCatalogTransactionTests(unittest.TestCase):
+    def test_committed_generation_and_native_cache_failure(self):
+        import uuid
+        import socket
+        import psycopg
+        from psycopg import sql
+        from psycopg.conninfo import make_conninfo
+        from database import PostgreSQLBackend
+        from postgres_schema import initialize
+        from public_catalog_cache import advance_item_generation, item_generation, lookup_item_metadata
+
+        dsn=os.environ["GUILDWATCH_TEST_POSTGRES_DSN"]
+        schema="cache_tx_"+uuid.uuid4().hex
+        admin=psycopg.connect(dsn,autocommit=True)
+        self.addCleanup(admin.close)
+        admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        self.addCleanup(lambda:admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema))))
+        backend=PostgreSQLBackend(make_conninfo(dsn,options="-c search_path="+schema))
+        self.addCleanup(backend.close)
+        initialize(backend)
+
+        client=redis_client(os.environ["GUILDWATCH_TEST_CACHE_URL"])
+        self.addCleanup(client.close)
+        cache=PublicItemCache(client,namespace="test_"+uuid.uuid4().hex,
+                             signing_key=secrets.token_bytes(32),ttl=60)
+        keys=[]
+        self.addCleanup(lambda:client.delete(*keys) if keys else None)
+        with backend.connect() as db:
+            db.execute("INSERT INTO item_catalog VALUES (42,'Trank','Potion','inv_potion_01',2)")
+            advance_item_generation(db)
+            first=item_generation(db)
+        keys.extend(cache.key(42,locale,first) for locale in ("de","en"))
+        self.assertEqual(lookup_item_metadata(backend.connect,cache,42,"de",first),item("Trank"))
+        self.assertEqual(lookup_item_metadata(backend.connect,cache,42,"en",first),item())
+        self.assertEqual(lookup_item_metadata(backend.connect,cache,42,"de",first),item("Trank"))
+        self.assertEqual(cache.metrics()["hits"],1)
+        with self.assertRaises(RuntimeError):
+            with backend.connect() as db:
+                db.execute("UPDATE item_catalog SET name='Uncommitted' WHERE id=42")
+                advance_item_generation(db)
+                raise RuntimeError("Injected rollback")
+        with backend.connect() as db:
+            self.assertEqual(item_generation(db),first)
+            db.execute("UPDATE item_catalog SET name='Neu' WHERE id=42")
+            advance_item_generation(db)
+            second=item_generation(db)
+        self.assertNotEqual(first,second)
+        keys.append(cache.key(42,"de",second))
+        self.assertEqual(lookup_item_metadata(backend.connect,cache,42,"de",second),item("Neu"))
+
+        # Hold a loopback TCP port without listening. The real Redis driver
+        # encounters a connection refusal, not a mocked cache exception.
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            unavailable=redis_client("redis://127.0.0.1:"+str(sock.getsockname()[1])+"/0")
+            try:
+                fallback=PublicItemCache(unavailable,namespace=cache.namespace,signing_key=cache.signing_key)
+                self.assertEqual(lookup_item_metadata(backend.connect,fallback,42,"de",second),item("Neu"))
+                self.assertGreater(fallback.metrics()["errors"],0)
+            finally:
+                unavailable.close()
+        with backend.connect() as db:
+            self.assertEqual(item_generation(db),second)
+            self.assertEqual(db.execute("SELECT name FROM item_catalog WHERE id=42").fetchone()[0],"Neu")
