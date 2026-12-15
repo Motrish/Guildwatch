@@ -5,7 +5,7 @@ umask 077
 [[ $# == 1 && -d "$1" ]] || { echo 'Usage: bash scripts/backup-postgres.sh BACKUP_DIRECTORY' >&2; exit 1; }
 directory=$(cd -- "$1" && pwd -P)
 # The manual and signed-updater paths require the same private destination.
-python3 - "$1" "$directory" <<'PY'
+/usr/bin/python3 - "$1" "$directory" <<'PY'
 import os, stat, sys
 from pathlib import Path
 original=Path(os.path.abspath(sys.argv[1]))
@@ -32,8 +32,18 @@ compose=(docker compose --profile discord)
 "${compose[@]}" exec -T postgres pg_restore --exit-on-error --file=/dev/null < "$tmp"
 archive="$directory/guildwatch-$(date -u +%Y%m%dT%H%M%SZ)-${tmp##*-}.dump"
 # Ensure the complete file reaches disk before publishing its directory entry.
-sync -d -- "$tmp"
+/usr/bin/python3 - "$tmp" <<'PY'
+import os,sys
+fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW)
+try: os.fsync(fd)
+finally: os.close(fd)
+PY
 ln -- "$tmp" "$archive"
 rm -- "$tmp"
-sync -f -- "$directory"
+/usr/bin/python3 - "$directory" <<'PY'
+import os,sys
+fd=os.open(sys.argv[1],os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+try: os.fsync(fd)
+finally: os.close(fd)
+PY
 printf '%s\n' "$archive"

@@ -27,9 +27,9 @@ PACK = re.compile(r"/data/([a-f0-9]{2})/(" + BLOB + r")")
 def endpoint(value):
     p = urllib.parse.urlsplit(value)
     # No ambiguous path encoding, dot segments, or user information.
-    parts = p.path.strip("/").split("/")
+    parts = p.path[1:].removesuffix("/").split("/")
     if (p.scheme != "https" or not p.hostname or p.username is not None
-            or p.password is not None or p.query or p.fragment
+            or p.password is not None or p.query or p.fragment or not p.path.startswith("/")
             or any(part in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._~-]+", part)
                    for part in parts)):
         raise ValueError("invalid restic endpoint")
@@ -179,12 +179,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if 300 <= response.status < 400:
                 self.fail(502)
                 return
+            safe_headers = {}
+            for name in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                values = response.headers.get_all(name, [])
+                if (len(values) > 1 or any(not v.isascii() or any(ord(c)<32 or ord(c)==127 for c in v) for v in values)
+                        or (name == "Content-Length" and values and not re.fullmatch(r"[0-9]{1,19}", values[0]))):
+                    self.fail(502)
+                    return
+                if values:
+                    safe_headers[name] = values[0]
             self.send_response_only(response.status)
             started = True
-            for name in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
-                value = response.getheader(name)
-                if value is not None:
-                    self.send_header(name, value)
+            for name,value in safe_headers.items():
+                self.send_header(name, value)
             self.send_header("Connection", "close")
             self.end_headers()
             if self.command != "HEAD":
