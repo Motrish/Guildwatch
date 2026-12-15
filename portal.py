@@ -495,7 +495,7 @@ def install(app, connect):
     def snapshot(obj, privileged=False, *, manage_web_events=False):
         with connect() as db:
             row=snapshot_payload(db,obj["realm"],obj["name"])
-        data=json.loads(row["payload"]) if row else {"events":[],"exportedAt":0}
+        data=json.loads(row[0]) if row else {"events":[],"exportedAt":0}
         hidden={r["event_id"] for r in rows("SELECT event_id FROM hidden_events WHERE guild_id=?",(obj["id"],))}
         now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None)
         events=[]
