@@ -94,6 +94,6 @@ class NativeSchemaTests(unittest.TestCase):
                         db.execute("INSERT INTO user_languages(user_id) VALUES (%s)", (uid,))
                         db.execute("DELETE FROM users WHERE id=%s", (uid,))
                         self.assertEqual(db.execute("SELECT count(*) FROM user_languages").fetchone()[0], 0)
-                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions").fetchall(), [(1,)])
+                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,)])
             finally:
                 admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
