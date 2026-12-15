@@ -871,5 +871,8 @@
   "Ungültiger Charaktername.": "Invalid character name.",
   "Nutze deine verifizierte Anmeldung.": "Use your verified signup.",
   "Bitte zuerst einen Specc auswählen.": "Choose a specialization first.",
-  "Anmeldung wurde geändert. Bitte erneut öffnen.": "Signup changed. Please reopen."
+  "Anmeldung wurde geändert. Bitte erneut öffnen.": "Signup changed. Please reopen.",
+  "Rollen- oder Teilnehmerlimit erreicht. Bisherige Anmeldung bleibt erhalten.": "Role or participant limit reached. Existing signup is retained.",
+  "Specc gespeichert.": "Spec saved.",
+  "Specc speichern": "Save spec"
 }
