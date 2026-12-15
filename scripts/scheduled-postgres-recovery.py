@@ -142,17 +142,30 @@ def rehearse(helper, file, size):
     proc = subprocess.Popen(["bash", str(helper), f"/proc/self/fd/{file.fileno()}"],
                             env=env, pass_fds=(file.fileno(),), start_new_session=True,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    def terminate():
+        if proc.poll() is not None:
+            return
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate(timeout=10)
     try:
         try:
             output, _ = proc.communicate(timeout=common.TIMEOUT)
         except subprocess.TimeoutExpired as exc:
-            os.killpg(proc.pid, signal.SIGTERM)
-            try:
-                proc.communicate(timeout=30)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                proc.communicate()
+            terminate()
             raise RecoveryError("restore_timeout") from exc
+        except BaseException:
+            terminate()
+            raise
         match = REPORT.fullmatch(output.splitlines()[0]) if output.splitlines() else None
         if proc.returncode or match is None or int(match[1]) != size or not 1 <= int(match[2]) <= 1000000:
             raise RecoveryError("restore_failed")
@@ -207,9 +220,9 @@ def timer_active():
         return False
 
 
-def check(directory, destination=None, require_timer=True):
+def check(directory, destination=None, require_timer=True, preparing=False):
     now = int(time.time())
-    active = timer_active() if require_timer else True
+    active = timer_active() if require_timer or preparing else True
     state = None
     invalid = False
     try:
@@ -225,24 +238,34 @@ def check(directory, destination=None, require_timer=True):
         next_at = ((now-OFFSET)//common.INTERVAL+1)*common.INTERVAL+OFFSET if active else 0
         write_json(destination, PUBLIC, dict(schema=1, checked_at=now, next_at=next_at,
                                            active=active, state=state, invalid=invalid), 0o644)
-    if status not in ("ok", "running"):
+    if status not in ("ok", "running") and not (preparing and status == "timer_inactive" and common.health(state, now, True) == "ok" and not invalid):
         raise RecoveryError(status)
     return {"status": status}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("run", "check", "local-check"))
+    parser.add_argument("action", choices=("run", "check", "local-check", "prepare-status"))
     parser.add_argument("--directory", type=Path, required=True)
+    parser.add_argument("--status-directory", type=Path)
     args = parser.parse_args()
+    if (args.action == "prepare-status") != (args.status_directory is not None):
+        parser.error("--status-directory required only for prepare-status")
     os.umask(0o077)
+    def interrupted(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
     try:
         directory = backup.private_directory(args.directory)
         destination = os.environ.get("GUILDWATCH_BACKUP_STATUS_DIRECTORY")
         result = (run(directory, HERE / "rehearse-postgres-restore.sh") if args.action == "run"
-                  else check(directory, destination if args.action == "check" else None,
-                             require_timer=args.action == "check"))
+                  else check(directory, args.status_directory if args.action == "prepare-status" else destination if args.action == "check" else None,
+                             require_timer=args.action == "check", preparing=args.action == "prepare-status"))
         print(json.dumps(result, sort_keys=True))
+    except KeyboardInterrupt:
+        print('{"status":"failed","reason":"interrupted"}', file=sys.stderr)
+        return 130
     except (RecoveryError, backup.BackupError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         print(json.dumps({"status":"failed", "reason":str(exc) if isinstance(exc, (RecoveryError, backup.BackupError)) else type(exc).__name__}), file=sys.stderr)
         return 1

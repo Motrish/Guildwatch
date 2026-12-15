@@ -330,7 +330,7 @@ def public_directory(path, private):
         raise BackupError("unsafe_status_directory")
     # Dedicated metadata directory only. Never expose an existing collection of files.
     for entry in path.iterdir():
-        if entry.name != PUBLIC_STATE and not entry.name.startswith(".status-"):
+        if entry.name not in (PUBLIC_STATE, "recovery.json") and not re.fullmatch(r"\.(?:status|recovery)-[A-Za-z0-9_-]{8}", entry.name):
             raise BackupError("status_directory_not_dedicated")
     return path
 
