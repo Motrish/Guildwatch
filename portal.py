@@ -1584,6 +1584,14 @@ def install(app, connect):
         if not can_view(obj): abort(404)
         calendar_manager=can_manage(obj,"events")
         data = snapshot(obj,owner(obj),manage_web_events=calendar_manager)
+        # Resolve main labels only in the HTML view, using already projected participant fields.
+        if obj["names"] and obj["statuses"] and obj["classes"] and roster_visible(obj) and "signups" not in g.disabled:
+            from raid_main_context import attach_main_context
+            with connect() as db:
+                db.execute("BEGIN")
+                # Do not expose hidden fields or alter the public API projection.
+                events=[dict(event,source="web") for event in data["events"] if event.get("native")]
+                attach_main_context(db,gid,events)
         choices, responses = [], {}
         if calendar_manager and "signups" not in g.disabled:
             with connect() as db:
