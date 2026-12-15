@@ -57,6 +57,34 @@
 {% else %}<p>{{"Noch keine Backup-Historie verfügbar"|ui}}</p>{% endif %}
 <p class="muted">{{"Historische Archivgrößen und Ergebnisse belegen nicht, dass die Dateien heute noch vorhanden oder wiederherstellbar sind."|ui}}</p>
 </section>
+<section class="panel stack" id="recovery-diagnostics">
+<h2>{{"Isolierte PostgreSQL-Wiederherstellungsprüfung"|ui}}</h2>
+{% set r=diag.recovery %}
+{% set recovery_health={'ok':'Recovery-Prüfung erfolgreich','running':'Recovery-Prüfung läuft','failed':'Recovery-Prüfung fehlgeschlagen','overdue':'Recovery-Prüfung überfällig','stale':'Recovery-Nachweis zu alt','timer_inactive':'Recovery-Timer nicht aktiv','not_run':'Noch keine Recovery-Prüfung','not_configured':'Recovery-Monitoring nicht eingerichtet','invalid':'Recovery-Status ungültig','monitor_stale':'Recovery-Monitoring überfällig'} %}
+{% set recovery_errors={'no_backup':'Keine erfolgreiche Sicherung','backup_unavailable':'Sicherung nicht verfügbar','archive_invalid':'Sicherungsarchiv ungültig','restore_failed':'Isolierte Wiederherstellung fehlgeschlagen','restore_timeout':'Recovery-Zeitlimit überschritten','cleanup_failed':'Recovery-Container konnte nicht bereinigt werden','interrupted':'Unterbrochen'} %}
+<p><strong>{{recovery_health[r.health]|ui}}</strong></p>
+<p>{{"Letzte Statusprüfung"|ui}}: {{timestamp(r.checked_at)}}</p>
+<p>{{"Nächste geplante Recovery-Prüfung"|ui}}: {{timestamp(r.next_at)}}</p>
+{% if r.running %}<p>{{"Laufende Prüfung seit"|ui}}: {{timestamp(r.running)}}</p>{% endif %}
+{% if r.last %}
+<p>{{"Letzter Versuch:"|ui}} {{timestamp(r.last.started)}} · {{({'ok':'Erfolgreich','failed':'Fehler','interrupted':'Unterbrochen'}[r.last.status])|ui}}</p>
+<p>{{"Geprüfte Sicherung"|ui}}: {{timestamp(r.last.backup_at)}} · {{"Archivgröße"|ui}}: {{r.last.size_label}}</p>
+<p>{{"Dauer"|ui}}: {{r.last.duration_label}} · {{"Lesbare Tabellen"|ui}}: {{r.last.tables if r.last.status=='ok' else '–'}}</p>
+{% if r.last.error %}<p>{{"Fehlerursache"|ui}}: {{recovery_errors[r.last.error]|ui}}</p>{% endif %}
+{% endif %}
+<h3>{{"Recovery-Historie (30 Tage)"|ui}}</h3>
+{% if r.since %}
+<p class="muted">{{"Erfasster Zeitraum ab"|ui}} {{timestamp(r.since)}}{% if r.partial %} · {{"Noch keine vollständige 30-Tage-Historie"|ui}}{% endif %}</p>
+<p>{{"Erfasste Versuche"|ui}}: {{r.total}} · {{"Erfolgreich"|ui}}: {{r.successes}} · {{"Fehlgeschlagene oder unterbrochene Versuche"|ui}}: {{r.failures}}</p>
+{% if r.history %}
+<div class="data-table-wrap" role="region" aria-label="{{'Recovery-Historie (30 Tage)'|ui}}" tabindex="0"><table>
+<thead><tr><th scope="col">{{"Start"|ui}}</th><th scope="col">{{"Geprüfte Sicherung"|ui}}</th><th scope="col">{{"Dauer"|ui}}</th><th scope="col">{{"Archivgröße"|ui}}</th><th scope="col">{{"Lesbare Tabellen"|ui}}</th><th scope="col">{{"Status"|ui}}</th><th scope="col">{{"Fehlerursache"|ui}}</th></tr></thead>
+<tbody>{% for row in r.history %}<tr><td>{{timestamp(row.started)}}</td><td>{{timestamp(row.backup_at)}}</td><td>{{row.duration_label}}</td><td>{{row.size_label}}</td><td>{{row.tables if row.status=='ok' else '–'}}</td><td>{{({'ok':'Erfolgreich','failed':'Fehler','interrupted':'Unterbrochen'}[row.status])|ui}}</td><td>{{recovery_errors[row.error]|ui if row.error else '–'}}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}
+{% else %}<p>{{"Noch keine Recovery-Historie verfügbar"|ui}}</p>{% endif %}
+<p class="muted">{{"Regulärer UTC-Termin; Nachholungen und manuelle Sicherungen können abweichen."|ui}} {{"Nur Datenbankprüfung in einem isolierten Container; kein Nachweis vollständiger Anwendungswiederherstellung oder garantierter RPO/RTO."|ui}}</p>
+</section>
 {% if diag.external_worker %}
 <section class="panel stack"><h2>{{"Hintergrundaufgaben"|ui}}</h2>
 {% set job_labels={'armory':'Armory','raid-series':'Raidserien','items':'Gegenstände','recipes':'Rezepte','quests':'Quests'} %}

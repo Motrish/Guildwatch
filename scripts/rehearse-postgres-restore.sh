@@ -8,6 +8,11 @@ if [[ $# != 1 || ! -f "$1" || ! -r "$1" || ! -s "$1" ]]; then
 fi
 archive=$1
 container=
+name_args=()
+if [[ -n "${GUILDWATCH_RECOVERY_CONTAINER:-}" ]]; then
+    [[ "$GUILDWATCH_RECOVERY_CONTAINER" =~ ^guildwatch-recovery-[a-f0-9]{32}$ ]] || exit 2
+    name_args=(--name "$GUILDWATCH_RECOVERY_CONTAINER")
+fi
 stage=preflight
 cleanup() {
     local rc=$?
@@ -33,7 +38,8 @@ stage=create
 # An ephemeral random bootstrap password, not a deployment credential.
 # Export only for the docker create invocation; never print the password.
 password=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
-container=$(POSTGRES_PASSWORD="$password" docker create --pull=never --network none \
+container=$(POSTGRES_PASSWORD="$password" docker create --pull=never --network none "${name_args[@]}" \
+    --memory 512m --memory-swap 512m --cpus 0.5 --pids-limit 128 \
     --label org.guildwatch.recovery=disposable --env POSTGRES_PASSWORD \
     postgres:17 2>/dev/null)
 unset password
@@ -77,6 +83,6 @@ stage=cleanup
 docker rm -fv "$container" >/dev/null 2>&1
 container=
 printf 'PASS: isolated PostgreSQL database restore utc=%s archive_bytes=%s tables_read=%s restore_ms=%s database_recovery_ms=%s\n' \
-    "$utc" "$(stat -c %s -- "$archive")" "$tables" \
+    "$utc" "$(stat -Lc %s -- "$archive")" "$tables" \
     "$((restore_finished-restore_started))" "$((finished-started))"
 echo 'Database-only rehearsal; application usability, source parity, off-host retrieval and incident RPO/RTO are not established.'

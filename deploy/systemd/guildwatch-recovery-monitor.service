@@ -1,0 +1,11 @@
+[Unit]
+Description=Guildwatch recovery rehearsal freshness check
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+NoNewPrivileges=true
+EnvironmentFile=/etc/guildwatch/backup.env
+ExecStart=/usr/bin/python3 /usr/local/lib/guildwatch-backup/scheduled-postgres-recovery.py check --directory ${GUILDWATCH_BACKUP_DIRECTORY}
+TimeoutStartSec=1min

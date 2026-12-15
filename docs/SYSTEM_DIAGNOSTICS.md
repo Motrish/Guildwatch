@@ -10,3 +10,6 @@ The Backup history (30 days) section shows recorded attempt counts, success/fail
 
 
 Use the [idempotent host installer](OPERATIONS.md#automatic-installation-recommended) to enable the scheduled backups and read-only status/history bridge on an existing reviewed deployment. The installer does not grant the web container additional privileges or deploy new code.
+
+
+The isolated PostgreSQL recovery panel shows the host monitor health, next regular Sunday 03:00 UTC slot, last completed attempt, tested backup timestamp and archive size, elapsed duration, readable table count, fixed failure categories, and newest-first bounded 30-day history. Recovery and backup freshness are independent; an old archive may restore successfully. An inactive timer, failed/overdue rehearsal, missing or malformed metadata, stale proof or stale monitor is explicitly distinguished from success. The existing read-only status directory contains only sanitized status.json and recovery.json; no new endpoint, Docker access, privileges or archive mount is introduced. Platform-admin authorization remains unchanged. See [Operations](OPERATIONS.md#weekly-isolated-recovery-rehearsal).
