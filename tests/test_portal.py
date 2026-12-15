@@ -826,6 +826,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn('name="kind"',general)
         with connect() as db:
             execute_portable(db, "UPDATE users SET admin=0 WHERE id=1")
+            execute_portable(db, "INSERT INTO users(id,username,password) VALUES (2,'newowner','unused')")
             execute_portable(db, "UPDATE guilds SET owner=2 WHERE id='g1'")
         for section in markers:
             self.assertEqual(self.c.get("/settings/guild/"+section).status_code,404)
