@@ -132,9 +132,15 @@ def install(app, connect):
         return result[0] if result else None
     def digest(token):
         return hashlib.sha256(token.encode("utf-8")).hexdigest()
+    def key_by_digest(value,kind):
+        if not isinstance(value,str) or not re.fullmatch(r"[a-f0-9]{64}",value):return None
+        return one("""SELECT k.*,g.realm,g.name,g.approved FROM guild_keys k JOIN guilds g ON g.id=k.guild_id
+            WHERE digest=%s AND kind=%s AND revoked=0 AND approved=1 AND closed=0
+            AND (expires IS NULL OR expires>%s) AND (max_uses IS NULL OR use_count<max_uses)""",
+            (value,kind,int(time.time())))
     def key_for(token,kind):
-        if not isinstance(token,str) or len(token)>160: return None
-        return one("SELECT k.*,g.realm,g.name,g.approved FROM guild_keys k JOIN guilds g ON g.id=k.guild_id WHERE digest=%s AND kind=%s AND revoked=0 AND approved=1",(digest(token),kind))
+        if not isinstance(token,str) or not 0<len(token)<=160:return None
+        return key_by_digest(digest(token),kind)
     def guild(gid):
         obj=one("SELECT * FROM guilds WHERE id=%s",(gid,))
         if obj is None: abort(404)
@@ -794,7 +800,7 @@ def install(app, connect):
         require_login()
         return redirect(url_for("portal.account"))
 
-    guild_settings_sections = {"access":"Keys und Zugänge","members":"Mitglieder & Armory","professions":"Rezepte & Berufe","discord":"Gilden-Discord","loot":"Raid & Loot","events":"Einzelne Events"}
+    guild_settings_sections = {"access":"Einladungen","calendar-access":"Kalenderfreigaben","members":"Mitglieder & Armory","professions":"Rezepte & Berufe","discord":"Gilden-Discord","loot":"Raid & Loot","events":"Einzelne Events"}
 
     def settings_nav(obj=None):
         if not g.user: return []
@@ -1624,51 +1630,118 @@ def install(app, connect):
             dc=discord_oauth.config(db)
             bound=db.execute("SELECT server_id FROM discord_config WHERE guild_id=%s",(gid,)).fetchone()
         discord_catalog=discord_oauth.catalog(dc,bound[0] if bound else "") if section=="discord" and dc["token"] and "discord" not in g.disabled else dict(servers=[],channels=[],error=True)
-        return render_template("portal.html",view="settings",guild_section=section,guild_section_title=guild_settings_sections.get(section,"Gilde"),discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured_for(connect),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=%s",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True) if section=="events" else {},roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=%s",(gid,)),loot_visible=module_visible(obj,"loot"),keys=rows("SELECT id,kind,label,created,used,revoked FROM guild_keys WHERE guild_id=%s AND kind<>'upload' ORDER BY id DESC",(gid,)))
+        return render_template("portal.html",view="settings",guild_section=section,guild_section_title=guild_settings_sections.get(section,"Gilde"),discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured_for(connect),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=%s",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True) if section=="events" else {},roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=%s",(gid,)),loot_visible=module_visible(obj,"loot"),access_now=int(time.time()),keys=rows("SELECT id,kind,label,created,used,revoked,expires,max_uses,use_count,closed FROM guild_keys WHERE guild_id=%s AND kind=%s ORDER BY id DESC",(gid,"calendar" if section=="calendar-access" else "viewer")) if section in ("access","calendar-access") else [])
+    def access_expiry(kind, now):
+        days=request.form.get("expires_days","7" if kind=="viewer" else "0")
+        if days not in ("0","1","7","30","90","365"):abort(400)
+        return now+int(days)*86400 if days!="0" else None
+
     @bp.post("/guild/<gid>/keys")
     @bp.post("/settings/guild/keys")
     def create_key(gid=None):
-        if gid is None:
-            if not g.site_id: abort(404)
-            gid = g.site_id
+        gid=current_guild_id(gid)
         obj=manage(gid)
-        if not obj["approved"]: abort(403)
+        if not obj["approved"]:abort(403)
         kind=request.form.get("kind")
-        if kind=="upload": abort(410)
-        if kind not in ("viewer","calendar"): abort(400)
+        if kind=="upload":abort(410)
+        if kind not in ("viewer","calendar"):abort(400)
         label=request.form.get("label","").strip()[:80] or kind
+        now=int(time.time())
+        expiry=access_expiry(kind,now)
+        limit=None
+        if kind=="viewer":
+            count=request.form.get("max_uses","1")
+            if count not in ("0","1","5","10","25","50","100"):abort(400)
+            limit=int(count) or None
         token={"viewer":"gsv_","calendar":"gsc_"}[kind]+secrets.token_urlsafe(32)
         with connect() as db:
             current=write_owner(db,gid,"key.create")
             if not current["approved"]:abort(403)
-            if db.execute("SELECT count(*) FROM guild_keys WHERE guild_id=%s AND revoked=0",(gid,)).fetchone()[0]>=100:abort(429,"Zu viele aktive Schlüssel.")
-            db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES (%s,%s,%s,%s,%s)",(gid,digest(token),kind,label,int(time.time())))
+            if db.execute("""SELECT count(*) FROM guild_keys WHERE guild_id=%s AND revoked=0 AND closed=0
+                AND (expires IS NULL OR expires>%s) AND (max_uses IS NULL OR use_count<max_uses)""",(gid,now)).fetchone()[0]>=100:abort(429,"Zu viele aktive Schlüssel.")
+            db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created,expires,max_uses) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                (gid,digest(token),kind,label,now,expiry,limit))
         return render_template("portal.html",view="key",guild=obj,token=token,kind=kind)
+
+    @bp.post("/guild/<gid>/keys/<int:kid>/close")
+    @bp.post("/settings/guild/keys/<int:kid>/close")
+    def close_invitation(kid,gid=None):
+        gid=current_guild_id(gid)
+        with connect() as db:
+            write_owner(db,gid,"invite.close")
+            if not db.execute("UPDATE guild_keys SET closed=1 WHERE guild_id=%s AND id=%s AND kind='viewer' AND revoked=0",(gid,kid)).rowcount:abort(404)
+        return redirect(url_for("portal.guild_settings_section",gid=gid,section="access"))
+
+    @bp.post("/guild/<gid>/keys/<int:kid>/rotate")
+    @bp.post("/settings/guild/keys/<int:kid>/rotate")
+    def rotate_calendar(kid,gid=None):
+        gid=current_guild_id(gid)
+        token="gsc_"+secrets.token_urlsafe(32)
+        now=int(time.time())
+        with connect() as db:
+            obj=write_owner(db,gid,"calendar.rotate")
+            if not obj["approved"]:abort(403)
+            old=db.execute("SELECT label FROM guild_keys WHERE guild_id=%s AND id=%s AND kind='calendar' AND revoked=0",(gid,kid)).fetchone()
+            if not old:abort(404)
+            expiry=access_expiry("calendar",now)
+            db.execute("UPDATE guild_keys SET revoked=1 WHERE guild_id=%s AND id=%s",(gid,kid))
+            db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created,expires) VALUES (%s,%s,'calendar',%s,%s,%s)",(gid,digest(token),old[0],now,expiry))
+        return render_template("portal.html",view="key",guild=obj,token=token,kind="calendar")
+
     @bp.post("/guild/<gid>/keys/<int:kid>/revoke")
     @bp.post("/settings/guild/keys/<int:kid>/revoke")
     def revoke(kid,gid=None):
-        if gid is None:
-            if not g.site_id: abort(404)
-            gid = g.site_id
-        manage(gid)
+        gid=current_guild_id(gid)
         with connect() as db:
             write_owner(db,gid,"key.revoke")
-            db.execute("""DELETE FROM guild_roles WHERE guild_id=%s AND user_id IN
-                       (SELECT user_id FROM members WHERE guild_id=%s AND key_id=%s)""", (gid,gid,kid))
+            key=db.execute("SELECT kind FROM guild_keys WHERE guild_id=%s AND id=%s",(gid,kid)).fetchone()
+            if not key:abort(404)
+            if key[0]=="viewer":
+                db.execute("""DELETE FROM guild_roles WHERE guild_id=%s AND user_id IN
+                           (SELECT user_id FROM members WHERE guild_id=%s AND key_id=%s)""",(gid,gid,kid))
             db.execute("UPDATE guild_keys SET revoked=1 WHERE guild_id=%s AND id=%s",(gid,kid))
-        return redirect(url_for("portal.guild_settings_section",gid=gid,section="access"))
+        return redirect(url_for("portal.guild_settings_section",gid=gid,section="calendar-access" if key[0]=="calendar" else "access"))
+
+    @bp.get("/invite/<token>")
+    def invite_link(token):
+        rate("invite-ip:"+str(request.remote_addr),60,60)
+        k=key_for(token,"viewer")
+        if not k:abort(404)
+        # Store only the hash in the signed session; the raw link is not passed to OAuth.
+        session["pending_invite"]=k["digest"]
+        return redirect(url_for("portal.invite_preview"),code=303)
+
+    @bp.get("/invite")
+    def invite_preview():
+        k=key_by_digest(session.get("pending_invite"),"viewer")
+        if not k:
+            session.pop("pending_invite",None)
+            abort(404)
+        return render_template("portal.html",view="invite",invite_name=k["name"])
+
     @bp.post("/join")
     def join():
         require_login()
         rate("join:"+str(g.user["id"]),20,900)
-        k=key_for(request.form.get("key",""),"viewer")
-        if not k: abort(403)
+        value=session.get("pending_invite") if request.form.get("invite")=="1" else digest(request.form.get("key","")[:161])
+        if not isinstance(value,str) or not re.fullmatch(r"[a-f0-9]{64}",value):abort(403)
         with connect() as db:
             current=write_user(db)
-            if not db.execute("SELECT 1 FROM guild_keys k JOIN guilds g ON g.id=k.guild_id WHERE k.id=%s AND k.revoked=0 AND k.kind='viewer' AND g.approved=1",(k["id"],)).fetchone():abort(403)
-            db.execute("INSERT INTO members VALUES (%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET key_id=excluded.key_id",(k["guild_id"],g.user["id"],k["id"]))
-            db.execute("UPDATE guild_keys SET used=%s WHERE id=%s",(int(time.time()),k["id"]))
-        return redirect(url_for("portal.guild_page",gid=k["guild_id"]))
+            now=int(time.time())
+            k=db.execute("""SELECT k.id,k.guild_id FROM guild_keys k JOIN guilds gu ON gu.id=k.guild_id
+                WHERE k.digest=%s AND k.revoked=0 AND k.kind='viewer' AND gu.approved=1
+                AND k.closed=0 AND (k.expires IS NULL OR k.expires>%s)
+                AND (k.max_uses IS NULL OR k.use_count<k.max_uses)""",(value,now)).fetchone()
+            if not k:abort(403)
+            gid=k["guild_id"]
+            existing=db.execute("""SELECT 1 FROM members m JOIN guild_keys k ON k.id=m.key_id AND k.guild_id=m.guild_id
+                WHERE m.guild_id=%s AND m.user_id=%s AND k.kind='viewer' AND k.revoked=0""",(gid,current["id"])).fetchone()
+            if not existing:
+                db.execute("INSERT INTO members VALUES (%s,%s,%s) ON CONFLICT(guild_id,user_id) DO UPDATE SET key_id=excluded.key_id",(gid,current["id"],k["id"]))
+                db.execute("UPDATE guild_keys SET used=%s,use_count=use_count+1 WHERE id=%s",(now,k["id"]))
+                audit(db,current["id"],"invite.join",gid)
+        session.pop("pending_invite",None)
+        return redirect(url_for("portal.guild_page",gid=gid),code=303)
     @bp.post("/guild/<gid>/event-visibility")
     @bp.post("/guild/event-visibility")
     def event_visibility(gid=None):
@@ -1732,9 +1805,19 @@ def install(app, connect):
         return feed(obj)
     @bp.get("/calendar/<token>.ics")
     def private_feed(token):
+        rate("guild-calendar-ip:"+str(request.remote_addr),120,60)
         k=key_for(token,"calendar")
-        if not k: abort(404)
-        return feed(guild(k["guild_id"]))
+        if not k:abort(404)
+        response=feed(guild(k["guild_id"]))
+        with connect() as db:
+            begin_raid_write(db)
+            now=int(time.time())
+            updated=db.execute("""UPDATE guild_keys k SET used=%s,use_count=use_count+1
+                FROM guilds gu WHERE k.id=%s AND k.guild_id=gu.id AND k.kind='calendar' AND k.revoked=0
+                AND k.closed=0 AND (k.expires IS NULL OR k.expires>%s) AND gu.approved=1 AND gu.calendar=1""",
+                (now,k["id"],now)).rowcount
+            if not updated:abort(404)
+        return response
     def personal_allowed(obj,uid):
         if not obj["approved"] or not obj["calendar"] or not obj["names"] or not obj["statuses"]:return False
         with connect() as db:return obj["visibility"] in ("public","unlisted") or member_of(db,obj["id"],uid)
