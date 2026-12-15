@@ -1,4 +1,4 @@
-from database import execute_portable, execute_many, begin_raid_write, named_rows, raid_write_lock, table_exists, json_array_select, database_errors
+from database import execute_many, begin_raid_write
 import json
 import re
 import time
@@ -20,19 +20,13 @@ FALLBACK="inv_misc_questionmark"
 SAFE=re.compile(r"^[a-z0-9_]{1,100}$")
 QUALITY={0:"#9d9d9d",1:"#ffffff",2:"#1eff00",3:"#0070dd",4:"#a335ee",5:"#ff8000",6:"#e6cc80",7:"#00ccff"}
 
-def initialize(db):
-    from recipe_assets import SCHEMA as RECIPE_SCHEMA
-    db.executescript(RECIPE_SCHEMA)
-    db.execute("CREATE TABLE IF NOT EXISTS item_tooltips (id INTEGER PRIMARY KEY, fetched INTEGER NOT NULL, payload TEXT NOT NULL)")
-    db.execute("CREATE TABLE IF NOT EXISTS item_tooltips_en (id INTEGER PRIMARY KEY, fetched INTEGER NOT NULL, payload TEXT NOT NULL)")
-    db.execute("CREATE TABLE IF NOT EXISTS item_catalog (id INTEGER PRIMARY KEY,name TEXT NOT NULL,english TEXT NOT NULL,icon TEXT NOT NULL,quality INTEGER NOT NULL)")
 def refresh_items(connect):
     now=int(time.time())
     with connect() as db:
         begin_raid_write(db)
-        row=execute_portable(db,"SELECT value FROM portal_config WHERE name='item_catalog_attempt'").fetchone()
+        row=db.execute("SELECT value FROM portal_config WHERE name='item_catalog_attempt'").fetchone()
         if row and now-int(row[0])<86400: return
-        execute_portable(db,"INSERT INTO portal_config VALUES ('item_catalog_attempt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(now),))
+        db.execute("INSERT INTO portal_config VALUES ('item_catalog_attempt',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(now),))
     try:
         req=Request(ITEMS_URL,headers={"User-Agent":"Guildsync/0.4 item catalog","Accept":"application/json"})
         with urlopen(req,timeout=8) as response: raw=response.read(24*1024*1024+1)
@@ -50,7 +44,7 @@ def refresh_items(connect):
             values.setdefault(i,(i,n,english[:300],icon.lower(),q))
         if not values:return
         with connect() as db:
-            execute_many(db,"INSERT INTO item_catalog VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,english=excluded.english,icon=excluded.icon,quality=excluded.quality",values.values())
+            execute_many(db,"INSERT INTO item_catalog VALUES (%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET name=excluded.name,english=excluded.english,icon=excluded.icon,quality=excluded.quality",values.values())
             advance_item_generation(db)
     except (OSError,ValueError,TypeError,KeyError,IndexError):return
 
@@ -114,11 +108,11 @@ def install_assets(app,connect):
         table="item_tooltips_en" if language=="en" else "item_tooltips"
         def recipe_item(db):
             name = "COALESCE(NULLIF(english,''),name)" if language == "en" else "name"
-            return execute_portable(db, f"SELECT {name},1 FROM recipe_game_catalog WHERE item_id=? LIMIT 1", (item_id,)).fetchone()
+            return db.execute(f"SELECT {name},1 FROM recipe_game_catalog WHERE item_id=%s LIMIT 1", (item_id,)).fetchone()
 
         with connect() as db:
             generation = item_generation(db) if public_cache.client is not None else None
-            cached = execute_portable(db, "SELECT fetched,payload FROM "+table+" WHERE id=?", (item_id,)).fetchone()
+            cached = db.execute("SELECT fetched,payload FROM "+table+" WHERE id=%s", (item_id,)).fetchone()
             if not generation:
                 metadata = read_item_metadata(db, item_id, language)
                 item = (metadata["name"], metadata["quality"]) if metadata else recipe_item(db)
@@ -144,17 +138,17 @@ def install_assets(app,connect):
             except (OSError,ValueError,TypeError,KeyError):
                 value=previous or fallback
             with connect() as db:
-                execute_portable(db,"INSERT INTO "+table+" VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(value,ensure_ascii=False)))
+                db.execute("INSERT INTO "+table+" VALUES (%s,%s,%s) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(value,ensure_ascii=False)))
             return tooltip_response(value)
         finally:fetch_lock.release()
 
-    cache=Path(os.environ.get("GUILDSYNC_DB","/data/calendar.db")).parent/"wow-icons"
+    cache=Path(os.environ.get("GUILDWATCH_ASSET_DIR","/data"))/"wow-icons"
     @app.get("/assets/wow/<name>.jpg")
     def wow_icon(name):
         if not SAFE.fullmatch(name):abort(404)
         with connect() as db:
             from characters import SPEC_ICONS
-            known=name in set(CLASS_ICONS.values())|set(SPEC_ICONS.values())|set(PROF_ICONS.values())|{FALLBACK} or execute_portable(db,"SELECT 1 FROM item_catalog WHERE icon=? LIMIT 1",(name,)).fetchone()
+            known=name in set(CLASS_ICONS.values())|set(SPEC_ICONS.values())|set(PROF_ICONS.values())|{FALLBACK} or db.execute("SELECT 1 FROM item_catalog WHERE icon=%s LIMIT 1",(name,)).fetchone()
         if not known:abort(404)
         file=cache/(name+".jpg")
         return serve_image(app,ICON_ROOT+name+".jpg",legacy=file)

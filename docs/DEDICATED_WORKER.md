@@ -1,12 +1,6 @@
 # Dedicated background worker (#173)
 
-Guildwatch uses the existing embedded scheduler unless the deployment selects `GUILDWATCH_WORKER_MODE=external`. To run a dedicated worker with SQLite, combine `compose.yaml` and `compose.worker.yaml`. For PostgreSQL, combine the worker overlays with the three application Compose files.
-
-```sh
-docker compose -p guildwatch-pg-dev \
-  -f compose.yaml -f compose.postgres.yaml -f compose.postgres-app.yaml \
-  -f compose.worker.yaml -f compose.postgres-worker.yaml up -d --build
-```
+Compose sets `GUILDWATCH_WORKER_MODE=external` for all application services. Start them with `docker compose up -d --build`.
 
 This mode schedules raid series, Armory and the global item, recipe and quest catalog refreshes. The web service and Discord bot read the current catalog data while the worker is down. Character reads and manual imports still use the existing permission checks and API budgets. Warcraft Logs configuration is available for verification. Periodic report imports are tracked separately and have no existing task to move.
 
@@ -16,4 +10,4 @@ Administrators can see pending, running, overdue and retrying jobs under System 
 
 The integrated Compose lifecycle regression starts the actual worker, observes a successful durable job, stops the service, checks independent web health and Discord configuration reads, and restarts the worker. A scheduler guard test verifies that external mode starts no embedded Gunicorn threads. No live Discord or Blizzard requests are required for these checks.
 
-Both web and Discord receive external-worker mode through the same Compose overlay; the bot must not refresh missing item catalog entries itself when the dedicated scheduler is configured.
+Both web and Discord receive external-worker mode through the same Compose configuration; the bot must not refresh missing item catalog entries itself when the dedicated scheduler is configured.

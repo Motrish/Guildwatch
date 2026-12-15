@@ -8,8 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from pathlib import Path
 
-from database import SQLiteBackend, PostgreSQLBackend
-from worker_jobs import SCHEMA, initialize_sqlite, claim, renew, finish, status, health
+from database import PostgreSQLBackend
+from worker_jobs import claim, renew, finish, status, health
 
 
 class LeaseContract:
@@ -40,17 +40,14 @@ class LeaseContract:
 
     def test_crashed_process_leaves_a_recoverable_lease(self):
         env = dict(os.environ)
-        if isinstance(self.backend, SQLiteBackend):
-            env.update(GUILDWATCH_DB_BACKEND="sqlite", GUILDWATCH_DB=str(self.backend.path))
-        else:
-            env.update(GUILDWATCH_DB_BACKEND="postgresql", GUILDWATCH_DATABASE_URL=self.dsn)
+        env.update(GUILDWATCH_DATABASE_URL=self.dsn)
         command = """
 from pathlib import Path
 from database import application_backend
 from env_compat import setting
 from worker_jobs import claim
 from threading import Event
-backend = application_backend(Path(setting('GUILDWATCH_DB', '/data/calendar.db')))
+backend = application_backend()
 with backend.connect() as db:
     token = claim(db, 'armory', ttl=30, now=100)
 print(token, flush=True)
@@ -95,15 +92,6 @@ Event().wait()
             self.assertIsNone(claim(db, "recipes", now=161))
             self.assertTrue(claim(db, "recipes", now=162))
             self.assertEqual(status(db)[0]["failures"], 2)
-
-
-class SQLiteLeaseTests(LeaseContract, unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.backend = SQLiteBackend(Path(tmp.name)/"jobs.db")
-        with self.backend.connect() as db:
-            initialize_sqlite(db)
 
 
 @unittest.skipUnless(os.environ.get("GUILDWATCH_TEST_POSTGRES_DSN"), "isolated PostgreSQL DSN required")

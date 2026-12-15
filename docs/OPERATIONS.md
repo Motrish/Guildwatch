@@ -5,43 +5,35 @@
 Use /health for database readability and Control Center system diagnostics for local worker and integration observations. Check service status and sanitized logs:
 
     docker compose ps
-    docker compose logs --tail=100 guildwatch
+    docker compose logs --tail=100 guildwatch worker postgres
     docker compose logs --tail=100 discord-bot
 
 Check HTTPS origin, exact OAuth callback, proxy forwarding, allowed hosts and API credentials for failed login. Never post raw OAuth callback URLs, tokens, private ICS URLs or database files. A healthy web process does not prove Discord or Blizzard connectivity.
 
 ## Backup
 
-Before upgrades, store a consistent SQLite online backup and separately protect .env, Compose project settings, reverse proxy and public verification key. The following command assumes the default DB path. Use a protected operator directory and umask 077:
+From the checkout, use a private directory outside the repository. The helper uses pg_dump in custom format and reads the archive through pg_restore before publishing the file with mode 0600. It exits on failure. Check restoration separately.
 
     umask 077
-    mkdir -p backups
-    backup=$(mktemp backups/calendar-XXXXXXXX.db)
-    if docker compose exec -T guildwatch python -c '
-    import sqlite3, tempfile, shutil, sys
-    from pathlib import Path
-    with tempfile.TemporaryDirectory() as d:
-        path = Path(d) / "backup.db"
-        src = sqlite3.connect("file:/data/calendar.db?mode=ro", uri=True)
-        dst = sqlite3.connect(path)
-        src.backup(dst)
-        assert dst.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        dst.close()
-        src.close()
-        with path.open("rb") as f:
-            shutil.copyfileobj(f, sys.stdout.buffer)
-    ' > "$backup" && test -s "$backup"; then
-        printf 'Backup saved: %s\n' "$backup"
-    else
-        rm -f -- "$backup"
-        exit 1
-    fi
+    install -d -m 0700 /var/backups/guildwatch
+    archive=$(bash scripts/backup-postgres.sh /var/backups/guildwatch) || exit 1
+    printf '%s\n' "$archive"
 
-Adapt for a custom GUILDWATCH_DB (legacy GUILDSYNC_DB). Keep an encrypted off-host copy, document retention and test restoration separately. Never copy a live SQLite file alone while WAL writes may be pending.
+Keep encrypted off-host copies. Protect .env, Compose settings, proxy configuration and the updater verification key separately. Dumps contain user data and secrets. Schedule regular backups in addition to pre-update backups.
 
-## Recovery
+## Recovery rehearsal
 
-Disable automatic updates first. Restore a copy to an isolated Compose project/volume on a separate host, with external integrations disabled or test-only credentials and a separate HTTPS origin. Stop all writers before replacing a database. Preserve current DB/WAL and configuration before any operator-approved recovery. Restore the backup with the container UID 10001 and private permissions, then validate integrity, application startup, guild/character counts, signups, permissions and privacy deletion obligations. Do not expose a restored production backup publicly. Measure RPO/RTO and document #48. Do not run docker compose down -v against production.
+Use an isolated host, a new project name, the original application version and a trusted archive. Block outbound integrations before starting application processes. Set `archive` to the absolute path of the copied dump. Start only PostgreSQL so the destination database remains empty. Never point these commands at an existing installation.
+
+    export COMPOSE_PROJECT_NAME=gw-restore-test
+    export GUILDWATCH_BIND_ADDRESS=127.0.0.1
+    docker compose up -d --wait postgres
+    docker compose exec -T postgres pg_restore --single-transaction --exit-on-error -U guildwatch -d guildwatch < "$archive" || exit 1
+    docker compose up -d --build
+    docker compose ps
+    curl -fsS http://127.0.0.1:8080/health
+
+Verify account, guild, calendar and signup counts, permissions and privacy obligations. Measure recovery time and backup age for #48. A production recovery requires a separate decision about newer writes. Preserve the current database, stop writers and disable automatic updates before any approved cutover.
 
 ## Signed updates
 

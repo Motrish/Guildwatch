@@ -9,7 +9,7 @@ import json
 import os
 import re
 import secrets
-from database import begin_consistent_read, execute_portable
+from database import begin_consistent_read
 from threading import Lock
 from urllib.parse import urlsplit
 
@@ -141,20 +141,20 @@ GENERATION = "item_catalog_generation"
 
 
 def advance_item_generation(db):
-    execute_portable(db, """
-        INSERT INTO portal_config VALUES (?,?)
+    db.execute("""
+        INSERT INTO portal_config VALUES (%s,%s)
         ON CONFLICT(name) DO UPDATE SET value=excluded.value
     """, (GENERATION, secrets.token_urlsafe(18)))
 
 
 def item_generation(db):
-    row = execute_portable(db, "SELECT value FROM portal_config WHERE name=?", (GENERATION,)).fetchone()
+    row = db.execute("SELECT value FROM portal_config WHERE name=%s", (GENERATION,)).fetchone()
     return row[0] if row else None
 
 
 def read_item_metadata(db, item_id, locale):
     name = "COALESCE(NULLIF(english,''),name)" if locale == "en" else "name"
-    row = execute_portable(db, f"SELECT {name},icon,quality FROM item_catalog WHERE id=?", (item_id,)).fetchone()
+    row = db.execute(f"SELECT {name},icon,quality FROM item_catalog WHERE id=%s", (item_id,)).fetchone()
     return dict(zip(("id", "name", "icon", "quality"), (item_id, *row))) if row else None
 
 

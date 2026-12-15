@@ -1,32 +1,30 @@
-import sqlite3
-import tempfile
 import unittest
-from contextlib import contextmanager, closing
-from pathlib import Path
-from recipe_assets import SCHEMA, RecipeResolver, load_resolver
+from contextlib import contextmanager
+from unittest.mock import patch
+from recipe_assets import RecipeResolver, load_resolver
+from pg_fixture import isolated_backend
 
 
 class RecipeResolverPerformanceTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.path = Path(tmp.name)/"catalog.db"
+        self.backend = self.enterContext(isolated_backend())
         self.statements = []
-        with self.connect() as db:
-            db.executescript(SCHEMA)
-            db.execute("CREATE TABLE item_catalog(id INTEGER PRIMARY KEY,name TEXT,english TEXT,icon TEXT,quality INTEGER)")
-            db.executemany("INSERT INTO item_catalog VALUES (?,?,?,?,?)",
-                           ((i, "Item "+str(i), "English "+str(i), "icon", 2) for i in range(1,5001)))
-            db.executemany("INSERT INTO recipe_game_catalog VALUES (?,?,?,?,?,?)",
-                           [(1,10,42,"alchemy","Rezept","Recipe"),
-                            (2,11,42,"alchemy","Anderes","Other"),
-                            (3,12,10000,"alchemy","Fehlt","Missing")])
+        with self.backend.connect() as db, db.cursor() as cursor:
+            cursor.executemany("INSERT INTO item_catalog VALUES (%s,%s,%s,%s,%s)",
+                               ((i, "Item "+str(i), "English "+str(i), "icon", 2) for i in range(1,5001)))
+            cursor.executemany("INSERT INTO recipe_game_catalog VALUES (%s,%s,%s,%s,%s,%s)",
+                               [(1,10,42,"alchemy","Rezept","Recipe"),
+                                (2,11,42,"alchemy","Anderes","Other"),
+                                (3,12,10000,"alchemy","Fehlt","Missing")])
 
     @contextmanager
     def connect(self):
-        with closing(sqlite3.connect(self.path)) as db:
-            db.set_trace_callback(self.statements.append)
-            with db:
+        with self.backend.connect() as db:
+            execute = db.execute
+            def record(query, *args, **kwargs):
+                self.statements.append(query)
+                return execute(query, *args, **kwargs)
+            with patch.object(db, "execute", record):
                 yield db
 
     def test_only_referenced_item_rows_are_loaded(self):

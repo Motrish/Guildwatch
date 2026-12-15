@@ -81,15 +81,10 @@ class ApplicationCatalogCacheTests(unittest.TestCase):
     setUp = PublicCacheTests.setUp
 
     def test_committed_generation_invalidates_and_rollback_preserves_cache(self):
-        import tempfile
-        from pathlib import Path
-        from database import SQLiteBackend
         from public_catalog_cache import advance_item_generation, item_generation, lookup_item_metadata
-        with tempfile.TemporaryDirectory() as directory:
-            backend = SQLiteBackend(Path(directory) / "cache.db")
+        from pg_fixture import isolated_backend
+        with isolated_backend() as backend:
             with backend.connect() as db:
-                db.execute("CREATE TABLE portal_config(name TEXT PRIMARY KEY, value TEXT NOT NULL)")
-                db.execute("CREATE TABLE item_catalog(id INTEGER PRIMARY KEY,name TEXT,english TEXT,icon TEXT,quality INTEGER)")
                 db.execute("INSERT INTO item_catalog VALUES (42,'Trank','Potion','inv_potion_01',2)")
                 advance_item_generation(db)
                 first = item_generation(db)

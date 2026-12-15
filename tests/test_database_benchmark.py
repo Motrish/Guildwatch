@@ -15,11 +15,6 @@ class DatabaseBenchmarkTests(unittest.TestCase):
             self.assertEqual(record["count"], 5)
             self.assertGreaterEqual(record["p99_ms"], record["p95_ms"])
 
-    def test_sqlite_modes(self):
-        for engine in ("sqlite-delete","sqlite-wal"):
-            with self.subTest(engine=engine):
-                self.assert_result(run(engine, members=4, operations=5, events=3))
-
     def test_offsetting_revision_errors_cannot_pass(self):
         expected = {(1,2):2,(1,3):1}
         actual = {(1,2):1,(1,3):2}
@@ -38,10 +33,10 @@ class DatabaseBenchmarkTests(unittest.TestCase):
         except ImportError:
             self.skipTest("PostgreSQL test dependency unavailable")
         with self.assertRaises(ValueError):
-            with isolated("postgres","dbname=production"):
+            with isolated("dbname=production"):
                 self.fail("Opened non-benchmark database")
 
     @unittest.skipUnless(os.environ.get("GUILDWATCH_TEST_POSTGRES_DSN"), "isolated PostgreSQL DSN required")
     def test_native_postgres_workload(self):
-        self.assert_result(run("postgres", members=4, operations=5, events=3,
+        self.assert_result(run(members=4, operations=5, events=3,
                                dsn=os.environ["GUILDWATCH_TEST_POSTGRES_DSN"]))

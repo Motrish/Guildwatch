@@ -83,8 +83,8 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 | [#77](https://github.com/Motrish/Guildwatch/issues/77) [0.8][P2][TECH-03] Veraltete Repositorynamen und Checkout-Pfade korrigieren | undefined | Implementiert, Abnahme offen | PR #137 | Canonical origin, Legacy-Aliase, Signaturkompatibilität und #47. |
 | [#78](https://github.com/Motrish/Guildwatch/issues/78) [0.8][P2][TECH-04] Alte Domain- und URL-Beispiele aktualisieren | undefined | Implementiert, Abnahme offen | PR #138 | HTTPS, DNS/OAuth/ICS-Kompatibilität; kein Live-Domainwechsel erfolgt. |
 | [#79](https://github.com/Motrish/Guildwatch/issues/79) [0.8][P2][TECH-05] Legacy-Viewer-Keys und Rechtepfade überprüfen | undefined | Teilimplementiert | PR #140: Inventar, Threat Model, Tests | Legacy-Zugriffspfade live prüfen; Entfernung nur nach #34/#37 und Freigabe. |
-| [#80](https://github.com/Motrish/Guildwatch/issues/80) [0.8][P2][TECH-06] Legacy-Kalenderdatenstrukturen auf native Struktur migrieren | undefined | Teilimplementiert | PR #141: Offline-Projektion auf Kopie | Vollständiges natives Schema, Integrationsmigration und ID-/ICS-Erhalt; #44/#48 und Freigabe. |
-| [#81](https://github.com/Motrish/Guildwatch/issues/81) [0.8][P2][TECH-07] SQLite-Skalierbarkeit und Backupkonzept überprüfen | undefined | Teilimplementiert | PR #142: Benchmark-Werkzeug | Repräsentative Messungen DELETE/WAL, Engpässe, RPO/RTO und DB-Entscheidung. |
+| [#80](https://github.com/Motrish/Guildwatch/issues/80) Kalenderdatenübernahme | – | Entfällt | Neuinstallation ohne Bestandsdaten | Keine Übernahme erforderlich |
+| [#81](https://github.com/Motrish/Guildwatch/issues/81) Datenbanklast und Sicherung | – | PostgreSQL | PR #184 | Wiederherstellung auf dem Zielhost prüfen |
 | [#82](https://github.com/Motrish/Guildwatch/issues/82) [0.9.5][P1][REL-01] Versionierung und GitHub-Releaseprozess etablieren | undefined | Implementiert, Abnahme offen | PR #131 | Release-Candidate-Workflow real ausführen, Signatur und Artefakt prüfen. |
 | [#83](https://github.com/Motrish/Guildwatch/issues/83) [0.9.5][P1][DOC-01] Vollständige Installations- und Konfigurationsdokumentation schreiben | undefined | Implementiert, Abnahme offen | PR #132/#138 | Unabhängige Installation nach Anleitung und letzte Korrekturen. |
 | [#84](https://github.com/Motrish/Guildwatch/issues/84) [0.9.5][P1][REL-02] Installationsprozess für fremde Gilden vereinfachen | undefined | Implementiert, Abnahme offen | PR #133 | Fresh-host-Setup und Recovery anhand #33 abnehmen. |
@@ -105,16 +105,12 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 5. Issue erst bei erfüllten Kriterien schließen. Keine destruktive Migration, Produktionssignatur, Veröffentlichung oder Löschung ohne entsprechende Betreiberfreigabe.
 
 
-## PostgreSQL / Worker / optionaler Cache (15.12.2026)
+## PostgreSQL, Worker und optionaler Cache (15.12.2026)
 
-| Phase | Issue | Abhängigkeiten | Status |
-|---|---|---|---|
-| 1 Datenbankschicht | #170 | Baseline #81/#86 parallel | In `main` über #177. |
-| 2 PostgreSQL/Compose und SQL-Portierung | #171 | #170 | In `main` über #178, Push-CI #659. Produktive Umschaltung weiterhin gesperrt. |
-| 3 Migration und Rollback | #172 | #171; #48/#107 | #181 mit Postgres-Import, Datenparität, Fehler-Injektion und isoliertem Restore. |
-| 4 Worker | #173 | #171 | #182 mit Leases, PostgreSQL-Compose und Staleness-Diagnose. |
-| 5 Redis/Valkey optional | #174 | #171/#173/#175 | #185. Der Cache bleibt nach der Latenzmessung deaktiviert. |
-| 6 SQL/Frontend | #175 | #170; #86 | #183 begrenzt Katalogabfragen und lädt versionierte Assets. Vergleichsmessungen liegen vor. |
-| 7 Lasttests/Betriebsfreigabe | #176 | #170–#173/#175; #174 optional | #184 kombiniert die Änderungen zur Abnahme. Lastmessung mit 100 bis 5.000 Charakteren und [Wiederherstellungsprobe](docs/SQLITE_OFFLINE_PREFLIGHT.md) mit 50.010 synthetischen Datensätzen. Zielhost-Messung, RPO/RTO und Betreiberfreigabe stehen aus. |
+PR #184 bündelt die Arbeiten aus #170, #171 und #173–#176. Guildwatch startet mit einer leeren PostgreSQL-Datenbank. Die Datenübernahme aus #172 entfällt. PostgreSQL-Schemaänderungen bleiben versioniert, damit spätere Updates vorhandene Installationen aktualisieren können.
 
-SQLite bleibt der Standard. Die Betreiberfreigabe für den produktiven Wechsel setzt die Abnahme auf dem Zielhost mit einer repräsentativen Kopie voraus. [Datenbankarchitektur](docs/DATABASE_MIGRATION.md)
+- [Installation und Tests](docs/POSTGRESQL.md)
+- [Hintergrundprozesse](docs/DEDICATED_WORKER.md) und [optionaler Cache](docs/PUBLIC_CATALOG_CACHE.md)
+- [Lastmessungen](docs/POSTGRES_BENCHMARK.md) und [Wiederherstellung](docs/OPERATIONS.md)
+
+Die Abnahme der produktiven Betriebsumgebung und des signierten Updaters bleibt separat.

@@ -1,4 +1,3 @@
-import sqlite3
 import unittest
 from unittest.mock import patch
 
@@ -17,8 +16,9 @@ class WarcraftLogsTest(unittest.TestCase):
         return dict(data=dict(rateLimitData=self.quota, reportData=dict(report=self.report)))
 
     def test_default_and_public_config(self):
-        with sqlite3.connect(":memory:") as db:
-            db.execute("CREATE TABLE portal_config(name TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        import os, psycopg
+        with psycopg.connect(os.environ["GUILDWATCH_TEST_POSTGRES_DSN"]) as db:
+            db.execute("CREATE TEMP TABLE portal_config(name TEXT PRIMARY KEY,value TEXT NOT NULL)")
             self.assertFalse(config(db)["enabled"])
         self.assertNotIn("secret", public_config(self.cfg))
 

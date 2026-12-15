@@ -1,12 +1,11 @@
 """Opt-in dedicated worker. Existing web scheduling remains the default."""
 import logging
 import signal
-from pathlib import Path
 from threading import Event, Thread
 
-from database import PostgreSQLBackend, application_backend
+from database import application_backend
 from env_compat import setting
-from worker_jobs import claim, renew, finish, initialize_sqlite
+from worker_jobs import claim, renew, finish
 
 log = logging.getLogger("guildwatch.worker")
 
@@ -64,21 +63,12 @@ def run_job(connect, name, callback, interval, ttl=90):
 def main():
     if worker_mode() != "external":
         raise RuntimeError("Dedicated worker requires external worker mode")
-    path = Path(setting("GUILDWATCH_DB", "/data/calendar.db"))
-    if setting("GUILDWATCH_DB_BACKEND", "sqlite") == "sqlite" and not path.is_file():
-        raise RuntimeError("Initialize application database before starting worker")
-    backend = application_backend(path)
-    if isinstance(backend, PostgreSQLBackend):
-        from atexit import register
-        from postgres_schema import initialize
-        register(backend.close)
-        initialize(backend)
+    from atexit import register
+    from postgres_schema import initialize
+    backend = application_backend()
+    register(backend.close)
+    initialize(backend)
     connect = backend.connect
-    with connect() as db:
-        for table in ("portal_config", "raid_series", "armory_sections"):
-            db.execute("SELECT 1 FROM "+table+" LIMIT 1").fetchone()
-        if not isinstance(backend, PostgreSQLBackend):
-            initialize_sqlite(db)
 
     from armory_refresh import refresh_once
     from raid_series import tick

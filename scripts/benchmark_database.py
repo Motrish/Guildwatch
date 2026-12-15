@@ -1,22 +1,15 @@
-"""Isolated synthetic comparison of SQLite DELETE/WAL and PostgreSQL.
-
-Never opens an existing SQLite file. PostgreSQL requires an explicitly
-configured dedicated test/benchmark database and uses a fresh random schema.
-"""
+"""Isolated concurrent PostgreSQL workload on a disposable test schema."""
 import argparse
 import concurrent.futures
 import json
 import math
 import os
 import platform
-import sqlite3
 import statistics
-import tempfile
 import time
 import uuid
-from contextlib import contextmanager, closing
+from contextlib import contextmanager
 from collections import Counter
-from pathlib import Path
 from threading import Barrier
 
 
@@ -41,19 +34,8 @@ def revision_parity(expected, actual):
 
 
 @contextmanager
-def isolated(engine, dsn=None):
-    if engine in ("sqlite-delete", "sqlite-wal"):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp)/"benchmark.db"
-            with closing(sqlite3.connect(path)) as db:
-                db.execute("PRAGMA journal_mode="+("WAL" if engine=="sqlite-wal" else "DELETE"))
-            @contextmanager
-            def connect():
-                with closing(sqlite3.connect(path, timeout=15)) as db:
-                    yield db
-            yield connect, "?", sqlite3.sqlite_version
-        return
-    if engine != "postgres" or not dsn:
+def isolated(dsn):
+    if not dsn:
         raise ValueError("Explicit dedicated PostgreSQL benchmark DSN required")
     import psycopg
     from psycopg import sql
@@ -77,10 +59,10 @@ def isolated(engine, dsn=None):
             admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
 
 
-def run(engine, members=500, operations=100, events=100, dsn=None):
+def run(members=500, operations=100, events=100, dsn=None):
     if not 1<=members<=5000 or not 1<=operations<=10000 or not 1<=events<=500:
         raise ValueError("Synthetic workload out of range")
-    with isolated(engine, dsn) as (connect,p,version):
+    with isolated(dsn) as (connect,p,version):
         with connect() as db:
             db.execute("CREATE TABLE bench_signup(event_id BIGINT,user_id BIGINT,status BIGINT,revision BIGINT,PRIMARY KEY(event_id,user_id))")
             db.execute("CREATE TABLE bench_cache(user_id BIGINT PRIMARY KEY,payload TEXT NOT NULL,revision BIGINT NOT NULL)")
@@ -94,7 +76,7 @@ def run(engine, members=500, operations=100, events=100, dsn=None):
                                ((u,s,"x"*512) for u in range(members) for s in range(8)))
             db.commit()
             query = f"SELECT * FROM bench_signup WHERE event_id={p}"
-            plan_prefix = "EXPLAIN QUERY PLAN " if engine.startswith("sqlite") else "EXPLAIN "
+            plan_prefix = "EXPLAIN "
             plan = [list(row) for row in db.execute(plan_prefix+query,(0,))]
             db.commit()
         start_barrier = Barrier(4)
@@ -112,8 +94,6 @@ def run(engine, members=500, operations=100, events=100, dsn=None):
                             db.execute(f"SELECT payload FROM bench_cache WHERE user_id={p}",(i%members,)).fetchone()
                             db.execute(f"SELECT payload FROM bench_history WHERE user_id={p} ORDER BY stamp DESC LIMIT 8",(i%members,)).fetchall()
                         else:
-                            if engine.startswith("sqlite"):
-                                db.execute("BEGIN IMMEDIATE")
                             if kind=="worker":
                                 db.execute(f"UPDATE bench_cache SET revision=revision+1 WHERE user_id={p}",(i%members,))
                             else:
@@ -149,7 +129,7 @@ def run(engine, members=500, operations=100, events=100, dsn=None):
         cache_check = revision_parity(cache_expected, cache_rows)
         expected_signup = result["web-write"]["count"]+result["bot-write"]["count"]
         expected_cache = result["worker"]["count"]
-        return {"engine":engine,"database_version":version,"members":members,"events":events,
+        return {"engine":"postgres","database_version":version,"members":members,"events":events,
                 "operations_per_worker":operations,"platform":platform.platform(),
                 "processor":platform.processor(),"logical_cpus":os.cpu_count(),
                 "python":platform.python_version(),"wall_ms":wall_ms,"client_cpu_ms":cpu_ms,
@@ -166,16 +146,14 @@ def run(engine, members=500, operations=100, events=100, dsn=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engine", choices=("sqlite-delete","sqlite-wal","postgres","all"), default="sqlite-wal")
     parser.add_argument("--members", nargs="+", type=int, default=[100,500,1000,5000])
     parser.add_argument("--operations", type=int, default=100)
     parser.add_argument("--events", type=int, default=100)
     args = parser.parse_args()
-    engines = ("sqlite-delete","sqlite-wal","postgres") if args.engine=="all" else (args.engine,)
     dsn = os.environ.get("GUILDWATCH_BENCH_POSTGRES_DSN")
-    if "postgres" in engines and not dsn:
+    if not dsn:
         parser.error("Set GUILDWATCH_BENCH_POSTGRES_DSN to an isolated benchmark database")
-    results = [run(engine,n,args.operations,args.events,dsn) for engine in engines for n in args.members]
+    results = [run(n,args.operations,args.events,dsn) for n in args.members]
     print(json.dumps(results,indent=2))
     if any(not r["all_operations_succeeded"] or not r["writes"]["row_parity"] for r in results):
         raise SystemExit(1)

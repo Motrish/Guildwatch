@@ -1,37 +1,17 @@
 import os
-import sqlite3
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
-from database import SQLiteBackend, PostgreSQLBackend, application_backend, apply_postgres_migrations
+from pg_fixture import isolated_backend
+from database import PostgreSQLBackend, application_backend, apply_postgres_migrations
 
 
-class SQLiteBackendTests(unittest.TestCase):
-    def test_commit_rollback_close_and_foreign_keys(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            backend = SQLiteBackend(Path(tmp) / "db")
-            with backend.connect() as db:
-                db.execute("CREATE TABLE parent (id integer primary key)")
-                db.execute("CREATE TABLE child (id integer references parent(id))")
-                db.execute("INSERT INTO parent VALUES (1)")
-            with self.assertRaises(sqlite3.ProgrammingError):
-                db.execute("SELECT 1")
-            with self.assertRaises(sqlite3.IntegrityError):
-                with backend.connect() as db:
-                    db.execute("INSERT INTO parent VALUES (2)")
-                    db.execute("INSERT INTO child VALUES (99)")
-            with backend.connect() as db:
-                self.assertEqual(db.execute("SELECT id FROM parent").fetchall(), [(1,)])
-
+class ConfigurationTests(unittest.TestCase):
     def test_application_fails_closed(self):
-        for env in ({"GUILDWATCH_DB_BACKEND": "postgresql"},
-                    {"GUILDWATCH_DB_BACKEND": "typo"},
-                    {"GUILDWATCH_DATABASE_URL": "postgresql://example.invalid/db"}):
+        for env in ({}, {"GUILDWATCH_DATABASE_URL": " "},
+                    {"GUILDWATCH_DATABASE_URL_FILE": "/does-not-exist"},
+                    {"GUILDWATCH_DATABASE_URL": "host=ignored", "GUILDWATCH_DATABASE_URL_FILE": "unused"}):
             with patch.dict(os.environ, env, clear=True), self.assertRaises(RuntimeError):
-                application_backend("unused.sqlite")
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertIsInstance(application_backend("unused.sqlite"), SQLiteBackend)
+                application_backend()
 
 
 @unittest.skipUnless(os.environ.get("GUILDWATCH_TEST_POSTGRES_DSN"), "isolated PostgreSQL service required")
@@ -39,7 +19,7 @@ class PostgreSQLBackendTests(unittest.TestCase):
     def test_transactions_pool_and_migrations(self):
         import psycopg
         from psycopg_pool import PoolTimeout
-        with PostgreSQLBackend(os.environ["GUILDWATCH_TEST_POSTGRES_DSN"], max_size=1, timeout=2) as backend:
+        with isolated_backend(migrate=False, max_size=1, timeout=2) as backend:
             migrations = [(1, ("CREATE TABLE gw_adapter_test (id integer PRIMARY KEY)",))]
             apply_postgres_migrations(backend, migrations)
             apply_postgres_migrations(backend, migrations)

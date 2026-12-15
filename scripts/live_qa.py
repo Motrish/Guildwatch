@@ -6,7 +6,6 @@ import html.parser
 import json
 import os
 import re
-import sqlite3
 import ssl
 import statistics
 import subprocess
@@ -525,40 +524,6 @@ def browser_checks(args, base, report, client, pages):
 
 
 def local_checks(args, report):
-    if args.backup_copy:
-        try:
-            path=Path(args.backup_copy).resolve(strict=True)
-            if not path.is_file() or any(Path(str(path)+suffix).exists() for suffix in ("-wal","-shm","-journal")):
-                raise ValueError("Standalone backup copy required")
-            start=time.monotonic()
-            with sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True) as db:
-                db.set_progress_handler(lambda: int(time.monotonic()-start>20),10000)
-                integrity=db.execute("PRAGMA quick_check(1)").fetchone()
-                fk=db.execute("PRAGMA foreign_key_check").fetchone()
-                required={"snapshots","guilds","guild_keys","discord_config","portal_config"}
-                existing={row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            report.add([48,107,80],"Standalone SQLite copy",
-                       "PASS" if integrity==("ok",) and fk is None and required<=existing else "FAIL",
-                       "Read-only immutable copy: quick_check, foreign keys, required tables; not a restore test",
-                       database_bytes=path.stat().st_size)
-        except (OSError,sqlite3.Error,ValueError) as exc:
-            report.add([48,107],"Standalone SQLite copy","FAIL","Copy check error: "+type(exc).__name__)
-    else:
-        report.add([48,107],"Standalone SQLite copy","SKIP","Optional operator-provided closed backup copy not supplied")
-    if args.benchmark:
-        try:
-            from benchmark_sqlite import run
-            for members in (100,500,1000):
-                for wal in (False,True):
-                    result=run(members,100,100,wal)
-                    metrics={k:result[k] for k in ("members","events","operations_per_worker","journal","database_bytes",
-                                                   "backup_ms","restore_ms","workloads","sqlite","processor","platform")}
-                    report.add([81],"Synthetic SQLite "+str(members)+" members "+("WAL" if wal else "DELETE"),
-                               "PASS","Temporary synthetic database only; measured results require operator review",**metrics)
-        except Exception as exc:
-            report.add([81],"Synthetic SQLite benchmark","FAIL","Benchmark failed: "+type(exc).__name__)
-    else:
-        report.add([81],"Synthetic SQLite benchmark","SKIP","Optional local benchmark not selected")
     if args.compose_check:
         def command(*args):
             return subprocess.run(args,cwd=ROOT,capture_output=True,text=True,timeout=15,check=True).stdout.strip()
@@ -615,8 +580,6 @@ def parse_args(argv=None):
     p.add_argument("--browser",action="store_true",help="Optional bounded Playwright initial-load tests")
     p.add_argument("--samples",type=int,choices=range(0,6),default=0,help="Optional sequential timings, maximum five samples")
     p.add_argument("--delay",type=float,default=0.25,help="HTTP delay 0.25–5 seconds")
-    p.add_argument("--backup-copy",help="Standalone closed SQLite backup COPY, never live DB")
-    p.add_argument("--benchmark",action="store_true",help="Run synthetic temporary SQLite benchmark")
     p.add_argument("--compose-check",action="store_true",help="Inspect current checkout's Compose web service; no changes")
     p.add_argument("--expected-version")
     p.add_argument("--commit",help="Operator-supplied deployed commit SHA, not remotely attested")

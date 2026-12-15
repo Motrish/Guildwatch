@@ -1,29 +1,13 @@
-"""Durable fenced leases for periodic, idempotent background work.
-
-SQLite and PostgreSQL use explicit static SQL. Production PostgreSQL activation
-requires the versioned schema migration from phase 2; no implicit DDL on claim.
-"""
+"""Durable PostgreSQL leases for periodic, idempotent jobs."""
 import secrets
-import sqlite3
 from database import table_exists
 
 JOBS = frozenset(("armory", "raid-series", "items", "recipes", "quests"))
-SCHEMA = """CREATE TABLE IF NOT EXISTS worker_jobs (
-    name TEXT PRIMARY KEY, token TEXT NOT NULL, lease_until BIGINT NOT NULL,
-    next_run BIGINT NOT NULL, failures BIGINT NOT NULL, last_started BIGINT NOT NULL,
-    last_success BIGINT NOT NULL, heartbeat BIGINT NOT NULL
-)"""
-
-
-def marker(db):
-    return "?" if isinstance(db, sqlite3.Connection) else "%s"
 
 
 def clock(db, now=None):
     if now is not None:
         return int(now)
-    if isinstance(db, sqlite3.Connection):
-        return db.execute("SELECT CAST(strftime('%s','now') AS INTEGER)").fetchone()[0]
     return db.execute("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint").fetchone()[0]
 
 
@@ -32,20 +16,13 @@ def check(name, seconds):
         raise ValueError("Invalid worker job or interval")
 
 
-def initialize_sqlite(db):
-    if not isinstance(db, sqlite3.Connection):
-        raise TypeError("PostgreSQL requires a registered schema migration")
-    db.execute(SCHEMA)
-
-
 def claim(db, name, ttl=90, now=None):
     check(name, ttl)
     stamp = clock(db, now)
     token = secrets.token_urlsafe(24)
-    p = marker(db)
-    row = db.execute(f"""INSERT INTO worker_jobs
+    row = db.execute("""INSERT INTO worker_jobs
         (name,token,lease_until,next_run,failures,last_started,last_success,heartbeat)
-        VALUES ({p},{p},{p},0,0,{p},0,{p})
+        VALUES (%s,%s,%s,0,0,%s,0,%s)
         ON CONFLICT(name) DO UPDATE SET token=excluded.token,
             lease_until=excluded.lease_until,last_started=excluded.last_started,
             heartbeat=excluded.heartbeat
@@ -60,9 +37,8 @@ def renew(db, name, token, ttl=90, now=None):
     if not token:
         return False
     stamp = clock(db, now)
-    p = marker(db)
-    return db.execute(f"""UPDATE worker_jobs SET lease_until={p},heartbeat={p}
-        WHERE name={p} AND token={p} AND lease_until>{p}""",
+    return db.execute("""UPDATE worker_jobs SET lease_until=%s,heartbeat=%s
+        WHERE name=%s AND token=%s AND lease_until>%s""",
         (stamp+ttl, stamp, name, token, stamp)).rowcount == 1
 
 
@@ -71,19 +47,18 @@ def finish(db, name, token, success, interval=20, now=None):
     if not token:
         return False
     stamp = clock(db, now)
-    p = marker(db)
     if success:
-        return db.execute(f"""UPDATE worker_jobs SET token='',lease_until=0,
-            next_run={p},failures=0,last_success={p},heartbeat={p}
-            WHERE name={p} AND token={p} AND lease_until>{p}""",
+        return db.execute("""UPDATE worker_jobs SET token='',lease_until=0,
+            next_run=%s,failures=0,last_success=%s,heartbeat=%s
+            WHERE name=%s AND token=%s AND lease_until>%s""",
             (stamp+interval, stamp, stamp, name, token, stamp)).rowcount == 1
     # Durable capped retry delay; evaluated against the current row atomically.
-    return db.execute(f"""UPDATE worker_jobs SET token='',lease_until=0,
-        next_run={p}+CASE WHEN failures=0 THEN 20 WHEN failures=1 THEN 40
+    return db.execute("""UPDATE worker_jobs SET token='',lease_until=0,
+        next_run=%s+CASE WHEN failures=0 THEN 20 WHEN failures=1 THEN 40
             WHEN failures=2 THEN 80 WHEN failures=3 THEN 160 ELSE 300 END,
         failures=CASE WHEN failures<1000000 THEN failures+1 ELSE failures END,
-        heartbeat={p}
-        WHERE name={p} AND token={p} AND lease_until>{p}""",
+        heartbeat=%s
+        WHERE name=%s AND token=%s AND lease_until>%s""",
         (stamp, stamp, name, token, stamp)).rowcount == 1
 
 

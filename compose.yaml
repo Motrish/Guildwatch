@@ -1,58 +1,93 @@
+x-app: &app
+  build: .
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
+  pids_limit: 128
+  mem_limit: 512m
+  cpus: 1.5
+  depends_on:
+    postgres:
+      condition: service_healthy
+  volumes:
+    - assets:/data
+    - app_connection:/run/guildwatch:ro
+  logging: &logs
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+x-settings: &settings
+  GUILDWATCH_DATABASE_URL_FILE: /run/guildwatch/url
+  GUILDWATCH_DB_POOL_SIZE: ${GUILDWATCH_DB_POOL_SIZE:-4}
+  GUILDWATCH_WORKER_MODE: external
+  GUILDWATCH_PUBLIC_ORIGIN: ${GUILDWATCH_PUBLIC_ORIGIN:-}
+  BLIZZARD_CLIENT_ID: ${BLIZZARD_CLIENT_ID:-}
+  BLIZZARD_CLIENT_SECRET: ${BLIZZARD_CLIENT_SECRET:-}
+
 services:
-  guildwatch:
-    build: .
+  postgres:
+    image: postgres:17
     restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
-    pids_limit: 128
-    mem_limit: 512m
-    cpus: 1.5
-    networks: [web]
-    logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "3"}
+    entrypoint: ["/bin/bash", "/opt/guildwatch/start.sh"]
+    environment:
+      POSTGRES_DB: guildwatch
+      POSTGRES_PASSWORD_FILE: /run/db-secrets/admin
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - db_secrets:/run/db-secrets
+      - app_connection:/run/guildwatch
+      - ./scripts/postgres-start.sh:/opt/guildwatch/start.sh:ro
+      - ./scripts/postgres-init.sh:/docker-entrypoint-initdb.d/10-guildwatch.sh:ro
+    networks: [database]
+    mem_limit: 1g
+    cpus: 2
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=$$(cat /run/db-secrets/app) psql -X -h 127.0.0.1 -U guildwatch -d guildwatch -Atqc 'SELECT 1' | grep -qx 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    logging: *logs
+  guildwatch:
+    <<: *app
+    networks: [web, database]
     ports:
       - "${GUILDWATCH_BIND_ADDRESS:-0.0.0.0}:${GUILDWATCH_BIND_PORT:-8080}:8080"
     environment:
-      GUILDWATCH_PUBLIC_ORIGIN: ${GUILDWATCH_PUBLIC_ORIGIN:-}
+      <<: *settings
       GUILDWATCH_PASSKEY_ORIGIN: ${GUILDWATCH_PASSKEY_ORIGIN:-}
-      BLIZZARD_CLIENT_ID: ${BLIZZARD_CLIENT_ID:-}
-      BLIZZARD_CLIENT_SECRET: ${BLIZZARD_CLIENT_SECRET:-}
       GUILDWATCH_TRUSTED_HOSTS: ${GUILDWATCH_TRUSTED_HOSTS:-}
       GUILDWATCH_TRUST_PROXY: ${GUILDWATCH_TRUST_PROXY:-}
       GUILDSYNC_TRUST_PROXY: ${GUILDSYNC_TRUST_PROXY:-}
-    volumes:
-      - calendar:/data
+  worker:
+    <<: *app
+    command: ["python", "worker_service.py"]
+    stop_grace_period: 90s
+    pids_limit: 64
+    cpus: 1.0
+    networks: [web, database]
+    environment:
+      <<: *settings
+      GUILDWATCH_HISTORY_BACKGROUND: ${GUILDWATCH_HISTORY_BACKGROUND:-0}
   discord-bot:
-    build: .
+    <<: *app
     profiles: ["discord"]
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]
-    pids_limit: 128
-    mem_limit: 512m
-    cpus: 1.5
-    networks: [bot]
-    logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "3"}
+    networks: [bot, database]
     command: ["python", "discord_bot.py"]
     environment:
+      <<: *settings
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
       DISCORD_MESSAGE_CONTENT: ${DISCORD_MESSAGE_CONTENT:-0}
-      GUILDWATCH_PUBLIC_ORIGIN: ${GUILDWATCH_PUBLIC_ORIGIN:-}
       GUILDWATCH_PUBLIC_URL: ${GUILDWATCH_PUBLIC_URL:-}
       GUILDSYNC_PUBLIC_URL: ${GUILDSYNC_PUBLIC_URL:-}
-    volumes:
-      - calendar:/data
-    depends_on:
-      - guildwatch
 networks:
   web:
   bot:
+  database:
+    internal: true
 volumes:
-  calendar:
+  assets:
+  pgdata:
+  db_secrets:
+  app_connection:

@@ -1,4 +1,3 @@
-from database import execute_portable
 import json
 import time
 import unittest
@@ -11,12 +10,12 @@ from armory_v2 import record_equipment
 class HistoryTests(unittest.TestCase):
     def setUp(self):
         fixture.PortalTest.setUp(self)
-        with connect() as db:execute_portable(db, "DELETE FROM armory_stat_samples")
+        with connect() as db:db.execute("DELETE FROM armory_stat_samples")
     def test_exact_time_and_legacy_gap(self):
         now=int(time.time())
         realm="Forever:EU:PvE:Alliance"
         with connect() as db:
-            execute_portable(db, "INSERT INTO armory_history VALUES ('eu','main',?,?)",(now//86400-4,json.dumps([dict(slot="HEAD",id=1,name="A")])))
+            db.execute("INSERT INTO armory_history VALUES ('eu','main',%s,%s)",(now//86400-4,json.dumps([dict(slot="HEAD",id=1,name="A")])))
             record_equipment(db,"eu","main",now-100,[dict(slot="HEAD",slotType="HEAD",id=1,name="A")])
             record_equipment(db,"eu","main",now-90,[dict(slot="NECK",slotType="NECK",id=1,name="A"),dict(slot="HEAD",slotType="HEAD",id=2,name="B")])
             record_stats(db,"eu","main",now-100,[dict(key="health",name="Health",value="100")])
