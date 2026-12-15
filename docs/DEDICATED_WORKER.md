@@ -15,3 +15,5 @@ Workers coordinate through durable database leases. Each execution has a token, 
 Administrators can see pending, running, overdue and retrying jobs under System Diagnostics. The job timestamps record successful processing by the worker. Use the existing Armory, Discord and Warcraft Logs diagnostics to inspect individual upstream connections.
 
 The integrated Compose lifecycle regression starts the actual worker, observes a successful durable job, stops the service, checks independent web health and Discord configuration reads, and restarts the worker. A scheduler guard test verifies that external mode starts no embedded Gunicorn threads. No live Discord or Blizzard requests are required for these checks.
+
+Both web and Discord receive external-worker mode through the same Compose overlay; the bot must not refresh missing item catalog entries itself when the dedicated scheduler is configured.

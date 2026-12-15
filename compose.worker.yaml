@@ -2,6 +2,9 @@ services:
   guildwatch:
     environment:
       GUILDWATCH_WORKER_MODE: external
+  discord-bot:
+    environment:
+      GUILDWATCH_WORKER_MODE: external
   worker:
     build: .
     command: ["python", "worker_service.py"]

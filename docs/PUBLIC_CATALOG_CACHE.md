@@ -14,3 +14,5 @@ The fixture used the actual tooltip endpoint with local PostgreSQL 16.2 and Redi
 | PostgreSQL and Redis | 1.251 | 3.297 |
 
 The Redis hit rate was 99.9% and p95 was 33% higher. This did not meet the 20% p95 improvement required by #174. Keep the optional cache disabled in production.
+
+The combined native regression uses PostgreSQL transactions and a real Valkey cache, verifies locale isolation and generation rollback/invalidation, and forces a real Redis connection refusal on an isolated loopback port. The database remains authoritative throughout. The prior measured latency decision is unchanged: cache disabled by default.

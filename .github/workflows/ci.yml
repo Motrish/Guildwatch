@@ -99,7 +99,7 @@ jobs:
               assert isinstance(db, psycopg.Connection)
               assert db.execute("SELECT count(*) FROM guildwatch_schema_versions").fetchone()[0] >= 2
           PYTHON
-          "${compose[@]}" --profile discord run -T --build --no-deps --rm discord-bot python -c 'from discord_bot import configs; assert configs() == []'
+          "${compose[@]}" --profile discord run -T --build --no-deps --rm discord-bot python -c 'from discord_bot import configs, worker_mode; assert worker_mode() == "external"; assert configs() == []'
           "${compose[@]}" run --build --no-deps --rm -T worker python - <<'PYTHON'
           from app import connect
           from worker_jobs import claim
@@ -128,7 +128,7 @@ jobs:
           PYTHON
           "${compose[@]}" stop worker
           wait_health
-          "${compose[@]}" --profile discord run -T --no-deps --rm discord-bot python -c 'from discord_bot import configs; assert configs() == []'
+          "${compose[@]}" --profile discord run -T --no-deps --rm discord-bot python -c 'from discord_bot import configs, worker_mode; assert worker_mode() == "external"; assert configs() == []'
           "${compose[@]}" up -d worker
           test "$(docker inspect "$("${compose[@]}" ps -q worker)" --format '{{.State.Running}}')" = true
           "${compose[@]}" stop worker
