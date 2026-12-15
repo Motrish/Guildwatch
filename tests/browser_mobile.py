@@ -299,11 +299,11 @@ try:
             page.set_viewport_size({"width":width,"height":812})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1"),width
             if width==375:
-                tabs=page.locator("details.mobile-guild-nav").filter(has=page.locator('a[href="/settings/admin"]'))
+                tabs=page.locator("details.mobile-guild-nav").filter(has=page.locator('a[href="/settings/admin/appearance"]'))
                 if not tabs.evaluate("(element)=>element.open"):
                     tabs.locator("summary").click()
             else:
-                tabs=page.locator("nav.desktop-guild-tabs").filter(has=page.locator('a[href="/settings/admin"]'))
+                tabs=page.locator("nav.desktop-guild-tabs").filter(has=page.locator('a[href="/settings/admin/appearance"]'))
             main = (page.locator("details.mobile-guild-nav").filter(has=page.locator('a[href="/settings"]')) if width==375
                     else page.locator("nav.desktop-guild-tabs").filter(has=page.locator('a[href="/settings"]')))
             if width==375 and not main.evaluate("(element)=>element.open"):
@@ -317,18 +317,18 @@ try:
                     assert svg.get_attribute("aria-hidden")=="true"
                     assert svg.get_attribute("focusable")=="false"
                 assert group.locator('a[aria-current="page"] svg.nav-icon').count()==1
-            for path in ("/settings/account","/settings/my-characters","/settings/guild","/settings/roles","/settings/admin"):
+            for path in ("/settings/account","/settings/my-characters","/settings/guild","/settings/roles","/settings/admin/appearance"):
                 assert tabs.locator('a[href="'+path+'"]').is_visible(),(width,path)
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1"),width
         with page.expect_navigation():
-            tabs.get_by_role("link",name="Control Center",exact=True).click()
-        assert page.url==origin+"/settings/admin"
+            tabs.get_by_role("link",name="Portal & Design",exact=True).click()
+        assert page.url==origin+"/settings/admin/appearance"
         # Audit records share the table component; scrolling stays inside its wrapper.
         with page.expect_navigation():
             page.goto(origin+"/settings/admin/security-audit")
         assert page.locator(".data-table-wrap .audit-table").count()==1
         assert page.locator(".data-table-wrap").evaluate("(e)=>getComputedStyle(e).overflowX")=="auto"
-        page.goto(origin+"/settings/admin")
+        page.goto(origin+"/settings/admin/appearance")
         for width in (375,1280):
             page.set_viewport_size({"width":width,"height":812})
             save=page.get_by_role("button",name="Änderungen speichern",exact=True)

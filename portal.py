@@ -321,7 +321,7 @@ def install(app, connect):
         with connect() as db:
             write_owner(db,g.site_id,"site.landing",admin_only=True)
             execute_portable(db,"INSERT INTO portal_config VALUES ('landing_preferences',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(values,ensure_ascii=False),))
-        return redirect(url_for("portal.control_center",saved=1,_anchor="landing"),code=303)
+        return redirect(url_for("portal.admin_section",section="landing",saved=1),code=303)
 
     @bp.get("/site/logo.png")
     def site_logo():
@@ -330,6 +330,10 @@ def install(app, connect):
         if not g.site_id or not logo:
             abort(404)
         return Response(logo[0], mimetype="image/png")
+
+    admin_sections = {"appearance": "Portal & Design", "blizzard": "Battle.net & Blizzard-API",
+                      "warcraft-logs": "Warcraft Logs", "discord": "Discord",
+                      "landing": "Öffentliche Startseite", "modules": "Module"}
 
     @bp.route("/admin", methods=["GET", "POST"])
     @bp.route("/settings/admin", methods=["GET", "POST"])
@@ -346,7 +350,13 @@ def install(app, connect):
                     execute_portable(db,"DELETE FROM "+logo_table(db)+" WHERE name='site_logo'")
                 elif logo:
                     execute_portable(db,"INSERT INTO "+logo_table(db)+" VALUES ('site_logo',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(logo,))
-            return redirect(url_for("portal.control_center", saved=1))
+            return redirect(url_for("portal.admin_section", section="appearance", saved=1))
+        return redirect(url_for("portal.admin_section", section="appearance", **({"saved": 1} if request.args.get("saved") else {})))
+
+    @bp.get("/settings/admin/<section>")
+    def admin_section(section):
+        if not g.site_id or not g.user or not g.user["admin"]: abort(403)
+        if section not in admin_sections: abort(404)
         with connect() as db:
             cfg=blizzard_config(db)
             dc=discord_oauth.config(db)
@@ -354,7 +364,7 @@ def install(app, connect):
             nickname_config=discord_nickname_sync.config(db,g.site_id)
             rank_sync=discord_rank_sync.settings(db,g.site_id)
             dm_config=discord_dm_reminders.config(db,g.site_id)
-        return render_template("portal.html",view="control",nickname_config=nickname_config,rank_sync=rank_sync,dm_config=dm_config,landing=landing_settings(),wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
+        return render_template("portal.html",view="control",admin_section=section,admin_title=admin_sections[section],nickname_config=nickname_config,rank_sync=rank_sync,dm_config=dm_config,landing=landing_settings(),wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
 
     features = {
         "wishlist": ("BiS & Wunschliste", "Private Itemwünsche je Charakter und Spezialisierung"),
@@ -383,7 +393,7 @@ def install(app, connect):
                     execute_portable(db,"DELETE FROM disabled_modules WHERE guild_id=? AND module=?", (g.site_id,key))
                 else:
                     execute_portable(db,"INSERT INTO disabled_modules VALUES (?,?) ON CONFLICT(guild_id,module) DO NOTHING", (g.site_id,key))
-        return redirect(url_for("portal.control_center", saved=1, _anchor="modules"))
+        return redirect(url_for("portal.admin_section", section="modules", saved=1))
 
     @app.before_request
     def load_user():
@@ -873,7 +883,9 @@ def install(app, connect):
                 if obj["approved"]:
                     tabs.append(("roles","Rollen",url_for("portal.roles",gid=g.site_id)))
             if g.user["admin"]:
-                tabs.append(("control","Control Center",url_for("portal.control_center")))
+                tabs.extend(("admin-"+key, title, url_for("portal.admin_section",section=key)) for key,title in admin_sections.items())
+                tabs.extend([("diagnostics","Systemdiagnose",url_for("portal.system_diagnostics")),
+                             ("security-audit","Sicherheitsprotokoll",url_for("portal.security_audit"))])
         return tabs
 
     def main_nav(obj=None):

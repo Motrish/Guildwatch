@@ -65,13 +65,13 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(guest.get("/settings/roles").status_code,404)
         self.assertEqual(guest.get("/guild/overview").status_code,200)
         self.login()
-        for path in ("/settings/account","/settings/admin","/settings/my-characters",
+        for path in ("/settings/account","/settings/admin/appearance","/settings/my-characters",
                      "/settings/guild","/settings/roles","/guild","/guild/overview"):
             response=self.c.get(path)
             self.assertEqual(response.status_code,200,path)
             self.assertIn('href="/settings/account"',response.text,path) if path.startswith("/settings/") else None
         html=self.c.get("/settings/account").text
-        for path in ("/settings/admin","/settings/my-characters","/settings/guild","/settings/roles","/guild/overview"):
+        for path in ("/settings/admin/appearance","/settings/my-characters","/settings/guild","/settings/roles","/guild/overview"):
             self.assertIn('href="'+path+'"',html)
         self.assertNotIn('class="navlinks desktop-nav"',html)
         self.assertEqual(self.c.get("/guild/g1/overview",follow_redirects=True).status_code,200)
@@ -112,7 +112,7 @@ class PortalTest(unittest.TestCase):
         with connect() as db:
             execute_portable(db, "INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
-        for path in ("/settings/account","/settings/admin","/settings/my-characters",
+        for path in ("/settings/account","/settings/admin/appearance","/settings/my-characters",
                      "/settings/guild","/guild/recipes","/guild/events/edit","/dashboard"):
             page=self.c.get(path)
             self.assertEqual(page.status_code,200,path)
@@ -123,7 +123,7 @@ class PortalTest(unittest.TestCase):
                 self.assertIn('focusable="false"',svg)
                 self.assertIn('stroke="currentColor"',svg)
                 self.assertNotIn('href=',svg)
-        html=self.c.get("/settings/admin").text
+        html=self.c.get("/settings/admin/appearance").text
         self.assertIn('data-action-icon="save"',html)
         self.assertIn('class="action-label">Änderungen speichern</span>',html)
         self.assertEqual(self.c.post("/settings/admin",data={}).status_code,400)
@@ -134,7 +134,7 @@ class PortalTest(unittest.TestCase):
         self.login()
         html=self.c.get("/settings/account").text
         for key in ("dashboard","overview","guild","loot","roster","recipes","preferences",
-                    "account","my-characters","settings","roles","control"):
+                    "account","my-characters","settings","roles","admin-appearance"):
             self.assertGreaterEqual(html.count('data-nav-icon="'+key+'"'),2,key)
         icons=re.findall(r'<svg class="nav-icon"[^>]*>.*?</svg>',html,re.S)
         self.assertTrue(icons)
@@ -154,7 +154,7 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(dashboard_layout.load(db,1)["order"][:2],["characters","calendar"])
             self.assertEqual(dashboard_layout.load(db,1)["hidden"],["gear"])
         self.login()
-        for old,new in (("/account","/settings/account"),("/admin","/settings/admin"),
+        for old,new in (("/account","/settings/account"),("/admin","/settings/admin/appearance"),
                         ("/my-characters","/settings/my-characters"),("/guild/g1","/guild"),
                         ("/guild/g1/overview","/guild/overview"),("/guild/g1/settings","/settings/guild"),
                         ("/guild/g1/roles?q=abc","/settings/roles?q=abc"),
@@ -623,7 +623,7 @@ class PortalTest(unittest.TestCase):
             execute_portable(db, "INSERT INTO guild_view_data VALUES ('g1','loot',1,'[]')")
             execute_portable(db, "INSERT INTO discord_config(guild_id,server_id,loot_news) VALUES ('g1','123456789012345678',1)")
         self.login()
-        page=self.c.get("/admin",follow_redirects=True).text
+        page=self.c.get("/settings/admin/modules").text
         csrf=re.search(r'name="csrf" value="([^"]+)"',page).group(1)
         keys=re.findall(r'name="enabled" value="([^"]+)"',page)
         self.assertEqual(set(keys),{"signups","dashboard","discord","loot","wishlist"})
@@ -772,7 +772,7 @@ class PortalTest(unittest.TestCase):
         with patch("warcraft_logs.Client.verify_forever",return_value=True) as verify:
             self.assertEqual(self.c.post(path,data=data).status_code,302)
             verify.assert_called_once_with("A"*16)
-        page=self.c.get("/admin",follow_redirects=True).text
+        page=self.c.get("/settings/admin/warcraft-logs").text
         self.assertIn("warcraft-logs",page)
         self.assertNotIn("fixture-value",page)
         with patch("warcraft_logs.Client.verify_forever",side_effect=__import__("warcraft_logs").WarcraftLogsError("graphql")):
@@ -785,6 +785,27 @@ class PortalTest(unittest.TestCase):
         with connect() as db:
             self.assertFalse(__import__("warcraft_logs").config(db)["enabled"])
             execute_portable(db, "DELETE FROM portal_config WHERE name='warcraft_logs'")
+
+    def test_admin_sections_permissions_and_isolation(self):
+        with connect() as db:
+            execute_portable(db, "INSERT INTO portal_config VALUES (\'site_guild\',\'g1\')")
+        self.login()
+        sections={"appearance":"logo","blizzard":"bnet_client","warcraft-logs":"wcl_client","discord":"client_id","landing":"landing_enabled","modules":"confirm"}
+        for section in sections:
+            path="/settings/admin/"+section
+            page=self.c.get(path)
+            self.assertEqual(page.status_code,200,path)
+            self.assertIn("admin-setting",page.text)
+            self.assertNotIn("<h1>Control Center</h1>",page.text)
+            self.assertEqual(app.test_client().get(path).status_code,403)
+            if section!="appearance": self.assertNotIn(\'name="logo"\',page.text)
+            if section!="warcraft-logs": self.assertNotIn(\'name="wcl_client"\',page.text)
+        self.assertEqual(self.c.get("/settings/admin/unknown").status_code,404)
+        with connect() as db:
+            execute_portable(db, "UPDATE users SET admin=0 WHERE id=1")
+        for section in sections:
+            self.assertEqual(self.c.get("/settings/admin/"+section).status_code,403)
+        self.assertNotIn(\'href="/settings/admin/appearance"\',self.c.get("/settings/account").text)
 
     def test_control_center(self):
         import io

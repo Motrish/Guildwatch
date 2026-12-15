@@ -876,5 +876,8 @@
   "Alt": "Alt",
   "Rollen- oder Teilnehmerlimit erreicht. Bisherige Anmeldung bleibt erhalten.": "Role or participant limit reached. Existing signup is retained.",
   "Specc gespeichert.": "Spec saved.",
-  "Specc speichern": "Save spec"
+  "Specc speichern": "Save spec",
+  "Portal & Design": "Portal & appearance",
+  "Warcraft Logs": "Warcraft Logs",
+  "Discord-Katalog nicht verfügbar. Bot-Konfiguration in den Discord-Einstellungen prüfen.": "Discord catalog unavailable. Check bot configuration in Discord settings."
 }
