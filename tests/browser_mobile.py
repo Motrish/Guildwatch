@@ -198,6 +198,15 @@ try:
         # application routes; public/auth and character content retain intentional layouts.
         import re
         def audit_page(page, name, width, compact=False, capture=True):
+            # A form click may return after DOM commit but before the stylesheet
+            # has loaded, particularly in the no-JavaScript OAuth fallback.
+            # Do not measure the browser's default, unstyled layout.
+            page.wait_for_load_state("load")
+            page.wait_for_function("""() => {
+                const css=getComputedStyle(document.documentElement);
+                return css.getPropertyValue('--gw-page-width').trim() !== '' &&
+                       css.getPropertyValue('--gw-page-gutter').trim() !== '';
+            }""", timeout=10000)
             metrics=page.evaluate("""() => {
                 const r=document.documentElement,s=getComputedStyle(r),main=document.querySelector('main.wrap');
                 return {viewport:r.clientWidth,scroll:r.scrollWidth,
@@ -208,6 +217,8 @@ try:
                         topbar:s.getPropertyValue('--topbar').trim(),
                         meta:document.querySelector('meta[name="theme-color"]')?.content};
             }""")
+            assert all(math.isfinite(metrics[k]) for k in ("max","gutter","main")),(name,width,metrics)
+            assert metrics["max"]==1120 and metrics["gutter"]==(12 if metrics["viewport"]<=700 else 20),(name,width,metrics)
             assert metrics["scroll"]<=metrics["viewport"]+1,(name,width,metrics)
             assert abs(metrics["main"]-min(metrics["max"],metrics["viewport"]-2*metrics["gutter"]))<=2,(name,width,metrics)
             assert metrics["meta"].lower()==metrics["topbar"].lower(),(name,width,metrics)
@@ -670,6 +681,7 @@ try:
                     page.goto(base+"/login")
                     page.get_by_role("button",name="Mit Battle.net anmelden").click()
                     if not javascript:
+                        page.locator("#bnet-continue").wait_for(state="visible")
                         audit_page(page,"bnet-continue",page.viewport_size["width"])
                         page.get_by_role("link",name="Weiter zu Battle.net").click()
                     page.wait_for_url("https://oauth.battle.net/authorize?**")
