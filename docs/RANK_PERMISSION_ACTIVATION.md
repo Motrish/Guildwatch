@@ -2,8 +2,8 @@
 
 Status: integration merged in PR #180 at eeb28a7; push CI #993 passed
 428 tests and all five jobs. Activation is NOT authorized. This preparation
-does not change the resolver, activation endpoint, GUI lock or database.
-The initial deployment can use schema 0005 and the legacy policy unchanged.
+keeps the resolver and both unconditional deployment locks unchanged.
+Migration 0006 adds only a scoped prior-policy snapshot table; it does not activate the matrix.
 
 ## 1. Read-only host preflight
 
@@ -25,8 +25,8 @@ importing the application initializer or making network requests. It contains
 counts and rank numbers, not identities, secrets, URLs or token digests. Exit
 code 2 indicates a detected blocker or report error; exit 0 only means the
 inventory checks completed without those blockers. Neither is authorization.
-It previews the initial server template (stored policy if already active), not
-unsaved GUI edits. Counts of membership, signup grant and delegate losses are
+The CLI inventory previews the initial server template (stored policy if already active), not
+unsaved GUI edits. The owner/admin HTTP Migrationsvorschau separately reviews the submitted matrix. Counts of membership, signup grant and delegate losses are
 potential policy impacts, not proof of each account's actual raid eligibility.
 The complete chosen matrix and its effects still need owner review. Never
 publish dumps, .env, raw SQL output containing user records or tokens.
@@ -88,9 +88,14 @@ grants. Existing events, raid signups and other business data are not deleted.
 
 ## 3. Software gates BEFORE unlocking
 
-Current source deliberately returns HTTP 409 unconditionally in the matrix
-save handler. The UI also disables save. Removing only these two guards is
-not sufficient for a safe rollout.
+Both save and rollback handlers deliberately return HTTP 409 unconditionally.
+The GUI also disables both confirmation actions. The preparation adds an
+owner/admin CSRF-protected review page; it issues a signed five-minute proof
+bound to the exact matrix, current authorization inputs, actor/session, guild,
+operation and revision. The isolated service verifies the proof, confirmation
+and current context under the shared write lock before mutation. Revisions
+advance on both save and rollback. A successful mutation invalidates its proof.
+No external calls are made while holding the database lock.
 
 - Enforce initial confirmation server-side, exactly one valid confirmation,
   tied to the exact proposed matrix and current revision, guild and roster
@@ -156,8 +161,12 @@ migration markers to force a downgrade.
 
 Preferred: a tested, narrowly scoped forward repair/rollback that preserves
 events, signups and other post-activation writes, with legacy grants and shared
-publication held closed until reviewed. This operational capability is not
-present yet. If emergency rollback is necessary before it exists, stop affected
+publication held closed until reviewed. A scoped forward recovery service and locked review route are implemented.
+For the first activation the rollback is a deny-all rank policy, not a return
+to legacy; for later edits it restores the prior rank policy with new ranks
+denied. It consumes the single previous-policy snapshot and advances the
+revision. Both mutation routes remain locked pending a separately authorized
+release and target-host rehearsal. If emergency rollback is necessary before it exists, stop affected
 external publishing, isolate affected access, preserve a current forensic/repair
 backup and follow an explicitly approved restore plan. Restore the verified
 pre-activation archive into a NEW isolated project first with matching version,

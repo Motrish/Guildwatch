@@ -277,6 +277,8 @@
 {% elif armory_tab=='reputations' %}<div class="rep-groups">{% for group,fracs in reputation_groups %}<section class="rep-group"><h3>{{group}}</h3>{% for r in fracs %}<div class="armory-reputation compact-reputation"><strong>{{r.name|wow}}</strong><span>{{r.standing}} · {{r.value if r.value is not none else '–'}} / {{r.maximum if r.maximum is not none else '–'}}</span>{% if r.percent is not none %}<progress value="{{r.percent}}" max="100"></progress>{% endif %}</div>{% endfor %}</section>{% endfor %}</div>
 {% elif armory_tab=='pvp-summary' %}<div class="pvp-rank-heading">{% if d.rank %}<span class="pvp-rank-icon" role="img" aria-label="PvP-Rang {{d.rank}}"><b>{{d.rank}}</b></span>{% endif %}<div><h3>{{d.rank_name or (('Rang'|ui) ~ ' ' ~ d.rank if d.rank else ('Rang nicht verfügbar'|ui))}}</h3><span class="muted">{{ "PvP-Übersicht"|ui }}</span></div></div><div class="armory-stats curated-stats">{% for r in d.rows if r.value %}<div class="manage-row"><span>{{r.name|wow}}</span><strong>{{r.value}}</strong></div>{% endfor %}</div><div class="rep-groups">{% for m in d.maps %}<section class="rep-group"><h3>{{m.name}}</h3>{% for s in m.stats %}<div class="manage-row">{{s.name}} <strong>{{s.value}}</strong></div>{% else %}<p>{{m.value or ('Keine Detailstatistiken'|ui)}}</p>{% endfor %}</section>{% endfor %}</div>{% endif %}
 {% endif %}</section>{% endif %}
+{% elif view=='rank_review' %}
+{% include 'rank_policy_review.html' %}
 {% elif view=='roles' %}
 <header class="guild-heading compact-page-heading"><div><h1>{{ "Gildenrollen"|ui }}</h1></div></header>
 <section class="panel"><p class="notice">Rangmatrix – Vorschau, Aktivierung noch nicht freigegeben.</p>{% include 'rank_permissions.html' %}</section>

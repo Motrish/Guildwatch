@@ -36,6 +36,7 @@ import discord_rank_sync
 import discord_dm_reminders
 import guild_rank_names
 import rank_permissions
+import rank_activation
 
 REGIONS=("EU","US","KR","TW","CN")
 RULESETS=("PvE","PvP","RP-PvE","RP-PvP","Hardcore")
@@ -1470,26 +1471,70 @@ def install(app, connect):
                                rank_names=rank_names, rank_numbers=rank_numbers, rank_revision=rank_revision,
                                policy_ranks=policy_ranks, policy=policy, policy_revision=policy_revision, permission_groups=rank_permissions.GROUPS, migration_losses=migration_losses)
 
+    def submitted_rank_matrix():
+        raw=request.form.get("revision","")
+        if len(request.form.getlist("revision"))!=1 or not re.fullmatch(r"[0-9]{1,9}",raw):abort(400)
+        values={}
+        for key in request.form:
+            if not key.startswith("perm_"):continue
+            match=re.fullmatch(r"perm_(0|[1-9][0-9]{0,2})_([a-z_]+)",key)
+            if not match or len(request.form.getlist(key))!=1 or request.form[key] not in ("0","1","2"):abort(400)
+            values[int(match[1]),match[2]]=int(request.form[key])
+        return int(raw),values
+
+    @bp.post("/settings/roles/permissions/preview")
+    def preview_rank_permissions():
+        gid=current_guild_id(None)
+        expected,values=submitted_rank_matrix()
+        mode=request.form.get("mode","apply")
+        if len(request.form.getlist("mode"))>1 or mode not in ("apply","rollback"):abort(400)
+        if mode=="rollback" and values:abort(400)
+        with connect() as db:
+            begin_consistent_read(db)
+            obj=read_owner(db,gid)
+            if not obj["approved"] or gid!=g.site_id:abort(404)
+            try:
+                review,token=rank_activation.reviewed(db,gid,session.get("sid"),app.secret_key,expected,values,mode)
+            except PermissionError:abort(403)
+            except RuntimeError:abort(409,"Berechtigungsstand wurde geändert. Bitte neu laden.")
+            except (ValueError,TypeError):abort(400,"Ungültige Berechtigungsmatrix.")
+        return render_template("portal.html",view="rank_review",guild=obj,rank_review=review,review_token=token,
+                               permission_groups=rank_permissions.GROUPS,review_ttl=rank_activation.TTL)
+
     @bp.post("/settings/roles/permissions")
     def save_rank_permissions():
         gid=current_guild_id(None)
         with connect() as db:
             obj=write_owner(db,gid,"rank.permissions.update")
             if not obj["approved"] or gid!=g.site_id:abort(404)
-            raw=request.form.get("revision","")
-            if not re.fullmatch(r"[0-9]{1,18}",raw):abort(400)
-            values={}
-            for key in request.form:
-                if not key.startswith("perm_"):continue
-                match=re.fullmatch(r"perm_(0|[1-9][0-9]{0,2})_([a-z_]+)",key)
-                if not match or len(request.form.getlist(key))!=1 or request.form[key] not in ("0","1","2"):abort(400)
-                values[int(match[1]),match[2]]=int(request.form[key])
-            # Activation stays disabled until all authorization surfaces are ported.
+            expected,values=submitted_rank_matrix()
+            # Deliberate unconditional deployment lock. Separate authorization
+            # is required before making either reviewed mutation reachable.
             abort(409,"Rangmatrix noch nicht freigegeben.")
-            try:rank_permissions.save(db,gid,int(raw),values)
-            except RuntimeError:abort(409,"Berechtigungen wurden inzwischen geändert. Bitte neu laden.")
-            except ValueError:abort(400,"Ungültige Berechtigungsmatrix.")
+            try:
+                rank_activation.commit_review(db,gid,session.get("sid"),app.secret_key,expected,values,
+                    request.form.get("review_token"),request.form.getlist("confirm_migration"))
+            except PermissionError:abort(403)
+            except RuntimeError:abort(409,"Berechtigungsstand wurde geändert. Bitte neu laden.")
+            except ValueError:abort(400,"Ungültige Bestätigung oder Matrix.")
         flash("Berechtigungen gespeichert.")
+        return redirect(url_for("portal.roles",gid=gid),code=303)
+
+    @bp.post("/settings/roles/permissions/rollback")
+    def rollback_rank_permissions():
+        gid=current_guild_id(None)
+        with connect() as db:
+            obj=write_owner(db,gid,"rank.permissions.rollback")
+            if not obj["approved"] or gid!=g.site_id:abort(404)
+            expected,values=submitted_rank_matrix()
+            if values:abort(400)
+            abort(409,"Rangmatrix noch nicht freigegeben.")
+            try:
+                rank_activation.commit_review(db,gid,session.get("sid"),app.secret_key,expected,{},
+                    request.form.get("review_token"),request.form.getlist("confirm_migration"),"rollback")
+            except PermissionError:abort(403)
+            except RuntimeError:abort(409,"Berechtigungsstand wurde geändert. Bitte neu laden.")
+            except ValueError:abort(400,"Ungültige Bestätigung.")
         return redirect(url_for("portal.roles",gid=gid),code=303)
 
     @bp.post("/settings/roles/rank-names")

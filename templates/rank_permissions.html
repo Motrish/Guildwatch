@@ -3,7 +3,7 @@
 {% if policy_ranks %}
 <form method="post" action="{{url_for('portal.save_rank_permissions')}}" data-rank-matrix data-activation-locked="1">
 {{hidden_csrf()}}<input type="hidden" name="revision" value="{{policy_revision}}">
-{% if not policy_revision %}<p class="notice">Die erste Speicherung aktiviert die Rangmatrix. Individuelle Altrollen und nicht ranggebundene Kalenderlinks werden für die konfigurierten Funktionen nicht mehr berücksichtigt. Betroffene bisherige Raidleitungen (bei unveränderter Vorlage): {{migration_losses|length}}. Öffentliche Discord-Beiträge werden gestoppt; persönliche Kalenderlinks bleiben ranggebunden verfügbar.</p><label><input type="checkbox" name="confirm_migration" value="1" required> Migration und mögliche Zugriffsverluste bestätigen</label>{% endif %}
+{% if not policy_revision %}<p class="notice">Die erste Speicherung aktiviert die Rangmatrix. Individuelle Altrollen und nicht ranggebundene Kalenderlinks werden für die konfigurierten Funktionen nicht mehr berücksichtigt. Betroffene bisherige Raidleitungen (bei unveränderter Vorlage): {{migration_losses|length}}. Öffentliche Discord-Beiträge werden gestoppt; persönliche Kalenderlinks bleiben ranggebunden verfügbar.</p>{% endif %}
 <div class="rank-matrix-scroll" tabindex="0" role="region" aria-label="{{'Berechtigungen nach Gildenrang'|ui}}"><table class="rank-matrix"><thead><tr><th>Berechtigung</th>{% for r in policy_ranks %}<th>{{rank_names.get(r,'Rang ' ~ r)}}<small> · {{r}}</small></th>{% endfor %}</tr></thead>
 <tbody>{% for group,items in permission_groups %}
 <tr class="rank-matrix-category"><th>{{group}} <select data-group-all="{{loop.index}}" aria-label="{{group}} alle"><option value="">{{"Gemischt"|ui}}</option><option value="0">0</option><option value="1">R</option><option value="2">W</option></select></th>{% set group_index=loop.index %}{% for r in policy_ranks %}<td><select data-group-rank="{{group_index}}" data-rank="{{r}}" aria-label="{{group}} Rang {{r}}"><option value="">{{"Gemischt"|ui}}</option><option value="0">0</option><option value="1">R</option><option value="2">W</option></select></td>{% endfor %}</tr>
@@ -12,7 +12,9 @@
 <div class="rank-matrix-actions">
   <span data-matrix-status role="status" aria-live="polite" data-clean="{{'Keine ungespeicherten Änderungen'|ui}}" data-dirty="{{'Geänderte Berechtigungen:'|ui}}"></span>
   <button type="button" class="btn secondary" data-matrix-reset hidden>{{"Änderungen zurücksetzen"|ui}}</button>
+  <button type="submit" formaction="{{url_for('portal.preview_rank_permissions')}}" name="mode" value="apply">Migrationsvorschau</button>
   <button type="submit" data-matrix-save disabled>{{"Speichern"|ui}}</button>
 </div></form>
+{% if policy_revision %}<form method="post" action="{{url_for('portal.preview_rank_permissions')}}">{{hidden_csrf()}}<input type="hidden" name="revision" value="{{policy_revision}}"><button name="mode" value="rollback" type="submit" class="secondary">Rollback prüfen</button></form>{% endif %}
 <script src="{{url_for('static',filename='rank-permissions.js')}}" defer></script>
 {% endif %}
