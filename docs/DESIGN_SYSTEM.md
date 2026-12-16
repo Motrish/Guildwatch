@@ -20,3 +20,11 @@ Regression coverage: `tests/browser_mobile.py` checks computed component styles,
 ## Information density
 
 Use a compact application page heading, not a marketing hero, for authenticated workflow pages. Keep date/time, guild/realm and counters in one primary location. Use the main navigation instead of repeating shortcuts; preserve context-specific actions and multi-guild management access. Keep security notices, consent, data freshness and missing-data states explicit. Optional explanatory text may use native `details` with a descriptive summary. Maintain native form and no-JavaScript behavior. Do not remove information solely to make a page look smaller.
+
+## Wide desktop layout
+
+The shared page cap remains 1920 CSS px. `static/wide-layout.css` is loaded after feature styles: personal widgets use one column through 700px, two above 700px, and three from 1440px. Calendar and legendary widgets can span two columns at wide sizes; DOM and keyboard order remain the saved order (no dense packing). Paired working areas start at 1024px; large raid cards retain full width, compact cards can share a row at 1440px. Talent builds compare side by side from 1720px, with their original node geometry. Preserve mobile layouts, narrow authentication/secret pages and intentional local control widths. The browser audit covers every installed fixture route at 1920px and representative routes above the cap at 2560px; live role/data combinations still need owner acceptance.
+
+Rank policy fields keep their native disabled fieldsets and activation lock; the new table uses a contained card layout on small screens. Functional Chromium checks also exercise dashboard changes and persisted raid plans at 1920px, plus an existing event editor and the public landing page.
+
+Visual follow-up: the single-event administration table explicitly spans the full settings grid (the compact single-panel rule must not cap it). Browser regressions verify the panel geometry and the new stylesheet content fingerprint. Original WoW asset delivery is coordinated separately in PR #213; raster fixtures are not a live upstream-artwork verification.
