@@ -778,26 +778,41 @@ def install(app, connect):
         view = bool(obj and can_view(obj))
         roster = view and (owner(obj) or roster_visible(obj))
         calendar = view and event_access(obj) and "dashboard" not in g.disabled
-        visibility=one("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(obj["id"],)) if roster else None
-        sections=set(json.loads(visibility[0])) if visibility else {"gear","character-media"}
-        gear_visible=bool(roster and (owner(obj) or "gear" in sections))
-        professions_visible=bool(roster and (owner(obj) or "professions" in sections))
-        # Own-character widgets remain available; guild cache projections require
-        # their corresponding rank grant and section visibility.
         available = dashboard_layout.available(
             calendar=calendar, characters=bool(obj and obj["approved"]),
-            gear=bool(gear_visible and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
-            professions=bool(professions_visible and rank_read(obj,"recipes_read")), raid_activity=bool(calendar and "signups" not in g.disabled),
+            gear=bool(roster and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
+            professions=bool(roster and rank_read(obj,"recipes_read")), raid_activity=bool(calendar and "signups" not in g.disabled),
             guild_activity=bool(view and event_access(obj)), legendary=legendary_dashboard_allowed(obj))
         return available, []
 
-    def dashboard_statistics(obj, people, visible):
-        """Read only local caches; missing observations are represented by None."""
+    def dashboard_statistics(obj, people, visible, *, db=None):
+        """Project personal widgets only from a freshly authorized local snapshot."""
+        from contextlib import nullcontext
         from armory_v2 import guild_equipment_changes, identity
         from localization import locale_key, wow_locale
+        if db is None:
+            with connect() as conn:
+                begin_consistent_read(conn)
+                return dashboard_statistics(obj,people,visible,db=conn)
+        obj,user,privileged,allowed=read_guild_context(db,obj["id"])
+        if not user or not allowed:return {}
+        gid=obj["id"];uid=user["id"]
+        visible=set(visible)
+        legacy=db.execute("SELECT visible FROM roster_visibility WHERE guild_id=%s",(gid,)).fetchone()
+        if not read_rank_section(db,obj,user,privileged,"roster_read",legacy and legacy[0]):
+            visible.difference_update(("gear","professions"))
+        loot=db.execute("SELECT visible FROM guild_view_visibility WHERE guild_id=%s AND module='loot'",(gid,)).fetchone()
+        if not read_rank_section(db,obj,user,privileged,"loot_read",loot and loot[0]) or db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='loot'",(gid,)).fetchone():
+            visible.discard("gear")
+        if rank_permissions.allows(db,gid,uid,"recipes_read") is False:
+            visible.discard("professions")
+        if rank_permissions.allows(db,gid,uid,"events_read") is False:
+            visible.difference_update(("raid_activity","guild_activity"))
+        if visible & {"gear","professions"}:
+            people=[p for p in character_overview(db,uid,gid) if p["eligible"] and p["guild_id"]==gid]
         result = {}
         if "gear" in visible:
-            changes = guild_equipment_changes(connect,obj["realm"],people)
+            changes = guild_equipment_changes(lambda:nullcontext(db),obj["realm"],people)
             changes.sort(key=lambda item:-item["timestamp"])
             result["gear"] = changes[:6]
         if "professions" in visible:
@@ -807,7 +822,8 @@ def install(app, connect):
                 cached = {}
                 for region in {key[0] for key in keys}:
                     section = locale_key("professions",region,wow_locale(region))
-                    records=rows("""SELECT slug,payload,fetched FROM armory_sections
+                    named_rows(db)
+                    records=db.execute("""SELECT slug,payload,fetched FROM armory_sections
                         WHERE region=%s AND section=%s AND fetched>%s""",(region,section,int(time.time())-7*86400))
                     for record in records:
                         key=(region,record["slug"])
@@ -819,11 +835,12 @@ def install(app, connect):
                     if person["name"] in cached:
                         person["data"],person["fetched"]=cached[person["name"]]
         if "raid_activity" in visible or "guild_activity" in visible:
-            data=snapshot(obj,owner(obj))
+            named_rows(db)
+            data=snapshot(obj,privileged,db=db)
             events=[e for e in data["events"] if e["native"] and not e["hidden"]]
             if "raid_activity" in visible:
                 ids={e["id"] for e in events}
-                replies=[r["status"] for r in rows("SELECT event_id,status FROM event_signups WHERE guild_id=%s AND user_id=%s",(obj["id"],g.user["id"])) if r["event_id"] in ids]
+                replies=[r["status"] for r in db.execute("SELECT event_id,status FROM event_signups WHERE guild_id=%s AND user_id=%s",(gid,uid)) if r["event_id"] in ids]
                 result["raid_activity"]=dict(known=bool(data["exportedAt"]),total=len(replies),attending=sum(status in raid_signup.ATTENDING for status in replies),fetched=data["exportedAt"])
             if "guild_activity" in visible:
                 now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
