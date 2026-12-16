@@ -234,6 +234,65 @@ class RankPostgresSecurityTests(unittest.TestCase):
         with connect() as db:
             self.assertEqual(db.execute("SELECT revoked FROM guild_keys WHERE id=%s",(kid,)).fetchone()[0],1)
 
+    def tracker_fixture(self):
+        people=[dict(p,classToken="DRUID",level=60) for p in self.people]
+        with connect() as db:
+            db.execute("UPDATE bnet_rosters SET payload=%s WHERE guild_id='g1'",(json.dumps(people),))
+            db.execute("INSERT INTO armory_visibility VALUES ('g1','[\"quests\"]')")
+        return people
+
+    def test_legendary_watchlist_requires_character_grant_and_quest_visibility(self):
+        self.tracker_fixture()
+        values=self.values()
+        for rank in (1,3):values[rank,"roster_read"]=1
+        with connect() as db:rank_permissions.save(db,"g1",0,values)
+        c=self.member_client()
+        self.assertNotIn('data-dashboard-widget="legendary"',c.get("/dashboard").text)
+        self.assertEqual(self.post(c,"/dashboard/legendary",character="Main").status_code,404)
+        for tab in ("legendary","attunement"):
+            self.assertEqual(c.get("/guild/character/Main?tab="+tab).status_code,404)
+        for rank in (1,3):values[rank,"characters_read"]=1
+        with connect() as db:rank_permissions.save(db,"g1",1,values)
+        self.assertEqual(self.post(c,"/dashboard/legendary",character="Main").status_code,303)
+        self.assertIn('data-dashboard-widget="legendary"',c.get("/dashboard").text)
+        with connect() as db:db.execute("UPDATE armory_visibility SET public_sections='[]' WHERE guild_id='g1'")
+        self.assertNotIn('data-dashboard-widget="legendary"',c.get("/dashboard").text)
+        self.assertEqual(self.post(c,"/dashboard/legendary",character="Main").status_code,404)
+
+    def test_tracker_revocation_during_external_read_blocks_response(self):
+        self.tracker_fixture()
+        self.activate(2)
+        c=self.member_client()
+        path="/guild/character/Main?tab=legendary"
+        self.assertEqual(c.get(path).status_code,200)
+        revoked=Event()
+        def fetch(*args,**kwargs):
+            if not revoked.is_set():
+                with connect() as db:
+                    rank_permissions.save(db,"g1",1,self.values(0))
+                revoked.set()
+            return None
+        with patch("armory_v2.section_data",side_effect=fetch):
+            self.assertEqual(c.get(path).status_code,404)
+        self.assertTrue(revoked.is_set())
+        self.assertEqual(c.get(path).status_code,404)
+
+    def test_discord_reminder_opt_in_requires_rank_permissions(self):
+        with connect() as db:
+            db.execute("INSERT INTO discord_dm_config VALUES ('g1',%s,1)",(SERVER,))
+        values=self.values()
+        for rank in (1,3):values[rank,"events_read"]=1
+        with connect() as db:rank_permissions.save(db,"g1",0,values)
+        c=self.member_client()
+        path="/settings/account/discord/reminders"
+        self.assertEqual(self.post(c,path,enabled="1",minutes="30",server_id=SERVER).status_code,403)
+        for rank in (1,3):values[rank,"discord_reminders"]=1
+        with connect() as db:rank_permissions.save(db,"g1",1,values)
+        self.assertEqual(self.post(c,path,enabled="1",minutes="30",server_id=SERVER).status_code,303)
+        with connect() as db:rank_permissions.save(db,"g1",2,self.values(0))
+        self.assertEqual(self.post(c,path,enabled="1",minutes="30",server_id=SERVER).status_code,403)
+        self.assertEqual(self.post(c,path,minutes="30",server_id=SERVER).status_code,303)
+
     def test_http_activation_stays_locked(self):
         c=app.test_client()
         with c.session_transaction() as s:s["sid"]=fixture_session("leader")
