@@ -18,8 +18,8 @@ HORDE = (
     ((4974,), "For The Horde!"), ((6566,), "What the Wind Carries"),
     ((6567,), "The Champion of the Horde"), ((6568,), "The Testament of Rexxar"),
     ((6569,), "Oculus Illusions"), ((6570,), "Emberstrife"),
-    ((6582,), "The Test of Skulls, Chronalis"), ((6583,), "The Test of Skulls, Scryer"),
-    ((6584,), "The Test of Skulls, Somnus"), ((6585,), "The Test of Skulls, Axtroz"),
+    ((6582,), "The Test of Skulls, Scryer"), ((6583,), "The Test of Skulls, Somnus"),
+    ((6584,), "The Test of Skulls, Chronalis"), ((6585,), "The Test of Skulls, Axtroz"),
     ((6601,), "Ascension..."), ((6602,), "Blood of the Black Dragon Champion"),
 )
 # Parallel branches are independent. This is a confirmed subset, not the entire legendary.

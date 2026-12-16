@@ -50,3 +50,11 @@ Sources:
 The live Forever Wowhead record https://www.wowhead.com/forever/quest=95361/letter-of-recommendation-tailoring explicitly identifies quest 95361 and Shroud of Stars. Display as a separate crafter reference only. The December 13 walkthrough still has unknown completion quests for later stages; do not convert item/spell IDs to personal quest flags. The UI displays tracked-step counts instead of a potentially misleading overall legendary percentage. Malformed quest payloads remain unknown.
 
 Onyxia faction IDs and the Alliance alternative 99435 were cross-checked against https://playermanual.com/games/world-of-warcraft/forever/dungeons-raids/raid-access/ (December 10). Blizzard's https://worldofwarcraft.blizzard.com/en-us/news/24303009/ lists Barrow Deeps, Hyjal Summit and Onyxia for December 9; https://worldofwarcraft.blizzard.com/en-us/news/24315281/wow-forever-hotfixes-december-15-2026 does not establish BWL/Naxx access or later Taldramir flags. No new raid/legendary unlock is inferred. Actual API completeness and permission acceptance remain open.
+
+The Horde skull quest labels for 6582, 6583 and 6584 were incorrect in the
+original tracker. Corrected to Scryer, Somnus and Chronalis respectively using
+the direct live Forever quest records:
+- https://www.wowhead.com/forever/quest=6582/the-test-of-skulls-scryer
+- https://www.wowhead.com/forever/quest=6583/the-test-of-skulls-somnus
+- https://www.wowhead.com/forever/quest=6584/the-test-of-skulls-chronalis
+Quest completion IDs and terminal logic are unchanged.

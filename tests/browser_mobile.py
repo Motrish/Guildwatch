@@ -398,6 +398,8 @@ try:
             assert page.locator(".tracker-vessel").count()==6
             assert page.locator(".tracker-node img").first.get_attribute("src").startswith("/assets/armory/")
             assert page.locator(".tracker-meter progress").first.get_attribute("value")=="3"
+            assert page.locator(".tracker-banner .tracker-meter strong").inner_text().strip()=="3 / 7"
+            assert page.locator(".tracker-vessel a[href$='quest=95361']").count()==1
             assert page.locator(".tracker-raid-row").count()==3
             assert page.locator(".tracker-raid-row").first.locator(".tracker-complete").count()==1
             # A 200 SVG question mark is not a successful original raster.
@@ -587,6 +589,7 @@ try:
             page.set_viewport_size({"width":visual_width,"height":900})
             assert widget.locator(".tracker-summary").count()==1
             assert widget.locator("progress").get_attribute("value")=="3"
+            assert "%" not in widget.locator(".tracker-summary .tracker-meter").inner_text()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"legendary-dashboard-{visual_width}.png"),full_page=True,animations="disabled")
         for width in (375,1280,1920):

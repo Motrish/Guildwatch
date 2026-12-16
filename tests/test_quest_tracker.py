@@ -68,3 +68,11 @@ class QuestTrackerTests(unittest.TestCase):
         self.assertEqual(t["crafter_references"]["Tailoring"], ((95361,"Letter of Recommendation: Tailoring"),))
         self.assertEqual(t["done"],0)
         self.assertFalse(t["finished"])
+
+    def test_horde_skull_labels_match_forever_ids(self):
+        t=qt.attunement("Forever:EU:PvE:Horde",sample([6582]))
+        skulls={step["id"]:step for step in t["steps"] if 6582<=step["id"]<=6585}
+        self.assertEqual({i:s["name"].rsplit(", ",1)[-1] for i,s in skulls.items()},
+                         {6582:"Scryer",6583:"Somnus",6584:"Chronalis",6585:"Axtroz"})
+        self.assertEqual(skulls[6582]["state"],"done")
+        self.assertEqual(skulls[6583]["state"],"open")
