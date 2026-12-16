@@ -209,6 +209,70 @@ class RankPostgresSecurityTests(unittest.TestCase):
         self.assertIn("Secret raid",response.text)
         self.assertEqual(c.get(path).status_code,404)
 
+    def test_account_bound_guild_calendar_checks_scope_and_current_rank(self):
+        import re
+        member=self.member_client()
+        create="/settings/my-characters/calendar"
+        self.assertEqual(self.post(member,create,mode="guild").status_code,404)
+        self.activate(2)
+        response=self.post(member,create,mode="guild")
+        self.assertEqual(response.status_code,200)
+        token=re.search(r"gwa_[A-Za-z0-9_-]+",response.text).group(0)
+        digest=sha256(token.encode()).hexdigest()
+        path="/my-calendar/"+token+".ics"
+        visitor=app.test_client()
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT user_id,mode FROM account_calendars WHERE digest=%s",(digest,)).fetchone(),(2,"guild:g1"))
+        response=visitor.get(path)
+        self.assertEqual(response.status_code,200)
+        self.assertIn("Secret raid",response.text)
+        self.assertIn("no-store",response.headers["Cache-Control"])
+        self.assertEqual(visitor.get("/guild/g1/calendar.ics").status_code,404)
+        with connect() as db:
+            db.execute("INSERT INTO hidden_events VALUES ('g1','1')")
+        self.assertNotIn("Secret raid",visitor.get(path).text)
+        with connect() as db:
+            db.execute("DELETE FROM hidden_events WHERE guild_id='g1'")
+            db.execute("UPDATE portal_config SET value='g2' WHERE name='site_guild'")
+        self.assertEqual(visitor.get(path).status_code,404)
+        with connect() as db:
+            db.execute("UPDATE portal_config SET value='g1' WHERE name='site_guild'")
+            rank_permissions.save(db,"g1",1,self.values(0))
+        self.assertEqual(visitor.get(path).status_code,404)
+        with connect() as db:
+            rank_permissions.save(db,"g1",2,self.values(2))
+        self.assertEqual(visitor.get(path).status_code,200)
+        self.assertEqual(self.post(member,"/settings/my-characters/calendar/revoke",id=digest).status_code,303)
+        self.assertEqual(visitor.get(path).status_code,404)
+
+    def test_private_discord_agenda_denies_unlinked_hidden_and_revoked(self):
+        from discord_support import private_raid_events
+        self.activate(2)
+        with connect() as db:
+            begin_consistent_read(db)
+            agenda=private_raid_events(db,SERVER,ACTOR,self.now)
+            self.assertEqual([title for _,title in agenda],["Secret raid"])
+            self.assertIsNone(private_raid_events(db,SERVER,"423456789012345678",self.now))
+            self.assertIsNone(private_raid_events(db,"423456789012345678",ACTOR,self.now))
+            self.assertFalse(rank_permissions.publication_allowed(db,"g1","events_read"))
+        with connect() as db:
+            db.execute("INSERT INTO hidden_events VALUES ('g1','1')")
+        with connect() as db:
+            begin_consistent_read(db)
+            self.assertEqual(private_raid_events(db,SERVER,ACTOR,self.now),[])
+        with connect() as db:
+            db.execute("DELETE FROM hidden_events WHERE guild_id='g1'")
+            rank_permissions.save(db,"g1",1,self.values(0))
+        with connect() as db:
+            begin_consistent_read(db)
+            self.assertIsNone(private_raid_events(db,SERVER,ACTOR,self.now))
+        with connect() as db:
+            rank_permissions.save(db,"g1",2,self.values(2))
+            db.execute("DELETE FROM discord_account_links WHERE discord_id=%s",(ACTOR,))
+        with connect() as db:
+            begin_consistent_read(db)
+            self.assertIsNone(private_raid_events(db,SERVER,ACTOR,self.now))
+
     def test_modern_calendar_shares_fail_closed_after_rank_activation(self):
         token="gsc_fixture-rank-policy"
         digest=sha256(token.encode()).hexdigest()

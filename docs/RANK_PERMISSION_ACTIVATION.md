@@ -180,3 +180,27 @@ live volume. Historical Discord messages and external caches cannot be undone.
 preflight, recovery rehearsal, external-publication decision and explicit
 activation authorization have all been recorded. No production deployment or
 activation is performed by this preparation.
+
+
+## Account-bound alternatives to shared publication
+
+- After a separately authorized activation, linked members with effective
+  `events_read` can create **Alle sichtbaren Gildentermine** under My Characters.
+  The new private ICS link is bound to the account and current site guild,
+  checks current permissions at every fetch, excludes hidden events, and is
+  independently revocable. It does not expose participant lists or upgrade any
+  existing shared key. A rank denial, removed identity, disabled calendar,
+  changed site guild or token revocation denies access. As with all bearer
+  URLs, keep the link private; previously downloaded events cannot be recalled.
+- `/guildwatch-raids` is a private (ephemeral) Discord slash command, bound to
+  the configured server and current linked Guildwatch account. It checks
+  membership and current raid-read permission, excludes hidden events, and
+  returns up to eight upcoming titles and dates plus the authenticated website
+  link. It does not publish participant details, replace the public board with
+  another unbound channel, or bypass the web signup checks. Direct signup
+  through this private agenda is not implemented; use the website.
+- Public Discord posts and shared/public ICS remain fail-closed under active
+  rank policy. Public news and unattended board publication are not restored.
+  The operator must explicitly accept these differences or review an additional
+  audience authorization design before activation. Neither deployment lock is
+  removed by these compatibility alternatives.

@@ -75,7 +75,7 @@ def context_rows(db,gid):
         ("SELECT user_id,subject FROM bnet_identity", False),
         ("SELECT user_id,region,character_id,slug,verified FROM bnet_characters", False),
         ("SELECT subject,discord_id FROM discord_account_links", False),
-        ("SELECT user_id FROM account_calendars", False),
+        ("SELECT user_id,mode FROM account_calendars", False),
         ("SELECT value FROM portal_config WHERE name='site_preferences'", False),
     )
     return [sorted(canonical(list(r)) for r in db.execute(q[0],(gid,) if len(q)==1 else ())) for q in queries]
