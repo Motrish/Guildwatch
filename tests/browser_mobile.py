@@ -245,6 +245,18 @@ try:
                 assert page.locator(".talent-builds").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2,(name,width)
             if width>=1024 and page.locator(".gw-event-fields").count():
                 assert page.locator(".gw-event-fields").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2,(name,width)
+            matrix=page.locator("[data-rank-matrix]")
+            if matrix.count():
+                assert matrix.get_attribute("data-activation-locked")=="1",(name,width)
+                assert matrix.locator("[data-matrix-save]").is_disabled(),(name,width)
+            if width>=1440 and page.locator(".raid-plan-board:visible").count():
+                board=page.locator(".raid-plan-board")
+                groups=page.locator(".raid-plan-group").count()
+                assert board.evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==max(2,min(4,groups)),(name,width,groups)
+            if page.locator(".gw-events-table").count():
+                table=page.locator(".gw-events-table")
+                assert table.locator("tbody tr").count()>0,(name,width)
+                assert table.locator('tbody tr form input[name="event_id"]').count()==table.locator("tbody tr").count(),(name,width)
             if visual_dir and capture:
                 page.screenshot(path=str(Path(visual_dir)/f"audit-{name}-{width}.png"),full_page=True,animations="disabled")
         for width in (320,390,768,1280,1536):
@@ -530,14 +542,15 @@ try:
         widget.locator("summary").click()
         widget.locator('input[name="character"]').check()
         widget.locator('button[type="submit"]').click()
-        for visual_width in (390,1536):
+        for visual_width in (390,1536,1920):
             page.set_viewport_size({"width":visual_width,"height":900})
             assert widget.locator(".tracker-summary").count()==1
             assert widget.locator("progress").get_attribute("value")=="3"
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"legendary-dashboard-{visual_width}.png"),full_page=True,animations="disabled")
-        for width in (375,1280):
+        for width in (375,1280,1920):
             page.set_viewport_size({"width":width,"height":812})
+            audit_page(page,"dashboard-widgets-functional",width,compact=True)
             page.locator(".dashboard-editor summary").click()
             assert page.locator('[data-widget-id="shortcuts"]').count()==0
             assert page.locator('[data-dashboard-widget="shortcuts"]').count()==0
@@ -561,7 +574,7 @@ try:
             payload["events"].append(dict(id="web-board-fixture",source="web",revision=1,title="Board fixture",startTime="2099-12-11T20:00:00",eventType="raid",capacity=10,roleLimits={},participantsComplete=True,participants=[]))
             db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(json.dumps(payload),))
         plan_path=origin+"/guild/events/plan?id=web-board-fixture"
-        for width in (375,1280):
+        for width in (375,1280,1920):
             page.set_viewport_size({"width":width,"height":812})
             assert page.goto(plan_path).ok
             assert page.locator(".raid-plan-group").count()==2
@@ -571,7 +584,7 @@ try:
             z=page.locator('[name="position_2"]')
             a.select_option("1")
             z.select_option("2")
-            if width==1280:
+            if width>=1280:
                 # Start on a dedicated drag handle, not a nested select/link;
                 # drop on the slot label, not the occupant's interactive controls.
                 page.locator('[data-plan-card="1"] [data-plan-drag]').drag_to(
@@ -588,6 +601,15 @@ try:
             assert page.locator('[data-plan-drop="2"] [data-plan-card="1"]').count()==1
         with connect() as db:
             assert [tuple(x) for x in db.execute("SELECT role,status FROM event_signups WHERE event_id='web-board-fixture' ORDER BY user_id")]==[("T",6),("H",6)]
+        # Populated event editor: wide layout must not change submitted identifiers.
+        page.set_viewport_size({"width":1920,"height":1080})
+        assert page.goto(origin+"/guild/events/edit?id=web-board-fixture").ok
+        audit_page(page,"event-editor-populated",1920)
+        assert page.locator(".gw-event-with-side").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2
+        assert page.locator('.gw-event-fields input[name="id"]').input_value()=="web-board-fixture"
+        assert page.locator('.gw-event-fields input[name="revision"]').count()==1
+        assert page.locator('.gw-event-side input[name="participant"]').count()==2
+        assert page.goto(plan_path).ok
         # Settings are reachable from the single main navigation, not the profile.
         menu=page.locator("#profile-menu")
         assert menu.locator('a[href="/settings"]').count()==0
@@ -680,7 +702,7 @@ try:
         with connect() as db:
             db.execute("UPDATE guilds SET visibility='public' WHERE id='g1'")
             db.execute("INSERT INTO portal_config VALUES ('landing_preferences',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(dict(enabled=True,show_about=True,about_de="Gildenbeschreibung",about_en="Guild description",show_events=True,show_overview=True)),))
-        for width in (375,1280):
+        for width in (375,1280,1920):
             guest_context=browser.new_context(viewport={"width":width,"height":812})
             guest=guest_context.new_page()
             external=[]

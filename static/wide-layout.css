@@ -6,6 +6,20 @@
 .gw-landing-preview .landing-copy{overflow-wrap:anywhere}
 .gw-events-table td{overflow-wrap:anywhere}
 .gw-events-table td:last-child{width:1%;white-space:nowrap}
+/* Keep the fieldset introduced by rank permissions: disabled remains
+   native HTML behavior; only its layout is normalized. */
+.gw-settings-grid fieldset.settings-fields{min-width:0;width:100%;margin:0;padding:0;border:0}
+.gw-settings-grid form.stack>fieldset.settings-fields{display:flex;flex-direction:column;gap:var(--gw-space-3)}
+.gw-settings-grid form.inline>fieldset.settings-fields{display:flex;align-items:center;gap:var(--gw-space-3);flex-wrap:wrap}
+.gw-settings-grid fieldset.settings-fields>label{min-width:0}
+@media(max-width:700px){
+ .gw-events-table,.gw-events-table tbody{display:block;width:100%;min-width:0}
+ .gw-events-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ .gw-events-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gw-space-2);padding:var(--gw-space-2);border-bottom:1px solid var(--line)}
+ .gw-events-table td{display:block;border:0;min-width:0;padding:0;white-space:normal}
+ .gw-events-table td:first-child,.gw-events-table td:last-child{grid-column:1/-1;width:auto;white-space:normal}
+ .gw-events-table td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:var(--gw-font-xs)}
+}
 @media(min-width:701px){
  .gw-widget-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gw-grid-gap);align-items:start;margin:var(--gw-space-4) 0}
  .gw-widget-grid>.panel{margin:0}
@@ -26,7 +40,7 @@
  .gw-settings-grid>form:only-child,.gw-settings-grid>#modules,.gw-settings-grid>.gw-span-all{grid-column:1/-1}
  .gw-settings-grid>:only-child:not(form):not(#modules):not(.gw-span-all){width:100%;max-width:1000px;justify-self:start}
  main[data-view="settings"][data-guild-section="events"] .gw-settings-grid>:only-child{max-width:none}
- .gw-settings-grid .stack>button,.gw-series-grid .stack>button,.gw-wishlist-grid .stack>button,.gw-event-form .stack>button{align-self:flex-start;max-width:100%}
+ .gw-settings-grid .stack>fieldset.settings-fields>button,.gw-settings-grid .stack>button,.gw-series-grid .stack>button,.gw-wishlist-grid .stack>button,.gw-event-form .stack>button{align-self:flex-start;max-width:100%}
  .gw-settings-grid .stack>label,.gw-series-grid .stack>label{min-width:0;overflow-wrap:anywhere}
  .gw-settings-grid .account-languages{align-content:start}
  .gw-role-grid{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
@@ -77,12 +91,18 @@
  .loot-columns{grid-template-columns:repeat(3,minmax(0,1fr))}
  .loot-columns .module-row{flex-wrap:wrap}
  .loot-columns .module-info{display:flex;flex-wrap:wrap}
- .raid-plan-board{grid-template-columns:repeat(4,minmax(0,1fr))}
- .raid-plan-pool{grid-column:span 2}
+ .raid-plan-board{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .raid-plan-board:has(>.raid-plan-group:nth-child(3)){grid-template-columns:repeat(3,minmax(0,1fr))}
+ .raid-plan-board:has(>.raid-plan-group:nth-child(4)){grid-template-columns:repeat(4,minmax(0,1fr))}
+ .raid-plan-board:not(:has(>.raid-plan-group:nth-child(3)))>.raid-plan-group:only-of-type{grid-column:1/-1}
+ .raid-plan-board:has(>.raid-plan-group:nth-child(4))>.raid-plan-pool{grid-column:span 2}
+ .raid-plan-group+.raid-plan-pool{grid-column-start:1}
  .rep-groups{grid-template-columns:repeat(4,minmax(0,1fr))}
  .curated-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
  .gw-diagnostic-summary{grid-template-columns:repeat(4,minmax(0,1fr))}
  .gw-settings-grid .feature-list{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .public-landing-grid:has(>:nth-child(3)){grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+ .tracker-page .tracker-detail-grid{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
 }
 @media(min-width:1720px){
  .talent-builds{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:var(--gw-space-4)}
