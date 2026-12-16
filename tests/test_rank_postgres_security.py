@@ -446,6 +446,51 @@ class RankPostgresSecurityTests(unittest.TestCase):
     def test_malformed_asset_signature_returns_not_found(self):
         self.assertEqual(app.test_client().get("/assets/armory/eu/item/42/"+("ä"*64)).status_code,404)
 
+    def test_dashboard_rechecks_revoked_session_after_request_initialization(self):
+        from flask import request, session
+        c=self.member_client()
+        self.assertEqual(c.get("/dashboard").status_code,200)
+        def revoke_after_initialization():
+            if request.endpoint=="portal.dashboard":
+                with connect() as db:
+                    begin_raid_write(db)
+                    db.execute("DELETE FROM web_sessions WHERE digest=%s",(sha256(session["sid"].encode()).hexdigest(),))
+        hooks=app.before_request_funcs[None]
+        hooks.append(revoke_after_initialization)
+        try:
+            self.assertEqual(c.get("/dashboard").status_code,403)
+        finally:
+            hooks.remove(revoke_after_initialization)
+        self.assertEqual(c.get("/dashboard").status_code,403)
+
+    def test_visibility_delegate_can_restore_hidden_web_events_without_private_details(self):
+        values=self.values()
+        for rank in (1,3):
+            values[rank,"events_read"]=1
+            values[rank,"events_visibility"]=1
+        with connect() as db:
+            rank_permissions.save(db,"g1",0,values)
+            row=db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()
+            payload=json.loads(row[0])
+            payload["events"].append(dict(id="web-hidden",source="web",revision=1,title="Hidden web event",startTime="2099-12-12T20:00:00",eventType="raid",description="Private description fixture",participantsComplete=True,participants=[dict(name="Private participant fixture",status=6)]))
+            db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(json.dumps(payload),))
+            db.execute("INSERT INTO hidden_events VALUES ('g1','web-hidden')")
+        c=self.member_client()
+        path="/settings/guild/events"
+        response=c.get(path)
+        self.assertEqual(response.status_code,200)
+        self.assertIn("Hidden web event",response.text)
+        self.assertNotIn("Secret raid",response.text)
+        self.assertNotIn("Private description fixture",response.text)
+        self.assertNotIn("Private participant fixture",response.text)
+        self.assertNotIn("Hidden web event",c.get("/guild").text)
+        self.assertEqual(self.post(c,"/guild/event-visibility",event_id="web-hidden",hidden="0").status_code,404)
+        for rank in (1,3):values[rank,"events_visibility"]=2
+        with connect() as db:rank_permissions.save(db,"g1",1,values)
+        self.assertEqual(self.post(c,"/guild/event-visibility",event_id="web-hidden",hidden="0").status_code,302)
+        self.assertIn("Hidden web event",c.get("/guild").text)
+        self.assertEqual(self.post(c,"/guild/event-visibility",event_id="1",hidden="1").status_code,404)
+
     def test_http_activation_stays_locked(self):
         c=app.test_client()
         with c.session_transaction() as s:s["sid"]=fixture_session("leader")
