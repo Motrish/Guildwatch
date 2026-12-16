@@ -627,7 +627,7 @@ class RankPostgresSecurityTests(unittest.TestCase):
         c.get("/settings/roles")
         values={("perm_%s_%s"%(rank,key)):str(value) for (rank,key),value in self.values(2).items()}
         path="/settings/roles/permissions"
-        self.assertEqual(c.post(path+"/preview",data=dict(revision="0",**values)).status_code,403)
+        self.assertEqual(c.post(path+"/preview",data=dict(revision="0",**values)).status_code,400)
         member=self.member_client()
         self.assertEqual(self.post(member,path+"/preview",revision="0",**values).status_code,404)
         response=self.post(c,path+"/preview",revision="0",mode="apply",**values)

@@ -70,6 +70,7 @@ def context_rows(db,gid):
         ("SELECT * FROM discord_dm_config WHERE guild_id=%s",),
         ("SELECT user_id,enabled,server_id FROM discord_dm_preferences WHERE guild_id=%s",),
         ("SELECT user_id FROM personal_feeds WHERE guild_id=%s",),
+        ("SELECT applied_revision,previous_revision,payload FROM rank_policy_rollback WHERE guild_id=%s",),
         ("SELECT id,admin FROM users", False),
         ("SELECT user_id,subject FROM bnet_identity", False),
         ("SELECT user_id,region,character_id,slug,verified FROM bnet_characters", False),
@@ -122,6 +123,7 @@ def report(db,gid,expected,values,mode="apply"):
     manual={r[0] for r in db.execute("SELECT user_id FROM guild_roles WHERE guild_id=%s AND role='raid_leader'",(gid,))}
     counts=dict(accounts=0,legacy_members=0,without_rank_proof=0,legacy_delegates=0,delegates_losing_write=0)
     effects={k:dict(before=0,after=0,gained=0,lost=0) for k in sorted(policy.KEYS)}
+    settings_reads={k:dict(before=0,after=0,gained=0,lost=0) for k in sorted(policy.SETTINGS_WRITES | {"events_visibility"})}
     account_states=[]
     for uid, in db.execute("SELECT id FROM users WHERE admin=0 AND id IS DISTINCT FROM %s ORDER BY id",(guild[0],)):
         counts["accounts"]+=1
@@ -145,6 +147,17 @@ def report(db,gid,expected,values,mode="apply"):
             if key=="characters_read":return view and grant("roster_read") and grant(key)
             return view and grant(key)
         states=[]
+        for key,stats in settings_reads.items():
+            before=bool(expected and view and policy.allows(db,gid,uid,key))
+            after=bool(view and grant(key))
+            if key=="events_visibility":
+                before=before and bool(policy.allows(db,gid,uid,"events_read"))
+                after=after and grant("events_read")
+            stats["before"]+=int(before)
+            stats["after"]+=int(after)
+            stats["gained"]+=int(after and not before)
+            stats["lost"]+=int(before and not after)
+            states.append(("settings_read:"+key,before,after))
         for key,stats in effects.items():
             minimum=2 if key in policy.EVENT_WRITES or key in policy.SETTINGS_WRITES or key=="events_signup" else 1
             if expected:
@@ -178,7 +191,12 @@ def report(db,gid,expected,values,mode="apply"):
         shared_calendars=shared, discord_board=bool(discord and discord[0] and discord[1]),
         discord_news=bool(discord and discord[0] and discord[2] and (discord[4] or discord[5])),
         discord_recipes=bool(discord and discord[0] and discord[3]), legacy_publication_restored=False)
-    result=dict(revision=expected,mode=mode,counts=counts,permissions=effects,publication=publication,
+    publication.update(personal_guild_feeds=db.execute("SELECT count(*) FROM personal_feeds WHERE guild_id=%s",(gid,)).fetchone()[0],
+        account_feeds=db.execute("""SELECT count(*) FROM account_calendars a WHERE EXISTS
+            (SELECT 1 FROM character_claims c WHERE c.user_id=a.user_id AND c.guild_id=%s)""",(gid,)).fetchone()[0],
+        tracked_raid_posts=db.execute("SELECT count(*) FROM discord_raid_posts WHERE guild_id=%s",(gid,)).fetchone()[0],
+        reminder_opt_ins=db.execute("SELECT count(*) FROM discord_dm_preferences WHERE guild_id=%s AND enabled=1",(gid,)).fetchone()[0])
+    result=dict(revision=expected,mode=mode,counts=counts,permissions=effects,settings_reads=settings_reads,publication=publication,
         blockers=blockers, matrix=encode(values), activation_authorized=False,
         scope="rank_and_legacy_permission_gates_not_live_feature_eligibility")
     state=fingerprint([context_rows(db,gid),encode(policy.matrix(db,gid)),account_states,result])
@@ -208,10 +226,10 @@ def commit_review(db,gid,sid,secret,expected,values,token,confirmation,mode="app
     uid=actor(db,gid,sid)
     if mode=="rollback":values,kind=rollback_values(db,gid,expected)
     elif mode!="apply":raise ValueError("mode")
-    result,state=report(db,gid,expected,values,mode)
-    if result["blockers"]:raise RuntimeError("review blockers")
     try:claim=serializer(secret).loads(token,max_age=TTL)
     except BadData as exc:raise ValueError("invalid or expired review") from exc
+    result,state=report(db,gid,expected,values,mode)
+    if result["blockers"]:raise RuntimeError("review blockers")
     if claim!=dict(gid=gid,uid=uid,session=fingerprint(sid),revision=expected,mode=mode,
             matrix=fingerprint(encode(values)),state=state):
         raise RuntimeError("review stale or mismatched")

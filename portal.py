@@ -1513,7 +1513,7 @@ def install(app, connect):
             abort(409,"Rangmatrix noch nicht freigegeben.")
             try:
                 rank_activation.commit_review(db,gid,session.get("sid"),app.secret_key,expected,values,
-                    request.form.get("review_token"),request.form.getlist("confirm_migration"))
+                    request.form.get("review_token") if len(request.form.getlist("review_token"))==1 else None,request.form.getlist("confirm_migration"))
             except PermissionError:abort(403)
             except RuntimeError:abort(409,"Berechtigungsstand wurde geändert. Bitte neu laden.")
             except ValueError:abort(400,"Ungültige Bestätigung oder Matrix.")
@@ -1531,7 +1531,7 @@ def install(app, connect):
             abort(409,"Rangmatrix noch nicht freigegeben.")
             try:
                 rank_activation.commit_review(db,gid,session.get("sid"),app.secret_key,expected,{},
-                    request.form.get("review_token"),request.form.getlist("confirm_migration"),"rollback")
+                    request.form.get("review_token") if len(request.form.getlist("review_token"))==1 else None,request.form.getlist("confirm_migration"),"rollback")
             except PermissionError:abort(403)
             except RuntimeError:abort(409,"Berechtigungsstand wurde geändert. Bitte neu laden.")
             except ValueError:abort(400,"Ungültige Bestätigung.")

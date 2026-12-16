@@ -20,8 +20,8 @@ with connect() as db:
     entry=dict(title="Eintrag",character="VeryLongMainCharacterName Example",detail="",timestamp=stamp,itemId=2840,classToken="PALADIN",value=1)
     db.execute("INSERT INTO guild_view_data VALUES ('g1','loot',%s,%s)",(stamp,json.dumps([entry])))
     roster=[
-        dict(id=42,slug="verylongmaincharactername-example",name="VeryLongMainCharacterName Example",level=60,classToken="PALADIN"),
-        dict(id=43,slug="verylongtwinkcharactername-example",name="VeryLongTwinkCharacterName Example",level=42,classToken="SHAMAN"),
+        dict(id=42,slug="verylongmaincharactername-example",name="VeryLongMainCharacterName Example",level=60,classToken="PALADIN",rank=0),
+        dict(id=43,slug="verylongtwinkcharactername-example",name="VeryLongTwinkCharacterName Example",level=42,classToken="SHAMAN",rank=3),
     ]
     db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(stamp,json.dumps(roster)))
     for player in roster:
