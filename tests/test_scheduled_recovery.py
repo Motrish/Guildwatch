@@ -62,7 +62,7 @@ class RecoveryTests(unittest.TestCase):
     def test_success_and_sanitized_history(self):
         result = self.successful()
         self.assertEqual(result["tables"], 79)
-        self.assertEqual(result["backup_at"], self.success["finished"])
+        self.assertEqual(result["backup_at"], self.success["started"])
         self.assertEqual(result["status"], "ok")
         self.assertGreaterEqual(result["duration_ms"], 0)
         self.assertEqual((self.private / host.STATE).stat().st_mode & 0o777, 0o600)
@@ -212,3 +212,23 @@ class RecoveryTests(unittest.TestCase):
         ]) as command:
             host.cleanup_container(name)
             self.assertEqual(command.call_args.args[0],["docker","rm","-fv",cid])
+
+
+    def test_stale_backup_cannot_produce_fresh_recovery_evidence(self):
+        stale=dict(self.success, started=self.now-host.backup.MAX_AGE-1,
+                   finished=self.now-10)
+        host.backup.write_state(self.private,dict(schema=1,status="ok",
+            attempt_started=stale["started"],last_success=stale))
+        with patch.object(host,"rehearse") as restore:
+            with self.assertRaisesRegex(host.RecoveryError,"archive_invalid"):
+                host.run(self.private,Path("fixture"))
+            restore.assert_not_called()
+        self.assertEqual(host.read_state(self.private,self.now)["last"]["status"],"failed")
+
+    def test_duplicate_cleanup_marker_cannot_remove_container(self):
+        (self.private/host.MARKER).write_text(
+            '{"name":"guildwatch-recovery-'+'a'*32+'","name":"guildwatch-recovery-'+'b'*32+'"}')
+        with patch.object(host,"cleanup_container") as cleanup:
+            with self.assertRaisesRegex(host.RecoveryError,"cleanup_failed"):
+                host.cleanup_pending(self.private)
+            cleanup.assert_not_called()
