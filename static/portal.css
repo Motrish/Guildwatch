@@ -264,7 +264,7 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 .landing-logo{object-fit:contain;display:block;margin:10px auto 16px}.landing-copy{white-space:pre-wrap;overflow-wrap:anywhere}.landing-languages{margin-top:24px;color:var(--muted);font-size:13px}.landing-languages [aria-current=page]{font-weight:700;text-decoration:underline}.public-landing-grid>.panel{min-width:0}.public-landing-grid time{color:var(--muted);white-space:normal}
 
 /* Theme preview and game colors: preserve original WoW class/quality semantics. */
-[data-theme-preview]{display:grid;gap:8px;min-width:0}[data-theme-preview] input[type=color]{height:44px;padding:4px;max-width:180px}.theme-sample{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px}.theme-sample .btn{pointer-events:none}:root[data-theme=light] :is(.character-link strong,.wow-ref strong,.dashboard-character a,.dashboard-character span[style],.dashboard-stat-row>span[style]){background:#263443;border-radius:4px;padding:1px 5px}:root[data-theme=light] .talent-tree-panel{color:#f4f2fb}:root[data-theme=light] .talent-node{color:#fff}:root[data-theme=light] .talent-active{color:#236237}:root[data-theme=light] .talent-key.learned{color:#236237}:root[data-theme=light] .talent-key.maxed{color:#79500b}:root[data-theme=light] .talent-key.unlearned{color:#fff}
+[data-theme-preview]{display:grid;gap:8px;min-width:0}[data-theme-preview] input[type=color]{height:44px;padding:4px;max-width:180px}.theme-sample{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px}.theme-sample .btn{pointer-events:none}:root[data-theme=light] .talent-tree-panel{color:#f4f2fb}:root[data-theme=light] .talent-node{color:#fff}:root[data-theme=light] .talent-active{color:#236237}:root[data-theme=light] .talent-key.learned{color:#236237}:root[data-theme=light] .talent-key.maxed{color:#79500b}:root[data-theme=light] .talent-key.unlearned{color:#fff}
 
 /* Local navigation SVGs share the existing theme and selected/hover color. */
 .guild-tabs a,.mobile-guild-nav nav a{display:inline-flex;align-items:center;gap:7px;min-width:0}
@@ -290,7 +290,7 @@ button:has(>.action-icon),.btn:has(>.action-icon){gap:var(--gw-space-2);min-widt
 label:has(>input[type=checkbox]):not(:has(>select,>textarea,>input:not([type=checkbox]))){flex-direction:row;align-items:center}
 label:has(>input[type=checkbox])>input[type=checkbox]{margin:0;flex-shrink:0}
 .panel :is(input,select,textarea){max-width:100%}
-:root[data-theme=light] :is(.tracker-summary a[style],.tracker-selection span[style]){background:#263443;border-radius:var(--gw-radius-sm);padding:1px 5px}
+
 
 .compact-facts{display:flex;align-items:center;flex-wrap:wrap;gap:var(--gw-space-2) var(--gw-space-4);font-size:var(--gw-font-sm);color:var(--muted);padding:var(--gw-space-2) 0;border-bottom:1px solid var(--line)}
 .compact-facts strong{color:var(--text);font-weight:650}

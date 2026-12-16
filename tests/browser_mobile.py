@@ -454,7 +454,8 @@ try:
                      ("/settings/guild",True),
                      *[("/settings/guild/"+s,True) for s in ("access","calendar-access","members","professions","discord","loot","events")],
                      *[("/settings/admin/"+s,True) for s in ("appearance","blizzard","warcraft-logs","discord","landing","modules","diagnostics","security-audit")],
-                     ("/guild/wishlist/VeryLongMainCharacterName%20Example",False)]
+                     ("/guild/wishlist/VeryLongMainCharacterName%20Example",True),
+                     *[("/guild/character/VeryLongMainCharacterName%20Example?tab="+tab,False) for tab in ("gear","statistics","specializations","professions","quests","reputations","pvp-summary","attunement","legendary","history")]]
         for audit_width in (390,1280):
             page.set_viewport_size({"width":audit_width,"height":850})
             for path,compact in audit_paths:
@@ -473,7 +474,7 @@ try:
                 prefs.update(theme=palette,accent="")
                 with connect() as db:
                     db.execute("INSERT INTO portal_config VALUES ('site_preferences',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(prefs),))
-                for path,compact in (("/dashboard",True),("/guild/roster",True),("/guild/character/VeryLongTwinkCharacterName%20Example?tab=legendary",False),("/settings/admin/appearance",True)):
+                for path,compact in (("/dashboard",True),("/guild/roster",True),("/guild/character/VeryLongMainCharacterName%20Example?tab=gear",False),("/guild/character/VeryLongTwinkCharacterName%20Example?tab=legendary",False),("/settings/admin/appearance",True)):
                     assert page.goto(origin+path).ok,(palette,path)
                     assert page.locator("html").get_attribute("data-theme")==palette
                     audit_page(page,palette+"-"+re.sub(r"[^a-zA-Z0-9]+","-",path).strip("-"),1280,compact)
@@ -522,7 +523,7 @@ try:
             assert page.goto(plan_path).ok
             assert page.locator(".raid-plan-group").count()==2
             assert page.locator(".raid-plan-slot").count()==10
-            audit_page(page,"raid-plan",width)
+            audit_page(page,"raid-plan",width,compact=True)
             a=page.locator('[name="position_1"]')
             z=page.locator('[name="position_2"]')
             a.select_option("1")

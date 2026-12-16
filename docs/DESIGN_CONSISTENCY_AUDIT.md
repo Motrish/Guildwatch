@@ -5,11 +5,11 @@ Scope: main at 4cee1b96a9dbf2a631098a2575dd5591160131b8; 16 HTML templates, four
 | Area | Finding / change |
 | --- | --- |
 | Guild pages | Raid & Loot, monthly calendar, recipes: use the same compact heading as roster, dashboard and overview. |
-| Settings | Admin, guild settings, roles, my characters and security audit use the shared page heading. Diagnostics and raid series align with that component. |
+| Settings | Admin, guild settings, roles, my characters and security audit use the shared page heading. Diagnostics, raid series, raid plan and wishlist align with that component and shared back actions. |
 | Shared layout | One responsive width/gutter token for all main containers; remove competing width and heading overrides. |
 | Forms | Shared textarea styles and focus treatment, radio/checkbox geometry separated from text inputs, checkbox-only labels aligned, bounded controls. |
 | OAuth | Battle.net and Discord continuation pages inherit configured theme and fingerprinted CSS/JS; retain redirect and referrer behavior. |
-| Themes | Browser theme-color follows selected palette and live preview. Unknown-class placeholders use palette tokens; legendary widget preserves class colors with readable light-theme surface. |
+| Themes | Browser theme-color follows selected palette and live preview. Unknown-class placeholders use palette tokens. Remove legacy dark backing behind already contrast-adjusted class colors. Item rarity text uses the same contrast algorithm as class text in all six palettes; original tooltip colors remain unchanged. |
 | Tracker | Shared card radii and spacing, existing quest path and character tabs preserved; standard save action icon. |
 | Intentional variations | Landing hero, narrow login/setup/invite/error pages, character header, game-style tooltips, talent trees, calendar, raid-board, Discord branding and WoW rarity/class colors. Do not homogenize functional game visuals. |
 
