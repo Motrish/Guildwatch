@@ -293,6 +293,43 @@ class RankPostgresSecurityTests(unittest.TestCase):
         self.assertEqual(self.post(c,path,enabled="1",minutes="30",server_id=SERVER).status_code,403)
         self.assertEqual(self.post(c,path,minutes="30",server_id=SERVER).status_code,303)
 
+    def test_discord_publication_rechecks_bound_channel_and_policy(self):
+        from discord_bot import current_config, publication_target
+        with connect() as db:
+            db.execute("UPDATE discord_config SET raid_channel=%s WHERE guild_id='g1'",(CHANNEL,))
+        c=current_config("g1")
+        self.assertTrue(publication_target(c,"events_read","raid_channel","1"))
+        with connect() as db:
+            db.execute("INSERT INTO hidden_events VALUES ('g1','1')")
+        self.assertFalse(publication_target(c,"events_read","raid_channel","1"))
+        with connect() as db:
+            db.execute("DELETE FROM hidden_events WHERE guild_id='g1'")
+            db.execute("UPDATE discord_config SET raid_channel='423456789012345678' WHERE guild_id='g1'")
+        self.assertFalse(publication_target(c,"events_read","raid_channel","1"))
+        c=current_config("g1")
+        self.assertTrue(publication_target(c,"events_read","raid_channel","1"))
+        self.activate(2)
+        self.assertFalse(publication_target(c,"events_read","raid_channel","1"))
+        self.assertFalse(publication_target(c,"recipes_read","recipe_channel"))
+
+    def test_rank_grants_cannot_open_admin_diagnostics_or_invitation_settings(self):
+        self.activate(2)
+        c=self.member_client()
+        self.assertEqual(c.get("/settings/admin/diagnostics").status_code,403)
+        self.assertEqual(c.get("/settings/guild/access").status_code,404)
+        self.assertEqual(c.get("/settings/guild/calendar-access").status_code,404)
+        self.assertEqual(self.post(c,"/settings/guild/keys",kind="viewer").status_code,404)
+
+    def test_revoked_raid_management_read_paths(self):
+        self.activate(2)
+        c=self.member_client()
+        self.assertEqual(c.get("/guild/events/series").status_code,200)
+        self.assertEqual(c.get("/guild/events/edit").status_code,200)
+        with connect() as db:
+            rank_permissions.save(db,"g1",1,self.values(0))
+        for path in ("/guild/events/series","/guild/events/edit","/guild/events/plan?id=web-fixture"):
+            self.assertEqual(c.get(path).status_code,404)
+
     def test_http_activation_stays_locked(self):
         c=app.test_client()
         with c.session_transaction() as s:s["sid"]=fixture_session("leader")
