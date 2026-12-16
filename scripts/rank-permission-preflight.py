@@ -69,7 +69,7 @@ def inventory(db):
         WHERE u.admin=1 OR u.id=%s""", (owner,))
     admins = scalar("SELECT count(*) FROM users u JOIN bnet_identity b ON b.user_id=u.id WHERE u.admin=1")
     if not admins:
-        blockers.append("verified_platform_admin_account_required")
+        blockers.append("battle_net_linked_platform_admin_account_required")
 
     # The report describes the current server's initial template (or stored
     # matrix if active). It cannot predict unsaved browser edits.
@@ -79,7 +79,7 @@ def inventory(db):
     manual = {r[0] for r in db.execute("SELECT user_id FROM guild_roles WHERE guild_id=%s AND role='raid_leader'", (gid,))}
     counts = dict(nonprivileged_accounts=0, legacy_members=0, rank_resolvable=0,
                   legacy_members_without_rank_proof=0, legacy_raid_delegates=0,
-                  legacy_raid_delegates_losing_any_write=0, legacy_members_losing_signup=0)
+                  legacy_raid_delegates_losing_any_write=0, legacy_members_without_template_signup_grant=0)
     grants = {k:0 for k in sorted(rank_permissions.KEYS)}
     for uid, in db.execute("SELECT id FROM users WHERE admin=0 AND id IS DISTINCT FROM %s", (owner,)):
         counts["nonprivileged_accounts"] += 1
@@ -93,7 +93,7 @@ def inventory(db):
             if not ranks:
                 counts["legacy_members_without_rank_proof"] += 1
             if not (permits("events_read") and permits("events_signup",2)):
-                counts["legacy_members_losing_signup"] += 1
+                counts["legacy_members_without_template_signup_grant"] += 1
         if ranks:
             counts["rank_resolvable"] += 1
         if member and (uid in manual or (access and access[0] in calendar_ranks)):
@@ -114,8 +114,8 @@ def inventory(db):
     discord = db.execute("SELECT enabled,raid_channel,news_channel,recipe_channel,event_news,loot_news FROM discord_config WHERE guild_id=%s",(gid,)).fetchone()
     return dict(schema_versions=versions, revision=revision, roster_fresh_and_valid=roster_valid,
         observed_rank_numbers=sorted(observed_ranks) if roster_valid else [],
-        matrix_rank_numbers=sorted({r for r,k in policy}), verified_privileged_accounts=privileged,
-        verified_platform_admin_accounts=admins, counts=counts, accounts_with_template_grant=grants,
+        matrix_rank_numbers=sorted({r for r,k in policy}), battle_net_linked_privileged_accounts=privileged,
+        battle_net_linked_platform_admin_accounts=admins, counts=counts, accounts_with_template_grant=grants,
         calendar=feeds, discord=dict(enabled=bool(discord and discord[0]),
             raid_channel_configured=bool(discord and discord[1]),
             news_configured=bool(discord and discord[2] and (discord[4] or discord[5])),
