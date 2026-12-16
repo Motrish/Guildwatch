@@ -209,6 +209,70 @@ class RankPostgresSecurityTests(unittest.TestCase):
         self.assertIn("Secret raid",response.text)
         self.assertEqual(c.get(path).status_code,404)
 
+    def test_account_bound_guild_calendar_checks_scope_and_current_rank(self):
+        import re
+        member=self.member_client()
+        create="/settings/my-characters/calendar"
+        self.assertEqual(self.post(member,create,mode="guild").status_code,404)
+        self.activate(2)
+        response=self.post(member,create,mode="guild")
+        self.assertEqual(response.status_code,200)
+        token=re.search(r"gwa_[A-Za-z0-9_-]+",response.text).group(0)
+        digest=sha256(token.encode()).hexdigest()
+        path="/my-calendar/"+token+".ics"
+        visitor=app.test_client()
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT user_id,mode FROM account_calendars WHERE digest=%s",(digest,)).fetchone(),(2,"guild:g1"))
+        response=visitor.get(path)
+        self.assertEqual(response.status_code,200)
+        self.assertIn("Secret raid",response.text)
+        self.assertIn("no-store",response.headers["Cache-Control"])
+        self.assertEqual(visitor.get("/guild/g1/calendar.ics").status_code,404)
+        with connect() as db:
+            db.execute("INSERT INTO hidden_events VALUES ('g1','1')")
+        self.assertNotIn("Secret raid",visitor.get(path).text)
+        with connect() as db:
+            db.execute("DELETE FROM hidden_events WHERE guild_id='g1'")
+            db.execute("UPDATE portal_config SET value='g2' WHERE name='site_guild'")
+        self.assertEqual(visitor.get(path).status_code,404)
+        with connect() as db:
+            db.execute("UPDATE portal_config SET value='g1' WHERE name='site_guild'")
+            rank_permissions.save(db,"g1",1,self.values(0))
+        self.assertEqual(visitor.get(path).status_code,404)
+        with connect() as db:
+            rank_permissions.save(db,"g1",2,self.values(2))
+        self.assertEqual(visitor.get(path).status_code,200)
+        self.assertEqual(self.post(member,"/settings/my-characters/calendar/revoke",id=digest).status_code,302)
+        self.assertEqual(visitor.get(path).status_code,404)
+
+    def test_private_discord_agenda_denies_unlinked_hidden_and_revoked(self):
+        from discord_support import private_raid_events
+        self.activate(2)
+        with connect() as db:
+            begin_consistent_read(db)
+            agenda=private_raid_events(db,SERVER,ACTOR,self.now)
+            self.assertEqual([title for _,title in agenda],["Secret raid"])
+            self.assertIsNone(private_raid_events(db,SERVER,"423456789012345678",self.now))
+            self.assertIsNone(private_raid_events(db,"423456789012345678",ACTOR,self.now))
+            self.assertFalse(rank_permissions.publication_allowed(db,"g1","events_read"))
+        with connect() as db:
+            db.execute("INSERT INTO hidden_events VALUES ('g1','1')")
+        with connect() as db:
+            begin_consistent_read(db)
+            self.assertEqual(private_raid_events(db,SERVER,ACTOR,self.now),[])
+        with connect() as db:
+            db.execute("DELETE FROM hidden_events WHERE guild_id='g1'")
+            rank_permissions.save(db,"g1",1,self.values(0))
+        with connect() as db:
+            begin_consistent_read(db)
+            self.assertIsNone(private_raid_events(db,SERVER,ACTOR,self.now))
+        with connect() as db:
+            rank_permissions.save(db,"g1",2,self.values(2))
+            db.execute("DELETE FROM discord_account_links WHERE discord_id=%s",(ACTOR,))
+        with connect() as db:
+            begin_consistent_read(db)
+            self.assertIsNone(private_raid_events(db,SERVER,ACTOR,self.now))
+
     def test_modern_calendar_shares_fail_closed_after_rank_activation(self):
         token="gsc_fixture-rank-policy"
         digest=sha256(token.encode()).hexdigest()
@@ -490,6 +554,191 @@ class RankPostgresSecurityTests(unittest.TestCase):
         self.assertEqual(self.post(c,"/guild/event-visibility",event_id="web-hidden",hidden="0").status_code,302)
         self.assertIn("Hidden web event",c.get("/guild").text)
         self.assertEqual(self.post(c,"/guild/event-visibility",event_id="1",hidden="1").status_code,404)
+
+    def test_activation_preflight_reports_default_impact_without_mutation(self):
+        import runpy
+        from pathlib import Path
+        inventory=runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts/rank-permission-preflight.py"))["inventory"]
+        fixture_session("leader")
+        with connect() as db:
+            db.execute("INSERT INTO guild_roles VALUES ('g1',2,'raid_leader')")
+            db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','fixture-calendar-digest','calendar','fixture',%s)",(self.now,))
+        with connect() as db:
+            report=inventory(db)
+            self.assertEqual(db.execute("SHOW transaction_read_only").fetchone()[0],"on")
+            self.assertEqual(report["revision"],0)
+            self.assertTrue(report["roster_fresh_and_valid"])
+            self.assertEqual(report["observed_rank_numbers"],[1,3])
+            self.assertEqual(report["counts"]["legacy_members"],1)
+            self.assertEqual(report["counts"]["legacy_members_without_template_signup_grant"],1)
+            self.assertEqual(report["counts"]["legacy_raid_delegates_losing_any_write"],1)
+            self.assertEqual(report["accounts_with_template_grant"]["events_read"],1)
+            self.assertEqual(report["calendar"]["active_shared_calendar_keys"],1)
+            self.assertFalse(report["activation_authorized"])
+            self.assertNotIn("fixture-calendar-digest",json.dumps(report))
+            self.assertNotIn("fixture-member",json.dumps(report))
+        with connect() as db:
+            self.assertEqual(rank_permissions.revision(db,"g1"),0)
+            self.assertEqual(db.execute("SELECT count(*) FROM rank_permissions WHERE guild_id='g1'").fetchone()[0],0)
+            db.execute("UPDATE bnet_rosters SET fetched=0 WHERE guild_id='g1'")
+        with connect() as db:
+            report=inventory(db)
+            self.assertIn("fresh_authoritative_roster_required",report["blockers"])
+            self.assertFalse(report["activation_authorized"])
+
+    def test_review_exact_matrix_and_server_confirmation(self):
+        import rank_activation as activation
+        sid=fixture_session("leader")
+        values=self.values()
+        for rank in (1,3):
+            values[rank,"events_read"]=1
+            values[rank,"events_signup"]=2
+        with connect() as db:
+            db.execute("INSERT INTO guild_roles VALUES ('g1',2,'raid_leader')")
+        with connect() as db:
+            begin_consistent_read(db)
+            review,token=activation.reviewed(db,"g1",sid,app.secret_key,0,values)
+            self.assertTrue(token)
+            self.assertEqual(review["permissions"]["events_signup"]["after"],1)
+            self.assertEqual(review["permissions"]["events_edit"]["lost"],1)
+            self.assertFalse(review["activation_authorized"])
+            self.assertNotIn("fixture-member",json.dumps(review))
+        other=fixture_session("leader")
+        altered=dict(values)
+        altered[1,"events_read"]=0
+        for session_id,matrix,proof,confirmation in (
+                (sid,values,token,[]),(sid,values,token,["1","1"]),
+                (sid,values,"forged",["1"]),(sid,altered,token,["1"]),
+                (other,values,token,["1"])):
+            with self.assertRaises((ValueError,RuntimeError)):
+                with connect() as db:
+                    activation.commit_review(db,"g1",session_id,app.secret_key,0,matrix,proof,confirmation)
+        with connect() as db:
+            self.assertEqual(rank_permissions.revision(db,"g1"),0)
+            self.assertEqual(db.execute("SELECT count(*) FROM rank_policy_rollback").fetchone()[0],0)
+            self.assertEqual(activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"]),1)
+        with self.assertRaises(RuntimeError):
+            with connect() as db:activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"])
+        with connect() as db:
+            self.assertTrue(rank_permissions.allows(db,"g1",2,"events_signup",2))
+            self.assertFalse(rank_permissions.publication_allowed(db,"g1","events_read"))
+
+    def test_review_invalidates_changed_roster_and_expired_proof(self):
+        import rank_activation as activation
+        sid=fixture_session("leader")
+        values=self.values(1)
+        with connect() as db:
+            begin_consistent_read(db)
+            _,token=activation.reviewed(db,"g1",sid,app.secret_key,0,values)
+        with connect() as db:
+            db.execute("UPDATE bnet_rosters SET fetched=fetched-1 WHERE guild_id='g1'")
+        with self.assertRaises(RuntimeError):
+            with connect() as db:activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"])
+        with connect() as db:
+            begin_consistent_read(db)
+            _,token=activation.reviewed(db,"g1",sid,app.secret_key,0,values)
+        with patch("rank_activation.TTL",-1):
+            with self.assertRaises(ValueError):
+                with connect() as db:activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"])
+        with connect() as db:
+            db.execute("DELETE FROM web_sessions WHERE digest=%s",(sha256(sid.encode()).hexdigest(),))
+        with self.assertRaises(PermissionError):
+            with connect() as db:activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"])
+
+    def test_reviewed_first_save_serializes_concurrent_confirmation(self):
+        import rank_activation as activation
+        from threading import Barrier
+        sid=fixture_session("leader")
+        values=self.values(1)
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_preferences',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps({"calendar_ranks":[1]}),))
+        with connect() as db:
+            begin_consistent_read(db)
+            review,token=activation.reviewed(db,"g1",sid,app.secret_key,0,values)
+            self.assertEqual(review["counts"]["legacy_delegates"],1)
+            self.assertEqual(review["counts"]["delegates_losing_write"],1)
+        gate=Barrier(2,timeout=10)
+        def contender():
+            gate.wait()
+            try:
+                with connect() as db:
+                    return activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"])
+            except RuntimeError:
+                return None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures=[pool.submit(contender) for _ in range(2)]
+            self.assertCountEqual([future.result(timeout=20) for future in futures],[1,None])
+        with connect() as db:
+            self.assertEqual(rank_permissions.revision(db,"g1"),1)
+            self.assertEqual(db.execute("SELECT applied_revision,previous_revision FROM rank_policy_rollback WHERE guild_id='g1'").fetchone(),(1,0))
+            self.assertEqual(db.execute("SELECT count(*) FROM security_audit WHERE action='rank.permissions.reviewed_save'").fetchone()[0],1)
+
+    def test_reviewed_forward_rollback_preserves_business_data_and_revision(self):
+        import rank_activation as activation
+        sid=fixture_session("leader")
+        def apply(expected,values,mode="apply"):
+            with connect() as db:
+                begin_consistent_read(db)
+                review,token=activation.reviewed(db,"g1",sid,app.secret_key,expected,values,mode)
+            self.assertTrue(token)
+            with connect() as db:
+                result=activation.commit_review(db,"g1",sid,app.secret_key,expected,values,token,["1"],mode)
+            return result,review
+        self.assertEqual(apply(0,self.values(2))[0],1)
+        with connect() as db:
+            db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','rollback-fixture','calendar','fixture',%s)",(self.now,))
+            db.execute("INSERT INTO guild_roles VALUES ('g1',2,'raid_leader')")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-rollback',2,'main','Main','T',6,'')")
+        result,review=apply(1,{},"rollback")
+        self.assertEqual(result,2)
+        self.assertEqual(review["rollback_kind"],"deny_all_nonprivileged")
+        with connect() as db:
+            self.assertEqual(rank_permissions.revision(db,"g1"),2)
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_read"))
+            self.assertTrue(rank_permissions.allows(db,"g1",1,"events_read"))
+            self.assertFalse(rank_permissions.publication_allowed(db,"g1","events_read"))
+            self.assertEqual(db.execute("SELECT count(*) FROM snapshots").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM guild_keys WHERE digest='rollback-fixture'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT user_id,status FROM event_signups WHERE guild_id='g1' AND event_id='web-rollback'").fetchone(),(2,6))
+            self.assertEqual(db.execute("SELECT count(*) FROM guild_roles WHERE guild_id='g1'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM rank_policy_rollback").fetchone()[0],0)
+        self.assertEqual(apply(2,self.values(1))[0],3)
+        self.assertEqual(apply(3,self.values(2))[0],4)
+        result,review=apply(4,{},"rollback")
+        self.assertEqual(result,5)
+        self.assertEqual(review["rollback_kind"],"previous_rank_policy")
+        with connect() as db:
+            self.assertEqual(rank_permissions.matrix(db,"g1"),self.values(1))
+            self.assertEqual(db.execute("SELECT count(*) FROM rank_policy_rollback").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM security_audit WHERE action='rank.permissions.rollback'").fetchone()[0],2)
+
+    def test_locked_preview_http_owner_csrf_and_rollback(self):
+        import rank_activation as activation
+        import re
+        sid=fixture_session("leader")
+        c=app.test_client()
+        with c.session_transaction() as s:s["sid"]=sid
+        c.get("/settings/roles")
+        values={("perm_%s_%s"%(rank,key)):str(value) for (rank,key),value in self.values(2).items()}
+        path="/settings/roles/permissions"
+        self.assertEqual(c.post(path+"/preview",data=dict(revision="0",**values)).status_code,400)
+        member=self.member_client()
+        self.assertEqual(self.post(member,path+"/preview",revision="0",**values).status_code,404)
+        response=self.post(c,path+"/preview",revision="0",mode="apply",**values)
+        self.assertEqual(response.status_code,200)
+        self.assertIn("Migrationsvorschau",response.text)
+        token=re.search(r'name="review_token" value="([^"]+)"',response.text).group(1)
+        self.assertEqual(self.post(c,path,revision="0",review_token=token,confirm_migration="1",**values).status_code,409)
+        with connect() as db:
+            self.assertEqual(rank_permissions.revision(db,"g1"),0)
+            self.assertEqual(db.execute("SELECT count(*) FROM rank_policy_rollback").fetchone()[0],0)
+            activation.commit_review(db,"g1",sid,app.secret_key,0,self.values(2),token,["1"])
+        response=self.post(c,path+"/preview",revision="1",mode="rollback")
+        self.assertEqual(response.status_code,200)
+        self.assertIn("Rollback-Vorschau",response.text)
+        token=re.search(r'name="review_token" value="([^"]+)"',response.text).group(1)
+        self.assertEqual(self.post(c,path+"/rollback",revision="1",review_token=token,confirm_migration="1").status_code,409)
+        with connect() as db:self.assertEqual(rank_permissions.revision(db,"g1"),1)
 
     def test_http_activation_stays_locked(self):
         c=app.test_client()

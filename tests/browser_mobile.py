@@ -20,8 +20,8 @@ with connect() as db:
     entry=dict(title="Eintrag",character="VeryLongMainCharacterName Example",detail="",timestamp=stamp,itemId=2840,classToken="PALADIN",value=1)
     db.execute("INSERT INTO guild_view_data VALUES ('g1','loot',%s,%s)",(stamp,json.dumps([entry])))
     roster=[
-        dict(id=42,slug="verylongmaincharactername-example",name="VeryLongMainCharacterName Example",level=60,classToken="PALADIN"),
-        dict(id=43,slug="verylongtwinkcharactername-example",name="VeryLongTwinkCharacterName Example",level=42,classToken="SHAMAN"),
+        dict(id=42,slug="verylongmaincharactername-example",name="VeryLongMainCharacterName Example",level=60,classToken="PALADIN",rank=0),
+        dict(id=43,slug="verylongtwinkcharactername-example",name="VeryLongTwinkCharacterName Example",level=42,classToken="SHAMAN",rank=3),
     ]
     db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(stamp,json.dumps(roster)))
     for player in roster:
@@ -547,6 +547,23 @@ try:
                 assert response and response.ok,(audit_width,path,response.status if response else None)
                 page.wait_for_load_state("networkidle")
                 audit_page(page,"installed-"+re.sub(r"[^a-zA-Z0-9]+","-",path).strip("-"),audit_width,compact)
+        # The preview must carry the actual edited matrix and never unlock save.
+        for review_width in (390,1280):
+            page.set_viewport_size({"width":review_width,"height":850})
+            assert page.goto(origin+"/settings/roles").ok
+            matrix=page.locator("[data-rank-matrix]")
+            matrix.locator('[name="perm_3_events_signup"]').select_option("2")
+            with page.expect_navigation() as navigation:
+                matrix.locator('button[name="mode"][value="apply"]').click()
+            assert navigation.value.ok
+            review=page.locator("[data-rank-review]")
+            assert review.is_visible()
+            assert review.locator('input[name="perm_3_events_signup"]').get_attribute("value")=="2"
+            assert review.locator('input[name="review_token"]').get_attribute("value")
+            assert review.locator('input[name="confirm_migration"]').is_disabled()
+            assert review.locator('button[type="submit"]').is_disabled()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1")
+            if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"rank-review-{review_width}.png"),full_page=True,animations="disabled")
         # Full HD and above-cap desktop: verify fluid growth and the centered width cap.
         wide_paths=[("/dashboard",True),("/guild/roster",True),("/guild/recipes",True),
                     ("/guild/month?month=2099-12",True),("/guild/modules/loot",True),

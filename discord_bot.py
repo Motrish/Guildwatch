@@ -467,6 +467,26 @@ class GuildsyncBot(discord.Client):
             await interaction.response.defer(ephemeral=True,thinking=True)
             result=await self.search(c,suche,interaction.user.id)
             await interaction.followup.send(result,ephemeral=True,allowed_mentions=MENTIONS)
+        @self.tree.command(name="guildwatch-raids",description="Deine sichtbaren Gildentermine privat anzeigen")
+        @app_commands.guild_only()
+        async def private_raids(interaction:discord.Interaction):
+            if not interaction.guild_id or interaction.user.bot:return
+            await interaction.response.defer(ephemeral=True,thinking=True)
+            from discord_support import private_raid_events
+            def load():
+                with connect() as db:
+                    begin_consistent_read(db)
+                    return private_raid_events(db,str(interaction.guild_id),str(interaction.user.id),int(time.time()))
+            agenda=await asyncio.to_thread(load)
+            if agenda is None:
+                message="Kein Zugriff. Prüfe deine Kontoverknüpfung und Gildenberechtigungen."
+            elif not agenda:
+                message="Keine anstehenden Gildentermine."
+            else:
+                message="\n".join(f"<t:{stamp}:f> · {plain(title,160)}" for stamp,title in agenda)
+                message=message[:1700]+"\n"+BASE+"/guild"
+            await interaction.followup.send(message,ephemeral=True,allowed_mentions=MENTIONS)
+
         @self.tree.command(name="guildwatch-verknuepfen",description="Discord mit deinem Guildwatch-Konto verknüpfen")
         @app_commands.guild_only()
         async def link(interaction:discord.Interaction):

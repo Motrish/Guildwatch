@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Guildwatch disaster recovery evidence before external alerts
+
+[Timer]
+OnCalendar=*-*-* *:02,17,32,47:00 UTC
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

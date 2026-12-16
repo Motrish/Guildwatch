@@ -33,7 +33,7 @@ def valid(data, now):
             and all(integer(data[k], 0, data["checked_at"]) for k in ("attempt_at","verified_at","backup_at","alert_at"))
             and integer(data["archive_bytes"], 0, 2**63-1)
             and integer(data["duration_ms"], 0, 86400000)
-            and integer(data["pending"], 0, 3)
+            and integer(data["pending"], 0, 4)
             and data["backup_at"] <= data["verified_at"]
             and bool(data["archive_bytes"]) == bool(data["verified_at"]) == bool(data["backup_at"])
             and (data["offsite"] != "ok" or (data["verified_at"] and not data["offsite_error"]))
