@@ -491,6 +491,37 @@ class RankPostgresSecurityTests(unittest.TestCase):
         self.assertIn("Hidden web event",c.get("/guild").text)
         self.assertEqual(self.post(c,"/guild/event-visibility",event_id="1",hidden="1").status_code,404)
 
+    def test_activation_preflight_reports_default_impact_without_mutation(self):
+        import runpy
+        from pathlib import Path
+        inventory=runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts/rank-permission-preflight.py"))["inventory"]
+        fixture_session("leader")
+        with connect() as db:
+            db.execute("INSERT INTO guild_roles VALUES ('g1',2,'raid_leader')")
+            db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','fixture-calendar-digest','calendar','fixture',%s)",(self.now,))
+        with connect() as db:
+            report=inventory(db)
+            self.assertEqual(db.execute("SHOW transaction_read_only").fetchone()[0],"on")
+            self.assertEqual(report["revision"],0)
+            self.assertTrue(report["roster_fresh_and_valid"])
+            self.assertEqual(report["observed_rank_numbers"],[1,3])
+            self.assertEqual(report["counts"]["legacy_members"],1)
+            self.assertEqual(report["counts"]["legacy_members_without_template_signup_grant"],1)
+            self.assertEqual(report["counts"]["legacy_raid_delegates_losing_any_write"],1)
+            self.assertEqual(report["accounts_with_template_grant"]["events_read"],1)
+            self.assertEqual(report["calendar"]["active_shared_calendar_keys"],1)
+            self.assertFalse(report["activation_authorized"])
+            self.assertNotIn("fixture-calendar-digest",json.dumps(report))
+            self.assertNotIn("fixture-member",json.dumps(report))
+        with connect() as db:
+            self.assertEqual(rank_permissions.revision(db,"g1"),0)
+            self.assertEqual(db.execute("SELECT count(*) FROM rank_permissions WHERE guild_id='g1'").fetchone()[0],0)
+            db.execute("UPDATE bnet_rosters SET fetched=0 WHERE guild_id='g1'")
+        with connect() as db:
+            report=inventory(db)
+            self.assertIn("fresh_authoritative_roster_required",report["blockers"])
+            self.assertFalse(report["activation_authorized"])
+
     def test_http_activation_stays_locked(self):
         c=app.test_client()
         with c.session_transaction() as s:s["sid"]=fixture_session("leader")
