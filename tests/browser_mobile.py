@@ -680,7 +680,7 @@ try:
         try:
             with connect() as db:
                 db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(json.dumps(dense_payload),))
-            for width in (390,1920):
+            for width in (390,700,701,768,1023,1024,1280,1439,1440,1920,2560):
                 page.set_viewport_size({"width":width,"height":1080})
                 assert page.goto(origin+"/guild").ok
                 small_a=page.locator("#wide-small-a")
@@ -693,15 +693,50 @@ try:
                 geometry=page.locator(".web-raid-grid").evaluate("""e=>{const r=e.getBoundingClientRect();return {width:r.width,cards:[...e.querySelectorAll('#wide-small-a,#wide-small-b,#wide-large')].map(c=>{const b=c.getBoundingClientRect();return {id:c.id,x:b.x,y:b.y,w:b.width}})}}""")
                 cards={c["id"]:c for c in geometry["cards"]}
                 assert abs(cards["wide-large"]["w"]-geometry["width"])<=2,(width,geometry)
-                if width==1920:
+                if width>=1440:
                     assert abs(cards["wide-small-a"]["y"]-cards["wide-small-b"]["y"])<=2,(width,geometry)
                     assert cards["wide-small-a"]["w"]<geometry["width"]*.6,(width,geometry)
                     assert abs(cards["wide-small-a"]["w"]-cards["wide-small-b"]["w"])<=2,(width,geometry)
                 else:
                     assert all(abs(c["w"]-geometry["width"])<=2 for c in cards.values()),(width,geometry)
-                large.locator(".roster summary").click()
-                assert large.locator(".raid-player").count()==40,width
-                audit_page(page,"calendar-density",width,compact=True)
+                summary=large.locator(".roster summary")
+                summary.focus()
+                summary.press("Enter")
+                assert large.locator(".roster").evaluate("(e)=>e.open"),width
+                players=large.locator(".raid-player")
+                assert players.count()==40 and all(p.is_visible() for p in players.all()),width
+                expected=4 if width>=1440 else 3 if width>=1024 else 2 if width>=701 else 1
+                grid=large.locator(".imported-roster-players")
+                assert grid.count()==1,width
+                roster_layout=grid.evaluate("""e=>{
+                    const style=getComputedStyle(e), g=e.getBoundingClientRect();
+                    const rows=[...e.children].map(c=>{
+                        const b=c.getBoundingClientRect();
+                        return {x:b.x,y:b.y,right:b.right,bottom:b.bottom,width:b.width,
+                                overflow:c.scrollWidth-c.clientWidth,
+                                name:c.querySelector('[data-wow-character]').dataset.wowCharacter,
+                                order:getComputedStyle(c).order};
+                    });
+                    return {columns:style.gridTemplateColumns.split(' ').length,flow:style.gridAutoFlow,
+                            left:g.left,right:g.right,rows};
+                }""")
+                assert roster_layout["columns"]==expected and "dense" not in roster_layout["flow"],(width,roster_layout)
+                rows=roster_layout["rows"]
+                assert [p["name"] for p in rows]==[f"LongFixtureCharacterName {i:02d}" for i in range(40)],width
+                assert all(p["order"]=="0" and p["overflow"]<=1 and p["width"]>0 and
+                           p["x"]>=roster_layout["left"]-1 and p["right"]<=roster_layout["right"]+1
+                           for p in rows),(width,roster_layout)
+                assert all(abs(p["y"]-rows[0]["y"])<=1 for p in rows[:expected]),(width,roster_layout)
+                assert rows[expected]["y"]>=max(p["bottom"] for p in rows[:expected])-1,(width,roster_layout)
+                assert all(rows[i]["x"]>=rows[i-1]["right"]-1 for i in range(1,expected)),(width,roster_layout)
+                for compact in (small_a,small_b):
+                    compact.locator(".roster summary").click()
+                    assert compact.locator(".imported-roster-players").evaluate(
+                        "(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==1,width
+                audit_page(page,"calendar-density",width,compact=True,capture=width in (390,768,1280,1920))
+                summary.focus()
+                summary.press("Enter")
+                assert not large.locator(".roster").evaluate("(e)=>e.open"),width
         finally:
             with connect() as db:
                 db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(saved_snapshot,))
