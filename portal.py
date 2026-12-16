@@ -305,13 +305,20 @@ def install(app, connect):
         if not g.site_id or not g.user or not g.user["admin"]: abort(403)
         if section not in admin_sections: abort(404)
         with connect() as db:
+            begin_consistent_read(db)
+            user=session_record(db)
+            if not user or not user["admin"]:abort(403)
+            site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+            if not site or site[0]!=g.site_id:abort(404)
+            landing_row=db.execute("SELECT value FROM portal_config WHERE name='landing_preferences'").fetchone()
+            landing=json.loads(landing_row[0]) if landing_row else {}
             cfg=blizzard_config(db)
             dc=discord_oauth.config(db)
             wcl=warcraft_logs.public_config(warcraft_logs.config(db))
             nickname_config=discord_nickname_sync.config(db,g.site_id)
             rank_sync=discord_rank_sync.settings(db,g.site_id)
             dm_config=discord_dm_reminders.config(db,g.site_id)
-        return render_template("portal.html",view="control",admin_section=section,admin_title=admin_sections[section],nickname_config=nickname_config,rank_sync=rank_sync,dm_config=dm_config,landing=landing_settings(),wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
+        return render_template("portal.html",view="control",admin_section=section,admin_title=admin_sections[section],nickname_config=nickname_config,rank_sync=rank_sync,dm_config=dm_config,landing=landing,wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
 
     features = {
         "wishlist": ("BiS & Wunschliste", "Private Itemwünsche je Charakter und Spezialisierung"),
@@ -361,7 +368,8 @@ def install(app, connect):
             return jsonify(error="Upload endpoint retired"),410
         if request.method=="POST" and not request.path.startswith("/api/"):
             token=session.get("csrf","")
-            if not token or not hmac.compare_digest(token,request.form.get("csrf","")): abort(400,"Ungültiges Formular.")
+            submitted=request.form.get("csrf","")
+            if not isinstance(token,str) or not token or not token.isascii() or not submitted.isascii() or not hmac.compare_digest(token,submitted):abort(400,"Ungültiges Formular.")
     def profile_avatar():
         if not g.user:return ""
         from armory_v2 import identity, media_url, section_data
@@ -572,7 +580,12 @@ def install(app, connect):
     @bp.get("/settings/admin/security-audit")
     def security_audit():
         if not g.user or not g.user["admin"]:abort(404)
-        return render_template("portal.html",view="security-audit",audit_rows=rows("SELECT stamp,actor,action,guild_id FROM security_audit ORDER BY id DESC LIMIT 200"))
+        with connect() as db:
+            begin_consistent_read(db)
+            user=session_record(db)
+            if not user or not user["admin"]:abort(404)
+            audit_rows=db.execute("SELECT stamp,actor,action,guild_id FROM security_audit ORDER BY id DESC LIMIT 200").fetchall()
+        return render_template("portal.html",view="security-audit",audit_rows=audit_rows)
     @bp.get("/account")
     @bp.get("/settings/account")
     def account():
@@ -602,7 +615,7 @@ def install(app, connect):
                                  "Cache-Control":"private, no-store","Pragma":"no-cache"})
 
     discord_oauth.install(bp,app,connect,rate,write_user,require_login)
-    warcraft_logs.install(bp,connect,rate,write_user)
+    warcraft_logs.install(bp,connect,rate,write_user,session_record)
     discord_nickname_sync.install(bp,connect,write_user)
     discord_rank_sync.install(bp,connect,write_user)
     discord_dm_reminders.install(bp,connect,write_user)
@@ -714,18 +727,8 @@ def install(app, connect):
             with connect() as conn:
                 begin_consistent_read(conn)
                 return legendary_dashboard_allowed(obj,db=conn)
-        named_rows(db)
         user=session_record(db)
-        current=db.execute("SELECT * FROM guilds WHERE id=%s",(obj["id"],)).fetchone()
-        if not user or not current:return False
-        if user["admin"] or user["id"]==current["owner"]:return True
-        if not current["approved"] or (current["visibility"] not in ("public","unlisted") and not member_of(db,current["id"],user["id"])):return False
-        roster=rank_permissions.allows(db,current["id"],user["id"],"roster_read")
-        legacy=db.execute("SELECT visible FROM roster_visibility WHERE guild_id=%s",(current["id"],)).fetchone()
-        if not (bool(legacy and legacy[0]) if roster is None else roster):return False
-        if rank_permissions.allows(db,current["id"],user["id"],"characters_read") is False:return False
-        visibility=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(current["id"],)).fetchone()
-        return bool(visibility and "quests" in json.loads(visibility[0]))
+        return bool(user and rank_permissions.legendary_watchlist_allowed(db,obj["id"],user["id"]))
 
     def legendary_candidates(obj, *, db):
         if not legendary_dashboard_allowed(obj,db=db):
@@ -2230,7 +2233,7 @@ def install(app, connect):
     raid_plan.install(bp,connect,manage,write_owner,read_data,find_event,read_owner)
     raid_series.install(bp,app,connect,manage,write_owner,read_owner)
     diagnostics.install(bp,app,connect,write_owner,read_owner)
-    wishlist.install(bp,connect,write_user)
+    wishlist.install(bp,connect,write_user,session_record)
     app.register_blueprint(bp)
     def create_setup_token():
         token=secrets.token_urlsafe(32)

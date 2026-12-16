@@ -121,6 +121,25 @@ def allows(db,gid,uid,key,minimum=1):
         if not value or value[0]<minimum:return False
     return True
 
+def legendary_watchlist_allowed(db,gid,uid):
+    """Shared HTTP/worker authorization; caller owns a consistent read."""
+    from discord_support import link_member
+    if uid is None:return False
+    row=db.execute("""SELECT g.owner,g.approved,g.visibility,u.admin FROM guilds g
+        JOIN users u ON u.id=%s WHERE g.id=%s""",(uid,gid)).fetchone()
+    if not row or not row[1]:return False
+    if row[0]==uid or row[3]:return True
+    if row[2] not in ("public","unlisted") and not link_member(db,gid,uid):return False
+    decision=allows(db,gid,uid,"roster_read")
+    legacy=db.execute("SELECT visible FROM roster_visibility WHERE guild_id=%s",(gid,)).fetchone()
+    if not (bool(legacy and legacy[0]) if decision is None else decision):return False
+    if allows(db,gid,uid,"characters_read") is False:return False
+    visibility=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,)).fetchone()
+    try:
+        sections=json.loads(visibility[0]) if visibility else []
+        return isinstance(sections,list) and "quests" in sections
+    except (ValueError,TypeError):return False
+
 def publication_allowed(db,gid,key):
     """Unbound audiences cannot be evaluated per user. Fail closed after activation."""
     return key in ("events_read","loot_read","recipes_read") and not revision(db,gid)
