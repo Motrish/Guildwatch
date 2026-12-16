@@ -57,6 +57,17 @@ def fail(reason):
     raise DRError(reason)
 
 
+UNSTABLE_CHECKS = {"assets", "configuration", "revision", "checkout",
+                   "compose", "containers", "credentials"}
+
+
+def fail_unstable(check):
+    if check not in UNSTABLE_CHECKS:
+        fail("configuration")
+    print(json.dumps({"dr_check":"unstable_"+check}),file=sys.stderr)
+    fail("unstable")
+
+
 def command(args, *, cwd=None, stdin=None, output=None, extra_env=None, timeout=600):
     try:
         return _command(args,cwd=cwd,stdin=stdin,output=output,extra_env=extra_env,timeout=timeout)
@@ -495,7 +506,7 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
         with (work/"database.dump").open("rb") as f:
             command(["docker","exec","-i",pg["Id"],"pg_restore","--exit-on-error","--file=/dev/null"],stdin=f)
         if first!=assets("assets-after.tar"):
-            fail("unstable")
+            fail_unstable("assets")
     (work/"assets-after.tar").unlink()
     for role in ("admin","app"):
         raw=command(["docker","exec",pg["Id"],"cat","/run/db-secrets/"+role])
@@ -513,23 +524,23 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
     capture_cmd("images.tar",["docker","image","save",*sorted(set(images.values()))],timeout=1800)
     capture_config(checkout,config_dir,updater,model,web["Config"]["Labels"],extra,work/"configuration-after.tar")
     if scan_tar(work/"configuration.tar",flat=True)!=scan_tar(work/"configuration-after.tar",flat=True):
-        fail("unstable")
+        fail_unstable("configuration")
     (work/"configuration-after.tar").unlink()
     # Detect deployment or config changes before claiming a capture.
     if command(["git","rev-parse","HEAD"],cwd=checkout).decode().strip()!=revision:
-        fail("unstable")
+        fail_unstable("revision")
     if command(["git","status","--porcelain","--untracked-files=no"],cwd=checkout).strip():
-        fail("unstable")
+        fail_unstable("checkout")
     if json.loads(command(compose+["config","--format","json"],cwd=checkout))!=model:
-        fail("unstable")
+        fail_unstable("compose")
     for name,info in services.items():
         current=inspect_service(compose,checkout,project,name)
         if ((current and current["Id"])!=(info and info["Id"])
                 or (current and current.get("Mounts"))!=(info and info.get("Mounts"))):
-            fail("unstable")
+            fail_unstable("containers")
     for role in ("admin","app"):
         if command(["docker","exec",pg["Id"],"cat","/run/db-secrets/"+role])!=(work/("db-"+role)).read_bytes():
-            fail("unstable")
+            fail_unstable("credentials")
     return dict(schema=1, revision=revision, images=images, created=int(time.time()),
                 files={name:file_record(work/name) for name in sorted(REQUIRED)})
 

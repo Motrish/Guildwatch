@@ -278,6 +278,18 @@ class DisasterRecoveryTests(unittest.TestCase):
         with self.assertRaises(dr.DRError):
             dr.source_db_host(model,pg)
 
+    def test_unstable_diagnostics_are_allowlisted_and_redacted(self):
+        import io
+        from contextlib import redirect_stderr
+        output=io.StringIO()
+        with redirect_stderr(output), self.assertRaisesRegex(dr.DRError,"unstable"):
+            dr.fail_unstable("assets")
+        self.assertEqual(json.loads(output.getvalue()),{"dr_check":"unstable_assets"})
+        output=io.StringIO()
+        with redirect_stderr(output), self.assertRaisesRegex(dr.DRError,"configuration"):
+            dr.fail_unstable("not-allowed")
+        self.assertEqual(output.getvalue(),"")
+
     def test_bounded_small_command_output(self):
         import sys
         self.assertEqual(dr._command([sys.executable,"-c","print('fixture')"]),b"fixture\n")
