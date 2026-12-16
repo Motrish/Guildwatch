@@ -82,9 +82,9 @@ grants. Existing events, raid signups and other business data are not deleted.
   for verified account and rank authorization. /rezept remains ephemeral for
   linked, permitted accounts; personal DM reminders require events_read and
   discord_reminders plus consent and current signup. Rank/nickname sync are
-  separately configured. If Discord raid boards are operationally essential,
-  this is a release blocker until an approved compatible design is implemented
-  and tested, or the loss is explicitly accepted.
+  separately configured. If an unattended public event board is operationally essential,
+  its loss must be explicitly accepted or an additional audience design reviewed.
+  The private interactive replacement below does not publish to shared channels.
 
 ## 3. Software gates BEFORE unlocking
 
@@ -113,6 +113,15 @@ Implemented preparation:
   revision to zero or restores anonymous publication. Existing events, signups,
   keys and roles are left intact. Both operations are tested only against
   isolated PostgreSQL schemas.
+- If the roster is missing, disabled, stale, future-dated or malformed, a
+  reviewed rollback instead produces an all-zero matrix for every stored
+  and known rank. This is emergency containment, not restoration of the
+  previous grants. The actor/session, platform-admin prerequisite, exact
+  revision, signed confirmation, context recheck and single-use prior
+  snapshot still apply. The proof becomes stale if the roster recovers.
+  After containment a refreshed roster does not restore access; a new
+  reviewed matrix is necessary. A missing snapshot remains a blocker.
+  The preview explicitly labels currently provable rights only.
 - Keep both unconditional HTTP 409 locks and disabled confirmation controls.
   Separate explicit authorization, reviewed PR, current main and full green
   CI are required before unlocking. Actual activation also requires the
@@ -198,11 +207,29 @@ activation is performed by this preparation.
   the configured server and current linked Guildwatch account. It checks
   membership and current raid-read permission, excludes hidden events, and
   returns up to eight upcoming titles and dates plus the authenticated website
-  link. It does not publish participant details, replace the public board with
-  another unbound channel, or bypass the web signup checks. Direct signup
-  through this private agenda is not implemented; use the website.
+  link. With active policy, effective events_read and events_signup=W,
+  current character proofs and an enabled signup module, its private event
+  picker opens the existing character/spec/status dialog for eligible native
+  events. A separate single-use 180-second ticket binds the actor, server,
+  guild, event revision and policy revision. Submission rechecks linkage,
+  membership, proof, visibility, deadline, character ownership, spec and
+  capacity under the shared write lock. Existing responses can be withdrawn
+  privately. Imported events are read-only. Guests and unbound audiences
+  receive no private signup permission. No participant list is disclosed.
+  The previous public board remains disabled with active policy.
 - Public Discord posts and shared/public ICS remain fail-closed under active
   rank policy. Public news and unattended board publication are not restored.
   The operator must explicitly accept these differences or review an additional
   audience authorization design before activation. Neither deployment lock is
   removed by these compatibility alternatives.
+
+## Follow-up verification scope
+
+All ICS responses now use private, no-store, including public/shared legacy
+feeds and account all/accepted feeds, to discourage intermediaries from
+retaining policy-sensitive content. Clients may retain historical copies.
+Regression coverage checks all/accepted, account-bound guild, character,
+shared and public modes, hidden events, stale roster, calendar disablement,
+rank revocation and individual token revocation. Live Discord interaction,
+client cache behavior and target-host rehearsal still require authorized
+operator evidence. Both HTTP 409 locks and disabled GUI actions remain.
