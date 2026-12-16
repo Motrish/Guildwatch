@@ -7,6 +7,11 @@ if [[ $# != 1 || ! -f "$1" || ! -r "$1" || ! -s "$1" ]]; then
     exit 2
 fi
 archive=$1
+# Host backups/rehearsals must not silently target another Docker daemon.
+if [[ -n "${DOCKER_HOST:-}" || ( -n "${DOCKER_CONTEXT:-}" && "$DOCKER_CONTEXT" != default ) || "$(docker context show 2>/dev/null)" != default ]]; then
+    echo 'Nonlocal Docker context refused' >&2
+    exit 1
+fi
 container=
 name_args=()
 if [[ -n "${GUILDWATCH_RECOVERY_CONTAINER:-}" ]]; then

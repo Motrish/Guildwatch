@@ -146,7 +146,7 @@ def cleanup_pending(directory):
             if info.st_nlink != 1 or info.st_size > 512:
                 raise RecoveryError("cleanup_failed")
             raw = f.read(513)
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=backup.unique_object)
         if (len(raw) > 512 or not isinstance(data, dict) or set(data) != {"name"}
                 or not isinstance(data["name"], str) or not CONTAINER.fullmatch(data["name"])):
             raise RecoveryError("cleanup_failed")
@@ -222,7 +222,10 @@ def run(directory, helper):
             row["error"] = "backup_unavailable"
             with archive_snapshot(directory) as (file, info, success):
                 row["error"] = "archive_invalid"
-                if not 0 < success["finished"] <= now:
+                # This scheduled job attests the recent backup, not merely
+                # that an arbitrarily old surviving dump can be opened.
+                if (not 0 < success["started"] <= success["finished"] <= now
+                        or now-success["started"] > backup.MAX_AGE):
                     raise RecoveryError("archive_invalid")
                 digest = hashlib.file_digest(file, "sha256").hexdigest()
                 after = os.fstat(file.fileno())
@@ -230,7 +233,7 @@ def run(directory, helper):
                         or (info.st_size, info.st_mtime_ns) != (after.st_size, after.st_mtime_ns)):
                     raise RecoveryError("archive_invalid")
                 file.seek(0)
-                row.update(archive_bytes=info.st_size, backup_at=success["finished"], error="restore_failed")
+                row.update(archive_bytes=info.st_size, backup_at=success["started"], error="restore_failed")
                 tables = rehearse(directory, helper, file, info.st_size)
                 final = os.fstat(file.fileno())
                 if (info.st_size, info.st_mtime_ns) != (final.st_size, final.st_mtime_ns):
@@ -304,6 +307,12 @@ def main():
     signal.signal(signal.SIGINT, interrupted)
     try:
         directory = backup.private_directory(args.directory)
+        if args.action == "run":
+            # The runner can also remove its own abandoned container; check
+            # locality before any cleanup, not only inside the shell helper.
+            if (os.environ.get("DOCKER_HOST") or os.environ.get("DOCKER_CONTEXT","default") not in ("","default")
+                    or subprocess.run(["docker","context","show"],capture_output=True,timeout=10,check=True).stdout.strip()!=b"default"):
+                raise RecoveryError("backup_unavailable")
         destination = os.environ.get("GUILDWATCH_BACKUP_STATUS_DIRECTORY")
         result = (run(directory, HERE / "rehearse-postgres-restore.sh") if args.action == "run"
                   else check(directory, args.status_directory if args.action == "prepare-status" else destination if args.action == "check" else None,
