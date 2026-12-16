@@ -194,6 +194,41 @@ try:
         visual_dir=os.environ.get("GUILDWATCH_VISUAL_ARTIFACTS")
         if visual_dir:
             Path(visual_dir).mkdir(parents=True,exist_ok=True)
+        # Design contract: same main container and semantic compact heading across
+        # application routes; public/auth and character content retain intentional layouts.
+        import re
+        def audit_page(page, name, width, compact=False, capture=True):
+            # A form click may return after DOM commit but before the stylesheet
+            # has loaded, particularly in the no-JavaScript OAuth fallback.
+            # Do not measure the browser's default, unstyled layout.
+            page.wait_for_load_state("load")
+            page.wait_for_function("""() => {
+                const css=getComputedStyle(document.documentElement);
+                return css.getPropertyValue('--gw-page-width').trim() !== '' &&
+                       css.getPropertyValue('--gw-page-gutter').trim() !== '';
+            }""", timeout=10000)
+            metrics=page.evaluate("""() => {
+                const r=document.documentElement,s=getComputedStyle(r),main=document.querySelector('main.wrap');
+                return {viewport:r.clientWidth,scroll:r.scrollWidth,
+                        main:main ? main.getBoundingClientRect().width : 0,
+                        max:Number.parseFloat(s.getPropertyValue('--gw-page-width')),
+                        gutter:Number.parseFloat(s.getPropertyValue('--gw-page-gutter')),
+                        theme:r.dataset.theme,
+                        topbar:s.getPropertyValue('--topbar').trim(),
+                        meta:document.querySelector('meta[name="theme-color"]')?.content};
+            }""")
+            assert all(math.isfinite(metrics[k]) for k in ("max","gutter","main")),(name,width,metrics)
+            assert metrics["max"]==1120 and metrics["gutter"]==(12 if metrics["viewport"]<=700 else 20),(name,width,metrics)
+            assert metrics["scroll"]<=metrics["viewport"]+1,(name,width,metrics)
+            assert abs(metrics["main"]-min(metrics["max"],metrics["viewport"]-2*metrics["gutter"]))<=2,(name,width,metrics)
+            assert metrics["meta"].lower()==metrics["topbar"].lower(),(name,width,metrics)
+            if compact:
+                heading=page.locator("main > header.compact-page-heading")
+                assert heading.count()==1,(name,width)
+                assert heading.locator("h1").count()==1,(name,width)
+                assert heading.locator("h1").evaluate("(e)=>getComputedStyle(e).fontSize")==page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--gw-font-h1').trim()"),(name,width)
+            if visual_dir and capture:
+                page.screenshot(path=str(Path(visual_dir)/f"audit-{name}-{width}.png"),full_page=True,animations="disabled")
         for width in (320,390,768,1280,1536):
             mobile=width<=700
             context=browser.new_context(viewport={"width":width,"height":850},device_scale_factor=1,is_mobile=mobile,has_touch=mobile)
@@ -208,6 +243,9 @@ try:
                 dimensions=page.evaluate("({w:document.documentElement.clientWidth,s:document.documentElement.scrollWidth})")
                 assert dimensions["s"]<=dimensions["w"]+1,(width,path,dimensions)
                 assert not external_assets,(width,path,external_assets)
+                if width in (390,1280):
+                    name=re.sub(r"[^a-zA-Z0-9]+","-",path).strip("-") or "home"
+                    audit_page(page,name,width,capture=True)
             for path in ("/","/guild/g1/overview","/guild/g1","/guild/g1/roster","/guild/g1/recipes","/guild/g1/month?month=2099-12","/guild/g1/modules/loot"):
                 visit(path)
             visit("/guild/g1")
@@ -418,6 +456,43 @@ try:
         browser_login(context)
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        # Installed single-guild routes, including all settings destinations.
+        audit_paths=[("/dashboard",True),("/guild/overview",True),("/guild",True),
+                     ("/guild/roster",True),("/guild/recipes",True),("/guild/modules/loot",True),
+                     ("/guild/month?month=2099-12",True),("/guild/events/series",True),
+                     ("/guild/events/edit",False),("/settings/account",True),
+                     ("/settings/my-characters",True),("/settings/roles",True),
+                     ("/settings/guild",True),
+                     *[("/settings/guild/"+s,True) for s in ("access","calendar-access","members","professions","discord","loot","events")],
+                     *[("/settings/admin/"+s,True) for s in ("appearance","blizzard","warcraft-logs","discord","landing","modules","diagnostics","security-audit")],
+                     ("/guild/wishlist/VeryLongMainCharacterName%20Example",True),
+                     *[("/guild/character/VeryLongMainCharacterName%20Example?tab="+tab,False) for tab in ("gear","statistics","specializations","professions","quests","reputations","pvp-summary","attunement","legendary","history")]]
+        for audit_width in (390,1280):
+            page.set_viewport_size({"width":audit_width,"height":850})
+            for path,compact in audit_paths:
+                response=page.goto(origin+path)
+                assert response and response.ok,(audit_width,path,response.status if response else None)
+                page.wait_for_load_state("networkidle")
+                audit_page(page,"installed-"+re.sub(r"[^a-zA-Z0-9]+","-",path).strip("-"),audit_width,compact)
+        # Render representative public, guild, character and admin pages under
+        # every persisted palette; restore the original fixture config afterwards.
+        from theme_config import THEMES
+        with connect() as db:
+            prior=db.execute("SELECT value FROM portal_config WHERE name='site_preferences'").fetchone()
+        try:
+            for palette in THEMES:
+                prefs=json.loads(prior[0]) if prior else {}
+                prefs.update(theme=palette,accent="")
+                with connect() as db:
+                    db.execute("INSERT INTO portal_config VALUES ('site_preferences',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(prefs),))
+                for path,compact in (("/dashboard",True),("/guild/roster",True),("/guild/character/VeryLongMainCharacterName%20Example?tab=gear",False),("/guild/character/VeryLongTwinkCharacterName%20Example?tab=legendary",False),("/settings/admin/appearance",True)):
+                    assert page.goto(origin+path).ok,(palette,path)
+                    assert page.locator("html").get_attribute("data-theme")==palette
+                    audit_page(page,palette+"-"+re.sub(r"[^a-zA-Z0-9]+","-",path).strip("-"),1280,compact)
+        finally:
+            with connect() as db:
+                if prior:db.execute("UPDATE portal_config SET value=%s WHERE name='site_preferences'",(prior[0],))
+                else:db.execute("DELETE FROM portal_config WHERE name='site_preferences'")
         page.goto(origin+"/dashboard")
         widget=page.locator('[data-dashboard-widget="legendary"]')
         widget.locator("summary").click()
@@ -459,6 +534,7 @@ try:
             assert page.goto(plan_path).ok
             assert page.locator(".raid-plan-group").count()==2
             assert page.locator(".raid-plan-slot").count()==10
+            audit_page(page,"raid-plan",width,compact=True)
             a=page.locator('[name="position_1"]')
             z=page.locator('[name="position_2"]')
             a.select_option("1")
@@ -581,6 +657,7 @@ try:
             guest.wait_for_load_state("networkidle")
             assert guest.get_by_text("Guild description",exact=True).is_visible()
             assert guest.locator(".public-landing").is_visible()
+            audit_page(guest,"public-landing-en",width)
             assert guest.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1")
             assert not external,external
             assert guest.goto(base+"/?lang=de").ok
@@ -604,6 +681,8 @@ try:
                     page.goto(base+"/login")
                     page.get_by_role("button",name="Mit Battle.net anmelden").click()
                     if not javascript:
+                        page.locator("#bnet-continue").wait_for(state="visible")
+                        audit_page(page,"bnet-continue",page.viewport_size["width"])
                         page.get_by_role("link",name="Weiter zu Battle.net").click()
                     page.wait_for_url("https://oauth.battle.net/authorize?**")
                     assert page.get_by_role("heading",name="Mock Blizzard login").is_visible()
@@ -622,6 +701,7 @@ try:
                 context=browser.new_context(extra_http_headers={"X-Forwarded-Proto":"https"})
                 page=context.new_page()
                 page.goto(base+"/setup")
+                audit_page(page,"setup-blocked",page.viewport_size["width"])
                 button=page.get_by_role("button",name="Mit Battle.net anmelden")
                 assert button.is_disabled()
                 assert page.locator("#setup-blocked").is_visible()

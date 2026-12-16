@@ -24,6 +24,8 @@ for (const editor of document.querySelectorAll("[data-theme-preview]")) {
             Object.assign(colors,{gold:value,"accent-start":value,"accent-end":value,"accent-border":value,"accent-ink":contrast(value,ink)>=4.5?ink:"#000000"});
         }
         root.dataset.theme=theme.value;
+        const themeColor=document.querySelector('meta[name="theme-color"]');
+        if(themeColor)themeColor.content=colors.topbar;
         for (const [key,value] of Object.entries(colors)) root.style.setProperty("--"+key,value);
     };
     theme.addEventListener("change",()=>{if(!toggle.checked)accent.value=palettes[theme.value].gold;update();});
