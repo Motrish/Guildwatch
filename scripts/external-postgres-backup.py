@@ -38,6 +38,7 @@ recovery = load("scheduled_recovery", HERE / "scheduled-postgres-recovery.py")
 web_backup = shared("backup_status")
 web_recovery = shared("recovery_status")
 public = shared("external_backup_status")
+web_dr = shared("dr_status")
 transport = shared("restic_transport")
 OFFSITE_STATE = "offsite-state.json"
 ALERT_STATE = "backup-alert-state.json"
@@ -47,9 +48,9 @@ RESTIC = "/usr/bin/restic"
 MAX_AGE = 8 * 3600
 TIMEOUT = 45 * 60
 REMINDER = 86400
-COMPONENTS = ("backup", "recovery", "offsite")
+COMPONENTS = ("backup", "recovery", "offsite", "dr")
 MESSAGES = {"backup": "Local PostgreSQL backup", "recovery": "Isolated PostgreSQL restore rehearsal",
-            "offsite": "Encrypted offsite PostgreSQL backup"}
+            "offsite": "Encrypted offsite PostgreSQL backup", "dr": "Disaster recovery package and rehearsal"}
 
 
 class ExternalError(Exception):
@@ -203,10 +204,12 @@ def restic_env(conf):
                 RESTIC_REST_USERNAME=conf["username"], RESTIC_REST_PASSWORD=conf["server_password"])
 
 
-def remote_digest(env, snapshot, expected_size):
+def remote_digest(env, snapshot, expected_size, filename="guildwatch.dump"):
+    if filename not in ("guildwatch.dump", "guildwatch-dr.tar"):
+        raise ExternalError("verify_failed")
     if not re.fullmatch(r"[a-f0-9]{8,64}",snapshot):
         raise ExternalError("verify_failed")
-    with subprocess.Popen([RESTIC,"--no-cache","dump",snapshot,"/guildwatch.dump"],
+    with subprocess.Popen([RESTIC,"--no-cache","dump",snapshot,"/"+filename],
                           env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as proc:
         digest, size = hashlib.sha256(), 0
@@ -234,17 +237,19 @@ def remote_digest(env, snapshot, expected_size):
     return digest.hexdigest()
 
 
-def transfer(conf, file, size, digest):
+def transfer(conf, file, size, digest, *, filename="guildwatch.dump", tag="guildwatch-postgres"):
     with transport.guarded_environment(conf, restic_env(conf)) as env:
-        return transfer_archive(env, file, size, digest)
+        return transfer_archive(env, file, size, digest, filename=filename, tag=tag)
 
 
-def transfer_archive(env, file, size, digest):
+def transfer_archive(env, file, size, digest, *, filename="guildwatch.dump", tag="guildwatch-postgres"):
+    if (filename, tag) not in (("guildwatch.dump", "guildwatch-postgres"), ("guildwatch-dr.tar", "guildwatch-disaster-recovery")):
+        raise ExternalError("restic_failed")
     # Stream exactly the already-open verified archive; never pass a directory,
     # credentials, original filenames or production paths as backup arguments.
     with subprocess.Popen([RESTIC,"--no-cache","--json","backup","--stdin",
-                           "--stdin-filename","guildwatch.dump","--host","guildwatch",
-                           "--tag","guildwatch-postgres"], env=env, stdin=file,
+                           "--stdin-filename",filename,"--host","guildwatch",
+                           "--tag",tag], env=env, stdin=file,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         output=bytearray()
         deadline=time.monotonic()+TIMEOUT
@@ -274,7 +279,7 @@ def transfer_archive(env, file, size, digest):
     snapshot=summaries[0].get("snapshot_id")
     if not isinstance(snapshot,str) or not re.fullmatch(r"[a-f0-9]{8,64}",snapshot):
         raise ExternalError("restic_failed")
-    if remote_digest(env,snapshot,size)!=digest:
+    if remote_digest(env,snapshot,size,filename)!=digest:
         raise ExternalError("verify_failed")
     return snapshot
 
@@ -430,8 +435,14 @@ def health_inputs(destination, offsite, now):
     recovery_health=None if r["health"]=="running" else r["health"]!="ok"
     if not active("guildwatch-recovery.timer") or not active("guildwatch-recovery-monitor.timer"):
         recovery_health=True
+    dr=web_dr.read_dr_status(now,destination/"dr.json")
+    dr_health=None if dr["health"] in ("disabled","running","not_configured") else dr["health"]!="ok"
+    # A configured DR monitor that has stopped is unhealthy, even before
+    # its first published result. The host monitor checks its own config.
+    if dr["health"] not in ("disabled","not_configured") and not active("guildwatch-dr-monitor.timer"):
+        dr_health=True
     return dict(backup=backup_health,recovery=recovery_health,
-                offsite=None if offsite in ("disabled","running") else offsite!="ok")
+                offsite=None if offsite in ("disabled","running") else offsite!="ok",dr=dr_health)
 
 
 def deliver(directory, conf, states, now, notify):
@@ -439,7 +450,7 @@ def deliver(directory, conf, states, now, notify):
         data=read_alerts(directory,now,conf)
         pending=[]
         for component in COMPONENTS:
-            failed=states[component]
+            failed=states.get(component)
             old=data["delivered"].get(component)
             if failed is None:
                 continue
@@ -481,7 +492,16 @@ def monitor(directory, destination, config_dir, notify=True):
         data["alerts"]="invalid_config"
     elif alerts:
         try:
-            data.update(deliver(directory,alerts,health_inputs(destination,data["offsite"],now),now,notify))
+            states=health_inputs(destination,data["offsite"],now)
+            try:
+                dr_conf=private_json(config_dir/"dr.json")
+                if dr_conf is not None and (not isinstance(dr_conf,dict) or dr_conf.get("enabled") is not False):
+                    observed=web_dr.read_dr_status(now,destination/"dr.json")
+                    if observed["health"] in ("disabled","not_configured") or not active("guildwatch-dr-monitor.timer"):
+                        states["dr"]=True
+            except (ExternalError,backup.BackupError,OSError,ValueError,RecursionError):
+                states["dr"]=True
+            data.update(deliver(directory,alerts,states,now,notify))
         except (ExternalError,backup.BackupError,OSError,ValueError,RecursionError):
             data["alerts"]="invalid"
     data["checked_at"]=now

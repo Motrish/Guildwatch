@@ -271,3 +271,8 @@ All archive, private metadata and lock opens check type, owner, mode and link co
 Install the approved application revision before rerunning the installer. Existing root-only configuration and backup state are preserved; the new restic relay module is installed before the external wrapper. A changed identity scheme can require a new offsite transfer and can resend an existing incident after upgrade. Offsite/notification errors and timeouts do not prevent installation of local services. Do not copy secret files into the public status directory. Review any rejected custom unit, mount or driver rather than bypassing validation.
 
 Remaining operational trust boundaries: root/Docker administrators, signed approved checkout and image provenance, host trust store, restic package security, remote server authorization and append-only settings, capacity and physical separation, remote retention, encryption-key escrow, and separate external host liveness. A networked integration test cannot establish production connectivity, delivery to a phone or disaster recovery. Database backups do not cover every application asset/configuration. Run a full offsite and application recovery drill on an independent host.
+
+
+## Disaster recovery bundle (optional)
+
+See [Disaster recovery runbook](DISASTER_RECOVERY.md). The existing installer also provisions the DR timer and monitor, without starting a capture unless the operator explicitly enables it. Existing database-only and restic backup schedules remain independent. An isolated DR rehearsal uses exact locally available image IDs and the returned encrypted bundle, not production volumes or archived deployment configuration. A replacement-host drill is still required.

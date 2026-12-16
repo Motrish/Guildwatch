@@ -322,3 +322,12 @@ class InstallerTests(unittest.TestCase):
             {"type":"volume","source":"assets","target":"/run"})
         with self.assertRaisesRegex(installer.InstallError,"unsafe_status_mount"):
             installer.validate_declared_storage(config,self.private,self.public,self.i.config_dir,self.i.lib)
+
+
+    def test_dr_units_and_host_files_installed_without_activating_capture(self):
+        result=self.i.install()
+        self.assertTrue(result["dr_monitor_healthy"])
+        self.assertTrue((self.i.lib/"disaster-recovery.py").is_file())
+        self.assertTrue((self.i.lib/"dr_status.py").is_file())
+        self.assertIn(["systemctl","start","guildwatch-dr-monitor.service"],self.calls)
+        self.assertEqual(self.count(["systemctl","start","guildwatch-dr.service"]),0)
