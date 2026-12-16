@@ -209,3 +209,14 @@ class DisasterRecoveryTests(unittest.TestCase):
         self.archive(path,{"file":b"x","file/child":b"y"})
         with self.assertRaises(dr.DRError):
             dr.scan_tar(path,directories=True)
+
+    def test_command_diagnostics_do_not_expose_arguments(self):
+        import contextlib
+        import subprocess
+        output=io.StringIO()
+        with patch.object(dr,"_command",side_effect=subprocess.CalledProcessError(1,["private-token"])):
+            with contextlib.redirect_stderr(output), self.assertRaises(subprocess.CalledProcessError):
+                dr.command(["docker","exec","private-container","psql","private-token"])
+        self.assertIn('"dr_operation": "psql"',output.getvalue())
+        self.assertNotIn("private-token",output.getvalue())
+        self.assertNotIn("private-container",output.getvalue())

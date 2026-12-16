@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import pwd
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -40,7 +41,7 @@ ID = re.compile(r"[a-f0-9]{64}")
 IMAGE = re.compile(r"sha256:[a-f0-9]{64}")
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]*")
 SECRET = re.compile(rb"[a-f0-9]{64}\n?")
-ENV = dict(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME="/root", LANG="C.UTF-8")
+ENV = dict(PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME=pwd.getpwuid(os.geteuid()).pw_dir, LANG="C.UTF-8")
 REQUIRED = {"database.dump", "assets.tar", "db-admin", "db-app", "compose.json", "source.tar", "images.tar", "configuration.tar"}
 ERRORS = {"configuration", "capture", "unstable", "transfer", "retrieve", "verify", "rehearse", "cleanup", "interrupted"}
 
@@ -54,6 +55,24 @@ def fail(reason):
 
 
 def command(args, *, cwd=None, stdin=None, output=None, extra_env=None, timeout=600):
+    try:
+        return _command(args,cwd=cwd,stdin=stdin,output=output,extra_env=extra_env,timeout=timeout)
+    except (OSError,subprocess.SubprocessError,DRError) as exc:
+        if args[:2]==["docker","exec"]:
+            op=next((x for x in ("pg_dump","pg_restore","tar","cat","psql","createdb","pg_isready","python") if x in args[2:]),"exec")
+        elif args[:2]==["docker","compose"]:
+            op="compose"
+        elif args[:2]==["docker","image"]:
+            op="image"
+        elif args[0]=="git":
+            op="git"
+        else:
+            op="docker"
+        print(json.dumps({"dr_operation":op,"failure":type(exc).__name__}),file=sys.stderr)
+        raise
+
+
+def _command(args, *, cwd=None, stdin=None, output=None, extra_env=None, timeout=600):
     env = dict(ENV, **(extra_env or {}))
     if output is None:
         result = subprocess.run(args, cwd=cwd, stdin=stdin, env=env, stdout=subprocess.PIPE,
@@ -701,6 +720,7 @@ def run(directory, checkout, project, config_dir, updater, opts, conf):
             external.save(directory,STATE,state)
             raise
         except (DRError,external.ExternalError,backup.BackupError,OSError,ValueError,TypeError,KeyError,RuntimeError,tarfile.TarError,subprocess.SubprocessError) as exc:
+            print(json.dumps({"dr_stage":stage,"failure":type(exc).__name__}),file=sys.stderr)
             if isinstance(exc,DRError) and str(exc) in ERRORS:
                 stage=str(exc)
             try:
