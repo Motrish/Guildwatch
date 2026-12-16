@@ -872,12 +872,16 @@ def install(app, connect):
             for person in people:
                 person["href"] = url_for("portal.character_page",gid=g.site_id,name=person["name"]) if link_allowed else ""
         main = next((p for p in people if p["is_main"]), None)
+        stats=dashboard_statistics(site_guild,people,visible) if site_guild else {}
+        revoked={"gear","professions","raid_activity","guild_activity"} & (set(visible)-set(stats))
+        visible=[k for k in visible if k not in revoked]
+        widgets=[k for k in widgets if k not in revoked]
         return render_template("portal.html",view="dashboard",layout=layout,widget_ids=widgets,
                                widget_labels=dashboard_layout.REGISTRY,visible_widgets=visible,
                                upcoming=upcoming_events() if "calendar" in visible else None,
                                guilds=gs,member_guilds=member_guilds,
                                main_character=main if "characters" in visible else None,dashboard_characters=people,
-                               dashboard_stats=dashboard_statistics(site_guild,people,visible) if site_guild else {},can_join=can_join,
+                               dashboard_stats=stats,can_join=can_join,
                                legendary_dashboard=legendary_dashboard(site_guild,layout) if site_guild and "legendary" in visible else None)
     @bp.post("/guilds")
     def create_guild():
@@ -945,12 +949,16 @@ def install(app, connect):
 
     section_permissions={"members":"settings_members","professions":"settings_professions","loot":"settings_loot","discord":"settings_discord","events":"events_visibility"}
 
-    def section_access(obj,section,minimum=1):
-        if owner(obj):return True
+    def section_access(obj,section,minimum=1,*,db=None):
+        if db is None:
+            with connect() as conn:
+                begin_consistent_read(conn)
+                return section_access(obj,section,minimum,db=conn)
+        current,user,privileged,visible=read_guild_context(db,obj["id"])
+        if privileged:return True
         key=section_permissions.get(section)
-        if not key or not g.user or obj["id"]!=g.site_id:return False
-        with connect() as db:
-            return rank_permissions.allows(db,obj["id"],g.user["id"],key,minimum) is True and (section!="events" or rank_permissions.allows(db,obj["id"],g.user["id"],"events_read") is True)
+        if not key or not user or not visible or current["id"]!=g.site_id:return False
+        return rank_permissions.allows(db,current["id"],user["id"],key,minimum) is True and (section!="events" or rank_permissions.allows(db,current["id"],user["id"],"events_read") is True)
 
     def settings_nav(obj=None):
         if not g.user: return []
@@ -1406,7 +1414,9 @@ def install(app, connect):
         if not 1 <= page <= 100000:
             abort(400)
         with connect() as db:
-            named_rows(db)
+            begin_consistent_read(db)
+            obj=read_owner(db,gid)
+            if not obj["approved"]:abort(404)
             candidates=db.execute(f"""SELECT u.id,u.username,COALESCE(r.role,'member') AS role
                 FROM users u LEFT JOIN guild_roles r ON r.guild_id=%s AND r.user_id=u.id
                 WHERE u.admin=0 AND u.id IS DISTINCT FROM %s AND strpos(lower(u.username),lower(%s))>0
@@ -1911,13 +1921,45 @@ def install(app, connect):
             flash("Einstellungen gespeichert.")
             return redirect(url_for("portal.settings",gid=gid))
         from armory_v2 import SECTIONS
-        av=one("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,))
         from battlenet import suggested_guild_slug
+        discord_catalog=dict(servers=[],channels=[],error=True)
+        dc=None; bound=None
+        if section=="discord" and "discord" not in g.disabled:
+            with connect() as db:
+                begin_consistent_read(db)
+                if not section_access(obj,section,db=db):abort(404)
+                dc=discord_oauth.config(db)
+                bound=db.execute("SELECT server_id FROM discord_config WHERE guild_id=%s",(gid,)).fetchone()
+            if dc["token"]:
+                discord_catalog=discord_oauth.catalog(dc,bound[0] if bound else "")
+        configured=configured_for(connect)
         with connect() as db:
-            dc=discord_oauth.config(db)
-            bound=db.execute("SELECT server_id FROM discord_config WHERE guild_id=%s",(gid,)).fetchone()
-        discord_catalog=discord_oauth.catalog(dc,bound[0] if bound else "") if section=="discord" and dc["token"] and "discord" not in g.disabled else dict(servers=[],channels=[],error=True)
-        return render_template("portal.html",view="settings",settings_write=section_access(obj,section,2),settings_owner=owner(obj),guild_section=section,guild_section_title=guild_settings_sections.get(section,"Gilde"),discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else ""),bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured_for(connect),bnet_roster=one("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=%s",(gid,)),armory_flags=[(k,v,k in (json.loads(av["public_sections"]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],guild=obj,data=snapshot(obj,True) if section=="events" else {},roster_visible=roster_visible(obj),recipes_visible=recipes_visible(obj),raid_roles_visible=raid_roles_visible(obj),discord_config=one("SELECT * FROM discord_config WHERE guild_id=%s",(gid,)),loot_visible=module_visible(obj,"loot"),access_now=int(time.time()),keys=rows("SELECT id,kind,label,created,used,revoked,expires,max_uses,use_count,closed FROM guild_keys WHERE guild_id=%s AND kind=%s ORDER BY id DESC",(gid,"calendar" if section=="calendar-access" else "viewer")) if section in ("access","calendar-access") else [])
+            begin_consistent_read(db)
+            obj,user,privileged,visible=read_guild_context(db,gid)
+            if not section_access(obj,section,db=db):abort(404)
+            writable=section_access(obj,section,2,db=db)
+            if dc is not None:
+                current_bound=db.execute("SELECT server_id FROM discord_config WHERE guild_id=%s",(gid,)).fetchone()
+                if current_bound!=bound or discord_oauth.config(db)!=dc:abort(409)
+                if not user["admin"]:
+                    discord_catalog["servers"]=[x for x in discord_catalog["servers"] if bound and x["id"]==bound[0]]
+            av=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,)).fetchone()
+            roster_flag=db.execute("SELECT visible FROM roster_visibility WHERE guild_id=%s",(gid,)).fetchone()
+            recipe_flag=db.execute("SELECT visible FROM recipe_visibility WHERE guild_id=%s",(gid,)).fetchone()
+            loot_flag=db.execute("SELECT visible FROM guild_view_visibility WHERE guild_id=%s AND module='loot'",(gid,)).fetchone()
+            keys=db.execute("SELECT id,kind,label,created,used,revoked,expires,max_uses,use_count,closed FROM guild_keys WHERE guild_id=%s AND kind=%s ORDER BY id DESC",(gid,"calendar" if section=="calendar-access" else "viewer")).fetchall() if section in ("access","calendar-access") else []
+            data=snapshot(obj,privileged,db=db) if section=="events" else {}
+            return render_template("portal.html",view="settings",settings_write=writable,settings_owner=privileged,
+                guild_section=section,guild_section_title=guild_settings_sections.get(section,"Gilde"),
+                discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else "") if dc is not None and privileged else "",
+                bnet_suggested_slug=suggested_guild_slug(obj["name"]),bnet_configured=configured,
+                bnet_roster=db.execute("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=%s",(gid,)).fetchone(),
+                armory_flags=[(k,v,k in (json.loads(av[0]) if av else ["gear","character-media"])) for k,v in {"gear":"Ausrüstung",**SECTIONS}.items() if k!="quests/completed"],
+                guild=obj,data=data,roster_visible=bool(roster_flag and roster_flag[0]) if privileged else read_rank_section(db,obj,user,False,"roster_read",roster_flag and roster_flag[0]),
+                recipes_visible=bool(recipe_flag and recipe_flag[0]) if privileged else read_rank_section(db,obj,user,False,"recipes_read",recipe_flag and recipe_flag[0]),
+                raid_roles_visible=raid_roles_visible(obj,db=db),
+                discord_config=db.execute("SELECT * FROM discord_config WHERE guild_id=%s",(gid,)).fetchone(),
+                loot_visible=bool(loot_flag and loot_flag[0]) if privileged else read_rank_section(db,obj,user,False,"loot_read",loot_flag and loot_flag[0]),access_now=int(time.time()),keys=keys)
     def access_expiry(kind, now):
         days=request.form.get("expires_days","7" if kind=="viewer" else "0")
         if days not in ("0","1","7","30","90","365"):abort(400)
