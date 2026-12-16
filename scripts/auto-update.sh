@@ -90,6 +90,11 @@ fi
 if ! openssl dgst -sha256 -verify "$key" -signature "$signature_dir/server.sig" "$signature_dir/manifest" >/dev/null; then
   die "Invalid release approval signature."
 fi
+# Host backups/rehearsals must not silently target another Docker daemon.
+if [[ -n "${DOCKER_HOST:-}" || ( -n "${DOCKER_CONTEXT:-}" && "$DOCKER_CONTEXT" != default ) || "$(docker context show 2>/dev/null)" != default ]]; then
+    echo 'Nonlocal Docker context refused' >&2
+    exit 1
+fi
 compose=(docker compose --profile discord)
 services=(guildwatch worker)
 [[ -n "$("${compose[@]}" ps --status running -q guildwatch)" ]] || die "Web service not running; initial deployment must be manual."

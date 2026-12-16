@@ -32,6 +32,8 @@ dr_status = external.shared("dr_status")
 MAX_BYTES = 8 * 1024**3
 MAX_FILES = 100000
 MAX_CONFIG = 1024 * 1024
+MAX_TAR_METADATA = 64 * 1024
+MAX_TAR_HEADERS = 4 * MAX_FILES
 TAG = "guildwatch-disaster-recovery"
 FILENAME = "guildwatch-dr.tar"
 STATE = "disaster-recovery-state.json"
@@ -74,26 +76,31 @@ def command(args, *, cwd=None, stdin=None, output=None, extra_env=None, timeout=
 
 def _command(args, *, cwd=None, stdin=None, output=None, extra_env=None, timeout=600):
     env = dict(ENV, **(extra_env or {}))
-    if output is None:
-        result = subprocess.run(args, cwd=cwd, stdin=stdin, env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, timeout=timeout, check=True)
-        if len(result.stdout) > 4*1024**2:
-            fail("capture")
-        return result.stdout
-    # Bound streaming capture before consuming the host's whole disk.
+    # Bound stdout before allocating it, including inspect/Compose JSON.
+    # A hostile asset or malformed configuration must not exhaust the host.
     with subprocess.Popen(args, cwd=cwd, stdin=stdin, env=env, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL) as proc:
+                          stderr=subprocess.DEVNULL, start_new_session=True) as proc:
         try:
+            if output is None:
+                import io
+                buffer = io.BytesIO()
+                copy_stream(proc.stdout, buffer, 4*1024**2, timeout, reserve=False)
+                if proc.wait(timeout=10):
+                    raise subprocess.CalledProcessError(proc.returncode, args)
+                return buffer.getvalue()
             copy_stream(proc.stdout, output, MAX_BYTES, timeout)
             if proc.wait(timeout=10):
                 fail("capture")
         finally:
             if proc.poll() is None:
-                proc.kill()
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
                 proc.wait()
 
 
-def copy_stream(source, target, maximum, timeout):
+def copy_stream(source, target, maximum, timeout, *, reserve=True):
     import selectors
     count = 0
     digest = hashlib.sha256()
@@ -110,7 +117,7 @@ def copy_stream(source, target, maximum, timeout):
             count += len(chunk)
             if count > maximum:
                 fail("capture")
-            if shutil.disk_usage(Path(target.name).parent).free < 512*1024**2 + len(chunk):
+            if reserve and shutil.disk_usage(Path(target.name).parent).free < 512*1024**2 + len(chunk):
                 fail("capture")
             target.write(chunk)
             digest.update(chunk)
@@ -139,12 +146,68 @@ def canonical_member(name):
     return str(p)
 
 
+class BoundedTarInfo(tarfile.TarInfo):
+    """Bound extension parsing BEFORE tarfile allocates or follows it.
+
+    GNU long-name/PAX metadata is not yielded by TarFile iteration, so a
+    member-count/size check on yielded members alone is insufficient.
+    """
+    def _proc_member(self, archive):
+        archive._gw_headers = getattr(archive, "_gw_headers", 0) + 1
+        if archive._gw_headers > MAX_TAR_HEADERS or self.size < 0:
+            fail("verify")
+        extension = self.type in (tarfile.XHDTYPE, tarfile.XGLTYPE,
+                                  tarfile.SOLARIS_XHDTYPE, tarfile.GNUTYPE_LONGNAME,
+                                  tarfile.GNUTYPE_LONGLINK)
+        depth = getattr(archive, "_gw_extension_depth", 0)
+        if self.type == tarfile.GNUTYPE_SPARSE or (extension and
+                (self.size > MAX_TAR_METADATA or depth >= 8)):
+            fail("verify")
+        if extension:
+            archive._gw_extension_depth = depth + 1
+        try:
+            return super()._proc_member(archive)
+        finally:
+            archive._gw_extension_depth = depth
+
+    def _proc_gnusparse_00(self, *args):
+        fail("verify")
+
+    def _proc_gnusparse_01(self, *args):
+        fail("verify")
+
+    def _proc_gnusparse_10(self, *args):
+        fail("verify")
+
+
+@contextlib.contextmanager
+def strict_tar(path):
+    # Read a private, bounded regular file; require a real end-of-archive,
+    # including two zero blocks. tarfile otherwise silently stops on some
+    # malformed headers and ignores arbitrary trailing bytes.
+    with backup.private_file(path) as (source, info):
+        if not 1024 <= info.st_size <= MAX_BYTES or info.st_size % 512:
+            fail("verify")
+        with tarfile.open(fileobj=source, mode="r:", tarinfo=BoundedTarInfo) as archive:
+            yield archive
+            end = archive.offset
+            if end < 0 or end > info.st_size-1024:
+                fail("verify")
+            source.seek(end)
+            while chunk := source.read(1024*1024):
+                if any(chunk):
+                    fail("verify")
+        after=os.fstat(source.fileno())
+        if (after.st_size,after.st_mtime_ns)!=(info.st_size,info.st_mtime_ns):
+            fail("verify")
+
+
 def scan_tar(path, destination=None, *, flat=False, directories=False):
     """Only regular files/directories. Never tar.extract or follow links."""
     records = {}
     seen = set()
     total = 0
-    with tarfile.open(path, "r:") as archive:
+    with strict_tar(path) as archive:
         for index, member in enumerate(archive):
             if index >= MAX_FILES:
                 fail("verify")
@@ -248,7 +311,8 @@ def capture_config(checkout, config_dir, updater, model, labels, extra, target):
     if len(paths)>128:
         fail("configuration")
     forbidden = config_dir/"restic.json"
-    if any(p == forbidden or p.resolve() == forbidden or p == target or target.parent in p.parents for p in paths):
+    if any(p == forbidden or p.resolve() == forbidden or p == target or target.parent in p.parents
+           or (updater in p.parents and p != updater/"update-public.pem") for p in paths):
         fail("configuration")
     with tempfile.TemporaryDirectory(dir=target.parent) as temp:
         temp = Path(temp)
@@ -279,8 +343,84 @@ def inspect_service(compose, checkout, project, service):
     return info
 
 
+def verify_role_password(pg, user, password):
+    if user not in ("postgres", "guildwatch") or not SECRET.fullmatch(password.encode("ascii")):
+        fail("configuration")
+    args=["docker","exec","-e","PGPASSWORD",pg,"psql","-X","-w","-h","127.0.0.1",
+          "-U",user,"-d","guildwatch","-Atqc","SELECT current_user"]
+    # A succeeding positive control alone also succeeds with a trust HBA.
+    # A deliberately incorrect independent password must be rejected.
+    incorrect=secrets.token_hex(32)
+    while incorrect==password:
+        incorrect=secrets.token_hex(32)
+    try:
+        # Don't log the expected authentication failure.
+        _command(args,extra_env={"PGPASSWORD":incorrect},timeout=15)
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        fail("configuration")
+    if command(args,extra_env={"PGPASSWORD":password},timeout=15).strip().decode()!=user:
+        fail("configuration")
+
+
+def verify_live_mounts(model, services):
+    web,pg=services["guildwatch"],services["postgres"]
+    # Reject unexpected live storage rather than silently omit persistent data.
+    expected_targets={"guildwatch":{"/data","/run/guildwatch","/run/guildwatch-backup-status"},
+                      "worker":{"/data","/run/guildwatch"},
+                      "discord-bot":{"/data","/run/guildwatch"},
+                      "postgres":{"/var/lib/postgresql/data","/run/db-secrets","/run/guildwatch",
+                                  "/opt/guildwatch/start.sh","/docker-entrypoint-initdb.d/10-guildwatch.sh"}}
+    for name, info in services.items():
+        if info and any(m["Destination"] not in expected_targets[name] for m in info.get("Mounts",[]) if m["Type"]!="tmpfs"):
+            fail("configuration")
+    def named_mount(info,target):
+        matches=[m for m in info.get("Mounts",[]) if m["Destination"]==target]
+        if len(matches)!=1 or matches[0]["Type"]!="volume" or not matches[0].get("Name"):
+            fail("configuration")
+        return matches[0]["Name"]
+    shared_assets=named_mount(web,"/data")
+    shared_connection=named_mount(pg,"/run/guildwatch")
+    for name in ("guildwatch","worker","discord-bot"):
+        if services[name] and (named_mount(services[name],"/data")!=shared_assets
+                or named_mount(services[name],"/run/guildwatch")!=shared_connection):
+            fail("configuration")
+    # Verify all persistent live mount identities, not merely the two
+    # shared volumes. A valid Compose hash doesn't prove runtime mount parity.
+    expected_volumes={"assets": shared_assets, "app_connection": shared_connection,
+                      "pgdata": named_mount(pg,"/var/lib/postgresql/data"),
+                      "db_secrets": named_mount(pg,"/run/db-secrets")}
+    for logical, name in expected_volumes.items():
+        if model["volumes"][logical].get("name") != name:
+            fail("configuration")
+        vol=json.loads(command(["docker","volume","inspect",name]))[0]
+        if vol.get("Name")!=name or vol.get("Driver")!="local" or vol.get("Options"):
+            fail("configuration")
+    for service,info in services.items():
+        if info:
+            declared={m["target"]: m for m in model["services"][service].get("volumes",[])}
+            actual=[m["Destination"] for m in info.get("Mounts",[]) if m["Type"]!="tmpfs"]
+            if len(actual)!=len(set(actual)) or set(actual)!={target for target,m in declared.items() if m["type"]!="tmpfs"}:
+                fail("configuration")
+            for mount in info.get("Mounts",[]):
+                if mount["Type"]=="tmpfs":
+                    continue
+                target=mount["Destination"]
+                spec=declared.get(target)
+                if (spec is None or spec["type"]!=mount["Type"]
+                        or bool(spec.get("read_only",False))==bool(mount.get("RW",True))):
+                    fail("configuration")
+                if mount["Type"]=="bind" and Path(mount["Source"]).resolve()!=Path(spec["source"]).resolve():
+                    fail("configuration")
+                if mount["Type"]=="volume" and expected_volumes.get(spec["source"])!=mount["Name"]:
+                    fail("configuration")
+
+
 def capture(directory, checkout, project, config_dir, updater, extra, work):
     backup.trusted_ancestors(checkout)
+    if checkout == directory or checkout in directory.parents or directory in checkout.parents:
+        fail("configuration")
     checkout_info=checkout.lstat()
     if (checkout.resolve()!=checkout or checkout_info.st_uid!=os.geteuid() or checkout_info.st_mode&0o022
             or not PROJECT.fullmatch(project)):
@@ -310,34 +450,7 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
             expected=command(compose+["config","--hash",name],cwd=checkout).decode().split()
             if expected != [name,info["Config"]["Labels"].get("com.docker.compose.config-hash")]:
                 fail("configuration")
-    # Reject unexpected live storage rather than silently omit persistent data.
-    expected_targets={"guildwatch":{"/data","/run/guildwatch","/run/guildwatch-backup-status"},
-                      "worker":{"/data","/run/guildwatch"},
-                      "discord-bot":{"/data","/run/guildwatch"},
-                      "postgres":{"/var/lib/postgresql/data","/run/db-secrets","/run/guildwatch",
-                                  "/opt/guildwatch/start.sh","/docker-entrypoint-initdb.d/10-guildwatch.sh"}}
-    for name, info in services.items():
-        if info and any(m["Destination"] not in expected_targets[name] for m in info.get("Mounts",[]) if m["Type"]!="tmpfs"):
-            fail("configuration")
-    def named_mount(info,target):
-        matches=[m for m in info.get("Mounts",[]) if m["Destination"]==target]
-        if len(matches)!=1 or matches[0]["Type"]!="volume" or not matches[0].get("Name"):
-            fail("configuration")
-        return matches[0]["Name"]
-    shared_assets=named_mount(web,"/data")
-    shared_connection=named_mount(pg,"/run/guildwatch")
-    for name in ("guildwatch","worker","discord-bot"):
-        if services[name] and (named_mount(services[name],"/data")!=shared_assets
-                or named_mount(services[name],"/run/guildwatch")!=shared_connection):
-            fail("configuration")
-    # Standard assets and DB-secret volumes only. No raw PGDATA copy.
-    for info,dest in ((web,"/data"),(pg,"/run/db-secrets")):
-        mounts=[m for m in info.get("Mounts",[]) if m["Destination"]==dest]
-        if len(mounts)!=1 or mounts[0]["Type"]!="volume":
-            fail("configuration")
-        vol=json.loads(command(["docker","volume","inspect",mounts[0]["Name"]]))[0]
-        if vol.get("Driver")!="local" or vol.get("Options"):
-            fail("configuration")
+    verify_live_mounts(model, services)
     def capture_cmd(name,args,**kwargs):
         with (work/name).open("xb") as f:
             command(args,output=f,**kwargs)
@@ -360,8 +473,7 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
     # Verify both captured credential files still authenticate to the source.
     for user,role in (("postgres","admin"),("guildwatch","app")):
         value=(work/("db-"+role)).read_bytes().strip().decode("ascii")
-        if command(["docker","exec","-e","PGPASSWORD",pg["Id"],"psql","-X","-h","127.0.0.1","-U",user,"-d","guildwatch","-Atqc","SELECT current_user"],extra_env={"PGPASSWORD":value}).strip().decode()!=user:
-            fail("configuration")
+        verify_role_password(pg["Id"],user,value)
     write_json(work/"compose.json",model)
     capture_config(checkout,config_dir,updater,model,web["Config"]["Labels"],extra,work/"configuration.tar")
     capture_cmd("source.tar",["git","archive","--format=tar",revision],cwd=checkout)
@@ -380,7 +492,8 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
         fail("unstable")
     for name,info in services.items():
         current=inspect_service(compose,checkout,project,name)
-        if (current and current["Id"])!=(info and info["Id"]):
+        if ((current and current["Id"])!=(info and info["Id"])
+                or (current and current.get("Mounts"))!=(info and info.get("Mounts"))):
             fail("unstable")
     for role in ("admin","app"):
         if command(["docker","exec",pg["Id"],"cat","/run/db-secrets/"+role])!=(work/("db-"+role)).read_bytes():
@@ -437,7 +550,10 @@ def unpack(package, destination):
         fail("verify")
     mapping=json.loads((config/"paths.json").read_bytes(),object_pairs_hook=backup.unique_object)
     if (not isinstance(mapping,dict) or set(mapping)!=set(configuration)-{"paths.json"}
-            or not all(re.fullmatch(r"file-[0-9]{4}",k) and isinstance(v,str) and Path(v).is_absolute() for k,v in mapping.items())):
+            or not all(re.fullmatch(r"file-[0-9]{4}",k) and isinstance(v,str) and Path(v).is_absolute()
+                       and str(Path(v))==v and ".." not in Path(v).parts
+                       and configuration[k]["bytes"]<=MAX_CONFIG for k,v in mapping.items())
+            or len(mapping)>128 or len(set(mapping.values()))!=len(mapping)):
         fail("verify")
     if records["compose.json"]["bytes"]>4*1024**2:
         fail("verify")
@@ -459,12 +575,12 @@ def asset_count(records):
 def verify_images(path, expected):
     found=set()
     seen=set()
-    with tarfile.open(path,"r:") as archive:
+    with strict_tar(path) as archive:
         for i, member in enumerate(archive):
             if i>=MAX_FILES:
                 fail("verify")
             name=canonical_member(member.name)
-            if name in seen or not (member.isfile() or member.isdir()):
+            if name in seen or member.size<0 or member.issparse() or not (member.isfile() or member.isdir()):
                 fail("verify")
             seen.add(name)
             if not member.isfile() or member.size>4*1024**2:
@@ -472,7 +588,7 @@ def verify_images(path, expected):
             base=PurePosixPath(name).name
             # Docker classic save uses <hash>.json, OCI save uses blobs/sha256/<hash>.
             digest=base.removesuffix(".json")
-            if "sha256:"+digest in expected:
+            if "sha256:"+digest in expected and name in (digest+".json", "blobs/sha256/"+digest):
                 with archive.extractfile(member) as f:
                     if hashlib.sha256(f.read()).hexdigest()==digest:
                         found.add("sha256:"+digest)
@@ -534,7 +650,8 @@ def rehearse(directory, restored, manifest, assets):
             fail("rehearse")
         return cid
     try:
-        pg=create(["--name",pgname,"--network","none","--env","POSTGRES_PASSWORD",manifest["images"]["postgres"]],
+        pg=create(["--name",pgname,"--network","none","--env","POSTGRES_PASSWORD",
+                   "--env","POSTGRES_HOST_AUTH_METHOD=scram-sha-256",manifest["images"]["postgres"]],
                   {"POSTGRES_PASSWORD":password})
         command(["docker","start",pg])
         for _ in range(90):
@@ -559,13 +676,10 @@ def rehearse(directory, restored, manifest, assets):
             command(["docker","exec","-i",pg,"pg_restore","--single-transaction","--exit-on-error","-U","guildwatch","-d","guildwatch"],stdin=f,timeout=1800)
         # Check both saved role credentials through TCP with independent auth.
         for user,secret in (("postgres",admin_password),("guildwatch",app_password)):
-            # Docker exec env values are supplied via the client environment.
-            out=command(["docker","exec","-e","PGPASSWORD",pg,"psql","-X","-h","127.0.0.1","-U",user,"-d","guildwatch","-Atqc","SELECT current_user"],
-                        extra_env={"PGPASSWORD":secret})
-            if out.strip().decode()!=user:
-                fail("rehearse")
+            verify_role_password(pg,user,secret)
         query=("SELECT count(*) FROM pg_tables WHERE schemaname='public';"
                "SELECT NOT (SELECT rolsuper FROM pg_roles WHERE rolname=current_user) "
+               "AND EXISTS (SELECT 1 FROM guildwatch_schema_versions) "
                "AND EXISTS (SELECT 1 FROM portal_config WHERE name='session_secret') "
                "AND NOT EXISTS (SELECT 1 FROM pg_index WHERE NOT indisvalid);")
         result=command(["docker","exec",pg,"psql","-X","-v","ON_ERROR_STOP=1","-U","guildwatch","-d","guildwatch","-Atqc",query]).decode().splitlines()
@@ -669,6 +783,9 @@ def run(directory, checkout, project, config_dir, updater, opts, conf):
         return {"status":"disabled"}
     if not conf:
         fail("configuration")
+    # Check before cleanup as well as capture: never address a different daemon.
+    if command(["docker","context","show"]).strip()!=b"default":
+        fail("configuration")
     with external.lock(directory,LOCK):
         now=int(time.time())
         previous=read_state(directory,now)
@@ -708,7 +825,10 @@ def run(directory, checkout, project, config_dir, updater, opts, conf):
             tables=rehearse(directory,restored,verified,assets)
             stage="cleanup"
             cleanup(directory)
-            state.update(status="ok",error="",success=dict(snapshot=snapshot,created=now,verified=int(time.time()),
+            verified_at=int(time.time())
+            if not now<=verified_at:
+                fail("verify")
+            state.update(status="ok",error="",success=dict(snapshot=snapshot,created=now,verified=verified_at,
                          bytes=expected["bytes"],sha256=expected["sha256"],assets=asset_count(assets),tables=tables,
                          duration_ms=(time.monotonic_ns()-started)//1000000))
         except KeyboardInterrupt:
@@ -823,6 +943,8 @@ def main():
                 fail("configuration")
             backup.private_directory(args.package.parent)
             file_record(args.package)
+            if command(["docker","context","show"]).strip()!=b"default":
+                fail("configuration")
             with external.lock(directory,LOCK):
                 cleanup(directory)
                 work=directory/WORK

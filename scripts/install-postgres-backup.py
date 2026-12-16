@@ -283,8 +283,8 @@ def validate_configs(before, after, private, public, project):
         raise InstallError("unexpected_compose_configuration_change")
 
 
-def validate_declared_storage(config, private, public, config_dir, lib):
-    protected = (private, public, config_dir, lib)
+def validate_declared_storage(config, private, public, config_dir, lib, updater=None, docker_root=None):
+    protected = (private, public, config_dir, lib) + tuple(p for p in (updater, docker_root) if p is not None)
     def protected_source(source):
         if not isinstance(source, str) or not Path(source).is_absolute():
             raise InstallError("unresolved_storage_source")
@@ -334,6 +334,7 @@ class Installer:
         self.env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                     "HOME": pwd.getpwuid(os.geteuid()).pw_dir, "LANG": "C.UTF-8"}
         self.stage = "preflight"
+        self.docker_root = None
 
     def run(self, args, check=True, timeout=60):
         # Never echo command output (Compose config can contain credentials).
@@ -392,10 +393,13 @@ class Installer:
                         raise InstallError("unsafe_running_status_mount")
                     continue
                 source = Path(mount["Source"]).resolve() if mount.get("Source") else None
-                if source and any(overlap(source, path) for path in (self.private, self.public, self.config_dir, self.lib)):
+                if source and any(overlap(source, path) for path in (self.private, self.public, self.config_dir, self.lib, self.updater)):
                     raise InstallError("backup_directory_exposed")
-                if mount.get("Type") == "bind" and source and overlap(source, Path("/var/run/docker.sock").resolve()):
-                    raise InstallError("unsafe_docker_socket_mount")
+                if mount.get("Type") == "bind" and source:
+                    if overlap(source, Path("/var/run/docker.sock").resolve()):
+                        raise InstallError("unsafe_docker_socket_mount")
+                    if self.docker_root is not None and overlap(source, self.docker_root):
+                        raise InstallError("backup_directory_exposed")
                 if mount.get("Type") == "volume":
                     if not mount.get("Name"):
                         raise InstallError("unresolved_volume")
@@ -438,6 +442,12 @@ class Installer:
         self.stage = "preflight"
         if self.run(["docker", "context", "show"]).stdout.strip() != "default":
             raise InstallError("nondefault_docker_context")
+        # Protect the daemon's actual data-root as well as dedicated backup
+        # and updater paths; an arbitrary bind of it exposes volume contents.
+        root = Path(self.run(["docker", "info", "--format", "{{.DockerRootDir}}"]).stdout.strip())
+        if not root.is_absolute() or root == Path("/"):
+            raise InstallError("unresolved_docker_data_root")
+        self.docker_root = root.resolve()
         self.systemctl("show", "--property=Version")
         self.run(["/usr/bin/python3", "-c", "import sys; assert sys.version_info >= (3, 11)"])
         raw = read_file(self.envfile, optional=True)
@@ -456,7 +466,7 @@ class Installer:
         self.compose("exec", "-T", "guildwatch", "python", "-c", SUPPORT)
         self.healthy()
         mounted = self.mount_present(web)
-        validate_declared_storage(before, self.private, self.public, self.config_dir, self.lib)
+        validate_declared_storage(before, self.private, self.public, self.config_dir, self.lib, self.updater, self.docker_root)
         self.validate_live_storage(web, pg)
         labels = web["Config"]["Labels"]
         # Explicit COMPOSE_FILE entries take precedence. Otherwise preserve
@@ -495,7 +505,7 @@ class Installer:
                 f.write(new_env)
             after = json.loads(self.compose("config", "--format", "json", candidate=candidate).stdout)
             validate_configs(before, after, self.private, self.public, self.project)
-            validate_declared_storage(after, self.private, self.public, self.config_dir, self.lib)
+            validate_declared_storage(after, self.private, self.public, self.config_dir, self.lib, self.updater, self.docker_root)
             self.image_matches(web, after)
         finally:
             os.unlink(candidate)

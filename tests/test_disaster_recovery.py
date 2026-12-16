@@ -220,3 +220,98 @@ class DisasterRecoveryTests(unittest.TestCase):
         self.assertIn('"dr_operation": "psql"',output.getvalue())
         self.assertNotIn("private-token",output.getvalue())
         self.assertNotIn("private-container",output.getvalue())
+
+
+    def test_tar_end_marker_and_hidden_headers_rejected(self):
+        path=self.root/"tail.tar"
+        self.archive(path,{"one":b"x"})
+        raw=path.read_bytes()
+        path.write_bytes(raw[:1024]+b"x"*512+raw[1536:])
+        with self.assertRaises(dr.DRError):
+            dr.scan_tar(path)
+        path.write_bytes(raw[:1024])
+        with self.assertRaises(dr.DRError):
+            dr.scan_tar(path)
+        # Oversized PAX metadata does not reach tarfile's allocating parser.
+        with tarfile.open(path,"w") as archive:
+            member=tarfile.TarInfo("one")
+            member.pax_headers={"comment":"x"*(dr.MAX_TAR_METADATA+1)}
+            member.size=1
+            archive.addfile(member,io.BytesIO(b"x"))
+        with self.assertRaises(dr.DRError):
+            dr.scan_tar(path)
+        # Ordinary PAX metadata and long paths remain supported.
+        long_name="a"*120+"/file"
+        self.archive(path.parent/"long.tar",{long_name:b"x"})
+        self.assertIn(long_name,dr.scan_tar(path.parent/"long.tar",directories=True))
+
+    def test_fake_image_config_basename_rejected(self):
+        data=b'{"fixture":true}'
+        digest=hashlib.sha256(data).hexdigest()
+        path=self.root/"bad-image.tar"
+        self.archive(path,{"unrelated/"+digest+".json":data})
+        with self.assertRaises(dr.DRError):
+            dr.verify_images(path,{"sha256:"+digest})
+
+    def test_password_authentication_requires_negative_control(self):
+        import subprocess
+        password="a"*64
+        with patch.object(dr,"_command",return_value=b"guildwatch") as negative, patch.object(dr,"command") as positive:
+            with self.assertRaises(dr.DRError):
+                dr.verify_role_password("b"*64,"guildwatch",password)
+            positive.assert_not_called()
+            self.assertNotEqual(negative.call_args.kwargs["extra_env"]["PGPASSWORD"],password)
+        with patch.object(dr,"_command",side_effect=subprocess.CalledProcessError(2,["psql"])), patch.object(dr,"command",return_value=b"guildwatch") as positive:
+            dr.verify_role_password("b"*64,"guildwatch",password)
+            self.assertEqual(positive.call_args.kwargs["extra_env"]["PGPASSWORD"],password)
+
+    def test_bounded_small_command_output(self):
+        import sys
+        self.assertEqual(dr._command([sys.executable,"-c","print('fixture')"]),b"fixture\n")
+        with self.assertRaises(dr.DRError):
+            dr._command([sys.executable,"-c","import sys; sys.stdout.buffer.write(b'x'*(4*1024**2+1))"])
+
+    def test_updater_state_other_than_public_key_not_captured(self):
+        checkout=self.root/"checkout"
+        checkout.mkdir(mode=0o700)
+        compose=checkout/"compose.yaml"
+        compose.write_text("fixture")
+        updater=self.root/"updater"
+        updater.mkdir(mode=0o700)
+        (updater/"failed").write_text("private fixture")
+        with self.assertRaises(dr.DRError):
+            dr.capture_config(checkout,self.config,updater,{"services":{}},
+                {"com.docker.compose.project.config_files":str(compose)},[str(updater/"failed")],
+                self.root/"config.tar")
+
+
+    def test_live_mount_identity_and_access_must_match_compose(self):
+        import copy
+        volume_names={k:"project_"+k for k in ("assets","pgdata","db_secrets","app_connection")}
+        model={"volumes":{k:{"name":v} for k,v in volume_names.items()},"services":{}}
+        services={"worker":None,"discord-bot":None}
+        for service, targets in {
+                "guildwatch":{"/data":"assets","/run/guildwatch":"app_connection"},
+                "postgres":{"/var/lib/postgresql/data":"pgdata","/run/db-secrets":"db_secrets","/run/guildwatch":"app_connection"}}.items():
+            model["services"][service]={"volumes":[dict(target=t,source=v,type="volume",read_only=(service=="guildwatch" and t=="/run/guildwatch")) for t,v in targets.items()]}
+            services[service]={"Mounts":[dict(Destination=m["target"],Name=volume_names[m["source"]],Type="volume",RW=not m["read_only"]) for m in model["services"][service]["volumes"]]}
+        def inspect(args, **kw):
+            return json.dumps([{"Name":args[-1],"Driver":"local","Options":None}]).encode()
+        with patch.object(dr,"command",side_effect=inspect):
+            dr.verify_live_mounts(model,services)
+            for mutation in (
+                lambda c:c["postgres"]["Mounts"][0].update(Name="other_pgdata"),
+                lambda c:c["guildwatch"]["Mounts"][1].update(RW=True),
+                lambda c:c["postgres"]["Mounts"].pop(0),
+            ):
+                changed=copy.deepcopy(services)
+                mutation(changed)
+                with self.assertRaises(dr.DRError):
+                    dr.verify_live_mounts(model,changed)
+
+    def test_nonlocal_docker_context_rejected_before_dr_cleanup(self):
+        with patch.object(dr,"command",return_value=b"other"),patch.object(dr,"cleanup") as cleanup:
+            with self.assertRaises(dr.DRError):
+                dr.run(self.private,self.root,"fixture",self.config,self.root,
+                       {"enabled":True,"extra_files":[]},{"repository":"fixture"})
+            cleanup.assert_not_called()
