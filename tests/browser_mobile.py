@@ -70,7 +70,9 @@ from PIL import Image
 from local_assets import cache_dir
 cache_dir().mkdir(parents=True,exist_ok=True)
 from quest_tracker import TRACKER_ICONS, TALDRAMIR_MEDIA, VESSELS, LATER_STAGES
-from wow_assets import ICON_ROOT
+from wow_assets import ICON_ROOT, CLASS_ICONS, PROF_ICONS
+from characters import SPEC_ICONS
+from armory_ui import SPEC_ART
 # Exercise signed media URLs using local fixture art; no network or Blizzard credentials.
 media_ids=set(TALDRAMIR_MEDIA.values())|{("item",266153),("item",266436)}
 media_ids.update((kind,id) for _,kind,id in LATER_STAGES)
@@ -82,8 +84,22 @@ with connect() as db:
         url=f"https://render.worldofwarcraft.com/forever/icons/56/gw_fixture_{kind}_{id}.jpg"
         db.execute("INSERT INTO armory_static VALUES (%s,%s,%s,%s)",("eu",f"ui-{kind}-{id}",stamp,json.dumps(dict(url=url))))
         Image.new("RGBA",(56,56),(30+id%180,40+id%120,70+id%150,255)).save(cache_dir()/(hashlib.sha256(url.encode()).hexdigest()+".png"))
-for source in (render,avatar,"https://render.worldofwarcraft.com/forever/icons/56/inv_ingot_02.jpg",*(ICON_ROOT+name+".jpg" for name in TRACKER_ICONS)):
+# All declared named textures and talent backgrounds receive deterministic
+# synthetic raster fixtures; these are transport tests, not authentic WoW art.
+named=set(TRACKER_ICONS)|set(CLASS_ICONS.values())|set(PROF_ICONS.values())|set(SPEC_ICONS.values())
+backgrounds=set()
+for entries in SPEC_ART.values():
+    for _,art,icon in entries:
+        named.add(icon)
+        backgrounds.add(f"https://wow.zamimg.com/images/wow/talents/backgrounds/classic/{art}.jpg")
+for source in (render,avatar,"https://render.worldofwarcraft.com/forever/icons/56/inv_ingot_02.jpg",*(ICON_ROOT+name+".jpg" for name in named)):
     Image.new("RGBA",(32,32),(30,40,50,255)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
+for source in backgrounds:
+    Image.new("RGB",(256,384),(36,39,58)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
+spell_art="https://render.worldofwarcraft.com/forever/icons/56/gw_fixture_spell_2840.jpg"
+with connect() as db:
+    db.execute("INSERT INTO armory_static VALUES (%s,%s,%s,%s) ON CONFLICT(region,key) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",("eu","ui-spell-2840",stamp,json.dumps(dict(url=spell_art))))
+Image.new("RGB",(56,56),(85,130,70)).save(cache_dir()/(hashlib.sha256(spell_art.encode()).hexdigest()+".png"))
 server=make_server("127.0.0.1",0,app,threaded=True)
 thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
 base=f"http://127.0.0.1:{server.server_port}"
@@ -227,6 +243,47 @@ try:
                 assert heading.count()==1,(name,width)
                 assert heading.locator("h1").count()==1,(name,width)
                 assert heading.locator("h1").evaluate("(e)=>getComputedStyle(e).fontSize")==page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--gw-font-h1').trim()"),(name,width)
+            # Portal stylesheet must be content-versioned, including after a deployment.
+            if page.locator("main[data-view]").count():
+                import hashlib
+                stylesheet=page.locator('link[rel="stylesheet"][href*="wide-layout.css"]')
+                assert stylesheet.count()==1,(name,width)
+                href=stylesheet.get_attribute("href")
+                fingerprint=hashlib.sha256((Path(__file__).resolve().parents[1]/"static"/"wide-layout.css").read_bytes()).hexdigest()[:12]
+                assert href.endswith("?v="+fingerprint),(name,width,href)
+            # CSS-only layout: no dense packing or visual reordering of widgets.
+            grids = page.locator(".gw-widget-grid")
+            if grids.count():
+                grid=grids.first
+                expected=3 if width>=1440 else 2 if width>700 else 1
+                layout=grid.evaluate("""e=>{const s=getComputedStyle(e);return {display:s.display,columns:s.gridTemplateColumns.split(' ').length,flow:s.gridAutoFlow,order:[...e.querySelectorAll('[data-dashboard-widget]')].map(c=>getComputedStyle(c).order)}}""")
+                assert layout["columns"]==expected,(name,width,layout)
+                assert layout["display"]==("grid" if width>700 else "block"),(name,width,layout)
+                assert all(x=="0" for x in layout["order"]) and "dense" not in layout["flow"],(name,width,layout)
+            if width>=1024:
+                for grid in page.locator(".gw-pair-grid").all():
+                    assert grid.evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2,(name,width)
+            if width>=1440 and page.locator(".loot-columns").count():
+                assert page.locator(".loot-columns").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==3,(name,width)
+            if width>=1720 and page.locator(".talent-builds").count():
+                assert page.locator(".talent-builds").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2,(name,width)
+            if width>=1024 and page.locator(".gw-event-fields").count():
+                assert page.locator(".gw-event-fields").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2,(name,width)
+            matrix=page.locator("[data-rank-matrix]")
+            if matrix.count():
+                assert matrix.get_attribute("data-activation-locked")=="1",(name,width)
+                assert matrix.locator("[data-matrix-save]").is_disabled(),(name,width)
+            if width>=1440 and page.locator(".raid-plan-board:visible").count():
+                board=page.locator(".raid-plan-board")
+                groups=page.locator(".raid-plan-group").count()
+                assert board.evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==max(2,min(4,groups)),(name,width,groups)
+            if page.locator(".gw-events-table").count():
+                table=page.locator(".gw-events-table")
+                assert table.locator("tbody tr").count()>0,(name,width)
+                if width>=1024:
+                    panel_widths=table.evaluate("""e=>[e.closest(".panel").getBoundingClientRect().width,e.closest(".gw-settings-grid").getBoundingClientRect().width]""")
+                    assert abs(panel_widths[0]-panel_widths[1])<=2,(name,width,panel_widths)
+                assert table.locator('tbody tr form input[name="event_id"]').count()==table.locator("tbody tr").count(),(name,width)
             if visual_dir and capture:
                 page.screenshot(path=str(Path(visual_dir)/f"audit-{name}-{width}.png"),full_page=True,animations="disabled")
         for width in (320,390,768,1280,1536):
@@ -290,6 +347,15 @@ try:
             assert page.locator(".talent-spec").count()==2
             assert page.locator(".talent-tree-panel").count()==6
             assert "/assets/local/" in page.locator(".talent-tree-panel").first.get_attribute("style")
+            # Verify real raster transport for the backgrounds, tree heads and
+            # talent nodes rather than accepting a 200 question-mark SVG.
+            art_urls=page.locator(".talent-tree-panel").evaluate_all("""els=>els.map(e=>e.style.getPropertyValue('--talent-art').replace(/^url\\(['"]?/, '').replace(/['"]?\\)$/, ''))""")
+            art_urls+=page.locator(".talent-tree-panel img").evaluate_all("els=>els.map(e=>e.getAttribute('src'))")
+            for src in set(art_urls):
+                assert src and src.startswith(("/assets/local/","/assets/armory/","/assets/wow/")),src
+                image=page.request.get(base+src)
+                assert image.ok and image.headers.get("content-type","").startswith("image/png") and image.headers.get("x-guildwatch-asset")!="fallback",(src,image.status,image.headers)
+                assert image.body().startswith(b"\x89PNG\r\n\x1a\n"),src
             assert page.locator(".talent-edges").count()==6
             assert page.locator(".talent-node.maxed").count()==1
             assert page.locator(".talent-node.learned").count()==1
@@ -334,7 +400,12 @@ try:
             assert page.locator(".tracker-meter progress").first.get_attribute("value")=="3"
             assert page.locator(".tracker-raid-row").count()==3
             assert page.locator(".tracker-raid-row").first.locator(".tracker-complete").count()==1
-            assert page.locator(".tracker-node img").evaluate_all("(els)=>els.every(e=>e.complete && e.naturalWidth>0)")
+            # A 200 SVG question mark is not a successful original raster.
+            for src in set(page.locator(".tracker-page .tracker-art").evaluate_all("(els)=>els.map(e=>e.getAttribute('src'))")):
+                assert src.startswith(("/assets/armory/","/assets/wow/","/assets/local/")),src
+                image=page.request.get(base+src)
+                assert image.ok and image.headers.get("content-type","").startswith("image/png") and image.headers.get("x-guildwatch-asset")!="fallback",(src,image.status,image.headers)
+                assert image.body().startswith(b"\x89PNG\r\n\x1a\n"),src
             layout=page.locator(".tracker-path").evaluate("(e)=>[...e.children].map(n=>({x:n.offsetLeft,y:n.offsetTop}))")
             assert all(b["x"]>a["x"] and b["y"]==a["y"] for a,b in zip(layout,layout[1:])),(width,layout)
             grid=page.locator(".tracker-detail-grid").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")
@@ -382,7 +453,7 @@ try:
             assert not twink.is_visible()
             visit("/guild/g1/modules/loot")
             columns=page.locator(".loot-columns").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")
-            assert columns==(1 if mobile else 2),(width,columns)
+            assert columns==(1 if mobile else 3 if width>=1440 else 2),(width,columns)
             visit("/guild/g1/recipes")
             assert page.get_by_text("Kupfer verhütten",exact=False).first.is_visible()
             assert page.locator(".profession-heading").count()==1
@@ -482,7 +553,7 @@ try:
                     ("/settings/my-characters",True),("/settings/admin/appearance",True)]
         for audit_width in (1920, 2560):
             page.set_viewport_size({"width":audit_width,"height":1080})
-            for path,compact in wide_paths:
+            for path,compact in (audit_paths if audit_width==1920 else wide_paths):
                 response=page.goto(origin+path)
                 assert response and response.ok,(audit_width,path,response.status if response else None)
                 page.wait_for_load_state("networkidle")
@@ -512,14 +583,15 @@ try:
         widget.locator("summary").click()
         widget.locator('input[name="character"]').check()
         widget.locator('button[type="submit"]').click()
-        for visual_width in (390,1536):
+        for visual_width in (390,1536,1920):
             page.set_viewport_size({"width":visual_width,"height":900})
             assert widget.locator(".tracker-summary").count()==1
             assert widget.locator("progress").get_attribute("value")=="3"
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"legendary-dashboard-{visual_width}.png"),full_page=True,animations="disabled")
-        for width in (375,1280):
+        for width in (375,1280,1920):
             page.set_viewport_size({"width":width,"height":812})
+            audit_page(page,"dashboard-widgets-functional",width,compact=True)
             page.locator(".dashboard-editor summary").click()
             assert page.locator('[data-widget-id="shortcuts"]').count()==0
             assert page.locator('[data-dashboard-widget="shortcuts"]').count()==0
@@ -543,7 +615,7 @@ try:
             payload["events"].append(dict(id="web-board-fixture",source="web",revision=1,title="Board fixture",startTime="2099-12-11T20:00:00",eventType="raid",capacity=10,roleLimits={},participantsComplete=True,participants=[]))
             db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(json.dumps(payload),))
         plan_path=origin+"/guild/events/plan?id=web-board-fixture"
-        for width in (375,1280):
+        for width in (375,1280,1920):
             page.set_viewport_size({"width":width,"height":812})
             assert page.goto(plan_path).ok
             assert page.locator(".raid-plan-group").count()==2
@@ -553,7 +625,7 @@ try:
             z=page.locator('[name="position_2"]')
             a.select_option("1")
             z.select_option("2")
-            if width==1280:
+            if width>=1280:
                 # Start on a dedicated drag handle, not a nested select/link;
                 # drop on the slot label, not the occupant's interactive controls.
                 page.locator('[data-plan-card="1"] [data-plan-drag]').drag_to(
@@ -570,6 +642,54 @@ try:
             assert page.locator('[data-plan-drop="2"] [data-plan-card="1"]').count()==1
         with connect() as db:
             assert [tuple(x) for x in db.execute("SELECT role,status FROM event_signups WHERE event_id='web-board-fixture' ORDER BY user_id")]==[("T",6),("H",6)]
+        # Populated event editor: wide layout must not change submitted identifiers.
+        page.set_viewport_size({"width":1920,"height":1080})
+        assert page.goto(origin+"/guild/events/edit?id=web-board-fixture").ok
+        audit_page(page,"event-editor-populated",1920)
+        assert page.locator(".gw-event-with-side").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2
+        assert page.locator('.gw-event-fields input[name="id"]').input_value()=="web-board-fixture"
+        assert page.locator('.gw-event-fields input[name="revision"]').count()==1
+        assert page.locator('.gw-event-side input[name="participant"]').count()==2
+        assert page.goto(plan_path).ok
+        # Real rendered calendar density: two compact events share a desktop row,
+        # while a 40-player event retains its entire width. Restore fixture data.
+        with connect() as db:
+            saved_snapshot=db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0]
+        dense_payload=json.loads(saved_snapshot)
+        dense_payload["events"]=[
+            dict(id=event_id,title=title,startTime=f"2099-12-{day:02d}T20:00:00",description="Layout fixture",participantsComplete=True,
+                 participants=[dict(name=f"LongFixtureCharacterName {i:02d}",status=6,level=60,**{"class":"MAGE"}) for i in range(count)])
+            for event_id,title,day,count in (("wide-small-a","Compact raid A",12,5),("wide-small-b","Compact raid B",13,8),("wide-large","Full raid",14,40))]
+        try:
+            with connect() as db:
+                db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(json.dumps(dense_payload),))
+            for width in (390,1920):
+                page.set_viewport_size({"width":width,"height":1080})
+                assert page.goto(origin+"/guild").ok
+                small_a=page.locator("#wide-small-a")
+                small_b=page.locator("#wide-small-b")
+                large=page.locator("#wide-large")
+                assert small_a.count()==small_b.count()==large.count()==1,width
+                assert small_a.get_attribute("data-compact-raid") is not None
+                assert small_b.get_attribute("data-compact-raid") is not None
+                assert large.get_attribute("data-compact-raid") is None
+                geometry=page.locator(".web-raid-grid").evaluate("""e=>{const r=e.getBoundingClientRect();return {width:r.width,cards:[...e.querySelectorAll('#wide-small-a,#wide-small-b,#wide-large')].map(c=>{const b=c.getBoundingClientRect();return {id:c.id,x:b.x,y:b.y,w:b.width}})}}""")
+                cards={c["id"]:c for c in geometry["cards"]}
+                assert abs(cards["wide-large"]["w"]-geometry["width"])<=2,(width,geometry)
+                if width==1920:
+                    assert abs(cards["wide-small-a"]["y"]-cards["wide-small-b"]["y"])<=2,(width,geometry)
+                    assert cards["wide-small-a"]["w"]<geometry["width"]*.6,(width,geometry)
+                    assert abs(cards["wide-small-a"]["w"]-cards["wide-small-b"]["w"])<=2,(width,geometry)
+                else:
+                    assert all(abs(c["w"]-geometry["width"])<=2 for c in cards.values()),(width,geometry)
+                large.locator(".roster summary").click()
+                assert large.locator(".raid-player").count()==40,width
+                audit_page(page,"calendar-density",width,compact=True)
+        finally:
+            with connect() as db:
+                db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(saved_snapshot,))
+        page.set_viewport_size({"width":1920,"height":1080})
+        assert page.goto(plan_path).ok
         # Settings are reachable from the single main navigation, not the profile.
         menu=page.locator("#profile-menu")
         assert menu.locator('a[href="/settings"]').count()==0
@@ -662,7 +782,7 @@ try:
         with connect() as db:
             db.execute("UPDATE guilds SET visibility='public' WHERE id='g1'")
             db.execute("INSERT INTO portal_config VALUES ('landing_preferences',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(dict(enabled=True,show_about=True,about_de="Gildenbeschreibung",about_en="Guild description",show_events=True,show_overview=True)),))
-        for width in (375,1280):
+        for width in (375,1280,1920):
             guest_context=browser.new_context(viewport={"width":width,"height":812})
             guest=guest_context.new_page()
             external=[]

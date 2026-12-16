@@ -4,7 +4,7 @@
 <a class="btn secondary" href="{{url_for('portal.control_center')}}">{{action_icon('back')}}<span class="action-label">{{"Zurück zur Administration"|ui}}</span></a></header>
 {% macro timestamp(value) %}{{value|stamp if value else '–'}}{% endmacro %}
 {% macro yesno(value) %}{{("Ja" if value else "Nein")|ui}}{% endmacro %}
-<div class="dashboard-grid">
+<div class="dashboard-grid gw-diagnostic-summary">
 <section class="panel stack"><h2>Web / {{diag.backend}}</h2><p>{{"Datenbank lesbar"|ui}}: {{yesno(diag.db_ok)}}</p><p>{{"Worker zuletzt aktiv"|ui}}: {{yesno(diag.worker_recent)}}</p><p>{{"Nächster frühestmöglicher Lauf"|ui}}: {{timestamp(diag.next_tick)}}</p></section>
 <section class="panel stack"><h2>Blizzard Armory</h2><p>{{"Zugangsdaten vorhanden"|ui}}: {{yesno(diag.blizzard_ready)}}</p><p>{{"Gildenimport aktiviert"|ui}}: {{yesno(diag.roster_enabled)}}</p><p>{{"Letzter erfolgreicher Import:"|ui}} {{timestamp(diag.roster_success)}}</p><p>{{"Letzter Versuch:"|ui}} {{timestamp(diag.roster_attempt)}}</p>
 <p>{{"API-Budget dieser Minute"|ui}}: {{diag.budget_used}} / 12 ({{"Hintergrundprofile"|ui}}: 8) · {{timestamp(diag.budget_reset)}}</p>
@@ -13,6 +13,7 @@
 <section class="panel stack"><h2>Discord</h2><p>{{"Bot-Token vorhanden"|ui}}: {{yesno(diag.discord_configured)}}</p><p>OAuth: {{yesno(diag.discord_oauth)}}</p><p>{{"Aktiviert"|ui}}: {{yesno(diag.discord_enabled)}}</p><p>{{"Aktueller Gateway-Herzschlag"|ui}}: {{yesno(diag.discord_recent)}}</p></section>
 <section class="panel stack"><h2>Warcraft Logs</h2><p>{{"Zugangsdaten vorhanden"|ui}}: {{yesno(diag.wcl_configured)}}</p><p>{{"Aktiviert"|ui}}: {{yesno(diag.wcl_enabled)}}</p><p>{{"Letzte erfolgreiche Verifikation"|ui}}: {{timestamp(diag.wcl_verified)}}</p><p>{{"Kein periodischer Reportimport eingerichtet."|ui}}</p></section></div>
 
+<div class="gw-pair-grid gw-diagnostics-grid">
 <section class="panel stack" id="backup-diagnostics">
 <h2>{{"PostgreSQL-Sicherungen"|ui}}</h2>
 {% set b=diag.backup %}
@@ -36,7 +37,7 @@
 {% if h.since %}
 <p class="muted">{{"Erfasster Zeitraum ab"|ui}} {{timestamp(h.since)}}{% if h.partial %} · {{"Noch keine vollständige 30-Tage-Historie"|ui}}{% endif %}</p>
 {% if b.error == "monitor_stale" %}<p>{{"Historie möglicherweise nicht aktuell"|ui}}</p>{% endif %}
-<div class="dashboard-grid">
+<div class="dashboard-grid gw-diagnostic-metrics">
 <div><strong>{{h.total}}</strong><div class="muted">{{"Erfasste Versuche"|ui}}</div></div>
 <div><strong>{{h.successes}}</strong><div class="muted">{{"Erfolgreiche Sicherungen"|ui}}</div></div>
 <div><strong>{{h.failures}}</strong><div class="muted">{{"Fehlgeschlagene oder unterbrochene Versuche"|ui}}</div></div>
@@ -125,3 +126,4 @@
 {% set statuses={'ok':'Erfolgreich','error':'Fehler','skipped':'Übersprungen','pending':'Ausstehend','imported':'Importiert','fresh':'Aktuell','cooldown':'Wartezeit','budget':'API-Limit','disabled':'Deaktiviert','unconfigured':'Noch nicht eingerichtet','invalid':'Ungültig','unavailable':'Nicht verfügbar','changed':'Geändert','unsupported':'Nicht unterstützt','testing':'Testmodus','disconnected':'Getrennt'} %}
 {% for key,label in components.items() %}{% set row=diag.states.get(key) %}<div class="module-row"><div><strong>{{label|ui}}</strong> · {{statuses.get(row.status,'Unbekannt')|ui if row else 'Keine Messung'|ui}}<div class="muted">{{"Letzter Versuch:"|ui}} {{timestamp(row.attempted if row else 0)}} · {{"Letzter Erfolg"|ui}} {{timestamp(row.succeeded if row else 0)}}</div></div></div>{% endfor %}
 <p class="muted">{{"Discord-Prozessmessungen zeigen abgeschlossene Verarbeitung, nicht garantierte Nachrichtenzustellung."|ui}}</p></section>
+</div>
