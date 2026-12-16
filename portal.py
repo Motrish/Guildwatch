@@ -693,20 +693,30 @@ def install(app, connect):
             if len(calendar["events"]) == 5: break
         return calendar
 
-    def legendary_dashboard_allowed(obj):
-        if not obj or not g.user or not can_view(obj) or not (owner(obj) or roster_visible(obj)):
-            return False
-        visibility = one("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(obj["id"],))
-        return owner(obj) or bool(visibility and "quests" in json.loads(visibility["public_sections"]))
+    def legendary_dashboard_allowed(obj, *, db=None):
+        if not obj or not g.user:return False
+        if db is None:
+            with connect() as conn:
+                begin_consistent_read(conn)
+                return legendary_dashboard_allowed(obj,db=conn)
+        named_rows(db)
+        user=session_record(db)
+        current=db.execute("SELECT * FROM guilds WHERE id=%s",(obj["id"],)).fetchone()
+        if not user or not current:return False
+        if user["admin"] or user["id"]==current["owner"]:return True
+        if not current["approved"] or (current["visibility"] not in ("public","unlisted") and not member_of(db,current["id"],user["id"])):return False
+        roster=rank_permissions.allows(db,current["id"],user["id"],"roster_read")
+        legacy=db.execute("SELECT visible FROM roster_visibility WHERE guild_id=%s",(current["id"],)).fetchone()
+        if not (bool(legacy and legacy[0]) if roster is None else roster):return False
+        if rank_permissions.allows(db,current["id"],user["id"],"characters_read") is False:return False
+        visibility=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(current["id"],)).fetchone()
+        return bool(visibility and "quests" in json.loads(visibility[0]))
 
-    def legendary_candidates(obj):
-        if not legendary_dashboard_allowed(obj):
+    def legendary_candidates(obj, *, db):
+        if not legendary_dashboard_allowed(obj,db=db):
             return []
         from battlenet import roster_snapshot
-        with connect() as db:
-            roster = roster_snapshot(db,obj["id"])
-        # The watchlist does not need main/twink relationships. Ignore malformed
-        # cached rows rather than making the entire dashboard unavailable.
+        roster = roster_snapshot(db,obj["id"])
         characters = (roster or {}).get("characters",[])
         if not isinstance(characters,list):
             return []
@@ -719,25 +729,28 @@ def install(app, connect):
     def dashboard_legendary():
         require_login()
         obj = guild(g.site_id) if g.site_id else None
-        if not legendary_dashboard_allowed(obj):abort(404)
         names = request.form.getlist("character")
         if len(names)>quest_tracker.MAX_SELECTED:abort(400)
-        candidates = {p["name"].casefold() for p in legendary_candidates(obj)}
         selected = quest_tracker.selected_names(names)
-        if len(selected)!=len(names) or not set(selected)<=candidates:abort(400)
         with connect() as db:
             user = write_user(db)
+            if not legendary_dashboard_allowed(obj,db=db):abort(404)
+            candidates = {p["name"].casefold() for p in legendary_candidates(obj,db=db)}
+            if len(selected)!=len(names) or not set(selected)<=candidates:abort(400)
             layout = dashboard_layout.load(db,user["id"])
             layout["legendary_selection"] = dict(guild=obj["id"],names=selected)
             dashboard_layout.save(db,user["id"],layout)
         return redirect(url_for("portal.dashboard"),code=303)
 
     def legendary_dashboard(obj,layout):
-        candidates = legendary_candidates(obj)
-        selection = layout.get("legendary_selection",{})
-        names = set(selection.get("names",[])) if selection.get("guild")==obj["id"] else set()
-        people = [p for p in candidates if p["name"].casefold() in names]
         with connect() as db:
+            begin_consistent_read(db)
+            if not legendary_dashboard_allowed(obj,db=db):return None
+            obj=db.execute("SELECT * FROM guilds WHERE id=%s",(obj["id"],)).fetchone()
+            candidates = legendary_candidates(obj,db=db)
+            selection = layout.get("legendary_selection",{})
+            names = set(selection.get("names",[])) if selection.get("guild")==obj["id"] else set()
+            people = [p for p in candidates if p["name"].casefold() in names]
             cache = quest_tracker.cached(db,obj["realm"],[p["name"] for p in people])
         return dict(realm=obj["realm"],candidates=candidates,selected=names,people=[
             dict(name=p["name"],classToken=p["classToken"],
@@ -750,10 +763,16 @@ def install(app, connect):
         view = bool(obj and can_view(obj))
         roster = view and (owner(obj) or roster_visible(obj))
         calendar = view and event_access(obj) and "dashboard" not in g.disabled
+        visibility=one("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(obj["id"],)) if roster else None
+        sections=set(json.loads(visibility[0])) if visibility else {"gear","character-media"}
+        gear_visible=bool(roster and (owner(obj) or "gear" in sections))
+        professions_visible=bool(roster and (owner(obj) or "professions" in sections))
+        # Own-character widgets remain available; guild cache projections require
+        # their corresponding rank grant and section visibility.
         available = dashboard_layout.available(
             calendar=calendar, characters=bool(obj and obj["approved"]),
-            gear=bool(roster and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
-            professions=bool(roster and rank_read(obj,"recipes_read")), raid_activity=bool(calendar and "signups" not in g.disabled),
+            gear=bool(gear_visible and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
+            professions=bool(professions_visible and rank_read(obj,"recipes_read")), raid_activity=bool(calendar and "signups" not in g.disabled),
             guild_activity=bool(view and event_access(obj)), legendary=legendary_dashboard_allowed(obj))
         return available, []
 
