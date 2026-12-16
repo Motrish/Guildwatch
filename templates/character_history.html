@@ -1,10 +1,12 @@
+<div class="gw-pair-grid gw-history-grid">
 <section class="panel stack"><h2>{{"Ausrüstungsverlauf"|ui}}</h2>
 <p class="muted">{{"Blizzard Armory · Beobachtungen, keine bestätigten Lootdrops. Fehlende Zwischenstände werden nicht ergänzt."|ui}}</p>
 {% set labels={'baseline':'Erster Snapshot','absent':'Nicht mehr im Snapshot','known':'Bereits beobachtetes Item','new':'Erstmals im Vergleichszeitraum beobachtet'} %}
 {% for day in gear_history %}<details class="panel"><summary>{% if day.legacy %}{{"Tagesbeobachtung (UTC)"|ui}} {{(day.stamp|stamp).split(' ')[0]}}{% else %}{{day.stamp|stamp}}{% endif %} · {{day.changes|length}} {{'Änderungen'|ui}}</summary>
 {% if day.gap %}<p class="muted">{{"Mehr als 24 Stunden zwischen gespeicherten Zuständen; Zwischenstände unbekannt."|ui}}</p>{% endif %}
 {% for change in day.changes %}<div class="module-row"><div><strong>{{change.slot|wow}}</strong><div>{{change.before.name if change.before else '–'}} → {{change.after.name if change.after else '–'}}</div><small>{{labels[change.kind]|ui}}</small></div></div>{% endfor %}</details>{% else %}<p>{{"Keine historischen Abrufe verfügbar."|ui}}</p>{% endfor %}
-<h2>{{"Charakterwerte im Verlauf"|ui}}</h2>
+</section><section class="panel stack"><h2>{{"Charakterwerte im Verlauf"|ui}}</h2>
 {% for day in stats_history %}<details class="panel"><summary>{% if day.legacy %}{{"Tagesbeobachtung (UTC)"|ui}} {{(day.stamp|stamp).split(' ')[0]}}{% else %}{{day.stamp|stamp}}{% endif %}</summary>
 {% if day.gap %}<p class="muted">{{"Mehr als 24 Stunden zwischen gespeicherten Zuständen; Zwischenstände unbekannt."|ui}}</p>{% endif %}
 {% for s in day.rows %}<div class="manage-row"><span>{{s.name|wow}}</span><span>{{s.previous if s.previous is not none else '–'}} → <strong>{{s.value}}</strong></span></div>{% endfor %}</details>{% else %}<p>{{"Keine historischen Charakterwerte."|ui}}</p>{% endfor %}</section>
+</div>

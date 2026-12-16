@@ -76,7 +76,7 @@ def fetch_item_tooltip(item_id,language):
 
 def install_assets(app,connect):
     filenames = (
-        "portal.css", "wow-tooltips.css", "wow-tooltips.js", "guild-views.js", "recipe-search.js",
+        "portal.css", "wow-tooltips.css", "wide-layout.css", "wow-tooltips.js", "guild-views.js", "recipe-search.js",
         "profile-menu.js", "raid-signup.js", "dashboard-order.js", "theme-preview.js", "raid-plan.css",
         "raid-plan.js", "setup-submit.js", "guildwatch-icon.svg", "guildwatch-logo-dark.svg",
     )
