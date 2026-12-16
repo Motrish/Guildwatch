@@ -16,3 +16,6 @@ The isolated PostgreSQL recovery panel shows the host monitor health, next regul
 
 
 Optional external backup diagnostics display restic source/verification time, duration, archive size, freshness and error state; ntfy readiness, last HTTP-accepted message and pending retries. Both remain disabled without host-only configuration. The existing read-only mount adds only external.json with strictly validated, sanitized observations. The panel cannot configure or execute external transfers, read credentials, or establish complete offsite recovery. See [Operations](OPERATIONS.md#optional-encrypted-offsite-backups-and-ntfy-alerts).
+
+
+The Disaster-Recovery-Gesamtpaket section shows the separate optional weekly bundle/rehearsal status, capture and verification times, size, duration, readable tables and asset-file count. Only allowlisted observations are read from dr.json; no path, password, snapshot identifier or content is exported. See [Disaster recovery](DISASTER_RECOVERY.md).

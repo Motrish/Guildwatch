@@ -22,7 +22,9 @@ UNITS = ("guildwatch-backup.service", "guildwatch-backup.timer",
          "guildwatch-recovery.service", "guildwatch-recovery.timer",
          "guildwatch-recovery-monitor.service", "guildwatch-recovery-monitor.timer",
          "guildwatch-offsite.service", "guildwatch-offsite.timer",
-         "guildwatch-backup-alerts.service", "guildwatch-backup-alerts.timer")
+         "guildwatch-backup-alerts.service", "guildwatch-backup-alerts.timer",
+         "guildwatch-dr.service", "guildwatch-dr.timer",
+         "guildwatch-dr-monitor.service", "guildwatch-dr-monitor.timer")
 TIMERS = tuple(name for name in UNITS if name.endswith(".timer"))
 HOST_FILES = {"scheduled-postgres-backup.py": "scripts/scheduled-postgres-backup.py",
               "scheduled-postgres-recovery.py": "scripts/scheduled-postgres-recovery.py",
@@ -31,20 +33,22 @@ HOST_FILES = {"scheduled-postgres-backup.py": "scripts/scheduled-postgres-backup
               "backup_status.py": "backup_status.py",
               "external_backup_status.py": "external_backup_status.py",
               "restic_transport.py": "restic_transport.py",
-              "external-postgres-backup.py": "scripts/external-postgres-backup.py"}
+              "external-postgres-backup.py": "scripts/external-postgres-backup.py",
+              "disaster-recovery.py": "scripts/disaster-recovery.py", "dr_status.py": "dr_status.py"}
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]*")
 SAFE_PATH = re.compile(r"/[A-Za-z0-9_./-]+")
 MAX_CONFIG = 1024 * 1024
 HEALTH = ('import json,urllib.request; assert json.load(urllib.request.urlopen('
           '"http://127.0.0.1:8080/health",timeout=3))["status"]=="ok"')
 SUPPORT = ('import backup_status as b; assert b.HISTORY_LIMIT>=256 and '
-           'callable(b.summarize_history); import recovery_status as r; assert callable(r.read_recovery_status); import external_backup_status as e; assert callable(e.read_external_status)')
+           'callable(b.summarize_history); import recovery_status as r; assert callable(r.read_recovery_status); import external_backup_status as e; assert callable(e.read_external_status); import dr_status as d; assert callable(d.read_dr_status)')
 VERIFY_STATUS = ('import os,backup_status as b; s=b.read_backup_status(); '
                  'assert os.getuid()==10001 and s["integrity"]=="verified" and '
                  'not s["error"] and s["next_scheduled_at"]>0; '
                  'import recovery_status as r; t=r.read_recovery_status(); '
                  'assert t["health"] in ("ok","running") and t["next_at"]>0 and t["last"]["status"]=="ok" and t["last"]["tables"]>0; '
-                 'import external_backup_status as e; assert e.read_external_status()["observation"]=="current"')
+                 'import external_backup_status as e; assert e.read_external_status()["observation"]=="current"; '
+                 'import dr_status as d; assert d.read_dr_status()["health"] not in ("not_configured","monitor_stale")')
 
 
 class InstallError(Exception):
@@ -467,7 +471,8 @@ class Installer:
         host_values = {"GUILDWATCH_BACKUP_CHECKOUT": str(self.checkout),
                        "GUILDWATCH_BACKUP_DIRECTORY": str(self.private),
                        "GUILDWATCH_BACKUP_STATUS_DIRECTORY": str(self.public),
-                       "COMPOSE_PROJECT_NAME": self.project}
+                       "COMPOSE_PROJECT_NAME": self.project,
+                       "GUILDWATCH_DR_UPDATER_DIRECTORY": str(self.updater)}
         new_host_env = host_environment(old_host_env, host_values)
         # Read and validate all installation sources before replacing anything.
         scripts = {name: read_file(self.checkout / path) for name, path in HOST_FILES.items()}
@@ -478,7 +483,7 @@ class Installer:
         if not (self.private / "backup-status.json").exists() and any(self.private.glob("guildwatch-*.dump")):
             raise InstallError("unmanaged_backup_collection")
         for p in self.public.iterdir():
-            if p.name not in ("status.json", "recovery.json", "external.json"):
+            if p.name not in ("status.json", "recovery.json", "external.json", "dr.json"):
                 raise InstallError("status_directory_not_dedicated")
             read_file(p)
         without_status(before, self.private, self.public, False)
@@ -537,6 +542,10 @@ class Installer:
         self.run(["/usr/bin/python3", str(self.lib / "external-postgres-backup.py"),
                   "prepare-status", "--directory", str(self.private), "--status-directory", str(self.public),
                   "--config-directory", str(self.config_dir)])
+        self.stage = "dr_status_preparation"
+        self.run(["/usr/bin/python3", str(self.lib / "disaster-recovery.py"),
+                  "prepare-status", "--directory", str(self.private), "--status-directory", str(self.public),
+                  "--config-directory", str(self.config_dir)])
         self.stage = "web_configuration"
         old_mode = stat.S_IMODE(self.envfile.stat().st_mode) if raw is not None else 0o600
         env_changed = atomic_write(self.envfile, new_env, 0o600)
@@ -569,6 +578,10 @@ class Installer:
         for timer in TIMERS:
             self.systemctl("is-active", "--quiet", timer)
             self.systemctl("is-enabled", "--quiet", timer)
+        try:
+            dr_healthy = self.systemctl("start", "guildwatch-dr-monitor.service", check=False, timeout=90).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            dr_healthy = False
         # Optional external failures must not invalidate local backup installation.
         try:
             external_healthy = self.systemctl("start", "guildwatch-backup-alerts.service", check=False, timeout=120).returncode == 0
@@ -579,7 +592,7 @@ class Installer:
         return {"status": "ok", "host_files_changed": bool(changed),
                 "compose_environment_changed": env_changed, "initial_backup_created": bool(local_check.returncode),
                 "web_recreated": not mounted, "initial_recovery_run": bool(recovery_check.returncode),
-                "external_monitor_healthy": external_healthy}
+                "external_monitor_healthy": external_healthy, "dr_monitor_healthy": dr_healthy}
 
 
 def main(argv=None):

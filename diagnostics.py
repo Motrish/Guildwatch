@@ -13,6 +13,7 @@ from security import audit
 from backup_status import read_backup_status, format_archive_size, format_duration, summarize_history
 from recovery_status import read_recovery_status, WINDOW as RECOVERY_WINDOW
 from external_backup_status import read_external_status
+from dr_status import read_dr_status
 
 COMPONENTS={"armory_worker","discord_gateway","discord_board","discord_news","discord_reminders","roster_manual","wcl_probe"}
 STATES={"ok","error","skipped","pending","imported","fresh","cooldown","budget","disabled","unconfigured","invalid","unavailable","changed","unsupported","testing","disconnected"}
@@ -130,4 +131,8 @@ def install(bp,app,connect,write_owner,read_owner):
         external["size_label"]=format_archive_size(external["archive_bytes"])
         external["duration_label"]=format_duration(external["duration_ms"] if external["verified_at"] else None)
         data["external_backup"]=external
+        dr=read_dr_status(data["now"])
+        dr["size_label"]=format_archive_size(dr["archive_bytes"])
+        dr["duration_label"]=format_duration(dr["duration_ms"] if dr["verified"] else None)
+        data["disaster_recovery"]=dr
         return render_template("portal.html",view="diagnostics",diag=data)
