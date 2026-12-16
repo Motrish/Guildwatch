@@ -306,7 +306,14 @@ def capture_config(checkout, config_dir, updater, model, labels, extra, target):
         for item in model.get(group, {}).values():
             if item.get("file"):
                 paths.append(Path(item["file"]))
-    paths += [Path(p) for p in extra]
+    for value in extra:
+        p = Path(value)
+        # Explicit extras must not smuggle arbitrary checkout or Git metadata
+        # into the private export; required Compose inputs above are separate.
+        if (not p.is_absolute() or p.resolve() != p or p == checkout
+                or checkout in p.parents or p in checkout.parents):
+            fail("configuration")
+        paths.append(p)
     paths = sorted(set(paths))
     if len(paths)>128:
         fail("configuration")

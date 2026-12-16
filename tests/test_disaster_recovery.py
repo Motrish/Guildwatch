@@ -284,6 +284,32 @@ class DisasterRecoveryTests(unittest.TestCase):
                 {"com.docker.compose.project.config_files":str(compose)},[str(updater/"failed")],
                 self.root/"config.tar")
 
+    def test_explicit_checkout_extras_refused_but_declared_compose_retained(self):
+        checkout=self.root/"checkout"
+        checkout.mkdir(mode=0o700)
+        compose=checkout/"compose.yaml"
+        compose.write_text("fixture")
+        private_git=checkout/".git"
+        private_git.mkdir(mode=0o700)
+        metadata=private_git/"config"
+        metadata.write_text("private fixture")
+        updater=self.root/"updater"
+        updater.mkdir(mode=0o700)
+        labels={"com.docker.compose.project.config_files":str(compose)}
+        for path in (metadata,checkout,compose):
+            with self.subTest(path=path), self.assertRaises(dr.DRError):
+                dr.capture_config(checkout,self.config,updater,{"services":{}},
+                    labels,[str(path)],self.root/"config.tar")
+        extra=self.root/"proxy.conf"
+        extra.write_text("fixture")
+        work=self.root/"work"
+        work.mkdir(mode=0o700)
+        dr.capture_config(checkout,self.config,updater,{"services":{}},
+            labels,[str(extra)],work/"config.tar")
+        entries=dr.scan_tar(work/"config.tar",flat=True)
+        self.assertIn("paths.json",entries)
+        self.assertEqual(len(entries),3)
+
 
     def test_live_mount_identity_and_access_must_match_compose(self):
         import copy
