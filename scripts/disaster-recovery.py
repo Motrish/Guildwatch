@@ -291,6 +291,17 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
     for name, info in services.items():
         if info and any(m["Destination"] not in expected_targets[name] for m in info.get("Mounts",[]) if m["Type"]!="tmpfs"):
             fail("configuration")
+    def named_mount(info,target):
+        matches=[m for m in info.get("Mounts",[]) if m["Destination"]==target]
+        if len(matches)!=1 or matches[0]["Type"]!="volume" or not matches[0].get("Name"):
+            fail("configuration")
+        return matches[0]["Name"]
+    shared_assets=named_mount(web,"/data")
+    shared_connection=named_mount(pg,"/run/guildwatch")
+    for name in ("guildwatch","worker","discord-bot"):
+        if services[name] and (named_mount(services[name],"/data")!=shared_assets
+                or named_mount(services[name],"/run/guildwatch")!=shared_connection):
+            fail("configuration")
     # Standard assets and DB-secret volumes only. No raw PGDATA copy.
     for info,dest in ((web,"/data"),(pg,"/run/db-secrets")):
         mounts=[m for m in info.get("Mounts",[]) if m["Destination"]==dest]
@@ -342,6 +353,9 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
     for name,info in services.items():
         current=inspect_service(compose,checkout,project,name)
         if (current and current["Id"])!=(info and info["Id"]):
+            fail("unstable")
+    for role in ("admin","app"):
+        if command(["docker","exec",pg["Id"],"cat","/run/db-secrets/"+role])!=(work/("db-"+role)).read_bytes():
             fail("unstable")
     return dict(schema=1, revision=revision, images=images, created=int(time.time()),
                 files={name:file_record(work/name) for name in sorted(REQUIRED)})
@@ -662,6 +676,14 @@ def run(directory, checkout, project, config_dir, updater, opts, conf):
             state.update(status="ok",error="",success=dict(snapshot=snapshot,created=now,verified=int(time.time()),
                          bytes=expected["bytes"],sha256=expected["sha256"],assets=len(assets),tables=tables,
                          duration_ms=(time.monotonic_ns()-started)//1000000))
+        except KeyboardInterrupt:
+            state.update(status="failed",error="interrupted")
+            try:
+                cleanup(directory)
+            except (DRError,external.ExternalError,backup.BackupError,OSError,ValueError,subprocess.SubprocessError):
+                state["error"]="cleanup"
+            external.save(directory,STATE,state)
+            raise
         except (DRError,external.ExternalError,backup.BackupError,OSError,ValueError,TypeError,KeyError,RuntimeError,tarfile.TarError,subprocess.SubprocessError) as exc:
             if isinstance(exc,DRError) and str(exc) in ERRORS:
                 stage=str(exc)

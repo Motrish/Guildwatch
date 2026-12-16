@@ -437,6 +437,10 @@ def health_inputs(destination, offsite, now):
         recovery_health=True
     dr=web_dr.read_dr_status(now,destination/"dr.json")
     dr_health=None if dr["health"] in ("disabled","running","not_configured") else dr["health"]!="ok"
+    # A configured DR monitor that has stopped is unhealthy, even before
+    # its first published result. The host monitor checks its own config.
+    if dr["health"] not in ("disabled","not_configured") and not active("guildwatch-dr-monitor.timer"):
+        dr_health=True
     return dict(backup=backup_health,recovery=recovery_health,
                 offsite=None if offsite in ("disabled","running") else offsite!="ok",dr=dr_health)
 
@@ -488,7 +492,16 @@ def monitor(directory, destination, config_dir, notify=True):
         data["alerts"]="invalid_config"
     elif alerts:
         try:
-            data.update(deliver(directory,alerts,health_inputs(destination,data["offsite"],now),now,notify))
+            states=health_inputs(destination,data["offsite"],now)
+            try:
+                dr_conf=private_json(config_dir/"dr.json")
+                if dr_conf is not None and (not isinstance(dr_conf,dict) or dr_conf.get("enabled") is not False):
+                    observed=web_dr.read_dr_status(now,destination/"dr.json")
+                    if observed["health"] in ("disabled","not_configured") or not active("guildwatch-dr-monitor.timer"):
+                        states["dr"]=True
+            except (ExternalError,backup.BackupError,OSError,ValueError,RecursionError):
+                states["dr"]=True
+            data.update(deliver(directory,alerts,states,now,notify))
         except (ExternalError,backup.BackupError,OSError,ValueError,RecursionError):
             data["alerts"]="invalid"
     data["checked_at"]=now
