@@ -227,6 +227,24 @@ try:
                 assert heading.count()==1,(name,width)
                 assert heading.locator("h1").count()==1,(name,width)
                 assert heading.locator("h1").evaluate("(e)=>getComputedStyle(e).fontSize")==page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--gw-font-h1').trim()"),(name,width)
+            # CSS-only layout: no dense packing or visual reordering of widgets.
+            grids = page.locator(".gw-widget-grid")
+            if grids.count():
+                grid=grids.first
+                expected=3 if width>=1440 else 2 if width>700 else 1
+                layout=grid.evaluate("""e=>{const s=getComputedStyle(e);return {display:s.display,columns:s.gridTemplateColumns.split(' ').length,flow:s.gridAutoFlow,order:[...e.querySelectorAll('[data-dashboard-widget]')].map(c=>getComputedStyle(c).order)}}""")
+                assert layout["columns"]==expected,(name,width,layout)
+                assert layout["display"]==("grid" if width>700 else "block"),(name,width,layout)
+                assert all(x=="0" for x in layout["order"]) and "dense" not in layout["flow"],(name,width,layout)
+            if width>=1024:
+                for grid in page.locator(".gw-pair-grid").all():
+                    assert grid.evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2,(name,width)
+            if width>=1440 and page.locator(".loot-columns").count():
+                assert page.locator(".loot-columns").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==3,(name,width)
+            if width>=1720 and page.locator(".talent-builds").count():
+                assert page.locator(".talent-builds").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2,(name,width)
+            if width>=1024 and page.locator(".gw-event-fields").count():
+                assert page.locator(".gw-event-fields").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2,(name,width)
             if visual_dir and capture:
                 page.screenshot(path=str(Path(visual_dir)/f"audit-{name}-{width}.png"),full_page=True,animations="disabled")
         for width in (320,390,768,1280,1536):
@@ -382,7 +400,7 @@ try:
             assert not twink.is_visible()
             visit("/guild/g1/modules/loot")
             columns=page.locator(".loot-columns").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")
-            assert columns==(1 if mobile else 2),(width,columns)
+            assert columns==(1 if mobile else 3 if width>=1440 else 2),(width,columns)
             visit("/guild/g1/recipes")
             assert page.get_by_text("Kupfer verhütten",exact=False).first.is_visible()
             assert page.locator(".profession-heading").count()==1
@@ -482,7 +500,7 @@ try:
                     ("/settings/my-characters",True),("/settings/admin/appearance",True)]
         for audit_width in (1920, 2560):
             page.set_viewport_size({"width":audit_width,"height":1080})
-            for path,compact in wide_paths:
+            for path,compact in (audit_paths if audit_width==1920 else wide_paths):
                 response=page.goto(origin+path)
                 assert response and response.ok,(audit_width,path,response.status if response else None)
                 page.wait_for_load_state("networkidle")
