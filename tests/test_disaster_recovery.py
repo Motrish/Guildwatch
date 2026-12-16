@@ -262,8 +262,21 @@ class DisasterRecoveryTests(unittest.TestCase):
             positive.assert_not_called()
             self.assertNotEqual(negative.call_args.kwargs["extra_env"]["PGPASSWORD"],password)
         with patch.object(dr,"_command",side_effect=subprocess.CalledProcessError(2,["psql"])), patch.object(dr,"command",return_value=b"guildwatch") as positive:
-            dr.verify_role_password("b"*64,"guildwatch",password)
+            dr.verify_role_password("b"*64,"guildwatch",password,"172.22.0.2")
             self.assertEqual(positive.call_args.kwargs["extra_env"]["PGPASSWORD"],password)
+            self.assertIn("172.22.0.2",positive.call_args.args[0])
+
+    def test_source_database_host_requires_private_compose_network(self):
+        model={"networks":{"database":{"name":"fixture_database","internal":True}}}
+        pg={"NetworkSettings":{"Networks":{"fixture_database":{"IPAddress":"172.22.0.2"}}}}
+        self.assertEqual(dr.source_db_host(model,pg),"172.22.0.2")
+        pg["NetworkSettings"]["Networks"]["fixture_database"]["IPAddress"]="127.0.0.1"
+        with self.assertRaises(dr.DRError):
+            dr.source_db_host(model,pg)
+        pg["NetworkSettings"]["Networks"]["fixture_database"]["IPAddress"]="172.22.0.2"
+        model["networks"]["database"]["internal"]=False
+        with self.assertRaises(dr.DRError):
+            dr.source_db_host(model,pg)
 
     def test_bounded_small_command_output(self):
         import sys

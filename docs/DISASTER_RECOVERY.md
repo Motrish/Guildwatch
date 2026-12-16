@@ -24,7 +24,7 @@ The DR job takes the existing updater lock while capturing and the local backup 
 | --- | --- |
 | database.dump | New logical PostgreSQL dump (roles recreated separately), including session secret, guild/API credentials, OAuth/configuration tables |
 | assets.tar | Contents of the standard shared /data volume, regular files/directories only |
-| db-admin, db-app | Exact PostgreSQL role password files; both tested against the original DB and the isolated restored cluster |
+| db-admin, db-app | Exact PostgreSQL role password files; both tested against the original DB via its internal Compose network address and the isolated restored cluster via mandatory SCRAM loopback authentication |
 | compose.json | Private rendered Compose model for review; may contain credentials |
 | configuration.tar | Active Compose files, file-backed Compose inputs, checkout .env if present, backup.env, ntfy.json, dr.json, provisioned updater verification public key, explicitly selected extra files; numbered files and private paths.json |
 | source.tar | Exact tracked source at the reviewed checkout revision |

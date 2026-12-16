@@ -6,6 +6,7 @@ import secrets
 import signal
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import os
 import pwd
@@ -350,10 +351,28 @@ def inspect_service(compose, checkout, project, service):
     return info
 
 
-def verify_role_password(pg, user, password):
+def source_db_host(model, pg):
+    # The upstream image may allow trust for loopback in existing clusters.
+    # Connect from inside the DB container to its private Compose network
+    # address so the same host-authentication rules as application TCP apply.
+    network=model.get("networks",{}).get("database",{})
+    name=network.get("name")
+    networks=pg.get("NetworkSettings",{}).get("Networks",{})
+    if not name or network.get("internal") is not True or set(networks)!={name}:
+        fail("configuration")
+    try:
+        addr=ipaddress.IPv4Address(networks[name].get("IPAddress",""))
+    except (ValueError,TypeError):
+        fail("configuration")
+    if addr.is_loopback or addr.is_unspecified or addr.is_multicast or addr.is_link_local:
+        fail("configuration")
+    return str(addr)
+
+
+def verify_role_password(pg, user, password, host="127.0.0.1"):
     if user not in ("postgres", "guildwatch") or not SECRET.fullmatch(password.encode("ascii")):
         fail("configuration")
-    args=["docker","exec","-e","PGPASSWORD",pg,"psql","-X","-w","-h","127.0.0.1",
+    args=["docker","exec","-e","PGPASSWORD",pg,"psql","-X","-w","-h",host,
           "-U",user,"-d","guildwatch","-Atqc","SELECT current_user"]
     # A succeeding positive control alone also succeeds with a trust HBA.
     # A deliberately incorrect independent password must be rejected.
@@ -366,6 +385,7 @@ def verify_role_password(pg, user, password):
     except subprocess.CalledProcessError:
         pass
     else:
+        print(json.dumps({"dr_check":"password_negative_control_failed"}),file=sys.stderr)
         fail("configuration")
     if command(args,extra_env={"PGPASSWORD":password},timeout=15).strip().decode()!=user:
         fail("configuration")
@@ -457,7 +477,12 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
             expected=command(compose+["config","--hash",name],cwd=checkout).decode().split()
             if expected != [name,info["Config"]["Labels"].get("com.docker.compose.config-hash")]:
                 fail("configuration")
-    verify_live_mounts(model, services)
+    try:
+        verify_live_mounts(model, services)
+        db_host=source_db_host(model,pg)
+    except (DRError,KeyError,ValueError,TypeError):
+        print(json.dumps({"dr_check":"capture_storage_or_network"}),file=sys.stderr)
+        raise
     def capture_cmd(name,args,**kwargs):
         with (work/name).open("xb") as f:
             command(args,output=f,**kwargs)
@@ -480,7 +505,7 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
     # Verify both captured credential files still authenticate to the source.
     for user,role in (("postgres","admin"),("guildwatch","app")):
         value=(work/("db-"+role)).read_bytes().strip().decode("ascii")
-        verify_role_password(pg["Id"],user,value)
+        verify_role_password(pg["Id"],user,value,db_host)
     write_json(work/"compose.json",model)
     capture_config(checkout,config_dir,updater,model,web["Config"]["Labels"],extra,work/"configuration.tar")
     capture_cmd("source.tar",["git","archive","--format=tar",revision],cwd=checkout)
@@ -658,7 +683,9 @@ def rehearse(directory, restored, manifest, assets):
         return cid
     try:
         pg=create(["--name",pgname,"--network","none","--env","POSTGRES_PASSWORD",
-                   "--env","POSTGRES_HOST_AUTH_METHOD=scram-sha-256",manifest["images"]["postgres"]],
+                   "--env","POSTGRES_HOST_AUTH_METHOD=scram-sha-256",
+                   "--env","POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust",
+                   manifest["images"]["postgres"]],
                   {"POSTGRES_PASSWORD":password})
         command(["docker","start",pg])
         for _ in range(90):
