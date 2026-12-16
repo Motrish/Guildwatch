@@ -74,19 +74,42 @@ def current_config(gid):
 def active(c):
     return c and c["approved"] and c["enabled"]
 
-def publication_allowed(c,key):
+def publication_allowed(c,key,*,db=None):
     if not active(c):return False
     import rank_permissions
+    if db is None:
+        with connect() as conn:
+            begin_consistent_read(conn)
+            return publication_allowed(c,key,db=conn)
+    # Validate binding and enablement in the same snapshot as the policy.
+    from discord_support import link_guild
+    if link_guild(db,c["server_id"])!=c["guild_id"]:return False
+    return rank_permissions.publication_allowed(db,c["guild_id"],key)
+
+def publication_target(c,key,field,event_id=None):
+    """Last local check before an external Discord write; no network under DB lock."""
+    if not active(c):return False
     with connect() as db:
-        return rank_permissions.publication_allowed(db,c["guild_id"],key)
+        begin_consistent_read(db)
+        named_rows(db)
+        current=db.execute("""SELECT d.*,g.realm,g.name,g.timezone,g.approved,
+            EXISTS(SELECT 1 FROM disabled_modules m WHERE m.guild_id=g.id AND m.module='signups') AS signup_disabled,
+            EXISTS(SELECT 1 FROM disabled_modules m WHERE m.guild_id=g.id AND m.module='loot') AS loot_disabled
+            FROM discord_config d JOIN guilds g ON g.id=d.guild_id WHERE d.guild_id=%s""",(c["guild_id"],)).fetchone()
+        if not current or not publication_allowed(current,key,db=db):return False
+        if any(current[k]!=c[k] for k in ("server_id",field,"realm","name","timezone")):return False
+        if field=="raid_channel" and any(current[k]!=c[k] for k in ("participant_names","signup_disabled")):return False
+        if field=="news_channel" and (not current["event_news" if key=="events_read" else "loot_news"] or (key=="loot_read" and current["loot_disabled"])):return False
+        if event_id is not None and db.execute("SELECT 1 FROM hidden_events WHERE guild_id=%s AND event_id=%s",(c["guild_id"],event_id)).fetchone():return False
+        return True
 
 
 def events(c):
-    if not publication_allowed(c,"events_read"):return []
     gid=c["guild_id"]
     today = dt.datetime.now(ZoneInfo(c["timezone"])).date()
     with connect() as db:
         begin_consistent_read(db)
+        if not publication_allowed(c,"events_read",db=db):return []
         row = snapshot_record(db, c["realm"], c["name"])
         hidden = {event_id for event_id, in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=%s", (gid,))}
         data = json.loads(row[0]) if row else {"events": []}
@@ -100,9 +123,11 @@ def events(c):
             attach_main_context(db, gid, visible)
         return visible
 def loot(c):
-    if not publication_allowed(c,"loot_read"):return []
-    row=one("SELECT payload FROM guild_view_data WHERE guild_id=%s AND module='loot'",(c["guild_id"],))
-    return json.loads(row["payload"]) if row else []
+    with connect() as db:
+        begin_consistent_read(db)
+        if not publication_allowed(c,"loot_read",db=db):return []
+        row=db.execute("SELECT payload FROM guild_view_data WHERE guild_id=%s AND module='loot'",(c["guild_id"],)).fetchone()
+        return json.loads(row[0]) if row else []
 def time_stamp(value,c):
     return int(dt.datetime.fromisoformat(value).replace(tzinfo=ZoneInfo(c["timezone"])).timestamp())
 def plain(s,limit=250):
@@ -571,7 +596,7 @@ class GuildsyncBot(discord.Client):
         q=recipe_question(message.content)
         if q and self.permit_lookup(message.author.id):
             result=await self.search(c,q,message.author.id)
-            if not publication_allowed(current_config(c["guild_id"]),"recipes_read"):return
+            if not publication_target(c,"recipes_read","recipe_channel"):return
             await message.reply(result,mention_author=False,allowed_mentions=MENTIONS)
     async def channel(self,c,field):
         value=c.get(field,"")
@@ -622,10 +647,13 @@ class GuildsyncBot(discord.Client):
                     if existing.author.id==self.user.id:
                         # Only clear reactions on our own tracked raid messages.
                         await clear_raid_reactions(existing,self.user)
+                        if not publication_target(c,"events_read","raid_channel",e["id"]):return
                         if unchanged:continue
                         msg=await existing.edit(embed=embed,allowed_mentions=MENTIONS,view=SignupBoard(self) if interactive else None)
                 except discord.NotFound:pass
-            if msg is None:msg=await channel.send(embed=embed,allowed_mentions=MENTIONS,view=SignupBoard(self) if interactive else None)
+            if msg is None:
+                if not publication_target(c,"events_read","raid_channel",e["id"]):return
+                msg=await channel.send(embed=embed,allowed_mentions=MENTIONS,view=SignupBoard(self) if interactive else None)
             write("INSERT INTO discord_raid_posts VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT(guild_id,event_id) DO UPDATE SET server_id=excluded.server_id,channel_id=excluded.channel_id,message_id=excluded.message_id,fingerprint=excluded.fingerprint",(gid,e["id"],c["server_id"],str(channel.id),str(msg.id),fingerprint))
         if verify:self.board_verified[gid]=time.monotonic()
     async def sync_news(self,c,upcoming):
@@ -667,11 +695,15 @@ class GuildsyncBot(discord.Client):
                 try:
                     latest=current_config(gid)
                     if not active(latest) or not publication_allowed(latest,"events_read" if kind=="event" else "loot_read") or latest["news_channel"]!=channel_id or latest["server_id"]!=c["server_id"] or not latest["event_news" if kind=="event" else "loot_news"]:return
+                    key_scope="events_read" if kind=="event" else "loot_read"
+                    event_id=e["id"] if kind=="event" else None
+                    if not publication_target(c,key_scope,"news_channel",event_id):return
                     me=channel.guild.me
                     if attachment and me is not None and channel.permissions_for(me).attach_files:
                         try:
                             await channel.send(embed=embed,file=attachment,allowed_mentions=MENTIONS)
                         except discord.Forbidden:
+                            if not publication_target(c,key_scope,"news_channel",event_id):return
                             embed.set_image(url=None)
                             await channel.send(embed=embed,allowed_mentions=MENTIONS)
                     else:
@@ -701,6 +733,7 @@ class GuildsyncBot(discord.Client):
             if not current:continue
             t=lambda value:translate_ui(value,c.get("language","de"))
             embed=discord.Embed(title="⏰ "+t("Raid-Erinnerung:")+" "+plain(e["title"],220),description=f"{t('Beginn')} <t:{start}:R> · <t:{start}:F>\n[{t('Termin in Guildwatch')}]({BASE}/guild#{e['id']})",color=0xc6a568)
+            if not publication_target(c,"events_read","raid_channel",e["id"]):return
             await channel.send(embed=embed,allowed_mentions=MENTIONS)
             write("INSERT INTO discord_seen VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",(gid,"reminder",channel_id,key))
     @tasks.loop(seconds=30)
