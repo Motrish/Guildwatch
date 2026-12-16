@@ -27,6 +27,7 @@ def load(name, path):
 
 external = load("external", HERE / "external-postgres-backup.py")
 backup = external.backup
+dr_status = external.shared("dr_status")
 MAX_BYTES = 8 * 1024**3
 MAX_FILES = 100000
 MAX_CONFIG = 1024 * 1024
@@ -155,6 +156,8 @@ def scan_tar(path, destination=None, *, flat=False):
                         fail("verify")
                     digest.update(data)
                     if out:
+                        if shutil.disk_usage(target.parent).free < 512*1024**2 + len(data):
+                            fail("verify")
                         out.write(data)
                     remaining -= len(data)
             records[name] = {"bytes": member.size, "sha256": digest.hexdigest()}
@@ -346,7 +349,17 @@ def unpack(package, destination):
     for name in ("db-admin","db-app"):
         if records[name]["bytes"] not in (64,65) or not SECRET.fullmatch((destination/name).read_bytes()):
             fail("verify")
-    assets=scan_tar(destination/"assets.tar")
+    asset_dir=destination/"assets-verified"
+    asset_dir.mkdir(mode=0o700)
+    assets=scan_tar(destination/"assets.tar",asset_dir)
+    # Re-encode validated regular files; do not hand original tar dialect or
+    # PAX metadata to another extractor.
+    if shutil.disk_usage(destination).free < (destination/"assets.tar").stat().st_size+512*1024**2:
+        fail("verify")
+    with tarfile.open(destination/"assets-safe.tar","x") as archive:
+        for p in sorted(asset_dir.rglob("*")):
+            archive.add(p,arcname=str(p.relative_to(asset_dir)),recursive=False)
+    shutil.rmtree(asset_dir)
     config=destination/"config-verified"
     config.mkdir(mode=0o700)
     configuration=scan_tar(destination/"configuration.tar",config,flat=True)
@@ -491,7 +504,7 @@ def rehearse(directory, restored, manifest, assets):
                    {"GUILDWATCH_DATABASE_URL":"postgresql://guildwatch:"+app_password+"@127.0.0.1/guildwatch"})
         command(["docker","start",web])
         # Only the already validated regular-file archive reaches tar; no host extraction.
-        with (restored/"assets.tar").open("rb") as f:
+        with (restored/"assets-safe.tar").open("rb") as f:
             command(["docker","exec","-i",web,"tar","-C","/data","--no-same-owner","--no-same-permissions","-xf","-"],stdin=f)
         check=restored/"assets-restored.tar"
         with check.open("xb") as f:
@@ -631,7 +644,6 @@ def run(directory, checkout, project, config_dir, updater, opts, conf):
 
 
 def observe(directory, config_dir, now):
-    import dr_status
     result=dr_status.blank()
     result["checked_at"]=now
     try:
@@ -651,7 +663,11 @@ def observe(directory, config_dir, now):
                               assets=s["assets"],tables=s["tables"],duration_ms=s["duration_ms"])
             if state["status"]=="running":
                 if not backup.operation_running(directory,LOCK):
-                    result.update(health="failed",error="interrupted")
+                    latest=read_state(directory,int(time.time()))
+                    if latest==state:
+                        result.update(health="failed",error="interrupted")
+                    else:
+                        result.update(health="not_run",error="")
                 elif now-state["attempt_at"]>4*3600:
                     result["health"]="overdue"
             if state["status"]=="ok" and now-s["created"]>8*86400:
@@ -690,6 +706,8 @@ def main():
         else:
             destination=backup.public_directory(args.status_directory or os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"],directory)
             result=observe(directory,args.config_directory,int(time.time()))
+            if not dr_status.valid(result,int(time.time())):
+                fail("verify")
             external.save(destination,"dr.json",result,0o644)
             if args.action=="check" and result["health"] not in ("disabled","ok","running"):
                 fail(result["health"])

@@ -38,6 +38,7 @@ recovery = load("scheduled_recovery", HERE / "scheduled-postgres-recovery.py")
 web_backup = shared("backup_status")
 web_recovery = shared("recovery_status")
 public = shared("external_backup_status")
+web_dr = shared("dr_status")
 transport = shared("restic_transport")
 OFFSITE_STATE = "offsite-state.json"
 ALERT_STATE = "backup-alert-state.json"
@@ -47,9 +48,9 @@ RESTIC = "/usr/bin/restic"
 MAX_AGE = 8 * 3600
 TIMEOUT = 45 * 60
 REMINDER = 86400
-COMPONENTS = ("backup", "recovery", "offsite")
+COMPONENTS = ("backup", "recovery", "offsite", "dr")
 MESSAGES = {"backup": "Local PostgreSQL backup", "recovery": "Isolated PostgreSQL restore rehearsal",
-            "offsite": "Encrypted offsite PostgreSQL backup"}
+            "offsite": "Encrypted offsite PostgreSQL backup", "dr": "Disaster recovery package and rehearsal"}
 
 
 class ExternalError(Exception):
@@ -434,8 +435,10 @@ def health_inputs(destination, offsite, now):
     recovery_health=None if r["health"]=="running" else r["health"]!="ok"
     if not active("guildwatch-recovery.timer") or not active("guildwatch-recovery-monitor.timer"):
         recovery_health=True
+    dr=web_dr.read_dr_status(now,destination/"dr.json")
+    dr_health=None if dr["health"] in ("disabled","running","not_configured") else dr["health"]!="ok"
     return dict(backup=backup_health,recovery=recovery_health,
-                offsite=None if offsite in ("disabled","running") else offsite!="ok")
+                offsite=None if offsite in ("disabled","running") else offsite!="ok",dr=dr_health)
 
 
 def deliver(directory, conf, states, now, notify):
@@ -443,7 +446,7 @@ def deliver(directory, conf, states, now, notify):
         data=read_alerts(directory,now,conf)
         pending=[]
         for component in COMPONENTS:
-            failed=states[component]
+            failed=states.get(component)
             old=data["delivered"].get(component)
             if failed is None:
                 continue
