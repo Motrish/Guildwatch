@@ -70,7 +70,7 @@ def verified_candidates(db,gid,uid):
         (gid,now-43200,now)).fetchone()
     if not row:return None
     parts=row[0].split(":")
-    if len(parts)<3 or parts[0]!="Forever":return None
+    if len(parts)!=4 or parts[0]!="Forever" or parts[1] not in ("EU","US"):return None
     region=parts[1].lower()
     try:
         roster=json.loads(row[1])
@@ -82,16 +82,20 @@ def verified_candidates(db,gid,uid):
             by_id[p["id"]]=p
     except (ValueError,TypeError):return None
     candidates=[]
-    for cid,slug,key in db.execute("""SELECT c.character_id,c.slug,b.character_key
+    # Inspect every known account character in the guild, not only rows that
+    # already have a fresh claim. A missing/stale lower-rank claim must never
+    # promote the account to the privileges of its remaining officer alt.
+    for cid,slug,verified,key,claimed_uid in db.execute("""SELECT c.character_id,c.slug,c.verified,b.character_key,q.user_id
         FROM bnet_characters c JOIN bnet_identity i ON i.user_id=c.user_id
-        JOIN bnet_claims b ON b.user_id=c.user_id AND b.region=c.region AND b.character_id=c.character_id
-        JOIN character_claims q ON q.guild_id=b.guild_id AND q.character_key=b.character_key AND q.user_id=b.user_id
-        WHERE b.guild_id=%s AND c.user_id=%s AND c.region=%s AND c.verified>%s AND c.verified<=%s""",
-        (gid,uid,region,now-43200,now)):
+        LEFT JOIN bnet_claims b ON b.user_id=c.user_id AND b.region=c.region AND b.character_id=c.character_id AND b.guild_id=%s
+        LEFT JOIN character_claims q ON q.guild_id=b.guild_id AND q.character_key=b.character_key AND q.user_id=b.user_id
+        WHERE c.user_id=%s AND c.region=%s""",(gid,uid,region)):
         p=by_id.get(cid)
-        if p and p.get("slug")==slug and isinstance(p.get("name"),str) and p["name"].casefold()==key:
-            if not valid_rank(p.get("rank")):return None
-            candidates.append((key,p["rank"]))
+        if p is None:continue
+        if not (now-43200<verified<=now and key and claimed_uid==uid and p.get("slug")==slug
+                and isinstance(p.get("name"),str) and p["name"].casefold()==key and valid_rank(p.get("rank"))):
+            return None
+        candidates.append((key,p["rank"]))
     if not candidates:return None
     main=db.execute("SELECT character_key FROM bnet_main WHERE guild_id=%s AND user_id=%s",(gid,uid)).fetchone()
     # Main selection is self-service. Never let switching to an officer
