@@ -36,6 +36,7 @@ class NativeSchemaTests(unittest.TestCase):
                     with backend.connect() as db:
                         self.assertEqual(db.execute("SELECT expires,max_uses,use_count,closed FROM guild_keys WHERE guild_id='upgrade-g'").fetchone(),(9999999999,5,2,1))
                         self.assertEqual(db.execute("SELECT count(*) FROM rank_permission_revisions").fetchone()[0],0)
+                        db.execute("DELETE FROM guild_keys WHERE guild_id='upgrade-g'")
                         db.execute("DELETE FROM guilds WHERE id='upgrade-g'")
                     with backend.connect() as db:
                         self.assertEqual(db.execute("SELECT value FROM portal_config WHERE name='upgrade-fixture'").fetchone()[0], 'preserved')
