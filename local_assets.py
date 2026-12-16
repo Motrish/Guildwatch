@@ -22,6 +22,10 @@ _lock=threading.Lock()
 _failed={}
 _last_trim=0
 
+# Exact, independently identified Forever client artwork. Do not allow arbitrary
+# paths or third-party hosts. No credentials or character data are sent here.
+FOREVER_STAFF_ART="https://assets.wow-forever.gg/icons/7957679.png"
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
 _opener=build_opener(NoRedirect())
@@ -32,6 +36,7 @@ def allowed_source(url):
     try:p=urlsplit(url)
     except ValueError:return False
     if p.scheme!="https" or p.fragment:return False
+    if url==FOREVER_STAFF_ART:return True
     if p.netloc=="wow.zamimg.com" and not p.query:
         return bool(re.fullmatch(r"/images/wow/(?:icons/large/[a-z0-9_]{1,100}|talents/backgrounds/classic/[0-9]{1,4})\.jpg",p.path))
     if p.netloc=="render.worldofwarcraft.com" and not p.query:
@@ -97,10 +102,29 @@ def trim_cache(cache):
 def unavailable(app,url):
     if "/character/" in url and url.startswith("https://render.worldofwarcraft.com/"):
         return Response(status=404)
-    return app.send_static_file("icon-fallback.svg")
+    response=app.send_static_file("icon-fallback.svg")
+    response.headers["X-Guildwatch-Asset"]="fallback"
+    return response
 
-def serve_image(app,url,legacy=None):
-    if not allowed_source(url):return Response(status=404)
+def named_icon_sources(name):
+    """Same original texture on two existing approved image hosts."""
+    if not isinstance(name,str) or not re.fullmatch(r"[a-z0-9_]{1,100}",name) or name=="inv_misc_questionmark":
+        return ()
+    return ("https://wow.zamimg.com/images/wow/icons/large/"+name+".jpg",
+            "https://render.worldofwarcraft.com/forever/icons/56/"+name+".jpg")
+
+def serve_candidates(app,urls,legacy=None):
+    """Prefer available cached originals; try at most four approved sources."""
+    candidates=list(dict.fromkeys(u for u in urls if allowed_source(u)))[:4]
+    for allow_fetch in (False,True):
+        for index,url in enumerate(candidates):
+            result=serve_image(app,url,legacy=legacy if index==0 else None,
+                               fallback=False,allow_fetch=allow_fetch)
+            if result is not None:return result
+    return unavailable(app,candidates[0] if candidates else "")
+
+def serve_image(app,url,legacy=None,*,fallback=True,allow_fetch=True):
+    if not allowed_source(url):return Response(status=404) if fallback else None
     cache=cache_dir()
     key=hashlib.sha256(url.encode()).hexdigest()
     file=cache/(key+".png")
@@ -117,7 +141,7 @@ def serve_image(app,url,legacy=None):
     if legacy is not None and legacy.is_file():
         try:return send_file(legacy,mimetype="image/jpeg",max_age=86400)
         except OSError:pass
-    if not app.testing and time.monotonic()>=_failed.get(key,0) and _lock.acquire(timeout=1):
+    if allow_fetch and not app.testing and time.monotonic()>=_failed.get(key,0) and _lock.acquire(timeout=1):
         try:
             if not fresh() and time.monotonic()>=_failed.get(key,0):
                 try:
@@ -137,7 +161,7 @@ def serve_image(app,url,legacy=None):
                     _failed[key]=time.monotonic()+300
         finally:_lock.release()
     result=cached()
-    return result if result is not None else unavailable(app,url)
+    return result if result is not None else unavailable(app,url) if fallback else None
 
 def purge_discord_avatar(discord_id, avatar):
     # Best-effort exact cache keys only. Authorization below prevents a
@@ -159,7 +183,7 @@ def install_local_assets(app,connect):
         try:url=base64.urlsafe_b64decode(token+"="*(-len(token)%4)).decode("ascii")
         except (ValueError,UnicodeError):return Response(status=404)
         if url.startswith("https://cdn.discordapp.com/avatars/"):
-            match=re.fullmatch(r"/avatars/([0-9]{17,20})/((?:a_)?[0-9a-f]{32})\\.png",urlsplit(url).path)
+            match=re.fullmatch(r"/avatars/([0-9]{17,20})/((?:a_)?[0-9a-f]{32})\.png",urlsplit(url).path)
             if not match or not allowed_source(url):
                 return Response(status=404)
             with connect() as db:

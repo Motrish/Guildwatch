@@ -4,7 +4,7 @@ import json, time, re, hmac, hashlib
 from urllib.parse import urlsplit
 from urllib.request import Request
 from flask import abort, jsonify, url_for
-from local_assets import local_asset_url, serve_image
+from local_assets import local_asset_url, serve_candidates, named_icon_sources, FOREVER_STAFF_ART
 from armory import _opener, log
 from armory_v2 import obj, arr, label, number, static_data, identity, STAT_LABELS
 
@@ -180,10 +180,20 @@ def icon_url(raw):
     if p.scheme!="https" or p.netloc!="render.worldofwarcraft.com" or p.query or p.fragment:return ""
     if not re.fullmatch(r"/(?:forever(?:-(?:eu|us))?|eu|us)/icons/(?:18|36|56|64|128)/[a-zA-Z0-9_-]{1,120}\.(?:jpg|jpeg|png|webp)",p.path):return ""
     return raw
+# Exact texture names from Forever spell records (not illustrative icons).
+SPELL_ICON_NAMES={1279507:"ability_druid_focusedgrowth",1282595:"trade_engineering",1296149:"spell_frost_wisp"}
+STAFF_ITEM_IDS=frozenset((266151,266152,266153))
+
+def real_icon_url(value):
+    url=icon_url(value)
+    if not url:return ""
+    stem=urlsplit(url).path.rsplit("/",1)[-1].rsplit(".",1)[0].lower()
+    return "" if stem in ("inv_misc_questionmark","questionmark") else url
+
 def clean_icon(data):
     for asset in arr(data.get("assets"),10):
         if obj(asset).get("key") in ("icon","icon-56","icon-raw"):
-            value=icon_url(asset.get("value"))
+            value=real_icon_url(asset.get("value"))
             if value:return {"url":value}
     raise ValueError("No valid media URL")
 def clean_quest_detail(data):
@@ -246,8 +256,28 @@ def install_ui_assets(app,connect):
         path=f"/data/wow/quest/{id}" if kind=="quest" else f"/data/wow/media/{kind}/{id}"
         data=static_data(connect,region,key,path,parser,app.testing,budget_prefix="armory-ui-budget",maximum=60)
         if kind=="quest":return jsonify(data or dict(name="",lines=[],zone=""))
-        if data and icon_url(data.get("url")):return serve_image(app,data["url"])
+        candidates=[]
+        primary=real_icon_url(data.get("url")) if isinstance(data,dict) else ""
+        if primary:candidates.append(primary)
         if kind=="item":
-            with connect() as db:row=db.execute("SELECT icon FROM item_catalog WHERE id=%s",(id,)).fetchone()
-            if row and re.fullmatch(r"[a-z0-9_]{1,100}",row[0]) and row[0]!="inv_misc_questionmark":return serve_image(app,"https://wow.zamimg.com/images/wow/icons/large/"+row[0]+".jpg")
-        return app.send_static_file("icon-fallback.svg")
+            # Never mistake a generic question-mark catalog entry for original art.
+            if id in STAFF_ITEM_IDS:candidates.append(FOREVER_STAFF_ART)
+            with connect() as db:
+                row=db.execute("SELECT icon FROM item_catalog WHERE id=%s",(id,)).fetchone()
+                names=[row[0]] if row else []
+                for table in ("item_tooltips","item_tooltips_en"):
+                    cached=db.execute("SELECT payload FROM "+table+" WHERE id=%s",(id,)).fetchone()
+                    if cached:
+                        try:
+                            value=json.loads(cached[0])
+                            if isinstance(value,dict) and value.get("id")==id:names.append(value.get("icon"))
+                        except (ValueError,TypeError):pass
+            for name in names:candidates.extend(named_icon_sources(name))
+        elif id in SPELL_ICON_NAMES:
+            candidates.extend(named_icon_sources(SPELL_ICON_NAMES[id]))
+        if primary:
+            # Try the exact filename on the existing alternate CDN for named
+            # textures only, not a guessed mapping for numeric file IDs.
+            name=urlsplit(primary).path.rsplit("/",1)[-1].rsplit(".",1)[0].lower()
+            if not name.isdecimal():candidates.extend(named_icon_sources(name))
+        return serve_candidates(app,candidates)

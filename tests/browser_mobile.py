@@ -334,7 +334,12 @@ try:
             assert page.locator(".tracker-meter progress").first.get_attribute("value")=="3"
             assert page.locator(".tracker-raid-row").count()==3
             assert page.locator(".tracker-raid-row").first.locator(".tracker-complete").count()==1
-            assert page.locator(".tracker-node img").evaluate_all("(els)=>els.every(e=>e.complete && e.naturalWidth>0)")
+            # A 200 SVG question mark is not a successful original raster.
+            for src in set(page.locator(".tracker-page .tracker-art").evaluate_all("(els)=>els.map(e=>e.getAttribute('src'))")):
+                assert src.startswith(("/assets/armory/","/assets/wow/","/assets/local/")),src
+                image=page.request.get(base+src)
+                assert image.ok and image.headers.get("content-type","").startswith("image/png") and image.headers.get("x-guildwatch-asset")!="fallback",(src,image.status,image.headers)
+                assert image.body().startswith(b"\x89PNG\r\n\x1a\n"),src
             layout=page.locator(".tracker-path").evaluate("(e)=>[...e.children].map(n=>({x:n.offsetLeft,y:n.offsetTop}))")
             assert all(b["x"]>a["x"] and b["y"]==a["y"] for a,b in zip(layout,layout[1:])),(width,layout)
             grid=page.locator(".tracker-detail-grid").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")
