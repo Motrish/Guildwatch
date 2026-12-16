@@ -1263,6 +1263,33 @@ def install(app, connect):
         return profile_href(objs[gid],name)
     @app.context_processor
     def profile_links():return dict(profile_href=profile_href,profile_href_id=profile_href_id,can_manage=can_manage)
+    def character_scope(db,gid,key):
+        """One snapshot for current actor, roster, profile, and section policy."""
+        from armory_v2 import SECTIONS
+        obj,user,privileged,visible=read_guild_context(db,gid)
+        if not visible or not read_rank_section(db,obj,user,privileged,"characters_read",True):abort(404)
+        roster=armory_roster(obj,refresh=False,require_character=True,db=db)
+        if not roster:abort(404)
+        person=next((p for p in roster["characters"] if p["name"].casefold()==key),None)
+        if not person:abort(404)
+        uid=user["id"] if user else None
+        own=bool(user and member_of(db,gid,uid) and db.execute(
+            "SELECT 1 FROM bnet_claims WHERE guild_id=%s AND character_key=%s AND user_id=%s",(gid,key,uid)).fetchone())
+        if own and rank_permissions.revision(db,gid):
+            own=rank_permissions.verified_character(db,gid,uid,key)
+        visibility=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,)).fetchone()
+        public=set(json.loads(visibility[0])) if visibility else {"gear","character-media"}
+        permitted=set(SECTIONS)|{"gear"} if privileged or own else set(public)
+        recipes=db.execute("SELECT visible FROM recipe_visibility WHERE guild_id=%s",(gid,)).fetchone()
+        if not (read_rank_section(db,obj,user,privileged,"recipes_read",recipes and recipes[0]) or
+                (own and rank_permissions.allows(db,gid,uid,"recipes_read") is not False)):
+            permitted.discard("professions")
+        if "quests" in permitted:permitted.add("quests/completed")
+        else:permitted.discard("quests/completed")
+        loot=db.execute("SELECT visible FROM guild_view_visibility WHERE guild_id=%s AND module='loot'",(gid,)).fetchone()
+        loot_allowed=not db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='loot'",(gid,)).fetchone() and read_rank_section(db,obj,user,privileged,"loot_read",loot and loot[0])
+        return obj,roster,person,privileged,own,public,permitted,loot_allowed
+
     @bp.get("/guild/<gid>/character/<path:name>")
     @bp.get("/guild/character/<path:name>")
     def character_page(name,gid=None):
@@ -1270,27 +1297,20 @@ def install(app, connect):
         if len(name)>200:abort(404)
         obj=guild(gid)
         if not rank_read(obj,"characters_read"):abort(404)
-        roster=armory_roster(obj,refresh=request.args.get("tab")!="history",require_character=True)
-        if not roster:abort(404)
-        person=next((p for p in roster["characters"] if p["name"].casefold()==name.casefold()),None)
-        if not person:abort(404)
-        group=next((x for x in roster["groups"] if person["name"].casefold() in {p["name"].casefold() for p in [x["main"]]+x["twinks"]}),None)
-        key=person["name"].casefold()
-        privileged=owner(obj)
+        # The optional upstream refresh must not hold an open transaction.
+        if request.args.get("tab")!="history" and (worker_mode()!="external" or g.site_id!=gid):
+            if can_view(obj) and (owner(obj) or roster_visible(obj)):
+                from battlenet import refresh_roster
+                refresh_roster(connect,obj,app.testing)
+        key=name.casefold()
         with connect() as db:
-            own = bool(g.user and member_of(db,gid,g.user["id"]) and db.execute(
-                "SELECT 1 FROM bnet_claims WHERE guild_id=%s AND character_key=%s AND user_id=%s",
-                (gid,key,g.user["id"])).fetchone())
-        loot_rows = loot_history(obj,person["name"]) if "loot" not in g.disabled and (privileged or module_visible(obj,"loot")) else []
-        # Optional Blizzard API is consulted only for an authorized visible profile.
+            begin_consistent_read(db)
+            scope=character_scope(db,gid,key)
+            obj,roster,person,privileged,own,public,permitted,loot_allowed=scope
+            loot_rows=loot_history(obj,person["name"],db=db) if loot_allowed else []
+        group=next((x for x in roster["groups"] if key in {p["name"].casefold() for p in [x["main"]]+x["twinks"]}),None)
         from armory import equipment
         from armory_v2 import SECTIONS, section_data, history, attach_layouts, record_stats, stat_history, equipment_layout
-        visibility=one("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,))
-        permitted=set(SECTIONS)|{"gear"} if privileged or own else set(json.loads(visibility["public_sections"])) if visibility else {"gear","character-media"}
-        if not (privileged or recipes_visible(obj) or (own and rank_read(obj,"recipes_read"))):permitted.discard("professions")
-        # Completed quest data is controlled by the same quest visibility setting.
-        if "quests" in permitted:permitted.add("quests/completed")
-        else:permitted.discard("quests/completed")
         tab=request.args.get("tab","gear")
         if tab=="quests/completed" and "quests" in permitted:return redirect(url_for("portal.character_page",gid=gid,name=person["name"],tab="quests"))
         tabs=[("gear","Übersicht")]+[(k,v) for k,v in SECTIONS.items() if k in permitted and k not in ("character-media","quests/completed")]
@@ -1300,7 +1320,7 @@ def install(app, connect):
         if tab not in dict(tabs):abort(404)
         gear=equipment(connect,obj["realm"],person["name"],person.get("classToken",""),testing=app.testing) if tab=="gear" and "gear" in permitted else dict(items=[],url="",message="Ausrüstung nicht freigegeben.",stamp=0)
         media=section_data(connect,obj["realm"],person["name"],"character-media",app.testing) if tab=="gear" and "character-media" in permitted else None
-        detail=section_data(connect,obj["realm"],person["name"],tab,app.testing) if tab in SECTIONS and (tab!="professions" or privileged or own or (visibility and "professions" in json.loads(visibility["public_sections"]))) else None
+        detail=section_data(connect,obj["realm"],person["name"],tab,app.testing) if tab in SECTIONS and (tab!="professions" or privileged or own or "professions" in public) else None
         from armory_ui import filter_stats, reputation_groups, merge_professions, grouped_quests
         d=detail["data"] if detail else {}
         compact_stats=filter_stats(d.get("rows",[]),person.get("classToken",""),person.get("role",""),person.get("specialization","")) if tab=="statistics" else []
@@ -1326,7 +1346,7 @@ def install(app, connect):
         if tab in ("attunement","legendary"):
             # Profile access is already checked. Other characters are offered only
             # if the same quest visibility setting allows their tracker pages.
-            tracker_switch = sorted((p["name"] for p in roster["characters"] if privileged or (visibility and "quests" in json.loads(visibility["public_sections"])) or p["name"]==person["name"]),key=str.casefold)
+            tracker_switch = sorted((p["name"] for p in roster["characters"] if privileged or "quests" in public or p["name"]==person["name"]),key=str.casefold)
             active = section_data(connect,obj["realm"],person["name"],"quests",app.testing)
             tracker = (quest_tracker.attunement(obj["realm"],quest_completed,active) if tab=="attunement"
                        else quest_tracker.legendary(quest_completed,active))
@@ -1345,6 +1365,11 @@ def install(app, connect):
         if tab=="history":
             from character_history import compare
             gear_history,stats_history=compare(connect,obj["realm"],person["name"])
+        # External/cache work can take time. Fail closed if its authorization or
+        # identity context changed before releasing the collected response.
+        with connect() as db:
+            begin_consistent_read(db)
+            if character_scope(db,gid,key)!=scope:abort(404)
         return render_template("portal.html",view="character",quest_tracker=tracker,tracker_raids=tracker_raids,tracker_switch=tracker_switch,compact_stats=compact_stats,reputation_groups=reputations,merged_profs=merged_profs,character_professions=character_professions,quest_completed=quest_completed,active_quests=active_quests,completed_quests=completed_quests,armory_tab=tab,armory_tabs=tabs,armory_detail=detail,armory_media=media,gear_history=gear_history,stats_history=stats_history,gear_layout=equipment_layout(gear["items"]),guild=obj,person=person,group=group,character_loot=sorted(loot_rows,key=lambda v:-v["timestamp"])[:30],gear=gear,own_claim=own,manage=privileged)
     @bp.get("/guild/<gid>/roles")
     @bp.get("/settings/roles")
