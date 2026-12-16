@@ -4,7 +4,7 @@
  --gw-space-1:4px;--gw-space-2:8px;--gw-space-3:12px;--gw-space-4:16px;--gw-space-5:20px;--gw-space-6:24px;
  --gw-radius-sm:6px;--gw-radius-control:8px;--gw-radius-card:12px;--gw-radius-hero:16px;
  --gw-font-xs:11px;--gw-font-sm:13px;--gw-font-body:15px;--gw-font-h3:18px;--gw-font-h2:22px;--gw-font-h1:32px;
- --gw-page-width:2560px;--gw-page-gutter:20px;--gw-control-height:42px;--gw-compact-height:34px;--gw-card-padding:20px;--gw-grid-gap:16px;
+ --gw-page-width:1920px;--gw-page-gutter:20px;--gw-control-height:42px;--gw-compact-height:34px;--gw-card-padding:20px;--gw-grid-gap:16px;
  --gw-table-padding-y:10px;--gw-table-padding-x:12px;
  --gw-row-hover:color-mix(in srgb,var(--text) 5%,transparent);
  --gw-row-selected:color-mix(in srgb,var(--gold) 9%,var(--surface-inset));

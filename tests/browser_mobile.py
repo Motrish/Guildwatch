@@ -218,7 +218,7 @@ try:
                         meta:document.querySelector('meta[name="theme-color"]')?.content};
             }""")
             assert all(math.isfinite(metrics[k]) for k in ("max","gutter","main")),(name,width,metrics)
-            assert metrics["max"]==2560 and metrics["gutter"]==(12 if metrics["viewport"]<=700 else 20),(name,width,metrics)
+            assert metrics["max"]==1920 and metrics["gutter"]==(12 if metrics["viewport"]<=700 else 20),(name,width,metrics)
             assert metrics["scroll"]<=metrics["viewport"]+1,(name,width,metrics)
             assert abs(metrics["main"]-min(metrics["max"],metrics["viewport"]-2*metrics["gutter"]))<=2,(name,width,metrics)
             assert metrics["meta"].lower()==metrics["topbar"].lower(),(name,width,metrics)
@@ -474,13 +474,13 @@ try:
                 assert response and response.ok,(audit_width,path,response.status if response else None)
                 page.wait_for_load_state("networkidle")
                 audit_page(page,"installed-"+re.sub(r"[^a-zA-Z0-9]+","-",path).strip("-"),audit_width,compact)
-        # Wide desktop contract: retain the same container and no page-level overflow.
+        # Full HD and above-cap desktop: verify fluid growth and the centered width cap.
         wide_paths=[("/dashboard",True),("/guild/roster",True),("/guild/recipes",True),
                     ("/guild/month?month=2099-12",True),("/guild/modules/loot",True),
                     ("/guild/character/VeryLongMainCharacterName%20Example?tab=gear",False),
                     ("/guild/character/VeryLongTwinkCharacterName%20Example?tab=legendary",False),
                     ("/settings/my-characters",True),("/settings/admin/appearance",True)]
-        for audit_width in (1920,2560,3440):
+        for audit_width in (1920, 2560):
             page.set_viewport_size({"width":audit_width,"height":1080})
             for path,compact in wide_paths:
                 response=page.goto(origin+path)
