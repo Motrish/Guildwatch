@@ -4,6 +4,7 @@ The shared tokens in `static/portal.css` apply to all palettes, including OAuth 
 
 | Area | Standard |
 | --- | --- |
+| Page layout | Shared fluid container: maximum 2560 CSS px, 20 px side gutters on desktop, 12 px at or below 700 px. Preserve intentional local form and text widths. |
 | Spacing | 4 / 8 / 12 / 16 / 20 / 24 px |
 | Typography | Body 15 px, controls/tables 13 px, headings 32 / 22 / 18 px; smaller mobile headings |
 | Controls | 42 px desktop, 44 px mobile, 34 px compact desktop controls |
@@ -14,7 +15,7 @@ The shared tokens in `static/portal.css` apply to all palettes, including OAuth 
 
 Preserve class and item-quality colors, Warcraft artwork, talent coordinates, branded Discord controls and game tooltip palettes. Compact specialization editing and drag/drop raid groups remain feature-specific. No new external assets or dependencies.
 
-Regression coverage: `tests/browser_mobile.py` checks computed component styles, responsive widths and theme preview in addition to existing functional tests.
+Regression coverage: `tests/browser_mobile.py` checks computed component styles, responsive widths (including 1920, 2560 and 3440 px) and theme preview in addition to existing functional tests.
 
 ## Information density
 
