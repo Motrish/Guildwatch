@@ -1,6 +1,7 @@
 {% from "action_icons.html" import action_icon %}
 {% from 'portal_components.html' import character_ref with context %}
-<section class="panel stack"><p class="eyebrow">{{guild.name}}</p><h1>{{"Raidaufstellung planen"|ui}} · {{event.title}}</h1>
+<header class="guild-heading compact-page-heading"><div><p class="eyebrow">{{guild.name}}</p><h1>{{"Raidaufstellung planen"|ui}} · {{event.title}}</h1></div></header>
+<section class="panel stack">
 <details class="context-help"><summary>{{'Hinweise'|ui}}</summary><p>{{"Die Aufstellung ist ein separater Vorschlag. Spielerantworten und gewählte Spezialisierungen bleiben unverändert."|ui}}</p></details>
 <p>{{"Plätze 1–40, 0 = Ersatzbank. Leeres Feld = nicht eingeplant."|ui}}</p>
 {% if plan_stale %}<p class="notice">{{"Veröffentlichte Aufstellung ist veraltet und wird nicht angezeigt. Bitte erneut prüfen und veröffentlichen."|ui}}</p>{% endif %}

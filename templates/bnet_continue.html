@@ -1,13 +1,13 @@
 {% from "action_icons.html" import action_icon %}
 <!doctype html>
-<html lang="{{ui_language}}">
+<html lang="{{ui_language}}" data-theme="{{preferences.get('theme','classic')}}" style="{{theme_style}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
+  <meta name="referrer" content="no-referrer"><meta name="theme-color" content="{{theme_palette.get(preferences.get('theme','classic'),theme_palette['classic'])['topbar']}}">
   <title>Weiter zu Battle.net · Guildwatch</title>
-  <link rel="stylesheet" href="{{url_for('static',filename='portal.css')}}">
-  <script src="{{url_for('static',filename='bnet-continue.js')}}" defer></script>
+  <link rel="stylesheet" href="{{url_for('static',filename='portal.css',v=asset_version('portal.css'))}}">
+  <script src="{{url_for('static',filename='bnet-continue.js',v=asset_version('bnet-continue.js'))}}" defer></script>
 </head>
 <body>
 <main class="wrap">
