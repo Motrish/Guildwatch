@@ -2,7 +2,9 @@
 
 ## Release status
 
-Activation is deliberately locked (HTTP 409) and this pull request stays draft.
+Activation is deliberately locked (HTTP 409). PR #180 was merged at eeb28a7;
+push CI #993 passed 428 tests and five jobs. Integration is not activation.
+See [activation gates and recovery](RANK_PERMISSION_ACTIVATION.md) for the next release decision.
 Database migration 0005 creates storage only. Native PostgreSQL tests activate
 policies directly in isolated schemas; this does not authorize production activation.
 The baseline at 4b1bb2e passed Server CI #965 (416 tests); this audit changes
