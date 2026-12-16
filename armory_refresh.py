@@ -1,4 +1,5 @@
-from database import named_rows, database_errors
+from database import named_rows, database_errors, begin_consistent_read
+from rank_permissions import legendary_watchlist_allowed
 from blizzard_config import configured_for, settings_for
 """Refresh the configured single-guild Armory cache even without page visits."""
 import os
@@ -119,10 +120,11 @@ def refresh_once(connect):
     from localization import region_locale, locale_key
     selected = set()
     with connect() as db:
-        for payload, in db.execute("SELECT payload FROM dashboard_layout WHERE version=1"):
+        begin_consistent_read(db)
+        for uid,payload in db.execute("SELECT user_id,payload FROM dashboard_layout WHERE version=1"):
             try:
                 preference = json.loads(payload).get("legendary_selection",{})
-                if preference.get("guild")==gid:
+                if preference.get("guild")==gid and legendary_watchlist_allowed(db,gid,uid):
                     selected.update(selected_names(preference.get("names")))
             except (ValueError,TypeError,AttributeError):
                 continue
@@ -142,7 +144,23 @@ def refresh_once(connect):
                 if now-fetched>=21600 and now-attempted>=900:
                     eligible.append((attempted,fetched,char["name"]))
     if eligible:
-        section_data(connect,realm,min(eligible)[2],"quests/completed",background=True)
+        name=min(eligible)[2]
+        with connect() as db:
+            begin_consistent_read(db)
+            # Recheck selection, guild binding, and policy before external I/O.
+            allowed=False
+            current=db.execute("""SELECT 1 FROM bnet_rosters r JOIN guilds g ON g.id=r.guild_id
+                JOIN portal_config p ON p.name='site_guild' AND p.value=g.id
+                WHERE g.id=%s AND g.approved=1 AND r.enabled=1 AND r.fetched=%s""",(gid,snapshot["exportedAt"])).fetchone()
+            if current:
+                for uid,payload in db.execute("SELECT user_id,payload FROM dashboard_layout WHERE version=1"):
+                    try:
+                        preference=json.loads(payload).get("legendary_selection",{})
+                        if preference.get("guild")==gid and name.casefold() in selected_names(preference.get("names")) and legendary_watchlist_allowed(db,gid,uid):
+                            allowed=True
+                            break
+                    except (ValueError,TypeError,AttributeError):continue
+        if allowed:section_data(connect,realm,name,"quests/completed",background=True)
     from recipe_assets import refresh_recipe_products
     refresh_recipe_products(connect)
 

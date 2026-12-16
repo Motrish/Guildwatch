@@ -12,7 +12,7 @@ button.wow-ref:focus-visible,a.wow-ref:focus-visible{outline:2px solid var(--gol
 .wow-ref strong{min-width:0;overflow-wrap:anywhere}.wow-ref:hover strong{text-decoration:underline;text-underline-offset:3px}
 .craft-ref{flex:1;align-self:stretch}.craft-ref .craft-title{flex:1}.craft-count{margin-left:auto;white-space:nowrap;min-width:25px;text-align:right}.craft-chevron{width:12px;text-align:center}
 .name-with-icon{display:inline-flex;align-items:center;gap:8px;vertical-align:middle;min-width:0}
-.class-icon-empty{display:block;width:20px;height:20px;flex:0 0 20px;border:1px solid #514332;border-radius:3px;box-sizing:border-box;background:#251f16;color:#9c8b70;text-align:center;font-size:13px;line-height:18px}
+.class-icon-empty{display:block;width:20px;height:20px;flex:0 0 20px;border:1px solid var(--border-strong);border-radius:var(--gw-radius-sm);box-sizing:border-box;background:var(--surface-inset);color:var(--muted);text-align:center;font-size:13px;line-height:18px}
 .roster-table td{vertical-align:middle;padding:var(--gw-table-padding-y) var(--gw-table-padding-x)}.roster-table th:first-child{width:42%}
 .twink-row td:first-child{padding-left:32px}.player{align-items:center;flex-wrap:wrap}
 .prof-link{align-items:center;gap:9px}.module-row{align-items:center}
@@ -38,7 +38,7 @@ button.wow-ref:focus-visible,a.wow-ref:focus-visible{outline:2px solid var(--gol
   .craft-search button,.craft-search .secondary{grid-column:auto}
 }
 @media(max-width:700px){
-  .wrap{width:calc(100% - 24px);max-width:100%}
+  .wrap{max-width:100%}
   .topbar{position:relative;z-index:10}
   .topbar nav{display:flex;flex-direction:row;align-items:center;gap:8px;min-height:62px;padding:8px 0}
   .brand{gap:7px;font-size:19px;letter-spacing:.5px;min-width:0}
@@ -56,7 +56,7 @@ button.wow-ref:focus-visible,a.wow-ref:focus-visible{outline:2px solid var(--gol
   .mobile-guild-nav nav a{min-height:44px;padding:8px;display:flex;align-items:center;border:1px solid transparent;border-radius:6px;color:var(--text);font-size:14px;overflow-wrap:anywhere}
   .mobile-guild-nav nav a.selected{border-color:var(--gold);background:var(--gw-row-selected);color:var(--gold)}
   .hero,.guild-hero{margin:12px 0 20px;padding:28px 14px;border-radius:12px}
-  .hero h1{font-size:clamp(28px,8vw,42px)}.guild-heading{margin:18px 0 12px}
+  .hero h1{font-size:clamp(28px,8vw,42px)}
   .panel,.form-card,.guild-card{padding:var(--gw-card-padding);border-radius:var(--gw-radius-card)}
   .section-title{flex-wrap:wrap;gap:8px;margin:18px 0 12px}
   .section-title>*,.manage-row>*,.event-heading,.module-info,.guild-card>div,.name-with-icon,.wow-ref{min-width:0;max-width:100%;overflow-wrap:anywhere}
@@ -67,7 +67,7 @@ button.wow-ref:focus-visible,a.wow-ref:focus-visible{outline:2px solid var(--gol
   .event-header{padding:14px;gap:10px}.event-heading h3{font-size:20px}.event-body{padding:14px}
   .actions{gap:8px}.actions .btn{flex:1 1 140px}
   .btn,button:not(.wow-ref):not(.talent-node){min-height:var(--gw-control-height);padding:var(--gw-space-2) var(--gw-space-3)}
-  input:not([type=checkbox]),select,textarea{font-size:16px;min-width:0;max-width:100%}
+  input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px;min-width:0;max-width:100%}
   .inline,.search{align-items:stretch;gap:8px}.inline label{min-width:0;flex:1 1 100%}
   .inline button,.inline .btn{align-self:stretch;flex:1 1 100%}.search input{min-width:0}
   .checks label{min-height:42px}.checks input{flex-shrink:0;width:20px;height:20px}

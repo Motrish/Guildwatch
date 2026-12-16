@@ -240,7 +240,7 @@ def install_ui_assets(app,connect):
     def armory_ui_context():return dict(armory_asset_url=asset_url)
     @app.get("/assets/armory/<region>/<kind>/<int:id>/<sig>")
     def armory_ui_asset(region,kind,id,sig):
-        if region not in ("eu","us") or kind not in ("item","spell","quest") or not 0<id<=2147483647 or not hmac.compare_digest(sig,signature(region,kind,id)):abort(404)
+        if region not in ("eu","us") or kind not in ("item","spell","quest") or not 0<id<=2147483647 or len(sig)!=64 or not sig.isascii() or not hmac.compare_digest(sig,signature(region,kind,id)):abort(404)
         key=f"ui-{kind}-{id}"
         parser=clean_quest_detail if kind=="quest" else clean_icon
         path=f"/data/wow/quest/{id}" if kind=="quest" else f"/data/wow/media/{kind}/{id}"

@@ -1,4 +1,5 @@
-from database import named_rows
+from database import named_rows, begin_consistent_read
+import rank_permissions
 """Private verified-character wishlists; no inferred BiS rankings."""
 import json
 import time
@@ -26,7 +27,7 @@ def catalog(db,q):
         records=db.execute("SELECT * FROM item_catalog WHERE lower(name) LIKE lower(%s) ESCAPE '\\' OR lower(english) LIKE lower(%s) ESCAPE '\\' ORDER BY name,id LIMIT 50",(term,term))
     return [item_catalog_row(row) for row in records]
 
-def install(bp,connect,write_user):
+def install(bp,connect,write_user,session_record):
     @bp.route("/guild/<gid>/wishlist/<path:name>",methods=["GET","POST"])
     @bp.route("/guild/wishlist/<path:name>",methods=["GET","POST"])
     def wishlist_page(name,gid=None):
@@ -35,8 +36,19 @@ def install(bp,connect,write_user):
             gid = g.site_id
         if not g.user or g.site_id!=gid or len(name)>200:abort(404)
         with connect() as db:
+            if request.method=="POST":
+                user=write_user(db)
+            else:
+                begin_consistent_read(db)
+                user=session_record(db)
+            if not user:abort(403)
             named_rows(db)
-            user=write_user(db) if request.method=="POST" else g.user
+            site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+            if not site or site[0]!=gid:abort(404)
+            # Personal wishes are not shared guild loot; the character grant
+            # gates the character-scoped UI, and verified ownership is mandatory.
+            if rank_permissions.allows(db,gid,user["id"],"characters_read") is False:abort(404)
+            if rank_permissions.revision(db,gid) and not rank_permissions.verified_character(db,gid,user["id"],name.casefold()):abort(404)
             p=allowed_character(db,gid,user["id"],name)
             if not p:abort(404)
             obj=db.execute("SELECT * FROM guilds WHERE id=%s AND approved=1",(gid,)).fetchone()

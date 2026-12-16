@@ -164,4 +164,9 @@ def install_assets(app,connect):
         return PROF_ICONS.get(value,FALLBACK)
     @app.template_filter("quality_color")
     def quality_color(value):
-        return QUALITY.get(value,QUALITY[1])
+        # Page text follows the selected palette; game-style tooltip artwork
+        # retains the original rarity colors on its fixed dark background.
+        from flask import g, has_request_context
+        from theme_config import accessible_class_color
+        theme=getattr(g,"preferences",{}).get("theme","classic") if has_request_context() else "classic"
+        return accessible_class_color(theme,QUALITY.get(value,QUALITY[1]))

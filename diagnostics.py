@@ -1,4 +1,4 @@
-from database import named_rows, database_errors, json_array_select
+from database import named_rows, database_errors, json_array_select, begin_consistent_read
 """Bounded administrator diagnostics. Never persist raw exceptions or credentials."""
 import json
 import time
@@ -89,7 +89,7 @@ def collect(db,gid):
         budget_used=int(budget[0]) if budget else 0,budget_reset=(now//60+1)*60,
         next_tick=max(now,int(tick[0])+60) if tick else 0,manual_after=states.get("roster_manual",{}).get("attempted",0)+60)
 
-def install(bp,app,connect,write_owner):
+def install(bp,app,connect,write_owner,read_owner):
     @bp.route("/admin/diagnostics",methods=["GET","POST"])
     @bp.route("/settings/admin/diagnostics",methods=["GET","POST"])
     def system_diagnostics():
@@ -109,6 +109,8 @@ def install(bp,app,connect,write_owner):
             report(connect,"roster_manual",result if result in STATES else "error",g.site_id)
             return redirect(url_for("portal.system_diagnostics"),code=303)
         with connect() as db:
+            begin_consistent_read(db)
+            read_owner(db,g.site_id,admin_only=True)
             data=collect(db,g.site_id)
         data["backup"]=read_backup_status(data["now"])
         data["backup"]["size_label"]=format_archive_size(data["backup"]["archive_bytes"])

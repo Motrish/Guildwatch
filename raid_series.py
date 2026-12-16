@@ -3,7 +3,7 @@ import datetime as dt
 import hashlib
 import json
 import secrets
-from database import named_rows, raid_write_lock, begin_raid_write, snapshot_payload, update_snapshot
+from database import named_rows, raid_write_lock, begin_raid_write, begin_consistent_read, snapshot_payload, update_snapshot
 import time
 from zoneinfo import ZoneInfo
 from flask import abort, g, redirect, render_template, request, url_for
@@ -97,26 +97,30 @@ def run(should_continue,logger,connect,limit):
             if not should_continue():return
             time.sleep(1)
 
-def install(bp,app,connect,manage,write_owner):
+def install(bp,app,connect,manage,write_owner,read_owner):
     @bp.route("/guild/<gid>/series",methods=["GET","POST"])
     @bp.route("/guild/events/series",methods=["GET","POST"])
     def raid_series_page(gid=None):
         if gid is None:
             if not g.site_id: abort(404)
             gid = g.site_id
-        obj=manage(gid,"events")
+        obj=manage(gid,"events_series")
         if g.site_id!=gid or not obj["approved"]:abort(404)
         def page(db,obj,preview=None,draft=None):
             data=snapshot(db,obj)
             sources=[e for e in data["events"] if e.get("source")=="web" and e["id"].startswith("web-")]
             return render_template("portal.html",view="raid_series",guild=obj,series_rows=rows(db,gid),series_sources=sources,series_preview=preview,series_draft=draft)
         if request.method=="GET":
-            with connect() as db:return page(db,obj)
+            with connect() as db:
+                begin_consistent_read(db)
+                obj=read_owner(db,gid,permission="events_series")
+                if not obj["approved"]:abort(404)
+                return page(db,obj)
         action=request.form.get("action")
         if action not in ("preview","save","stop"):abort(400)
         with connect() as db:
             raid_write_lock(db)
-            obj=write_owner(db,gid,"event.series."+action,permission="events")
+            obj=write_owner(db,gid,"event.series."+action,permission="events_series")
             if g.site_id!=gid or not obj["approved"]:abort(404)
             sid=request.form.get("series","")
             old=next((x for x in rows(db,gid) if x["id"]==sid),None)

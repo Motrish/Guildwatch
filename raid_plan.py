@@ -2,7 +2,7 @@
 import hashlib
 from raid_signup import guest_plan_key
 import json
-from database import named_rows, raid_write_lock
+from database import named_rows, raid_write_lock, begin_consistent_read
 import time
 from flask import abort, g, redirect, render_template, request, url_for
 from characters import SELECTABLE_SPECS, canonical_spec
@@ -122,14 +122,14 @@ def attach(db,gid,events):
             plan=published(db,gid,e)
             if plan is not None:e["publishedPlan"]=plan
 
-def install(bp,connect,manage,write_owner,read_data,find_event):
+def install(bp,connect,manage,write_owner,read_data,find_event,read_owner):
     @bp.route("/guild/<gid>/events/plan",methods=["GET","POST"])
     @bp.route("/guild/events/plan",methods=["GET","POST"])
     def raid_plan_page(gid=None):
         if gid is None:
             if not g.site_id: abort(404)
             gid = g.site_id
-        obj=manage(gid,"events")
+        obj=manage(gid,"events_plan")
         if g.site_id!=gid or not obj["approved"] or "signups" in g.disabled:abort(404)
         eid=request.args.get("id","") if request.method=="GET" else request.form.get("id","")
         with connect() as db:
@@ -137,8 +137,11 @@ def install(bp,connect,manage,write_owner,read_data,find_event):
                 action=request.form.get("action")
                 if action not in ("save","publish","unpublish"):abort(400)
                 raid_write_lock(db)
-                obj=write_owner(db,gid,"event.plan."+action,permission="events")
-                if not obj["approved"] or db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='signups'",(gid,)).fetchone():abort(404)
+                obj=write_owner(db,gid,"event.plan."+action,permission="events_plan")
+            else:
+                begin_consistent_read(db)
+                obj=read_owner(db,gid,permission="events_plan")
+            if not obj["approved"] or db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='signups'",(gid,)).fetchone():abort(404)
             event=find_event(read_data(db,obj),eid)
             if not event:abort(404)
             answers=signups(db,gid,eid)
