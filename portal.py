@@ -454,16 +454,25 @@ def install(app, connect):
         sql="SELECT visible FROM raid_role_visibility WHERE guild_id=%s"
         row=db.execute(sql,(obj["id"],)).fetchone() if db is not None else one(sql,(obj["id"],))
         return bool(row and row["visible"])
-    def read_event_context(db,gid):
-        """Resolve session, guild and policy in the same snapshot as event data."""
+    def read_guild_context(db,gid):
+        """Resolve the current session and guild membership in the caller's snapshot."""
         named_rows(db)
         user=session_record(db)
         obj=db.execute("SELECT * FROM guilds WHERE id=%s",(gid,)).fetchone()
         if not obj:abort(404)
         privileged=bool(user and (user["admin"] or user["id"]==obj["owner"]))
         visible=privileged or (obj["approved"] and (obj["visibility"] in ("public","unlisted") or (user and member_of(db,gid,user["id"]))))
+        return obj,user,privileged,visible
+
+    def read_event_context(db,gid):
+        obj,user,privileged,visible=read_guild_context(db,gid)
         allowed=visible and rank_permissions.allows(db,gid,user["id"] if user else None,"events_read") is not False
         return obj,user,privileged,allowed
+
+    def read_rank_section(db,obj,user,privileged,key,legacy):
+        if privileged:return True
+        decision=rank_permissions.allows(db,obj["id"],user["id"] if user else None,key)
+        return bool(legacy) if decision is None else decision
 
     def snapshot(obj, privileged=False, *, manage_web_events=False, db=None):
         if db is None:
@@ -975,18 +984,21 @@ def install(app, connect):
         roster=armory_roster(obj)
         return render_template("portal.html",view="overview",guild=obj,data=data,roster=roster,manage=owner(obj))
 
-    def loot_history(obj, character=None):
-        row = one("SELECT payload FROM guild_view_data WHERE guild_id=%s AND module='loot'",(obj["id"],))
+    def loot_history(obj, character=None, *, db=None):
+        if db is None:
+            with connect() as conn:
+                begin_consistent_read(conn)
+                return loot_history(obj,character,db=conn)
+        named_rows(db)
+        row = db.execute("SELECT payload FROM guild_view_data WHERE guild_id=%s AND module='loot'",(obj["id"],)).fetchone()
         values = json.loads(row["payload"]) if row else []
         values = [entry for entry in values if entry.get("itemId") and
                   (character is None or entry["character"].casefold() == character.casefold())]
         item_ids = sorted({entry["itemId"] for entry in values if type(entry["itemId"]) is int})
         items = {}
         if item_ids:
-            with connect() as db:
-                named_rows(db)
-                query = "SELECT id,name,english,icon,quality FROM item_catalog WHERE id IN (SELECT CAST(value AS BIGINT) FROM (" + json_array_select(db) + ") AS ids)"
-                items = {item["id"]: item_catalog_row(item) for item in db.execute(query, (json.dumps(item_ids),))}
+            query = "SELECT id,name,english,icon,quality FROM item_catalog WHERE id IN (SELECT CAST(value AS BIGINT) FROM (" + json_array_select(db) + ") AS ids)"
+            items = {item["id"]: item_catalog_row(item) for item in db.execute(query, (json.dumps(item_ids),))}
         return [
             dict(v,itemName=items.get(v["itemId"],{}).get("name","Item #"+str(v["itemId"])),
                  icon=items.get(v["itemId"],{}).get("icon",FALLBACK),
@@ -1004,12 +1016,18 @@ def install(app, connect):
         from armory_v2 import guild_equipment_changes
         from battlenet import cached_roster
         q = request.args.get("q","").strip()[:150]
+        from contextlib import nullcontext
         with connect() as db:
+            begin_consistent_read(db)
+            obj,user,privileged,visible=read_guild_context(db,gid)
+            legacy=db.execute("SELECT visible FROM guild_view_visibility WHERE guild_id=%s AND module='loot'",(gid,)).fetchone()
+            if not visible or not read_rank_section(db,obj,user,privileged,"loot_read",legacy and legacy[0]):abort(404)
+            if db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='loot'",(gid,)).fetchone():abort(404)
             roster = cached_roster(db,gid)
-        values = loot_history(obj)
-        gear_visibility = one("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,))
-        if owner(obj) or not gear_visibility or "gear" in json.loads(gear_visibility["public_sections"]):
-            values.extend(guild_equipment_changes(connect,obj["realm"],roster))
+            values = loot_history(obj,db=db)
+            gear_visibility=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,)).fetchone()
+            if privileged or not gear_visibility or "gear" in json.loads(gear_visibility[0]):
+                values.extend(guild_equipment_changes(lambda:nullcontext(db),obj["realm"],roster))
         words = q.casefold().split()
         filtered = [v for v in values if all(word in (
             v["character"]+" "+v["itemName"]+" "+str(v["itemId"])
@@ -1093,15 +1111,24 @@ def install(app, connect):
         prof=request.args.get("profession","")[:10]
         char=request.args.get("character","").strip()[:200]
         fragment=request.args.get("recipe_results")=="1"
-        roster=armory_roster(obj,refresh=not fragment)
-        metadata={p["name"].casefold():p for p in roster["characters"]} if roster else {}
+        # Refresh outside the read transaction; then recheck the complete
+        # recipe/roster/section policy in the snapshot used for cached data.
+        if not fragment and (worker_mode() != "external" or g.site_id != gid):
+            if owner(obj) or roster_visible(obj):
+                from battlenet import refresh_roster
+                refresh_roster(connect,obj,app.testing)
+        from contextlib import nullcontext
         from armory_v2 import cached_guild_professions, search_guild_recipes
-        av=one("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,))
-        show_armory = owner(obj) or (av and "professions" in json.loads(av["public_sections"]))
-        armory_profiles = (
-            cached_guild_professions(connect,obj["realm"],roster["characters"])
-            if show_armory and roster else []
-        )
+        with connect() as db:
+            begin_consistent_read(db)
+            obj,user,privileged,visible=read_guild_context(db,gid)
+            legacy=db.execute("SELECT visible FROM recipe_visibility WHERE guild_id=%s",(gid,)).fetchone()
+            if not visible or not read_rank_section(db,obj,user,privileged,"recipes_read",legacy and legacy[0]):abort(404)
+            roster=armory_roster(obj,refresh=False,db=db)
+            metadata={p["name"].casefold():p for p in roster["characters"]} if roster else {}
+            av=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,)).fetchone()
+            show_armory=privileged or (av and "professions" in json.loads(av[0]))
+            armory_profiles=cached_guild_professions(lambda:nullcontext(db),obj["realm"],roster["characters"]) if show_armory and roster else []
         from recipe_assets import refresh_catalog, load_resolver, profession_name
         from wow_assets import refresh_items
         if armory_profiles and not fragment and not app.testing and worker_mode() == "embedded":
@@ -1194,27 +1221,23 @@ def install(app, connect):
             if p and main:p["main"]=main["name"] if p is not main else ""
         return characters
 
-    def armory_roster(obj,refresh=True,*,require_character=False):
-        if not can_view(obj) or not (owner(obj) or roster_visible(obj)):
-            return None
+    def armory_roster(obj,refresh=True,*,require_character=False,db=None):
         from battlenet import refresh_roster, roster_snapshot
-        # The dedicated worker owns scheduled imports for the configured
-        # single guild. Avoid blocking page reads on upstream refreshes.
-        # Legacy/embedded mode and explicit manual imports remain unchanged.
-        if refresh and (worker_mode() != "external" or g.site_id != obj["id"]):
-            refresh_roster(connect,obj,app.testing)
-        with connect() as db:
-            begin_consistent_read(db)
-            current,user,privileged,visible=read_event_context(db,obj["id"])
-            decision=rank_permissions.allows(db,obj["id"],user["id"] if user else None,"roster_read")
-            legacy=db.execute("SELECT visible FROM roster_visibility WHERE guild_id=%s",(obj["id"],)).fetchone()
-            guild_visible=privileged or (current["approved"] and (current["visibility"] in ("public","unlisted") or (user and member_of(db,obj["id"],user["id"]))))
-            if not guild_visible or not (privileged or (bool(legacy and legacy[0]) if decision is None else decision)):return None
-            if require_character and rank_permissions.allows(db,obj["id"],user["id"] if user else None,"characters_read") is False:return None
-            imported = roster_snapshot(db,obj["id"])
-            if not imported:
+        if db is None:
+            if not can_view(obj) or not (owner(obj) or roster_visible(obj)):
                 return None
-            characters = apply_main_links(db,obj["id"],[dict(p,main="") for p in imported["characters"]])
+            if refresh and (worker_mode() != "external" or g.site_id != obj["id"]):
+                refresh_roster(connect,obj,app.testing)
+            with connect() as conn:
+                begin_consistent_read(conn)
+                return armory_roster(obj,refresh=False,require_character=require_character,db=conn)
+        current,user,privileged,guild_visible=read_guild_context(db,obj["id"])
+        legacy=db.execute("SELECT visible FROM roster_visibility WHERE guild_id=%s",(obj["id"],)).fetchone()
+        if not guild_visible or not read_rank_section(db,current,user,privileged,"roster_read",legacy and legacy[0]):return None
+        if require_character and rank_permissions.allows(db,obj["id"],user["id"] if user else None,"characters_read") is False:return None
+        imported=roster_snapshot(db,obj["id"])
+        if not imported:return None
+        characters=apply_main_links(db,obj["id"],[dict(p,main="") for p in imported["characters"]])
         return dict(exportedAt=imported["exportedAt"],characters=characters,
                     groups=group_characters(characters),source="Blizzard")
 
