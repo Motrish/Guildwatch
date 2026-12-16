@@ -12,9 +12,9 @@
 <div class="rank-matrix-actions">
   <span data-matrix-status role="status" aria-live="polite" data-clean="{{'Keine ungespeicherten Änderungen'|ui}}" data-dirty="{{'Geänderte Berechtigungen:'|ui}}"></span>
   <button type="button" class="btn secondary" data-matrix-reset hidden>{{"Änderungen zurücksetzen"|ui}}</button>
-  <button type="submit" formaction="{{url_for('portal.preview_rank_permissions')}}" name="mode" value="apply">Migrationsvorschau</button>
+  <button type="submit" formaction="{{url_for('portal.preview_rank_permissions')}}" name="mode" value="apply">{{'Migrationsvorschau'|ui}}</button>
   <button type="submit" data-matrix-save disabled>{{"Speichern"|ui}}</button>
 </div></form>
-{% if policy_revision %}<form method="post" action="{{url_for('portal.preview_rank_permissions')}}">{{hidden_csrf()}}<input type="hidden" name="revision" value="{{policy_revision}}"><button name="mode" value="rollback" type="submit" class="secondary">Rollback prüfen</button></form>{% endif %}
+{% if policy_revision %}<form method="post" action="{{url_for('portal.preview_rank_permissions')}}">{{hidden_csrf()}}<input type="hidden" name="revision" value="{{policy_revision}}"><button name="mode" value="rollback" type="submit" class="secondary">{{'Rollback prüfen'|ui}}</button></form>{% endif %}
 <script src="{{url_for('static',filename='rank-permissions.js')}}" defer></script>
 {% endif %}

@@ -125,6 +125,7 @@ def report(db,gid,expected,values,mode="apply"):
     effects={k:dict(before=0,after=0,gained=0,lost=0) for k in sorted(policy.KEYS)}
     settings_reads={k:dict(before=0,after=0,gained=0,lost=0) for k in sorted(policy.SETTINGS_WRITES | {"events_visibility"})}
     account_states=[]
+    prior=policy.matrix(db,gid)
     for uid, in db.execute("SELECT id FROM users WHERE admin=0 AND id IS DISTINCT FROM %s ORDER BY id",(guild[0],)):
         counts["accounts"]+=1
         member=link_member(db,gid,uid)
@@ -137,6 +138,8 @@ def report(db,gid,expected,values,mode="apply"):
         counts["legacy_delegates"]+=int(delegate)
         def grant(key,minimum=1):
             return bool(ranks and all(values.get((r,key),0)>=minimum for r in ranks))
+        def prior_grant(key,minimum=1):
+            return bool(ranks and all(prior.get((r,key),0)>=minimum for r in ranks))
         def candidate(key):
             minimum=2 if key in policy.EVENT_WRITES or key in policy.SETTINGS_WRITES or key=="events_signup" else 1
             if key in policy.EVENT_WRITES:return grant("events_read") and grant(key,minimum)
@@ -148,10 +151,10 @@ def report(db,gid,expected,values,mode="apply"):
             return view and grant(key)
         states=[]
         for key,stats in settings_reads.items():
-            before=bool(expected and view and policy.allows(db,gid,uid,key))
+            before=bool(expected and view and prior_grant(key))
             after=bool(view and grant(key))
             if key=="events_visibility":
-                before=before and bool(policy.allows(db,gid,uid,"events_read"))
+                before=before and bool(prior_grant("events_read"))
                 after=after and grant("events_read")
             stats["before"]+=int(before)
             stats["after"]+=int(after)
@@ -161,12 +164,12 @@ def report(db,gid,expected,values,mode="apply"):
         for key,stats in effects.items():
             minimum=2 if key in policy.EVENT_WRITES or key in policy.SETTINGS_WRITES or key=="events_signup" else 1
             if expected:
-                before=bool(policy.allows(db,gid,uid,key,minimum))
-                if key in policy.EVENT_WRITES:before=before and bool(policy.allows(db,gid,uid,"events_read"))
-                elif key=="events_signup":before=before and member and bool(policy.allows(db,gid,uid,"events_read"))
-                elif key=="discord_recipe":before=before and member and bool(policy.allows(db,gid,uid,"recipes_read"))
-                elif key=="discord_reminders":before=before and member and bool(policy.allows(db,gid,uid,"events_read"))
-                elif key=="characters_read":before=before and view and bool(policy.allows(db,gid,uid,"roster_read"))
+                before=bool(prior_grant(key,minimum))
+                if key in policy.EVENT_WRITES:before=before and bool(prior_grant("events_read"))
+                elif key=="events_signup":before=before and member and bool(prior_grant("events_read"))
+                elif key=="discord_recipe":before=before and member and bool(prior_grant("recipes_read"))
+                elif key=="discord_reminders":before=before and member and bool(prior_grant("events_read"))
+                elif key=="characters_read":before=before and view and bool(prior_grant("roster_read"))
                 elif key not in policy.SETTINGS_WRITES:before=before and view
             elif key in policy.EVENT_WRITES:before=delegate
             elif key=="events_signup":before=member
@@ -199,7 +202,7 @@ def report(db,gid,expected,values,mode="apply"):
     result=dict(revision=expected,mode=mode,counts=counts,permissions=effects,settings_reads=settings_reads,publication=publication,
         blockers=blockers, matrix=encode(values), activation_authorized=False,
         scope="rank_and_legacy_permission_gates_not_live_feature_eligibility")
-    state=fingerprint([context_rows(db,gid),encode(policy.matrix(db,gid)),account_states,result])
+    state=fingerprint([context_rows(db,gid),encode(prior),account_states,result])
     return result,state
 
 def serializer(secret):
