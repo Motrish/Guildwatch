@@ -1672,11 +1672,12 @@ def install(app, connect):
             site=db.execute("SELECT realm FROM guilds WHERE id=%s",(g.site_id,)).fetchone() if g.site_id else None
             my_events=personal_events(uid,mode,50,db=db)
             account_feeds=db.execute("SELECT digest,mode,created FROM account_calendars WHERE user_id=%s",(uid,)).fetchall()
+            guild_calendar_available=rank_permissions.bound_calendar_allowed(db,g.site_id,uid)
         region=realm_parts(site["realm"])["region"].lower() if site else ""
         if region not in ("eu","us"):
             region=next((p["region"] for p in people if p["region"] in ("eu","us")),"eu")
         return render_template("portal.html",view="my-characters",bnet_enabled=configured_for(connect),my_characters=people,
-            bnet_region=region,has_verified=bool(people),my_events=my_events,calendar_mode=mode,account_feeds=account_feeds)
+            bnet_region=region,has_verified=bool(people),my_events=my_events,calendar_mode=mode,account_feeds=account_feeds,guild_calendar_available=guild_calendar_available)
     @bp.post("/my-characters/specializations")
     @bp.post("/settings/my-characters/specializations")
     def character_specializations():
@@ -1700,10 +1701,13 @@ def install(app, connect):
     @bp.post("/settings/my-characters/calendar")
     def account_calendar_create():
         mode=request.form.get("mode")
-        if mode not in ("all","accepted"):abort(400)
+        if mode not in ("all","accepted","guild"):abort(400)
         token="gwa_"+secrets.token_urlsafe(32)
         with connect() as db:
             user=write_user(db)
+            if mode=="guild":
+                if not rank_permissions.bound_calendar_allowed(db,g.site_id,user["id"]):abort(404)
+                mode="guild:"+g.site_id
             if db.execute("SELECT count(*) FROM account_calendars WHERE user_id=%s",(user["id"],)).fetchone()[0]>=10:abort(429)
             db.execute("INSERT INTO account_calendars VALUES (%s,%s,%s,%s)",(digest(token),user["id"],mode,int(time.time())))
             audit(db,user["id"],"calendar.create")
@@ -1725,6 +1729,14 @@ def install(app, connect):
             named_rows(db)
             row=db.execute("SELECT * FROM account_calendars WHERE digest=%s",(digest(token),)).fetchone()
             if not row:abort(404)
+            if row["mode"].startswith("guild:"):
+                gid=row["mode"][6:]
+                if not rank_permissions.bound_calendar_allowed(db,gid,row["user_id"]):abort(404)
+                obj=db.execute("SELECT * FROM guilds WHERE id=%s",(gid,)).fetchone()
+                response=feed(obj,db=db)
+                response.headers["Cache-Control"]="private, no-store"
+                return response
+            if row["mode"] not in ("all","accepted"):abort(404)
             events=personal_events(row["user_id"],row["mode"],db=db)
         lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Guildwatch//Personal Calendar//DE","CALSCALE:GREGORIAN","X-WR-CALNAME:Guildwatch"]
         for e in events:

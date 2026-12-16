@@ -162,3 +162,35 @@ def recipe_actor_allowed(db, gid, server_id, channel_id, discord_id):
         return False
     return (rank_permissions.allows(db,gid,row[0],"discord_recipe") is True
             and rank_permissions.allows(db,gid,row[0],"recipes_read") is True)
+
+
+def private_raid_events(db,server_id,discord_id,now,limit=8):
+    """Private minimal raid agenda for an authenticated Discord interaction.
+
+    Caller owns a consistent read. Return None on denial, [] if no events.
+    No unbound/public message, participant data, or guest authorization.
+    """
+    import datetime as dt
+    from zoneinfo import ZoneInfo
+    from database import snapshot_payload
+    import rank_permissions
+    if not snowflake(discord_id,False):return None
+    gid=link_guild(db,server_id)
+    if not gid:return None
+    row=db.execute("""SELECT b.user_id FROM discord_account_links l
+        JOIN bnet_identity b ON b.subject=l.subject WHERE l.discord_id=%s""",(discord_id,)).fetchone()
+    if not row or not link_member(db,gid,row[0]):return None
+    if rank_permissions.allows(db,gid,row[0],"events_read") is False:return None
+    guild=db.execute("SELECT realm,name,timezone FROM guilds WHERE id=%s AND approved=1",(gid,)).fetchone()
+    if not guild:return None
+    snapshot=snapshot_payload(db,guild[0],guild[1])
+    if not snapshot:return []
+    hidden={r[0] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=%s",(gid,))}
+    zone=ZoneInfo(guild[2])
+    events=[]
+    for event in json.loads(snapshot[0]).get("events",[]):
+        if event.get("id") in hidden:continue
+        try:start=int(dt.datetime.fromisoformat(event["startTime"]).replace(tzinfo=zone).timestamp())
+        except (ValueError,TypeError,KeyError,OverflowError):continue
+        if start>=now:events.append((start,str(event.get("title",""))[:160]))
+    return sorted(events)[:min(8,max(0,limit))]
