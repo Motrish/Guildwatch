@@ -44,7 +44,7 @@ def refresh_items(connect):
             values.setdefault(i,(i,n,english[:300],icon.lower(),q))
         if not values:return
         with connect() as db:
-            execute_many(db,"INSERT INTO item_catalog VALUES (%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET name=excluded.name,english=excluded.english,icon=excluded.icon,quality=excluded.quality",values.values())
+            execute_many(db,"INSERT INTO item_catalog VALUES (%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET name=excluded.name,english=excluded.english,icon=CASE WHEN excluded.icon='inv_misc_questionmark' AND item_catalog.icon<>'inv_misc_questionmark' THEN item_catalog.icon ELSE excluded.icon END,quality=excluded.quality",values.values())
             advance_item_generation(db)
     except (OSError,ValueError,TypeError,KeyError,IndexError):return
 
@@ -97,7 +97,7 @@ def install_assets(app,connect):
     def tooltip_response(data):
         result=dict(data)
         icon=result.get("icon","")
-        if isinstance(icon,str) and SAFE.fullmatch(icon):
+        if isinstance(icon,str) and SAFE.fullmatch(icon) and icon!=FALLBACK:
             result["iconUrl"]=local_asset_url(ICON_ROOT+icon+".jpg")
         return jsonify(result)
     @app.get("/assets/wow/item/<int:item_id>/tooltip")

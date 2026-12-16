@@ -497,6 +497,41 @@ class PortalTest(unittest.TestCase):
                 response.close()
                 fetch.assert_called_once_with(expected)
 
+    def test_all_known_named_asset_routes_deliver_raster(self):
+        import io
+        from PIL import Image
+        from wow_assets import CLASS_ICONS,PROF_ICONS,ICON_ROOT
+        from characters import SPEC_ICONS
+        from quest_tracker import TRACKER_ICONS
+        from local_assets import named_icon_sources
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        cache=Path(directory.name)/"web-assets"
+        cache.mkdir()
+        stream=io.BytesIO()
+        Image.new("RGB",(4,4),(1,2,3)).save(stream,format="PNG")
+        raw=stream.getvalue()
+        names=set(CLASS_ICONS.values())|set(PROF_ICONS.values())|set(SPEC_ICONS.values())|set(TRACKER_ICONS)
+        names.discard("inv_misc_questionmark")
+        for name in names:
+            (cache/(sha256((ICON_ROOT+name+".jpg").encode()).hexdigest()+".png")).write_bytes(raw)
+        with patch("local_assets.cache_dir",return_value=cache),patch("local_assets.fetch_image",side_effect=AssertionError("Fixture should use cache")):
+            for name in sorted(names):
+                with self.subTest(icon=name):
+                    response=self.c.get("/assets/wow/"+name+".jpg")
+                    self.assertEqual(response.status_code,200)
+                    self.assertEqual(response.mimetype,"image/png")
+                    self.assertEqual(response.data,raw)
+                    self.assertNotIn("X-Guildwatch-Asset",response.headers)
+                    response.close()
+        for filename in ("quest-tracker.css","rank-permissions.js","bnet-continue.js","discord-continue.js","icon-fallback.svg","guildwatch-emblem.svg"):
+            version=app.config["STATIC_ASSET_VERSIONS"][filename]
+            self.assertRegex(version,r"^[0-9a-f]{12}$")
+            response=self.c.get("/static/"+filename+"?v="+version)
+            self.assertEqual(response.status_code,200)
+            self.assertIn("immutable",response.headers["Cache-Control"])
+            response.close()
+
     def test_linked_discord_avatar_asset_and_revocation(self):
         from local_assets import local_asset_url
         did="123456789012345678"

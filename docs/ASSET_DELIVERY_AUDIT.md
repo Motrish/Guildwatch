@@ -29,7 +29,7 @@ A Discord avatar path regex incorrectly required an extra literal backslash.
 Fix retains profile existence check and private no-store response. All shipped
 top-level CSS/JS/SVG assets now have content fingerprints. Missing artwork
 remains visibly and programmatically distinguishable via the fallback response
-header. CI verifies actual raster response bytes in the Legendary page, cache
+header. Catalog refresh preserves a previously known icon when an upstream snapshot supplies a generic question mark; tooltip hydration no longer replaces an original with explicit question-mark metadata. CI verifies all declared class/spec/profession/tracker name routes using cached rasters, static fingerprints, actual raster response bytes in the Legendary page, cache
 reuse, failed primary CDN and exact URL allowlisting.
 
 Limitations: CI uses synthetic raster fixtures, not a live Blizzard account.
