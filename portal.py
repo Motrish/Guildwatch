@@ -1743,7 +1743,7 @@ def install(app, connect):
             uid=hashlib.sha256((e["guild_id"]+":"+e["id"]).encode()).hexdigest()+"@guildwatch"
             lines+=["BEGIN:VEVENT","UID:"+uid,"DTSTAMP:"+e["stamp"],"DTSTART:"+e["start"],"SUMMARY:"+escape_ics(e["title"]),"DESCRIPTION:"+escape_ics(e["guild"]+" · "+", ".join(p["name"] for p in e["people"])),"END:VEVENT"]
         lines.append("END:VCALENDAR")
-        return Response("\r\n".join(fold(line) for line in lines)+"\r\n",mimetype="text/calendar")
+        return Response("\r\n".join(fold(line) for line in lines)+"\r\n",mimetype="text/calendar",headers={"Cache-Control":"private, no-store"})
     @bp.get("/guild/<gid>/roster")
     @bp.get("/guild/roster")
     def roster_page(gid=None):
@@ -2252,7 +2252,7 @@ def install(app, connect):
             if e.get("description"): lines.append("DESCRIPTION:"+escape_ics(e["description"]))
             lines.append("END:VEVENT")
         lines.append("END:VCALENDAR")
-        return Response("\r\n".join(fold(line) for line in lines)+"\r\n",mimetype="text/calendar",headers={"Content-Disposition":"inline; filename=guildsync.ics"})
+        return Response("\r\n".join(fold(line) for line in lines)+"\r\n",mimetype="text/calendar",headers={"Content-Disposition":"inline; filename=guildsync.ics","Cache-Control":"private, no-store"})
     @bp.get("/guild/<gid>/calendar.ics")
     def public_feed(gid):
         with connect() as db:
