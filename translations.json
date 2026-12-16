@@ -1066,4 +1066,22 @@
   "Der Link wird nur einmal angezeigt. Kopiere ihn jetzt.": "The link is displayed only once. Copy it now.",
   "Einladungslink": "Invitation link",
   "Der Empfänger meldet sich mit Battle.net an und bestätigt den Gildenbeitritt.": "The recipient signs in with Battle.net and confirms joining the guild."
+,
+  "Disaster-Recovery-Gesamtpaket": "Disaster recovery bundle",
+  "Noch kein DR-Nachweis": "No disaster recovery evidence yet",
+  "DR-Prüfung erfolgreich": "Disaster recovery rehearsal succeeded",
+  "DR-Prüfung überfällig": "Disaster recovery rehearsal overdue",
+  "DR-Nachweis zu alt": "Disaster recovery evidence too old",
+  "DR-Timer nicht aktiv": "Disaster recovery timer inactive",
+  "DR-Monitoring überfällig": "Disaster recovery monitoring overdue",
+  "DR-Monitoring nicht eingerichtet": "Disaster recovery monitoring not configured",
+  "Erstellung fehlgeschlagen": "Bundle capture failed",
+  "Daten während der Sicherung geändert": "Data changed during capture",
+  "DR-Rücklesen fehlgeschlagen": "Disaster recovery retrieval failed",
+  "DR-Integritätsprüfung fehlgeschlagen": "Disaster recovery integrity check failed",
+  "Anwendungs-Recovery fehlgeschlagen": "Application recovery failed",
+  "DR-Bereinigung fehlgeschlagen": "Disaster recovery cleanup failed",
+  "Letzte erfolgreiche DR-Prüfung": "Last successful disaster recovery rehearsal",
+  "Geprüfte Asset-Dateien": "Verified asset files",
+  "Offsite-Paket zurückgelesen; isolierte Datenbank- und Webprüfung mit lokal vorhandenen Image-IDs. Kein Nachweis eines vollständigen Neuaufbaus auf einem Ersatzhost.": "Offsite bundle retrieved; isolated database and web check uses locally available image IDs. Not proof of a complete rebuild on a replacement host."
 }

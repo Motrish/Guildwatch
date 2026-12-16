@@ -201,6 +201,16 @@ def capture_config(checkout, config_dir, updater, model, labels, extra, target):
               config_dir/"dr.json", updater/"update-public.pem"):
         if p.exists() or p.is_symlink():
             paths.append(p)
+    # Explicit file-backed Compose inputs are captured too. Custom storage
+    # not covered by the standard four volumes must be reviewed separately.
+    for service in model["services"].values():
+        for item in service.get("env_file",[]):
+            paths.append(Path(item["path"] if isinstance(item,dict) else item))
+        for mount in service.get("volumes",[]):
+            if mount.get("type")=="bind" and mount.get("target")!="/run/guildwatch-backup-status":
+                paths.append(Path(mount["source"]))
+            elif mount.get("type") not in ("bind","volume","tmpfs"):
+                fail("configuration")
     for group in ("secrets", "configs"):
         for item in model.get(group, {}).values():
             if item.get("file"):
@@ -210,7 +220,7 @@ def capture_config(checkout, config_dir, updater, model, labels, extra, target):
     if len(paths)>128:
         fail("configuration")
     forbidden = config_dir/"restic.json"
-    if any(p == forbidden or p.resolve() == forbidden for p in paths):
+    if any(p == forbidden or p.resolve() == forbidden or p == target or target.parent in p.parents for p in paths):
         fail("configuration")
     with tempfile.TemporaryDirectory(dir=target.parent) as temp:
         temp = Path(temp)
@@ -256,7 +266,11 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
         fail("configuration")
     compose=["docker","compose","--project-name",project,"--profile","discord"]
     model=json.loads(command(compose+["config","--format","json"],cwd=checkout))
-    if model.get("name")!=project:
+    if model.get("name")!=project or not set(model["services"])<={"guildwatch","postgres","worker","discord-bot"}:
+        fail("configuration")
+    if set(model.get("volumes",{}))!={"assets","pgdata","db_secrets","app_connection"}:
+        fail("configuration")
+    if any(v.get("driver","local")!="local" or v.get("driver_opts") for v in model["volumes"].values()):
         fail("configuration")
     services={name:inspect_service(compose,checkout,project,name)
               for name in ("guildwatch","postgres","worker","discord-bot")}
@@ -268,6 +282,15 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
             expected=command(compose+["config","--hash",name],cwd=checkout).decode().split()
             if expected != [name,info["Config"]["Labels"].get("com.docker.compose.config-hash")]:
                 fail("configuration")
+    # Reject unexpected live storage rather than silently omit persistent data.
+    expected_targets={"guildwatch":{"/data","/run/guildwatch","/run/guildwatch-backup-status"},
+                      "worker":{"/data","/run/guildwatch"},
+                      "discord-bot":{"/data","/run/guildwatch"},
+                      "postgres":{"/var/lib/postgresql/data","/run/db-secrets","/run/guildwatch",
+                                  "/opt/guildwatch/start.sh","/docker-entrypoint-initdb.d/10-guildwatch.sh"}}
+    for name, info in services.items():
+        if info and any(m["Destination"] not in expected_targets[name] for m in info.get("Mounts",[]) if m["Type"]!="tmpfs"):
+            fail("configuration")
     # Standard assets and DB-secret volumes only. No raw PGDATA copy.
     for info,dest in ((web,"/data"),(pg,"/run/db-secrets")):
         mounts=[m for m in info.get("Mounts",[]) if m["Destination"]==dest]
@@ -295,6 +318,11 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
         if not SECRET.fullmatch(raw):
             fail("configuration")
         (work/("db-"+role)).write_bytes(raw)
+    # Verify both captured credential files still authenticate to the source.
+    for user,role in (("postgres","admin"),("guildwatch","app")):
+        value=(work/("db-"+role)).read_bytes().strip().decode("ascii")
+        if command(["docker","exec","-e","PGPASSWORD",pg["Id"],"psql","-X","-h","127.0.0.1","-U",user,"-d","guildwatch","-Atqc","SELECT current_user"],extra_env={"PGPASSWORD":value}).strip().decode()!=user:
+            fail("configuration")
     write_json(work/"compose.json",model)
     capture_config(checkout,config_dir,updater,model,web["Config"]["Labels"],extra,work/"configuration.tar")
     capture_cmd("source.tar",["git","archive","--format=tar",revision],cwd=checkout)
@@ -368,6 +396,11 @@ def unpack(package, destination):
     mapping=json.loads((config/"paths.json").read_bytes(),object_pairs_hook=backup.unique_object)
     if (not isinstance(mapping,dict) or set(mapping)!=set(configuration)-{"paths.json"}
             or not all(re.fullmatch(r"file-[0-9]{4}",k) and isinstance(v,str) and Path(v).is_absolute() for k,v in mapping.items())):
+        fail("verify")
+    if records["compose.json"]["bytes"]>4*1024**2:
+        fail("verify")
+    model=json.loads((destination/"compose.json").read_bytes(),object_pairs_hook=backup.unique_object)
+    if not isinstance(model,dict) or not isinstance(model.get("services"),dict) or not {"guildwatch","postgres"}<=set(model["services"]):
         fail("verify")
     # Docker image archive config objects are content-addressed; confirm the
     # saved archive contains every exact image used by this rehearsal.
@@ -682,8 +715,10 @@ def observe(directory, config_dir, now):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=("run","check","prepare-status"))
-    parser.add_argument("--directory",type=Path,required=True)
+    parser.add_argument("action",choices=("run","check","prepare-status","extract"))
+    parser.add_argument("--directory",type=Path)
+    parser.add_argument("--package",type=Path)
+    parser.add_argument("--destination",type=Path)
     parser.add_argument("--checkout",type=Path)
     parser.add_argument("--project")
     parser.add_argument("--config-directory",type=Path,default=Path("/etc/guildwatch"))
@@ -696,6 +731,27 @@ def main():
     signal.signal(signal.SIGTERM,interrupted)
     signal.signal(signal.SIGINT,interrupted)
     try:
+        if args.action=="extract":
+            if not args.package or not args.destination or args.destination.exists() or args.destination.is_symlink():
+                fail("configuration")
+            # Explicit new private target only, never restore production paths.
+            package=args.package
+            backup.private_directory(package.parent)
+            file_record(package)
+            dest=args.destination
+            if not dest.is_absolute() or dest.resolve()!=dest:
+                fail("configuration")
+            backup.private_directory(dest.parent)
+            dest.mkdir(mode=0o700)
+            try:
+                manifest,assets,_=unpack(package,dest)
+            except BaseException:
+                shutil.rmtree(dest)
+                raise
+            print(json.dumps({"status":"ok","files":len(manifest["files"]),"assets":len(assets)}))
+            return 0
+        if not args.directory:
+            fail("configuration")
         directory=backup.private_directory(args.directory)
         if args.action=="run":
             if not args.checkout or not args.project:
