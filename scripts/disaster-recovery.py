@@ -455,6 +455,24 @@ def verify_live_mounts(model, services):
                     fail("configuration")
 
 
+def mount_fingerprint(info):
+    """Stable security-relevant Docker mount snapshot, independent of JSON order."""
+    records=[]
+    for mount in info.get("Mounts",[]):
+        if not isinstance(mount,dict):
+            fail("configuration")
+        required=("Type","Source","Destination","Mode","RW","Propagation")
+        if any(key not in mount for key in required):
+            fail("configuration")
+        if mount["Type"]=="volume" and (not mount.get("Name") or not mount.get("Driver")):
+            fail("configuration")
+        records.append(tuple(mount.get(key) for key in
+            ("Destination","Type","Name","Source","Driver","Mode","RW","Propagation")))
+    return tuple(sorted(records))
+
+
+
+
 def capture(directory, checkout, project, config_dir, updater, extra, work):
     backup.trusted_ancestors(checkout)
     if checkout == directory or checkout in directory.parents or directory in checkout.parents:
@@ -490,6 +508,8 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
                 fail("configuration")
     try:
         verify_live_mounts(model, services)
+        initial_mounts={name:mount_fingerprint(info) if info else None
+                        for name,info in services.items()}
         db_host=source_db_host(model,pg)
     except (DRError,KeyError,ValueError,TypeError):
         print(json.dumps({"dr_check":"capture_storage_or_network"}),file=sys.stderr)
@@ -533,10 +553,17 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
         fail_unstable("checkout")
     if json.loads(command(compose+["config","--format","json"],cwd=checkout))!=model:
         fail_unstable("compose")
+    current_services={name:inspect_service(compose,checkout,project,name)
+                      for name in services}
+    try:
+        verify_live_mounts(model,current_services)
+    except (DRError,KeyError,ValueError,TypeError):
+        print(json.dumps({"dr_check":"capture_storage_or_network"}),file=sys.stderr)
+        raise
     for name,info in services.items():
-        current=inspect_service(compose,checkout,project,name)
+        current=current_services[name]
         if ((current and current["Id"])!=(info and info["Id"])
-                or (current and current.get("Mounts"))!=(info and info.get("Mounts"))):
+                or (mount_fingerprint(current) if current else None)!=initial_mounts[name]):
             fail_unstable("containers")
     for role in ("admin","app"):
         if command(["docker","exec",pg["Id"],"cat","/run/db-secrets/"+role])!=(work/("db-"+role)).read_bytes():

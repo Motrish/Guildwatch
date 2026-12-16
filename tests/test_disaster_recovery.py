@@ -309,6 +309,21 @@ class DisasterRecoveryTests(unittest.TestCase):
                 {"com.docker.compose.project.config_files":str(compose)},[str(updater/"failed")],
                 self.root/"config.tar")
 
+    def test_mount_fingerprint_is_order_independent_but_security_sensitive(self):
+        a={"Type":"volume","Name":"project_assets","Source":"/var/lib/docker/volumes/project_assets/_data",
+           "Destination":"/data","Driver":"local","Mode":"rw","RW":True,"Propagation":""}
+        b={"Type":"bind","Source":"/fixture/start.sh","Destination":"/opt/start.sh",
+           "Driver":"","Mode":"ro","RW":False,"Propagation":"rprivate"}
+        self.assertEqual(dr.mount_fingerprint({"Mounts":[a,b]}),
+                         dr.mount_fingerprint({"Mounts":[b,a]}))
+        changed=dict(a,RW=False)
+        self.assertNotEqual(dr.mount_fingerprint({"Mounts":[a,b]}),
+                            dr.mount_fingerprint({"Mounts":[changed,b]}))
+        invalid=dict(a)
+        invalid.pop("Destination")
+        with self.assertRaises(dr.DRError):
+            dr.mount_fingerprint({"Mounts":[invalid]})
+
     def test_explicit_checkout_extras_refused_but_declared_compose_retained(self):
         checkout=self.root/"checkout"
         checkout.mkdir(mode=0o700)
