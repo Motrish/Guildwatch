@@ -128,6 +128,12 @@ def install(app, connect):
         if access and access[0] in ranks:return True
         return db.execute("SELECT 1 FROM guild_roles WHERE guild_id=%s AND user_id=%s AND role=%s",(obj["id"],user["id"],required_role)).fetchone() is not None
 
+    def read_owner(db,gid,permission=None,admin_only=False):
+        user=session_record(db)
+        obj=db.execute("SELECT * FROM guilds WHERE id=%s",(gid,)).fetchone()
+        if not has_guild_permission(db,obj,user,permission,admin_only):abort(404)
+        return obj
+
     def write_owner(db,gid,action,admin_only=False,permission=None):
         user=write_user(db)
         obj=db.execute("SELECT * FROM guilds WHERE id=%s",(gid,)).fetchone()
@@ -1690,10 +1696,13 @@ def install(app, connect):
         elif not can_manage(obj,permission):abort(404)
         if request.method == "GET":
             with connect() as db:
-                named_rows(db)
+                begin_consistent_read(db)
+                obj,user,privileged,allowed=read_event_context(db,gid)
+                if not allowed or not user or not obj["approved"] or gid!=g.site_id:abort(404)
+                if not any(has_guild_permission(db,obj,user,k) for k in (("events_edit","events_delete","events_roster") if eid else ("events_create",))):abort(404)
                 event = find_event(read_data(db, obj), eid) if eid else None
-                default_lead=(event.get("raidLead") or event.get("creatorName","")) if event else default_raid_lead(db,gid,g.user)
-                signups=[dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=%s AND event_id=%s ORDER BY name",(gid,eid))] if event and can_manage(obj,"events_roster") else []
+                default_lead=(event.get("raidLead") or event.get("creatorName","")) if event else default_raid_lead(db,gid,user)
+                signups=[dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=%s AND event_id=%s ORDER BY name",(gid,eid))] if event and has_guild_permission(db,obj,user,"events_roster") else []
                 for signup in signups:
                     signup["spec"]=canonical_spec(signup["spec"],signup["role"])
                     person=next((p for p in raid_signup.choices(db,gid,signup["user_id"]) if p["character_key"]==signup["character_key"]),{})
@@ -2159,9 +2168,9 @@ def install(app, connect):
         return redirect(url_for("portal.account"))
     app.jinja_env.filters['role_labels']=role_labels
     install_assets(app,connect)
-    raid_plan.install(bp,connect,manage,write_owner,read_data,find_event)
-    raid_series.install(bp,app,connect,manage,write_owner)
-    diagnostics.install(bp,app,connect,write_owner)
+    raid_plan.install(bp,connect,manage,write_owner,read_data,find_event,read_owner)
+    raid_series.install(bp,app,connect,manage,write_owner,read_owner)
+    diagnostics.install(bp,app,connect,write_owner,read_owner)
     wishlist.install(bp,connect,write_user)
     app.register_blueprint(bp)
     def create_setup_token():
