@@ -318,3 +318,29 @@ label:has(>input[type=checkbox])>input[type=checkbox]{margin:0;flex-shrink:0}
 /* Administrative navigation is distinct without changing personal tabs. */
 .guild-tabs a.admin-setting,.mobile-guild-nav a.admin-setting{color:#e0b56d;border-bottom-color:#b78a42}
 :root[data-theme=light] .guild-tabs a.admin-setting,:root[data-theme=light] .mobile-guild-nav a.admin-setting{color:#80520d;border-bottom-color:#80520d}
+
+
+.rank-name-row{display:grid;grid-template-columns: minmax(5rem,8rem) minmax(0,1fr);align-items:center;gap:.75rem;max-width:36rem}
+
+.rank-matrix-scroll{overflow:auto;max-height:70vh}.rank-matrix{border-collapse:separate;border-spacing:0;min-width:100%}.rank-matrix th,.rank-matrix td{padding:.35rem;white-space:nowrap}.rank-matrix select{min-width:3rem;padding:.3rem}.rank-matrix thead th{position:sticky;top:0;z-index:2;background:var(--panel,#182437)}.rank-matrix tr th:first-child{position:sticky;left:0;z-index:1;background:var(--panel,#182437)}.rank-matrix thead tr th:first-child{z-index:3}.rank-matrix-category{font-weight:bold}
+
+/* Rank policy controls: local scrolling, readable state in every theme. */
+[data-rank-matrix]{min-width:0;max-width:100%}
+.rank-matrix-scroll{max-width:100%;border:1px solid var(--line);border-radius:var(--gw-radius-control)}
+.rank-matrix-scroll:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.rank-matrix th:first-child{max-width:clamp(9rem,37vw,19rem);white-space:normal;overflow-wrap:anywhere;box-shadow:1px 0 var(--line)}
+.rank-matrix thead th{max-width:12rem;white-space:normal;overflow-wrap:anywhere}
+.rank-matrix td{min-width:4rem;text-align:center}
+.rank-matrix th,.rank-matrix td{border-bottom:1px solid var(--line)}
+.rank-matrix-category th,.rank-matrix-category td{background:var(--surface-raised)}
+.rank-matrix select{width:auto;min-width:3.3rem;max-width:100%;font-weight:650}
+.rank-matrix select[data-level="0"]{color:var(--muted);background:var(--surface-inset)}
+.rank-matrix select[data-level="1"]{color:var(--tank-color);background:color-mix(in srgb,var(--tank-color) 12%,var(--control-bg));border-color:var(--tank-color)}
+.rank-matrix select[data-level="2"]{color:var(--green);background:color-mix(in srgb,var(--green) 12%,var(--control-bg));border-color:var(--green)}
+.rank-matrix select[data-level=""]{color:var(--muted)}
+.rank-matrix select.rank-cell-changed{outline:2px solid var(--gold);outline-offset:1px}
+.rank-matrix select option{background:var(--control-bg);color:var(--text)}
+.rank-matrix-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--gw-space-2);margin-top:var(--gw-space-3)}
+.rank-matrix-actions [role=status]{margin-right:auto;color:var(--muted)}
+.rank-matrix-actions [hidden]{display:none}
+@media(max-width:700px){.rank-matrix th,.rank-matrix td{padding:.35rem}.rank-matrix select{min-height:44px}.rank-matrix-actions [role=status]{flex-basis:100%}}

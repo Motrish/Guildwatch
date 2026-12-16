@@ -1,0 +1,522 @@
+"""Native PostgreSQL security regressions for rank policy and bearer feeds.
+
+Tests deliberately activate the database policy in the isolated test schema;
+the production HTTP activation endpoint remains locked.
+"""
+import json
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from hashlib import sha256
+from unittest.mock import patch
+
+from app import app, connect
+from database import begin_raid_write, begin_consistent_read
+from test_portal import reset_postgres_fixture, fixture_session
+import guild_rank_names
+import rank_permissions
+from discord_support import recipe_actor_allowed
+
+SERVER="123456789012345678"
+CHANNEL="323456789012345678"
+ACTOR="223456789012345678"
+
+class RankPostgresSecurityTests(unittest.TestCase):
+    def setUp(self):
+        app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False)
+        self.now=int(time.time())
+        self.people=[dict(id=42,slug="main",name="Main",rank=1),dict(id=43,slug="alt",name="Alt",rank=3)]
+        with connect() as db:
+            reset_postgres_fixture(db)
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','site_preferences','discord_oauth')")
+            db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader','unused',1),(2,'member','unused',0)")
+            db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever:EU:PvE:Alliance','Guild A',1,1,'public',1,1,1),('g2','Forever:EU:PvE:Alliance','Guild B',1,1,'public',1,1,1)")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO bnet_identity VALUES ('fixture-member',2)")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(self.now,json.dumps(self.people)))
+            db.execute("INSERT INTO bnet_access VALUES ('g1',2,%s,1)",(self.now+3600,))
+            for person in self.people:
+                key=person["name"].casefold()
+                db.execute("INSERT INTO bnet_characters VALUES (2,'eu',%s,%s,%s,%s)",(person["id"],person["slug"],person["name"],self.now))
+                db.execute("INSERT INTO character_claims VALUES ('g1',%s,2,%s)",(key,person["name"]))
+                db.execute("INSERT INTO bnet_claims VALUES ('g1',%s,2,'eu',%s)",(key,person["id"]))
+            db.execute("INSERT INTO bnet_main VALUES ('g1',2,'main')")
+            db.execute("INSERT INTO discord_config(guild_id,server_id,recipe_channel,enabled) VALUES ('g1',%s,%s,1)",(SERVER,CHANNEL))
+            db.execute("INSERT INTO discord_account_links VALUES ('fixture-member',%s,'member',%s)",(ACTOR,self.now))
+            payload=dict(schemaVersion=1,guild="Guild A",realm="Forever:EU:PvE:Alliance",exportedAt=self.now,events=[dict(id="1",title="Secret raid",startTime="2099-12-11T20:00:00",eventType="raid",participantsComplete=True,participants=[dict(name="Main",status=6)])])
+            db.execute("INSERT INTO snapshots VALUES (%s,%s,%s,%s)",(payload["realm"],payload["guild"],self.now,json.dumps(payload)))
+
+    def values(self,level=0):
+        return {(r,k):level for r in (1,3) for k in rank_permissions.KEYS}
+
+    def activate(self,level=0):
+        with connect() as db:
+            rank_permissions.save(db,"g1",0,self.values(level))
+
+    def member_client(self):
+        c=app.test_client()
+        with c.session_transaction() as s:s["sid"]=fixture_session("member")
+        c.get("/dashboard")
+        return c
+
+    def post(self,c,path,**data):
+        with c.session_transaction() as s:csrf=s["csrf"]
+        return c.post(path,data=dict(csrf=csrf,**data))
+
+    def test_matrix_no_privilege_union_and_stale_identity(self):
+        values=self.values()
+        values[1,"events_read"]=2
+        values[3,"events_read"]=1
+        values[1,"events_edit"]=2
+        with connect() as db:
+            rank_permissions.save(db,"g1",0,values)
+            self.assertTrue(rank_permissions.allows(db,"g1",2,"events_read"))
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_read",2))
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_edit",2))
+            db.execute("UPDATE bnet_main SET character_key='alt' WHERE guild_id='g1'")
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_edit",2))
+            self.assertFalse(rank_permissions.allows(db,"g1",None,"events_read"))
+            self.assertTrue(rank_permissions.allows(db,"g1",1,"events_edit",2))
+            self.assertIsNone(rank_permissions.allows(db,"g2",2,"events_read"))
+            db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=2")
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_read"))
+
+    def test_parallel_policy_saves_only_one_revision_wins(self):
+        self.activate()
+        first=Event()
+        second=Event()
+        def writer():
+            with connect() as db:
+                rank_permissions.save(db,"g1",1,self.values(1))
+                first.set()
+                if not second.wait(10):raise AssertionError("contender did not start")
+        def contender():
+            if not first.wait(10):raise AssertionError("writer did not start")
+            with connect() as db:
+                second.set()
+                with self.assertRaises(RuntimeError):
+                    rank_permissions.save(db,"g1",1,self.values(2))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a=pool.submit(writer);b=pool.submit(contender)
+            a.result(timeout=20);b.result(timeout=20)
+        with connect() as db:
+            self.assertEqual(rank_permissions.revision(db,"g1"),2)
+            self.assertEqual(rank_permissions.matrix(db,"g1"),self.values(1))
+
+    def test_parallel_rank_names_reject_stale_revision(self):
+        with connect() as db:guild_rank_names.save(db,"g1",0,{1:"Officer",3:"Member"})
+        first=Event()
+        second=Event()
+        def writer():
+            with connect() as db:
+                guild_rank_names.save(db,"g1",1,{1:"Lead",3:"Member"})
+                first.set()
+                if not second.wait(10):raise AssertionError("contender did not start")
+        def contender():
+            if not first.wait(10):raise AssertionError("writer did not start")
+            with connect() as db:
+                second.set()
+                with self.assertRaises(RuntimeError):
+                    guild_rank_names.save(db,"g1",1,{1:"Unexpected",3:"Member"})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a=pool.submit(writer);b=pool.submit(contender)
+            a.result(timeout=20);b.result(timeout=20)
+        with connect() as db:
+            self.assertEqual(guild_rank_names.revision(db,"g1"),2)
+            self.assertEqual(guild_rank_names.names(db,"g1")[1],"Lead")
+
+    def test_permission_revocation_serializes_with_writer(self):
+        self.activate(2)
+        first=Event()
+        second=Event()
+        def revoke():
+            with connect() as db:
+                rank_permissions.save(db,"g1",1,self.values(0))
+                first.set()
+                if not second.wait(10):raise AssertionError("writer did not start")
+        def writer():
+            if not first.wait(10):raise AssertionError("revoker did not start")
+            with connect() as db:
+                second.set()
+                begin_raid_write(db)
+                self.assertFalse(rank_permissions.allows(db,"g1",2,"events_edit",2))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            a=pool.submit(revoke);b=pool.submit(writer)
+            a.result(timeout=20);b.result(timeout=20)
+
+    def test_settings_read_write_and_direct_post(self):
+        values=self.values()
+        for rank in (1,3):values[rank,"settings_professions"]=1
+        with connect() as db:rank_permissions.save(db,"g1",0,values)
+        c=self.member_client()
+        page=c.get("/settings/guild/professions")
+        self.assertEqual(page.status_code,200)
+        self.assertIn("disabled",page.text)
+        self.assertEqual(c.get("/settings/guild/access").status_code,404)
+        self.assertEqual(c.get("/settings/guild/members").status_code,404)
+        self.assertEqual(self.post(c,"/settings/guild/recipe-visibility",visible="1").status_code,404)
+        for rank in (1,3):values[rank,"settings_professions"]=2
+        with connect() as db:rank_permissions.save(db,"g1",1,values)
+        self.assertEqual(self.post(c,"/settings/guild/recipe-visibility",visible="1").status_code,302)
+        with connect() as db:rank_permissions.save(db,"g1",2,self.values(0))
+        self.assertEqual(self.post(c,"/settings/guild/recipe-visibility",visible="1").status_code,404)
+        self.assertEqual(c.get("/settings/guild/professions").status_code,404)
+
+    def test_discord_recipe_requires_both_grants_and_bound_actor(self):
+        self.activate(2)
+        with connect() as db:
+            self.assertTrue(recipe_actor_allowed(db,"g1",SERVER,CHANNEL,ACTOR))
+            self.assertFalse(recipe_actor_allowed(db,"g1",SERVER,CHANNEL,"423456789012345678"))
+            self.assertFalse(recipe_actor_allowed(db,"g2",SERVER,CHANNEL,ACTOR))
+            self.assertFalse(recipe_actor_allowed(db,"g1",SERVER,"423456789012345678",ACTOR))
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','signups')")
+            self.assertTrue(recipe_actor_allowed(db,"g1",SERVER,CHANNEL,ACTOR))
+            values=self.values(2)
+            values[3,"recipes_read"]=0
+            rank_permissions.save(db,"g1",1,values)
+            self.assertFalse(recipe_actor_allowed(db,"g1",SERVER,CHANNEL,ACTOR))
+            rank_permissions.save(db,"g1",2,self.values(2))
+            db.execute("DELETE FROM discord_account_links WHERE discord_id=%s",(ACTOR,))
+            self.assertFalse(recipe_actor_allowed(db,"g1",SERVER,CHANNEL,ACTOR))
+
+    def test_ics_token_revoke_and_repeatable_snapshot(self):
+        self.activate(2)
+        token="fixture-personal"
+        digest=sha256(token.encode()).hexdigest()
+        with connect() as db:
+            db.execute("INSERT INTO personal_feeds VALUES (%s,'g1',2,'Main',%s)",(digest,self.now))
+        c=app.test_client()
+        path="/personal-calendar/"+token+".ics"
+        self.assertEqual(c.get(path).status_code,200)
+        self.assertEqual(c.get("/guild/g1/calendar.ics").status_code,404)
+        # Revoke after the feed transaction established its snapshot.
+        from unittest.mock import patch
+        import portal
+        original=portal.snapshot_payload
+        revoked=Event()
+        def concurrent_revoke(*args,**kwargs):
+            if not revoked.is_set():
+                with connect() as other:
+                    begin_raid_write(other)
+                    other.execute("DELETE FROM personal_feeds WHERE digest=%s",(digest,))
+                revoked.set()
+            return original(*args,**kwargs)
+        with patch("portal.snapshot_payload",side_effect=concurrent_revoke):
+            response=c.get(path)
+        self.assertTrue(revoked.is_set())
+        self.assertEqual(response.status_code,200)
+        self.assertIn("Secret raid",response.text)
+        self.assertEqual(c.get(path).status_code,404)
+
+    def test_modern_calendar_shares_fail_closed_after_rank_activation(self):
+        token="gsc_fixture-rank-policy"
+        digest=sha256(token.encode()).hexdigest()
+        with connect() as db:
+            kid=db.execute("""INSERT INTO guild_keys(guild_id,digest,kind,label,created,expires)
+                VALUES ('g1',%s,'calendar','Existing share',%s,%s) RETURNING id""",
+                (digest,self.now,self.now+3600)).fetchone()[0]
+        visitor=app.test_client()
+        path="/calendar/"+token+".ics"
+        self.assertIn("Secret raid",visitor.get(path).text)
+        self.activate(2)
+        self.assertEqual(visitor.get(path).status_code,404)
+        leader=app.test_client()
+        with leader.session_transaction() as s:s["sid"]=fixture_session("leader")
+        self.assertEqual(leader.get("/settings/guild/calendar-access").status_code,200)
+        self.assertEqual(self.post(leader,"/settings/guild/keys",kind="calendar").status_code,409)
+        self.assertEqual(self.post(leader,f"/settings/guild/keys/{kid}/rotate").status_code,409)
+        member=self.member_client()
+        self.assertEqual(member.get("/settings/guild/calendar-access").status_code,404)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT revoked,use_count FROM guild_keys WHERE id=%s",(kid,)).fetchone(),(0,1))
+        self.assertEqual(self.post(leader,f"/settings/guild/keys/{kid}/revoke").status_code,302)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT revoked FROM guild_keys WHERE id=%s",(kid,)).fetchone()[0],1)
+
+    def tracker_fixture(self):
+        people=[dict(p,classToken="DRUID",level=60) for p in self.people]
+        with connect() as db:
+            db.execute("UPDATE bnet_rosters SET payload=%s WHERE guild_id='g1'",(json.dumps(people),))
+            db.execute("INSERT INTO armory_visibility VALUES ('g1','[\"quests\"]')")
+        return people
+
+    def test_legendary_watchlist_requires_character_grant_and_quest_visibility(self):
+        self.tracker_fixture()
+        values=self.values()
+        for rank in (1,3):values[rank,"roster_read"]=1
+        with connect() as db:rank_permissions.save(db,"g1",0,values)
+        c=self.member_client()
+        self.assertNotIn('data-dashboard-widget="legendary"',c.get("/dashboard").text)
+        self.assertEqual(self.post(c,"/dashboard/legendary",character="Main").status_code,404)
+        for tab in ("legendary","attunement"):
+            self.assertEqual(c.get("/guild/character/Main?tab="+tab).status_code,404)
+        for rank in (1,3):values[rank,"characters_read"]=1
+        with connect() as db:rank_permissions.save(db,"g1",1,values)
+        self.assertEqual(self.post(c,"/dashboard/legendary",character="Main").status_code,303)
+        self.assertIn('data-dashboard-widget="legendary"',c.get("/dashboard").text)
+        with connect() as db:db.execute("UPDATE armory_visibility SET public_sections='[]' WHERE guild_id='g1'")
+        self.assertNotIn('data-dashboard-widget="legendary"',c.get("/dashboard").text)
+        self.assertEqual(self.post(c,"/dashboard/legendary",character="Main").status_code,404)
+
+    def test_tracker_revocation_during_external_read_blocks_response(self):
+        self.tracker_fixture()
+        self.activate(2)
+        c=self.member_client()
+        path="/guild/character/Main?tab=legendary"
+        self.assertEqual(c.get(path).status_code,200)
+        revoked=Event()
+        def fetch(*args,**kwargs):
+            if not revoked.is_set():
+                with connect() as db:
+                    rank_permissions.save(db,"g1",1,self.values(0))
+                revoked.set()
+            return None
+        with patch("armory_v2.section_data",side_effect=fetch):
+            self.assertEqual(c.get(path).status_code,404)
+        self.assertTrue(revoked.is_set())
+        self.assertEqual(c.get(path).status_code,404)
+
+    def test_discord_reminder_opt_in_requires_rank_permissions(self):
+        with connect() as db:
+            db.execute("INSERT INTO discord_dm_config VALUES ('g1',%s,1)",(SERVER,))
+        values=self.values()
+        for rank in (1,3):values[rank,"events_read"]=1
+        with connect() as db:rank_permissions.save(db,"g1",0,values)
+        c=self.member_client()
+        path="/settings/account/discord/reminders"
+        self.assertEqual(self.post(c,path,enabled="1",minutes="30",server_id=SERVER).status_code,403)
+        for rank in (1,3):values[rank,"discord_reminders"]=1
+        with connect() as db:rank_permissions.save(db,"g1",1,values)
+        self.assertEqual(self.post(c,path,enabled="1",minutes="30",server_id=SERVER).status_code,303)
+        with connect() as db:rank_permissions.save(db,"g1",2,self.values(0))
+        self.assertEqual(self.post(c,path,enabled="1",minutes="30",server_id=SERVER).status_code,403)
+        self.assertEqual(self.post(c,path,minutes="30",server_id=SERVER).status_code,303)
+
+    def test_discord_publication_rechecks_bound_channel_and_policy(self):
+        from discord_bot import current_config, publication_target
+        with connect() as db:
+            db.execute("UPDATE discord_config SET raid_channel=%s WHERE guild_id='g1'",(CHANNEL,))
+        c=current_config("g1")
+        self.assertTrue(publication_target(c,"events_read","raid_channel","1"))
+        with connect() as db:
+            db.execute("INSERT INTO hidden_events VALUES ('g1','1')")
+        self.assertFalse(publication_target(c,"events_read","raid_channel","1"))
+        with connect() as db:
+            db.execute("DELETE FROM hidden_events WHERE guild_id='g1'")
+            db.execute("UPDATE discord_config SET raid_channel='423456789012345678' WHERE guild_id='g1'")
+        self.assertFalse(publication_target(c,"events_read","raid_channel","1"))
+        c=current_config("g1")
+        self.assertTrue(publication_target(c,"events_read","raid_channel","1"))
+        self.activate(2)
+        self.assertFalse(publication_target(c,"events_read","raid_channel","1"))
+        self.assertFalse(publication_target(c,"recipes_read","recipe_channel"))
+
+    def test_rank_grants_cannot_open_admin_diagnostics_or_invitation_settings(self):
+        self.activate(2)
+        c=self.member_client()
+        self.assertEqual(c.get("/settings/admin/diagnostics").status_code,403)
+        self.assertEqual(c.get("/settings/guild/access").status_code,404)
+        self.assertEqual(c.get("/settings/guild/calendar-access").status_code,404)
+        self.assertEqual(self.post(c,"/settings/guild/keys",kind="viewer").status_code,404)
+
+    def test_revoked_raid_management_read_paths(self):
+        self.activate(2)
+        c=self.member_client()
+        self.assertEqual(c.get("/guild/events/series").status_code,200)
+        self.assertEqual(c.get("/guild/events/edit").status_code,200)
+        with connect() as db:
+            rank_permissions.save(db,"g1",1,self.values(0))
+        for path in ("/guild/events/series","/guild/events/edit","/guild/events/plan?id=web-fixture"):
+            self.assertEqual(c.get(path).status_code,404)
+
+    def test_partial_identity_proof_cannot_promote_officer_alt(self):
+        values=self.values()
+        values[1,"events_read"]=2
+        values[1,"events_edit"]=2
+        values[3,"events_read"]=1
+        with connect() as db:
+            rank_permissions.save(db,"g1",0,values)
+            self.assertTrue(rank_permissions.allows(db,"g1",2,"events_read"))
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_edit",2))
+            db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=2 AND character_id=43")
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_edit",2))
+            db.execute("UPDATE bnet_characters SET verified=%s WHERE user_id=2 AND character_id=43",(self.now,))
+            db.execute("DELETE FROM bnet_claims WHERE guild_id='g1' AND character_key='alt'")
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_edit",2))
+
+    def test_wishlist_requires_verified_owner_and_current_character_permission(self):
+        self.tracker_fixture()
+        self.activate(2)
+        with connect() as db:
+            db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
+        c=self.member_client()
+        path="/guild/wishlist/Main"
+        form=dict(action="save",spec="druid_balance",item_id="2840",slot="OTHER",priority="1",status="wanted")
+        self.assertEqual(c.get(path+"?spec=druid_balance").status_code,200)
+        self.assertEqual(self.post(c,path,**form).status_code,303)
+        self.assertEqual(c.get("/guild/g2/wishlist/Main").status_code,404)
+        with connect() as db:rank_permissions.save(db,"g1",1,self.values(0))
+        self.assertEqual(c.get(path+"?spec=druid_balance").status_code,404)
+        self.assertEqual(self.post(c,path,**form).status_code,404)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM character_wishlist WHERE user_id=2").fetchone()[0],1)
+            rank_permissions.save(db,"g1",2,self.values(2))
+            db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=2 AND character_id=42")
+        self.assertEqual(c.get(path+"?spec=druid_balance").status_code,404)
+
+    def test_background_legendary_selection_stops_after_rank_revocation(self):
+        import os
+        import dashboard_layout
+        from armory_refresh import refresh_once
+        self.tracker_fixture()
+        self.activate(2)
+        with connect() as db:
+            dashboard_layout.save(db,2,{"legendary_selection":{"guild":"g1","names":["Main"]}})
+            db.execute("DELETE FROM portal_config WHERE name='armory_refresh_tick'")
+        self.addCleanup(self.clear_armory_tick)
+        with patch("armory_refresh.configured_for",return_value=True),patch("armory_refresh.refresh_roster",return_value="fresh"),patch("armory_refresh.section_data") as fetch,patch("armory_refresh.equipment"),patch("recipe_assets.refresh_recipe_products"),patch.dict(os.environ,{"GUILDWATCH_HISTORY_BACKGROUND":"0"}):
+            refresh_once(connect)
+            self.assertEqual([x.args[2] for x in fetch.call_args_list if x.args[3]=="quests/completed"],["Main"])
+            fetch.reset_mock()
+            with connect() as db:
+                rank_permissions.save(db,"g1",1,self.values(0))
+                db.execute("DELETE FROM portal_config WHERE name='armory_refresh_tick'")
+            refresh_once(connect)
+            self.assertFalse(any(x.args[3]=="quests/completed" for x in fetch.call_args_list))
+
+    def clear_armory_tick(self):
+        with connect() as db:db.execute("DELETE FROM portal_config WHERE name='armory_refresh_tick'")
+
+    def test_warcraft_logs_admin_revocation_during_failed_probe(self):
+        from warcraft_logs import config, WarcraftLogsError
+        c=app.test_client()
+        with c.session_transaction() as s:s["sid"]=fixture_session("leader")
+        self.assertEqual(c.get("/settings/admin/warcraft-logs").status_code,200)
+        with connect() as db:previous=config(db)
+        def revoke(*args,**kwargs):
+            with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
+            raise WarcraftLogsError("graphql")
+        with patch("warcraft_logs.Client.verify_forever",side_effect=revoke):
+            self.assertEqual(self.post(c,"/settings/admin/warcraft-logs",wcl_client="fixture-id",wcl_secret="fixture-secret",wcl_report="A"*16,wcl_enabled="1").status_code,403)
+        with connect() as db:
+            self.assertEqual(config(db),previous)
+            self.assertFalse(db.execute("SELECT 1 FROM diagnostic_state WHERE guild_id='g1' AND component='wcl_probe'").fetchone())
+        self.assertEqual(c.get("/settings/admin/warcraft-logs").status_code,403)
+        self.assertEqual(c.get("/settings/admin/security-audit").status_code,404)
+
+    def test_non_ascii_csrf_is_rejected_without_server_error(self):
+        c=self.member_client()
+        self.assertEqual(c.post("/dashboard/calendar",data={"csrf":"ä","mode":"all"}).status_code,400)
+
+    def test_visibility_delegation_does_not_grant_owner_or_admin_rights(self):
+        values=self.values()
+        for rank in (1,3):values[rank,"guild_visibility"]=1
+        with connect() as db:rank_permissions.save(db,"g1",0,values)
+        c=self.member_client()
+        self.assertEqual(c.get("/settings/guild").status_code,200)
+        self.assertEqual(self.post(c,"/settings/guild",visibility="private",timezone="UTC").status_code,404)
+        for rank in (1,3):values[rank,"guild_visibility"]=2
+        with connect() as db:
+            rank_permissions.save(db,"g1",1,values)
+            previous=db.execute("SELECT timezone FROM guilds WHERE id='g1'").fetchone()[0]
+        self.assertEqual(self.post(c,"/settings/guild",visibility="private",timezone="Pacific/Honolulu").status_code,302)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT visibility,timezone FROM guilds WHERE id='g1'").fetchone(),("private",previous))
+        self.assertEqual(c.get("/settings/roles").status_code,404)
+        self.assertEqual(c.get("/settings/admin/modules").status_code,403)
+        self.assertEqual(self.post(c,"/settings/admin/modules",confirm="modules").status_code,403)
+        self.assertEqual(c.get("/settings/guild/access").status_code,404)
+
+    def test_discord_binding_changed_during_channel_validation_rejects_write(self):
+        c=app.test_client()
+        with c.session_transaction() as s:s["sid"]=fixture_session("leader")
+        c.get("/dashboard")
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('discord_oauth',%s)",(json.dumps(dict(client=SERVER,secret="fixture-secret",token="fixture-token",enabled=True,membership=True)),))
+        def catalog(*args,**kwargs):
+            with connect() as db:db.execute("UPDATE discord_config SET server_id='423456789012345678' WHERE guild_id='g1'")
+            return dict(servers=[],channels=[dict(id=CHANNEL,name="fixture")],error=False)
+        with patch("discord_oauth.catalog",side_effect=catalog):
+            self.assertEqual(self.post(c,"/settings/guild/discord",news_channel=CHANNEL,enabled="1").status_code,409)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT news_channel FROM discord_config WHERE guild_id='g1'").fetchone()[0],"")
+            db.execute("DELETE FROM portal_config WHERE name='discord_oauth'")
+
+    def test_malformed_asset_signature_returns_not_found(self):
+        self.assertEqual(app.test_client().get("/assets/armory/eu/item/42/"+("ä"*64)).status_code,404)
+
+    def test_dashboard_rechecks_revoked_session_after_request_initialization(self):
+        from flask import request, session
+        c=self.member_client()
+        self.assertEqual(c.get("/dashboard").status_code,200)
+        def revoke_after_initialization():
+            if request.endpoint=="portal.dashboard":
+                with connect() as db:
+                    begin_raid_write(db)
+                    db.execute("DELETE FROM web_sessions WHERE digest=%s",(sha256(session["sid"].encode()).hexdigest(),))
+        hooks=app.before_request_funcs[None]
+        hooks.append(revoke_after_initialization)
+        try:
+            self.assertEqual(c.get("/dashboard").status_code,403)
+        finally:
+            hooks.remove(revoke_after_initialization)
+        self.assertEqual(c.get("/dashboard").status_code,403)
+
+    def test_visibility_delegate_can_restore_hidden_web_events_without_private_details(self):
+        values=self.values()
+        for rank in (1,3):
+            values[rank,"events_read"]=1
+            values[rank,"events_visibility"]=1
+        with connect() as db:
+            rank_permissions.save(db,"g1",0,values)
+            row=db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()
+            payload=json.loads(row[0])
+            payload["events"].append(dict(id="web-hidden",source="web",revision=1,title="Hidden web event",startTime="2099-12-12T20:00:00",eventType="raid",description="Private description fixture",participantsComplete=True,participants=[dict(name="Private participant fixture",status=6)]))
+            db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(json.dumps(payload),))
+            db.execute("INSERT INTO hidden_events VALUES ('g1','web-hidden')")
+        c=self.member_client()
+        path="/settings/guild/events"
+        response=c.get(path)
+        self.assertEqual(response.status_code,200)
+        self.assertIn("Hidden web event",response.text)
+        self.assertNotIn("Secret raid",response.text)
+        self.assertNotIn("Private description fixture",response.text)
+        self.assertNotIn("Private participant fixture",response.text)
+        self.assertNotIn("Hidden web event",c.get("/guild").text)
+        self.assertEqual(self.post(c,"/guild/event-visibility",event_id="web-hidden",hidden="0").status_code,404)
+        for rank in (1,3):values[rank,"events_visibility"]=2
+        with connect() as db:rank_permissions.save(db,"g1",1,values)
+        self.assertEqual(self.post(c,"/guild/event-visibility",event_id="web-hidden",hidden="0").status_code,302)
+        self.assertIn("Hidden web event",c.get("/guild").text)
+        self.assertEqual(self.post(c,"/guild/event-visibility",event_id="1",hidden="1").status_code,404)
+
+    def test_http_activation_stays_locked(self):
+        c=app.test_client()
+        with c.session_transaction() as s:s["sid"]=fixture_session("leader")
+        c.get("/settings/roles")
+        values={"perm_%s_%s"%(rank,key):str(value) for (rank,key),value in self.values(2).items()}
+        self.assertEqual(self.post(c,"/settings/roles/permissions",revision="0",confirm_migration="1",**values).status_code,409)
+        with connect() as db:self.assertEqual(rank_permissions.revision(db,"g1"),0)
+
+    def test_api_authorization_and_projection_share_snapshot(self):
+        self.activate(2)
+        c=self.member_client()
+        path="/api/v1/guilds/g1/events"
+        self.assertEqual(c.get(path).status_code,200)
+        import portal
+        original=portal.snapshot_payload
+        revoked=Event()
+        def revoke_during_projection(*args,**kwargs):
+            if not revoked.is_set():
+                with connect() as other:
+                    rank_permissions.save(other,"g1",1,self.values(0))
+                revoked.set()
+            return original(*args,**kwargs)
+        with patch("portal.snapshot_payload",side_effect=revoke_during_projection):
+            response=c.get(path)
+        self.assertTrue(revoked.is_set())
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json["events"][0]["title"],"Secret raid")
+        self.assertEqual(c.get(path).status_code,404)
+        self.assertFalse(any(s["guildId"]=="g1" for s in c.get("/api/v1/events").json["snapshots"]))

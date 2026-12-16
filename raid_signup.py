@@ -1,3 +1,4 @@
+import rank_permissions
 """Transactional shared signup service for web and Discord."""
 import datetime as dt
 import json
@@ -64,6 +65,7 @@ def load_event(db,gid,eid,uid,revision,manager=False,guest=False):
     if not site or site[0]!=gid or not obj:abort(404)
     if db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='signups'",(gid,)).fetchone():abort(404)
     if not manager and not guest and not link_member(db,gid,uid):abort(403)
+    if not manager and (rank_permissions.allows(db,gid,uid,"events_read") is False or rank_permissions.allows(db,gid,uid,"events_signup",2) is False):abort(403)
     row=snapshot_payload(db,obj["realm"],obj["name"])
     data=json.loads(row[0]) if row else {"events":[]}
     event=next((e for e in data["events"] if e["id"]==eid and eid.startswith("web-") and e.get("source")=="web"),None)
@@ -122,6 +124,7 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
         if role is not None and role not in VALID_ROLES:abort(400)
         claim=db.execute("SELECT name FROM character_claims WHERE guild_id=%s AND user_id=%s AND character_key=%s",(gid,uid,key)).fetchone()
         if not claim:abort(403)
+        if manager_actor is None and rank_permissions.revision(db,gid) and not rank_permissions.verified_character(db,gid,uid,key):abort(403)
         old=previous(db,gid,eid,uid)
         person=next((p for p in choices(db,gid,uid) if p["character_key"]==key),None)
         token=person["class_token"] if person else ""

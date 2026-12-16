@@ -1,4 +1,4 @@
-from database import begin_raid_write, named_rows
+from database import begin_raid_write, begin_consistent_read, named_rows
 """Optional guild/account nickname sync. Manual changes pause automation."""
 import time
 import unicodedata
@@ -98,6 +98,7 @@ async def run(bot,connect):
 
 async def reconcile(bot,connect,gid):
     with connect() as db:
+        begin_consistent_read(db)
         c=active(db,gid)
         if not c:return
         server=c["server_id"]
@@ -113,7 +114,9 @@ async def reconcile(bot,connect,gid):
         try:me=await guild.fetch_member(bot.user.id)
         except discord.HTTPException:pass
     for uid,did in targets:
-        with connect() as db:job=desired(db,gid,uid,did,server)
+        with connect() as db:
+            begin_consistent_read(db)
+            job=desired(db,gid,uid,did,server)
         if not job:continue
         p,nick=job
         status="no_main" if not nick else "unavailable"
@@ -128,6 +131,7 @@ async def reconcile(bot,connect,gid):
                     status="manual"
                 else:
                     with connect() as db:
+                        begin_consistent_read(db)
                         if desired(db,gid,uid,did,server)!=job:continue
                     if member.nick!=nick:
                         await member.edit(nick=nick,reason="Guildwatch nickname opt-in")
@@ -144,6 +148,7 @@ async def reconcile(bot,connect,gid):
                   (status,int(time.time()),status,nick,gid,uid,p["generation"]))
                 if changed:audit(db,uid,"discord.nickname.synced",gid)
     with connect() as db:
+        begin_raid_write(db)
         latest=active(db,gid)
-        if latest and latest["server_id"]==server:
+        if latest and latest["server_id"]==server and latest["cursor"]==c["cursor"]:
             db.execute("UPDATE discord_nickname_config SET cursor=%s WHERE guild_id=%s",(targets[-1][0],gid))

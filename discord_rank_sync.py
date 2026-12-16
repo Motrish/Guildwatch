@@ -1,4 +1,5 @@
-from database import begin_raid_write, named_rows
+from database import begin_raid_write, begin_consistent_read, named_rows
+from guild_rank_names import valid_rank
 """Opt-in (guild administrator), conservative Discord rank reconciliation."""
 import json
 import time
@@ -53,21 +54,28 @@ def desired(db,gid,uid,discord_id,now=None):
     if not row or not now-21600<=row["fetched"]<=now or row["attempted"]!=row["fetched"]:return None
     parts=row["realm"].split(":")
     if len(parts)!=4 or parts[0]!="Forever" or parts[1] not in ("EU","US"):return None
-    proofs=db.execute("""SELECT character_id,slug FROM bnet_characters WHERE user_id=%s AND region=%s
-        AND verified>%s AND verified<=%s""",(uid,parts[1].lower(),now-43200,now)).fetchall()
-    if not proofs:return None
-    people=json.loads(row["payload"])
-    if not isinstance(people,list) or not people:return None
-    roster={p["id"]:p for p in people}
-    ranks=[]
-    for cid,slug in proofs:
-        member=roster.get(cid)
-        if member is None:continue
-        if member.get("slug")!=slug or type(member.get("rank")) is not int:return None
-        ranks.append(member["rank"])
-    mapping=json.loads(c["mapping"])
-    role=mapping.get(str(min(ranks))) if ranks else None
-    return {int(role)} if role else set()
+    proofs=db.execute("""SELECT character_id,slug,verified FROM bnet_characters WHERE user_id=%s AND region=%s""",
+        (uid,parts[1].lower())).fetchall()
+    if not proofs or any(not now-43200<verified<=now for _,_,verified in proofs):return None
+    try:
+        people=json.loads(row["payload"])
+        if not isinstance(people,list) or not people:return None
+        roster={}
+        for p in people:
+            if not isinstance(p,dict) or type(p.get("id")) is not int or p["id"] in roster or not valid_rank(p.get("rank")) or not isinstance(p.get("slug"),str):
+                return None
+            roster[p["id"]]=p
+        ranks=[]
+        for cid,slug,_ in proofs:
+            member=roster.get(cid)
+            if member is None:continue
+            if member["slug"]!=slug:return None
+            ranks.append(member["rank"])
+        mapping=json.loads(c["mapping"])
+        if not isinstance(mapping,dict) or any(not snowflake(value,False) for value in mapping.values()):return None
+        role=mapping.get(str(min(ranks))) if ranks else None
+        return {int(role)} if role else set()
+    except (ValueError,TypeError,KeyError):return None
 
 def safe_role(role,guild,me):
     # Dedicated roles with zero server permissions only. Discord still enforces
@@ -111,6 +119,7 @@ async def run(bot,connect):
 
 async def reconcile(bot,connect,gid):
     with connect() as db:
+        begin_consistent_read(db)
         c=active(db,gid)
         if not c:return
         targets=[tuple(row) for row in db.execute("""SELECT b.user_id,l.discord_id FROM discord_account_links l
@@ -131,6 +140,7 @@ async def reconcile(bot,connect,gid):
         else:
             for uid,did in targets:
                 with connect() as db:
+                    begin_consistent_read(db)
                     latest=active(db,gid)
                     if not latest or fingerprint(latest)!=fingerprint(c):return
                     wanted=desired(db,gid,uid,did)
@@ -143,6 +153,7 @@ async def reconcile(bot,connect,gid):
                     for action,ids in (("remove",current-wanted),("add",wanted-current)):
                         for rid in sorted(ids):
                             with connect() as db:
+                                begin_consistent_read(db)
                                 latest=active(db,gid)
                                 if not latest or fingerprint(latest)!=fingerprint(c):return
                                 if desired(db,gid,uid,did)!=wanted:break
