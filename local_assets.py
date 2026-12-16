@@ -26,7 +26,9 @@ _last_trim=0
 # paths or third-party hosts. No credentials or character data are sent here.
 FOREVER_STAFF_ART="https://assets.wow-forever.gg/icons/7957679.png"
 FOREVER_HOPE_ART="https://assets.wow-forever.gg/icons/4279015.png"
-VERIFIED_FOREVER_ART=frozenset((FOREVER_STAFF_ART,FOREVER_HOPE_ART))
+FOREVER_HEXXED_ART="https://assets.wow-forever.gg/icons/5931420.png"
+FOREVER_COMMUNE_ART="https://assets.wow-forever.gg/icons/1408837.png"
+VERIFIED_FOREVER_ART=frozenset((FOREVER_STAFF_ART,FOREVER_HOPE_ART,FOREVER_HEXXED_ART,FOREVER_COMMUNE_ART))
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None

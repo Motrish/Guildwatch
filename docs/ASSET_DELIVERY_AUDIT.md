@@ -39,3 +39,27 @@ Not every new Forever item or spell has a publicly available original texture.
 
 ## CI #1011 visual follow-up
 All five CI jobs passed on fe519e4. Review of the 203 screenshots exposed a pre-existing full-size question-mark background on the talent trees when upstream artwork is absent. Full-size backgrounds now fail with 404 rather than returning an icon SVG, allowing the existing neutral background/overlay to remain visible. Browser fixtures now cover all declared named textures and talent backgrounds, with raster-response assertions for the talent tree. These deterministic test images are not original game artwork; live-provider acceptance is still separate. New CI and screenshots required before merge.
+
+## External HTTP audit — 2026-12-16
+Read-only GitHub Actions job 153591639635, run 49845889286, audit branch
+`audit/live-wow-assets-20261216`; production source commit 34a9e14.
+249 requests: Wowhead 121/121 JPEG (93 named textures, 27 talent backgrounds,
+1 questionmark control); Blizzard /forever/icons/56 0/93 (HTTP 403 on this
+runner); Forever fixed PNG 2/2; Discord role PNG 4/4; Umbral Market 28/28
+JSON (including the 32,474-row auction item catalog, 26 tooltip calls and
+recipe catalog); quest catalog JSON 1/1. All 93 named images decoded and
+none matched the exact RGB questionmark control. This is a reachability and
+raster test, not a byte-for-byte comparison against the live game client.
+38 of 39 tracker items had a publicly available raster; Hexxed Cloth
+(266143) had malformed icon metadata. Verified its actual linked PNG
+https://assets.wow-forever.gg/icons/5931420.png via
+https://wow-forever.gg/db/items/266143-hexxed-cloth/.
+Commune (1279507) has the exact linked PNG
+https://assets.wow-forever.gg/icons/1408837.png from
+https://wow-forever.gg/db/spells/1279507-commune/.
+The two new fixed URLs are explicit, not a domain-wide allowlist. The
+audited 35 valid tracker item names now provide cold-cache fallback even
+when quest items are absent from the auction catalog. Regression checks
+all 42 distinct signed tracker item/spell routes with no Blizzard media
+or cached catalog data. No production host access, authenticated
+Blizzard credentials, or live character/account image verification.
