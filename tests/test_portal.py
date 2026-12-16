@@ -465,7 +465,8 @@ class PortalTest(unittest.TestCase):
         self.assertTrue(allowed_source(FOREVER_STAFF_ART))
         for bad in (FOREVER_STAFF_ART+"?x=1",FOREVER_STAFF_ART.replace("7957679","1"),FOREVER_STAFF_ART.replace("assets.wow-forever.gg","assets.wow-forever.gg.evil.invalid")):
             self.assertFalse(allowed_source(bad))
-        with app.test_request_context():
+        with app.test_request_context('/'):
+            app.preprocess_request()
             context={}
             app.update_template_context(context)
             url=lambda kind,id:context["armory_asset_url"]("Forever:EU:PvE:Alliance",kind,id)
