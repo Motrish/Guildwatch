@@ -564,6 +564,13 @@ class PortalTest(unittest.TestCase):
         result=self.c.get(render)
         self.assertEqual(result.status_code,404)
         self.assertNotIn("Location",result.headers)
+        # A missing full-size background must not render the icon placeholder.
+        with tempfile.TemporaryDirectory() as directory,patch("local_assets.cache_dir",return_value=Path(directory)):
+            missing=self.c.get(art["background"])
+            self.assertEqual(missing.status_code,404)
+            self.assertEqual(missing.headers.get("X-Guildwatch-Asset"),"fallback")
+            self.assertNotEqual(missing.mimetype,"image/svg+xml")
+            missing.close()
 
     def test_independent_language_preferences(self):
         self.login()

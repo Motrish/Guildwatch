@@ -36,3 +36,6 @@ Limitations: CI uses synthetic raster fixtures, not a live Blizzard account.
 No production credentials/host access in this review. A character render not
 provided by Blizzard cannot be reconstructed as an authentic character image.
 Not every new Forever item or spell has a publicly available original texture.
+
+## CI #1011 visual follow-up
+All five CI jobs passed on fe519e4. Review of the 203 screenshots exposed a pre-existing full-size question-mark background on the talent trees when upstream artwork is absent. Full-size backgrounds now fail with 404 rather than returning an icon SVG, allowing the existing neutral background/overlay to remain visible. Browser fixtures now cover all declared named textures and talent backgrounds, with raster-response assertions for the talent tree. These deterministic test images are not original game artwork; live-provider acceptance is still separate. New CI and screenshots required before merge.

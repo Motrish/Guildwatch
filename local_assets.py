@@ -102,8 +102,11 @@ def trim_cache(cache):
         size-=length;count-=1
 
 def unavailable(app,url):
-    if "/character/" in url and url.startswith("https://render.worldofwarcraft.com/"):
-        return Response(status=404)
+    # Full-size character and talent artwork must never display a stretched
+    # question-mark icon. The page already provides a render fallback or a
+    # plain background color/gradient when the actual artwork is unavailable.
+    if ("/character/" in url and url.startswith("https://render.worldofwarcraft.com/")) or url.startswith("https://wow.zamimg.com/images/wow/talents/backgrounds/classic/"):
+        return Response(status=404,headers={"X-Guildwatch-Asset":"fallback"})
     response=app.send_static_file("icon-fallback.svg")
     response.headers["X-Guildwatch-Asset"]="fallback"
     return response
