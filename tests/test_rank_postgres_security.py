@@ -522,6 +522,130 @@ class RankPostgresSecurityTests(unittest.TestCase):
             self.assertIn("fresh_authoritative_roster_required",report["blockers"])
             self.assertFalse(report["activation_authorized"])
 
+    def test_review_exact_matrix_and_server_confirmation(self):
+        import rank_activation as activation
+        sid=fixture_session("leader")
+        values=self.values()
+        for rank in (1,3):
+            values[rank,"events_read"]=1
+            values[rank,"events_signup"]=2
+        with connect() as db:
+            db.execute("INSERT INTO guild_roles VALUES ('g1',2,'raid_leader')")
+        with connect() as db:
+            begin_consistent_read(db)
+            review,token=activation.reviewed(db,"g1",sid,app.secret_key,0,values)
+            self.assertTrue(token)
+            self.assertEqual(review["permissions"]["events_signup"]["after"],1)
+            self.assertEqual(review["permissions"]["events_edit"]["lost"],1)
+            self.assertFalse(review["activation_authorized"])
+            self.assertNotIn("fixture-member",json.dumps(review))
+        other=fixture_session("leader")
+        altered=dict(values)
+        altered[1,"events_read"]=0
+        for session_id,matrix,proof,confirmation in (
+                (sid,values,token,[]),(sid,values,token,["1","1"]),
+                (sid,values,"forged",["1"]),(sid,altered,token,["1"]),
+                (other,values,token,["1"])):
+            with self.assertRaises((ValueError,RuntimeError)):
+                with connect() as db:
+                    activation.commit_review(db,"g1",session_id,app.secret_key,0,matrix,proof,confirmation)
+        with connect() as db:
+            self.assertEqual(rank_permissions.revision(db,"g1"),0)
+            self.assertEqual(db.execute("SELECT count(*) FROM rank_policy_rollback").fetchone()[0],0)
+            self.assertEqual(activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"]),1)
+        with self.assertRaises(RuntimeError):
+            with connect() as db:activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"])
+        with connect() as db:
+            self.assertTrue(rank_permissions.allows(db,"g1",2,"events_signup",2))
+            self.assertFalse(rank_permissions.publication_allowed(db,"g1","events_read"))
+
+    def test_review_invalidates_changed_roster_and_expired_proof(self):
+        import rank_activation as activation
+        sid=fixture_session("leader")
+        values=self.values(1)
+        with connect() as db:
+            begin_consistent_read(db)
+            _,token=activation.reviewed(db,"g1",sid,app.secret_key,0,values)
+        with connect() as db:
+            db.execute("UPDATE bnet_rosters SET fetched=fetched-1 WHERE guild_id='g1'")
+        with self.assertRaises(RuntimeError):
+            with connect() as db:activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"])
+        with connect() as db:
+            begin_consistent_read(db)
+            _,token=activation.reviewed(db,"g1",sid,app.secret_key,0,values)
+        with patch("rank_activation.TTL",-1):
+            with self.assertRaises(ValueError):
+                with connect() as db:activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"])
+        with connect() as db:
+            db.execute("DELETE FROM web_sessions WHERE digest=%s",(sha256(sid.encode()).hexdigest(),))
+        with self.assertRaises(PermissionError):
+            with connect() as db:activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"])
+
+    def test_reviewed_forward_rollback_preserves_business_data_and_revision(self):
+        import rank_activation as activation
+        sid=fixture_session("leader")
+        def apply(expected,values,mode="apply"):
+            with connect() as db:
+                begin_consistent_read(db)
+                review,token=activation.reviewed(db,"g1",sid,app.secret_key,expected,values,mode)
+            self.assertTrue(token)
+            with connect() as db:
+                result=activation.commit_review(db,"g1",sid,app.secret_key,expected,values,token,["1"],mode)
+            return result,review
+        self.assertEqual(apply(0,self.values(2))[0],1)
+        with connect() as db:
+            db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','rollback-fixture','calendar','fixture',%s)",(self.now,))
+            db.execute("INSERT INTO guild_roles VALUES ('g1',2,'raid_leader')")
+        result,review=apply(1,{},"rollback")
+        self.assertEqual(result,2)
+        self.assertEqual(review["rollback_kind"],"deny_all_nonprivileged")
+        with connect() as db:
+            self.assertEqual(rank_permissions.revision(db,"g1"),2)
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_read"))
+            self.assertTrue(rank_permissions.allows(db,"g1",1,"events_read"))
+            self.assertFalse(rank_permissions.publication_allowed(db,"g1","events_read"))
+            self.assertEqual(db.execute("SELECT count(*) FROM snapshots").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM guild_keys WHERE digest='rollback-fixture'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM guild_roles WHERE guild_id='g1'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM rank_policy_rollback").fetchone()[0],0)
+        self.assertEqual(apply(2,self.values(1))[0],3)
+        self.assertEqual(apply(3,self.values(2))[0],4)
+        result,review=apply(4,{},"rollback")
+        self.assertEqual(result,5)
+        self.assertEqual(review["rollback_kind"],"previous_rank_policy")
+        with connect() as db:
+            self.assertEqual(rank_permissions.matrix(db,"g1"),self.values(1))
+            self.assertEqual(db.execute("SELECT count(*) FROM rank_policy_rollback").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM security_audit WHERE action='rank.permissions.rollback'").fetchone()[0],2)
+
+    def test_locked_preview_http_owner_csrf_and_rollback(self):
+        import rank_activation as activation
+        import re
+        sid=fixture_session("leader")
+        c=app.test_client()
+        with c.session_transaction() as s:s["sid"]=sid
+        c.get("/settings/roles")
+        values={("perm_%s_%s"%(rank,key)):str(value) for (rank,key),value in self.values(2).items()}
+        path="/settings/roles/permissions"
+        self.assertEqual(c.post(path+"/preview",data=dict(revision="0",**values)).status_code,403)
+        member=self.member_client()
+        self.assertEqual(self.post(member,path+"/preview",revision="0",**values).status_code,404)
+        response=self.post(c,path+"/preview",revision="0",mode="apply",**values)
+        self.assertEqual(response.status_code,200)
+        self.assertIn("Migrationsvorschau",response.text)
+        token=re.search(r'name="review_token" value="([^"]+)"',response.text).group(1)
+        self.assertEqual(self.post(c,path,revision="0",review_token=token,confirm_migration="1",**values).status_code,409)
+        with connect() as db:
+            self.assertEqual(rank_permissions.revision(db,"g1"),0)
+            self.assertEqual(db.execute("SELECT count(*) FROM rank_policy_rollback").fetchone()[0],0)
+            activation.commit_review(db,"g1",sid,app.secret_key,0,self.values(2),token,["1"])
+        response=self.post(c,path+"/preview",revision="1",mode="rollback")
+        self.assertEqual(response.status_code,200)
+        self.assertIn("Rollback-Vorschau",response.text)
+        token=re.search(r'name="review_token" value="([^"]+)"',response.text).group(1)
+        self.assertEqual(self.post(c,path+"/rollback",revision="1",review_token=token,confirm_migration="1").status_code,409)
+        with connect() as db:self.assertEqual(rank_permissions.revision(db,"g1"),1)
+
     def test_http_activation_stays_locked(self):
         c=app.test_client()
         with c.session_transaction() as s:s["sid"]=fixture_session("leader")
