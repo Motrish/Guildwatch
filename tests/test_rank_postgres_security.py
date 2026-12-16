@@ -409,6 +409,43 @@ class RankPostgresSecurityTests(unittest.TestCase):
         c=self.member_client()
         self.assertEqual(c.post("/dashboard/calendar",data={"csrf":"ä","mode":"all"}).status_code,400)
 
+    def test_visibility_delegation_does_not_grant_owner_or_admin_rights(self):
+        values=self.values()
+        for rank in (1,3):values[rank,"guild_visibility"]=1
+        with connect() as db:rank_permissions.save(db,"g1",0,values)
+        c=self.member_client()
+        self.assertEqual(c.get("/settings/guild").status_code,200)
+        self.assertEqual(self.post(c,"/settings/guild",visibility="private",timezone="UTC").status_code,404)
+        for rank in (1,3):values[rank,"guild_visibility"]=2
+        with connect() as db:
+            rank_permissions.save(db,"g1",1,values)
+            previous=db.execute("SELECT timezone FROM guilds WHERE id='g1'").fetchone()[0]
+        self.assertEqual(self.post(c,"/settings/guild",visibility="private",timezone="Pacific/Honolulu").status_code,302)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT visibility,timezone FROM guilds WHERE id='g1'").fetchone(),("private",previous))
+        self.assertEqual(c.get("/settings/roles").status_code,404)
+        self.assertEqual(c.get("/settings/admin/modules").status_code,403)
+        self.assertEqual(self.post(c,"/settings/admin/modules",confirm="modules").status_code,403)
+        self.assertEqual(c.get("/settings/guild/access").status_code,404)
+
+    def test_discord_binding_changed_during_channel_validation_rejects_write(self):
+        c=app.test_client()
+        with c.session_transaction() as s:s["sid"]=fixture_session("leader")
+        c.get("/dashboard")
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('discord_oauth',%s)",(json.dumps(dict(client=SERVER,secret="fixture-secret",token="fixture-token",enabled=True,membership=True)),))
+        def catalog(*args,**kwargs):
+            with connect() as db:db.execute("UPDATE discord_config SET server_id='423456789012345678' WHERE guild_id='g1'")
+            return dict(servers=[],channels=[dict(id=CHANNEL,name="fixture")],error=False)
+        with patch("discord_oauth.catalog",side_effect=catalog):
+            self.assertEqual(self.post(c,"/settings/guild/discord",news_channel=CHANNEL,enabled="1").status_code,409)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT news_channel FROM discord_config WHERE guild_id='g1'").fetchone()[0],"")
+            db.execute("DELETE FROM portal_config WHERE name='discord_oauth'")
+
+    def test_malformed_asset_signature_returns_not_found(self):
+        self.assertEqual(app.test_client().get("/assets/armory/eu/item/42/"+("ä"*64)).status_code,404)
+
     def test_http_activation_stays_locked(self):
         c=app.test_client()
         with c.session_transaction() as s:s["sid"]=fixture_session("leader")

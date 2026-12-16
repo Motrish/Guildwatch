@@ -108,19 +108,20 @@ def install(app, connect):
             return False
         if obj["owner"] == user["id"]:
             return True
+        site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+        if not obj["approved"] or not site or site[0]!=obj["id"]:return False
         if permission in rank_permissions.EVENT_WRITES:
             if rank_permissions.allows(db,obj["id"],user["id"],"events_read") is False:return False
             decision=rank_permissions.allows(db,obj["id"],user["id"],permission,2)
             if decision is not None:return decision
             permission="events"
         elif permission in rank_permissions.SETTINGS_WRITES:
-            return obj["id"]==g.site_id and rank_permissions.allows(db,obj["id"],user["id"],permission,2) is True
+            return rank_permissions.allows(db,obj["id"],user["id"],permission,2) is True
         if rank_permissions.revision(db,obj["id"]):return False
         required_role = delegated_roles.get(permission)
         if not required_role or not obj["approved"]:
             return False
-        site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
-        if not site or site[0]!=obj["id"] or not member_of(db,obj["id"],user["id"]):return False
+        if not member_of(db,obj["id"],user["id"]):return False
         access=auto_access(db,obj["id"],user["id"])
         prefs=db.execute("SELECT value FROM portal_config WHERE name='site_preferences'").fetchone()
         field={"events":"calendar_ranks","claims":"officer_ranks"}.get(permission)
@@ -706,25 +707,26 @@ def install(app, connect):
         return redirect(url_for("portal.dashboard"))
 
     def upcoming_events():
-        if not g.site_id or "dashboard" in g.disabled: return None
-        obj = guild(g.site_id)
-        if not can_view(obj) or not event_access(obj): return None
-        args = (g.site_id,g.user["id"])
-        setting = one("SELECT mode FROM dashboard_calendar WHERE user_id=%s",args[1:])
-        mode = setting[0] if setting else "all"
-        calendar = dict(mode=mode,events=[],zone=obj["timezone"])
-        if mode == "off": return calendar
-        responses = {r["event_id"]:r for r in rows(
-            "SELECT event_id,name,status FROM event_signups WHERE guild_id=%s AND user_id=%s",args)}
-        now = dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
-        for event in snapshot(obj,owner(obj))["events"]:
-            if event["hidden"] or not event["native"] or event["startTime"] <= now: continue
-            reply = responses.get(event["id"])
-            if mode == "mine" and (not reply or reply["status"] not in raid_signup.ATTENDING): continue
-            if mode == "pending" and reply: continue
-            calendar["events"].append((event,reply))
-            if len(calendar["events"]) == 5: break
-        return calendar
+        if not g.site_id or "dashboard" in g.disabled:return None
+        with connect() as db:
+            begin_consistent_read(db)
+            obj,user,privileged,allowed=read_event_context(db,g.site_id)
+            if not user or not allowed or db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='dashboard'",(g.site_id,)).fetchone():return None
+            args=(g.site_id,user["id"])
+            setting=db.execute("SELECT mode FROM dashboard_calendar WHERE user_id=%s",args[1:]).fetchone()
+            mode=setting[0] if setting else "all"
+            calendar=dict(mode=mode,events=[],zone=obj["timezone"])
+            if mode=="off":return calendar
+            responses={r["event_id"]:r for r in db.execute("SELECT event_id,name,status FROM event_signups WHERE guild_id=%s AND user_id=%s",args)}
+            now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
+            for event in snapshot(obj,privileged,db=db)["events"]:
+                if event["hidden"] or not event["native"] or event["startTime"]<=now:continue
+                reply=responses.get(event["id"])
+                if mode=="mine" and (not reply or reply["status"] not in raid_signup.ATTENDING):continue
+                if mode=="pending" and reply:continue
+                calendar["events"].append((event,reply))
+                if len(calendar["events"])==5:break
+            return calendar
 
     def legendary_dashboard_allowed(obj, *, db=None):
         if not obj or not g.user:return False
@@ -955,7 +957,7 @@ def install(app, connect):
 
     guild_settings_sections = {"access":"Einladungen","calendar-access":"Kalenderfreigaben","members":"Mitglieder & Armory","professions":"Rezepte & Berufe","discord":"Gilden-Discord","loot":"Raid & Loot","events":"Einzelne Events"}
 
-    section_permissions={"members":"settings_members","professions":"settings_professions","loot":"settings_loot","discord":"settings_discord","events":"events_visibility"}
+    section_permissions={"general":"guild_visibility","members":"settings_members","professions":"settings_professions","loot":"settings_loot","discord":"settings_discord","events":"events_visibility"}
 
     def section_access(obj,section,minimum=1,*,db=None):
         if db is None:
@@ -965,7 +967,8 @@ def install(app, connect):
         current,user,privileged,visible=read_guild_context(db,obj["id"])
         if privileged:return True
         key=section_permissions.get(section)
-        if not key or not user or not visible or current["id"]!=g.site_id:return False
+        site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+        if not key or not user or not visible or not site or current["id"]!=site[0]:return False
         return rank_permissions.allows(db,current["id"],user["id"],key,minimum) is True and (section!="events" or rank_permissions.allows(db,current["id"],user["id"],"events_read") is True)
 
     def settings_nav(obj=None):
@@ -974,10 +977,10 @@ def install(app, connect):
                 ("my-characters","Meine Charaktere",url_for("portal.my_characters"))]
         if g.site_id or obj is not None:
             obj = guild(g.site_id) if g.site_id else obj
-            if owner(obj):
+            if section_access(obj,"general"):
                 tabs.append(("settings","Gilde",url_for("portal.settings",gid=obj["id"])))
-                if obj["approved"]:
-                    tabs.append(("roles","Rollen",url_for("portal.roles",gid=obj["id"])))
+            if owner(obj) and obj["approved"]:
+                tabs.append(("roles","Rollen",url_for("portal.roles",gid=obj["id"])))
             tabs.extend(("guild-"+key,title,url_for("portal.guild_settings_section",gid=obj["id"],section=key))
                         for key,title in guild_settings_sections.items() if key not in g.disabled and section_access(obj,key))
             if g.site_id and g.user["admin"]:
@@ -1095,7 +1098,9 @@ def install(app, connect):
             if dc["token"] and not any(s["id"]==server_id for s in discord_oauth.catalog(dc)["servers"]):abort(400,"Bot ist nicht auf diesem Discord-Server installiert.")
             try:
                 with connect() as db:
-                    write_owner(db,gid,"discord.bind",True)
+                    current=write_owner(db,gid,"discord.bind",True)
+                    if not current["approved"]:abort(403)
+                    if discord_oauth.config(db)!=dc:abort(409)
                     if "discord" in disabled_modules(db,gid): abort(404)
                     old=db.execute("SELECT server_id FROM discord_config WHERE guild_id=%s",(gid,)).fetchone()
                     if not old:
@@ -1115,6 +1120,7 @@ def install(app, connect):
             flags=[int(k in request.form) for k in ("enabled","event_news","loot_news","participant_names")]
             with connect() as db:
                 current=write_owner(db,gid,"discord.settings",permission="settings_discord")
+                if discord_oauth.config(db)!=dc or db.execute("SELECT server_id FROM discord_config WHERE guild_id=%s",(gid,)).fetchone()!=bound:abort(409)
                 disabled = disabled_modules(db,gid)
                 if "discord" in disabled: abort(404)
                 if "loot" in disabled:
@@ -1924,7 +1930,10 @@ def install(app, connect):
             except (ZoneInfoNotFoundError,ValueError): abort(400,"Ungültige Zeitzone.")
             flags=[int(k in request.form) for k in ("description","names","counts","classes","statuses","levels","history","calendar")]
             with connect() as db:
-                write_owner(db,gid,"guild.settings")
+                current=write_owner(db,gid,"guild.settings",permission="guild_visibility")
+                actor=session_record(db)
+                if not (actor["admin"] or actor["id"]==current["owner"]):
+                    timezone=current["timezone"]
                 from armory_v2 import SECTIONS
                 db.execute("INSERT INTO armory_visibility VALUES (%s,%s) ON CONFLICT(guild_id) DO UPDATE SET public_sections=excluded.public_sections",(gid,json.dumps([k for k in ("gear",*SECTIONS) if k!="quests/completed" and "armory:"+k in request.form])))
                 db.execute("INSERT INTO raid_role_visibility VALUES (%s,%s) ON CONFLICT(guild_id) DO UPDATE SET visible=excluded.visible",(gid,int("raidroles" in request.form)))
