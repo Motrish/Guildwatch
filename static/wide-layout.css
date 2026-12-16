@@ -49,6 +49,7 @@
  .gw-role-grid .inline label,.gw-settings-grid .inline label{min-width:min(180px,100%)}
  .gw-series-grid{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}
  .gw-series-list>.panel:first-child{margin-top:0}
+ .gw-series-grid>:only-child{width:100%;max-width:1000px}
  .gw-wishlist-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin:0}
  .gw-wishlist-grid .manage-row{flex-wrap:wrap}
  .gw-wishlist-grid .manage-row>label{flex:1 1 130px;min-width:0}

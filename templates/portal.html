@@ -85,7 +85,8 @@
 {% macro hidden_csrf() %}<input type="hidden" name="csrf" value="{{csrf}}">{% endmacro %}
 {% macro guild_card(g) %}<a class="guild-card" href="{{url_for('portal.guild_overview',gid=g.id)}}"><div class="guild-icon">{{g.name[:1]|upper}}</div><div><h3>{{g.name}}</h3><span class="muted">{{g.realm|realm_label}}</span></div><span class="arrow">›</span></a>{% endmacro %}
 
-{% macro appearance() %}
+{% macro theme_sample() %}<div class="theme-sample"><span>{{'Vorschau'|ui}}</span><a class="btn" href="#landing">{{action_icon('next')}}<span class="action-label">{{'Aktion'|ui}}</span></a><span class="status-6">{{'Angemeldet'|ui}}</span></div>{% endmacro %}
+{% macro appearance(show_sample=true) %}
 <label>{{'Discord-Sprache'|ui}}<select name="discord_language"><option value="de" {{'selected' if preferences.get('discord_language','de')=='de' else ''}}>Deutsch</option><option value="en" {{'selected' if preferences.get('discord_language')=='en' else ''}}>English</option></select></label>
 <label>{{ "Farbvorlage"|ui }}<select name="theme" data-theme-select>{% for key,label in themes.items() %}<option value="{{key}}" {% if preferences.theme==key %}selected{% endif %}>{{ (label)|ui }}</option>{% endfor %}</select></label>
 <div data-theme-preview data-palettes="{{theme_palette|tojson|forceescape}}" data-surfaces="{{theme_surfaces|tojson|forceescape}}">
@@ -93,7 +94,7 @@
 <label>{{'Akzentfarbe'|ui}}<input type="color" name="accent" value="{{preferences.accent or theme_palette.get(preferences.get('theme','classic'),theme_palette.classic).gold}}"></label>
 <small class="muted" data-theme-feedback role="status" data-valid="{{'Kontrast ausreichend'|ui}}" data-invalid="{{'Kontrast zu gering: andere Akzentfarbe wählen.'|ui}}"></small>
 <button type="button" class="secondary" data-theme-reset>{{action_icon('reset')}}<span class="action-label">{{'Akzentfarbe zurücksetzen'|ui}}</span></button>
-<div class="theme-sample"><span>{{'Vorschau'|ui}}</span><a class="btn" href="#landing">{{action_icon('next')}}<span class="action-label">{{'Aktion'|ui}}</span></a><span class="status-6">{{'Angemeldet'|ui}}</span></div>
+{% if show_sample %}{{theme_sample()}}{% endif %}
 </div>
 <label>{{ "Begrüßung auf der Startseite"|ui }}<textarea name="welcome" rows="3" maxlength="280" placeholder="{{ "Willkommen im Gildenportal"|ui }}">{{preferences.welcome or ''}}</textarea></label>
 <label>{{ "Neue Konten"|ui }}<select name="registration"><option value="open" {% if preferences.get('registration','open')=='open' %}selected{% endif %}>{{ "Neue Battle.net-Konten erlauben"|ui }}</option><option value="guild" {% if preferences.get('registration')=='guild' %}selected{% endif %}>{{ "Nur bestätigte Gildenmitglieder"|ui }}</option><option value="closed" {% if not registration_open %}selected{% endif %}>{{ "Registrierung sperren"|ui }}</option></select></label>
@@ -111,12 +112,13 @@
 <div class="gw-pair-grid gw-settings-grid">
 {% if admin_section=='appearance' %}<form method="post" action="{{url_for('portal.control_center')}}" class="stack" enctype="multipart/form-data">{{hidden_csrf()}}
 <div class="dashboard-grid">
-<section class="panel stack"><h2>Portal</h2>{{appearance()}}</section>
+<section class="panel stack"><h2>Portal</h2>{{appearance(false)}}</section>
 <section class="panel stack"><h2>{{ "Gildenlogo"|ui }}</h2>
 <img width="96" height="96" alt="{{ "Aktuelles Logo"|ui }}" src="{{url_for('portal.site_logo') if site.custom_logo else url_for('static',filename='guildwatch-emblem.svg')}}">
 <label>{{ "Logo und Favicon"|ui }}<input type="file" name="logo" accept="image/png,image/jpeg,image/webp"></label>
 <small class="muted">{{"PNG, JPEG oder WebP · bis 1 MiB und 2048 × 2048 Pixel"|ui}}</small>
 {% if site.custom_logo %}<label><input type="checkbox" name="reset_logo" value="1"> {{ "Guildwatch-Logo wiederherstellen"|ui }}</label>{% endif %}
+{{theme_sample()}}
 </section></div><button>{{action_icon('save')}}<span class="action-label">{{ "Änderungen speichern"|ui }}</span></button><a href="{{url_for('portal.dashboard')}}">{{ "Zurück zum Dashboard"|ui }}</a></form>
 {% elif admin_section=='blizzard' %}<section class="panel"><h2>{{ "Battle.net & Blizzard-API"|ui }}</h2><p class="muted">{{ ('Zugangsdaten vorhanden' if bnet_ready else 'Noch nicht eingerichtet')|ui }} · {{'Einziger Anmeldeanbieter'|ui}}</p><form class="stack" method="post" action="{{url_for('portal.blizzard_settings')}}">{{hidden_csrf()}}{{blizzard_fields()}}<button>{{action_icon('save')}}<span class="action-label">{{ "Verbindung testen & speichern"|ui }}</span></button></form></section>
 {% elif admin_section=='warcraft-logs' %}<section class="panel stack" id="warcraft-logs">
