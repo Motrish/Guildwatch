@@ -330,6 +330,85 @@ class RankPostgresSecurityTests(unittest.TestCase):
         for path in ("/guild/events/series","/guild/events/edit","/guild/events/plan?id=web-fixture"):
             self.assertEqual(c.get(path).status_code,404)
 
+    def test_partial_identity_proof_cannot_promote_officer_alt(self):
+        values=self.values()
+        values[1,"events_read"]=2
+        values[1,"events_edit"]=2
+        values[3,"events_read"]=1
+        with connect() as db:
+            rank_permissions.save(db,"g1",0,values)
+            self.assertTrue(rank_permissions.allows(db,"g1",2,"events_read"))
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_edit",2))
+            db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=2 AND character_id=43")
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_edit",2))
+            db.execute("UPDATE bnet_characters SET verified=%s WHERE user_id=2 AND character_id=43",(self.now,))
+            db.execute("DELETE FROM bnet_claims WHERE guild_id='g1' AND character_key='alt'")
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_edit",2))
+
+    def test_wishlist_requires_verified_owner_and_current_character_permission(self):
+        self.tracker_fixture()
+        self.activate(2)
+        with connect() as db:
+            db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
+        c=self.member_client()
+        path="/guild/wishlist/Main"
+        form=dict(action="save",spec="druid_balance",item_id="2840",slot="OTHER",priority="1",status="wanted")
+        self.assertEqual(c.get(path+"?spec=druid_balance").status_code,200)
+        self.assertEqual(self.post(c,path,**form).status_code,303)
+        self.assertEqual(c.get("/guild/g2/wishlist/Main").status_code,404)
+        with connect() as db:rank_permissions.save(db,"g1",1,self.values(0))
+        self.assertEqual(c.get(path+"?spec=druid_balance").status_code,404)
+        self.assertEqual(self.post(c,path,**form).status_code,404)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM character_wishlist WHERE user_id=2").fetchone()[0],1)
+            rank_permissions.save(db,"g1",2,self.values(2))
+            db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=2 AND character_id=42")
+        self.assertEqual(c.get(path+"?spec=druid_balance").status_code,404)
+
+    def test_background_legendary_selection_stops_after_rank_revocation(self):
+        import os
+        import dashboard_layout
+        from armory_refresh import refresh_once
+        self.tracker_fixture()
+        self.activate(2)
+        with connect() as db:
+            dashboard_layout.save(db,2,{"legendary_selection":{"guild":"g1","names":["Main"]}})
+            db.execute("DELETE FROM portal_config WHERE name='armory_refresh_tick'")
+        self.addCleanup(self.clear_armory_tick)
+        with patch("armory_refresh.configured_for",return_value=True),patch("armory_refresh.refresh_roster",return_value="fresh"),patch("armory_refresh.section_data") as fetch,patch("armory_refresh.equipment"),patch("recipe_assets.refresh_recipe_products"),patch.dict(os.environ,{"GUILDWATCH_HISTORY_BACKGROUND":"0"}):
+            refresh_once(connect)
+            self.assertEqual([x.args[2] for x in fetch.call_args_list if x.args[3]=="quests/completed"],["Main"])
+            fetch.reset_mock()
+            with connect() as db:
+                rank_permissions.save(db,"g1",1,self.values(0))
+                db.execute("DELETE FROM portal_config WHERE name='armory_refresh_tick'")
+            refresh_once(connect)
+            self.assertFalse(any(x.args[3]=="quests/completed" for x in fetch.call_args_list))
+
+    def clear_armory_tick(self):
+        with connect() as db:db.execute("DELETE FROM portal_config WHERE name='armory_refresh_tick'")
+
+    def test_warcraft_logs_admin_revocation_during_failed_probe(self):
+        from warcraft_logs import config, WarcraftLogsError
+        c=app.test_client()
+        with c.session_transaction() as s:s["sid"]=fixture_session("leader")
+        self.assertEqual(c.get("/settings/admin/warcraft-logs").status_code,200)
+        with connect() as db:previous=config(db)
+        def revoke(*args,**kwargs):
+            with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
+            raise WarcraftLogsError("graphql")
+        with patch("warcraft_logs.Client.verify_forever",side_effect=revoke):
+            self.assertEqual(self.post(c,"/settings/admin/warcraft-logs",wcl_client="fixture-id",wcl_secret="fixture-secret",wcl_report="A"*16,wcl_enabled="1").status_code,403)
+        with connect() as db:
+            self.assertEqual(config(db),previous)
+            self.assertFalse(db.execute("SELECT 1 FROM diagnostic_state WHERE guild_id='g1' AND component='wcl_probe'").fetchone())
+        self.assertEqual(c.get("/settings/admin/warcraft-logs").status_code,403)
+        self.assertEqual(c.get("/settings/admin/security-audit").status_code,404)
+
+    def test_non_ascii_csrf_is_rejected_without_server_error(self):
+        c=self.member_client()
+        self.assertEqual(c.post("/dashboard/calendar",data={"csrf":"ä","mode":"all"}).status_code,400)
+
     def test_http_activation_stays_locked(self):
         c=app.test_client()
         with c.session_transaction() as s:s["sid"]=fixture_session("leader")
