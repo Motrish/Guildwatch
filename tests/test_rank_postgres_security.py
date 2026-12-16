@@ -242,7 +242,7 @@ class RankPostgresSecurityTests(unittest.TestCase):
         with connect() as db:
             rank_permissions.save(db,"g1",2,self.values(2))
         self.assertEqual(visitor.get(path).status_code,200)
-        self.assertEqual(self.post(member,"/settings/my-characters/calendar/revoke",id=digest).status_code,303)
+        self.assertEqual(self.post(member,"/settings/my-characters/calendar/revoke",id=digest).status_code,302)
         self.assertEqual(visitor.get(path).status_code,404)
 
     def test_private_discord_agenda_denies_unlinked_hidden_and_revoked(self):
