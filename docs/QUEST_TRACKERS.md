@@ -45,3 +45,8 @@ Sources:
 - https://www.wowhead.com/forever/quests/miscellaneous/legendary
 - https://www.wowhead.com/forever/item=266153
 - https://legacyofwarcraft.com/db/forever/quests/legendary.html
+
+## Evidence review — 2026-12-16 (refs #216, #217)
+The live Forever Wowhead record https://www.wowhead.com/forever/quest=95361/letter-of-recommendation-tailoring explicitly identifies quest 95361 and Shroud of Stars. Display as a separate crafter reference only. The December 13 walkthrough still has unknown completion quests for later stages; do not convert item/spell IDs to personal quest flags. The UI displays tracked-step counts instead of a potentially misleading overall legendary percentage. Malformed quest payloads remain unknown.
+
+Onyxia faction IDs and the Alliance alternative 99435 were cross-checked against https://playermanual.com/games/world-of-warcraft/forever/dungeons-raids/raid-access/ (December 10). Blizzard's https://worldofwarcraft.blizzard.com/en-us/news/24303009/ lists Barrow Deeps, Hyjal Summit and Onyxia for December 9; https://worldofwarcraft.blizzard.com/en-us/news/24315281/wow-forever-hotfixes-december-15-2026 does not establish BWL/Naxx access or later Taldramir flags. No new raid/legendary unlock is inferred. Actual API completeness and permission acceptance remain open.

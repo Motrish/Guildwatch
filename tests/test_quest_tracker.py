@@ -55,3 +55,16 @@ class QuestTrackerTests(unittest.TestCase):
         self.assertEqual(t["leaf_requirement"],(266436,"Undying Leaf",25))
         self.assertEqual(qt.legendary(sample([95256,95356,95035,266153]))["done"],0)
         self.assertEqual(qt.TALDRAMIR_MEDIA[94874],("spell",1279507))
+
+    def test_malformed_snapshot_is_unknown(self):
+        for malformed in ({"data": None}, {"data": []}, ["bad"]):
+            t=qt.legendary(malformed, {"data": None})
+            self.assertFalse(t["known"])
+            self.assertIsNone(t["percent"])
+            self.assertTrue(all(s["state"]=="unknown" for s in t["steps"]))
+
+    def test_tailoring_reference_does_not_count_as_personal_progress(self):
+        t=qt.legendary(sample([95361]))
+        self.assertEqual(t["crafter_references"]["Tailoring"], ((95361,"Letter of Recommendation: Tailoring"),))
+        self.assertEqual(t["done"],0)
+        self.assertFalse(t["finished"])
