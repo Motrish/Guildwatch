@@ -209,6 +209,31 @@ class RankPostgresSecurityTests(unittest.TestCase):
         self.assertIn("Secret raid",response.text)
         self.assertEqual(c.get(path).status_code,404)
 
+    def test_modern_calendar_shares_fail_closed_after_rank_activation(self):
+        token="gsc_fixture-rank-policy"
+        digest=sha256(token.encode()).hexdigest()
+        with connect() as db:
+            kid=db.execute("""INSERT INTO guild_keys(guild_id,digest,kind,label,created,expires)
+                VALUES ('g1',%s,'calendar','Existing share',%s,%s) RETURNING id""",
+                (digest,self.now,self.now+3600)).fetchone()[0]
+        visitor=app.test_client()
+        path="/calendar/"+token+".ics"
+        self.assertIn("Secret raid",visitor.get(path).text)
+        self.activate(2)
+        self.assertEqual(visitor.get(path).status_code,404)
+        leader=app.test_client()
+        with leader.session_transaction() as s:s["sid"]=fixture_session("leader")
+        self.assertEqual(leader.get("/settings/guild/calendar-access").status_code,200)
+        self.assertEqual(self.post(leader,"/settings/guild/keys",kind="calendar").status_code,409)
+        self.assertEqual(self.post(leader,f"/settings/guild/keys/{kid}/rotate").status_code,409)
+        member=self.member_client()
+        self.assertEqual(member.get("/settings/guild/calendar-access").status_code,404)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT revoked,use_count FROM guild_keys WHERE id=%s",(kid,)).fetchone(),(0,1))
+        self.assertEqual(self.post(leader,f"/settings/guild/keys/{kid}/revoke").status_code,302)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT revoked FROM guild_keys WHERE id=%s",(kid,)).fetchone()[0],1)
+
     def test_http_activation_stays_locked(self):
         c=app.test_client()
         with c.session_transaction() as s:s["sid"]=fixture_session("leader")
