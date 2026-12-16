@@ -539,7 +539,9 @@ class PortalTest(unittest.TestCase):
         with app.test_request_context():
             path=local_asset_url("https://cdn.discordapp.com/avatars/"+did+"/"+avatar+".png?size=64")
         self.assertEqual(self.c.get(path).status_code,404)
+        fixture_session("leader")
         with connect() as db:
+            db.execute("INSERT INTO discord_account_links VALUES (%s,%s,%s,1)",("fixture-leader",did,"Fixture Discord"))
             db.execute("INSERT INTO discord_oauth_profiles VALUES (%s,%s,%s,1)",(did,avatar,did))
         with patch("local_assets.serve_image",return_value=app.response_class(b"fixture",mimetype="image/png")) as serve:
             response=self.c.get(path)
@@ -1422,9 +1424,9 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(response.status_code,200)
             self.assertEqual(response.mimetype,"image/svg+xml")
             self.assertEqual(media.call_args.args[3],"/data/wow/media/item/12")
-        with patch("armory_ui.static_data",return_value={"url":"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg"}),patch("armory_ui.serve_image",return_value="fixture-media") as serve:
+        with patch("armory_ui.static_data",return_value={"url":"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg"}),patch("armory_ui.serve_candidates",return_value="fixture-media") as serve:
             self.assertEqual(self.c.get(url).text,"fixture-media")
-            self.assertEqual(serve.call_args.args[1],"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg")
+            self.assertEqual(serve.call_args.args[1][0],"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg")
         self.assertEqual(self.c.get(url[:-1]+("0" if url[-1]!="0" else "1")).status_code,404)
         self.assertIn("Legendärer Ring",html)
         self.assertEqual(html.count("Armory · Ausrüstungswechsel"),2)
