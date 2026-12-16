@@ -681,13 +681,13 @@ def install(app, connect):
                 layout = dashboard_layout.load(db, uid)
                 if "order" in request.form:
                     if request.form.get("visibility") == "available":
-                        layout["order"] = dashboard_layout.reorder_available(layout["order"], request.form.getlist("order"), dashboard_widgets()[0])
+                        layout["order"] = dashboard_layout.reorder_available(layout["order"], request.form.getlist("order"), dashboard_widgets(db=db)[0])
                     else:
                         layout["order"] = request.form.getlist("order")
                 if request.form.get("visibility") == "1":
                     layout["hidden"] = request.form.getlist("hidden")
                 elif request.form.get("visibility") == "available":
-                    available = set(dashboard_widgets()[0])
+                    available = set(dashboard_widgets(db=db)[0])
                     visible = set(request.form.getlist("visible")) & available
                     layout["hidden"] = [key for key in layout["hidden"] if key not in available] + sorted(available - visible)
                     if "calendar" in visible:
@@ -706,27 +706,29 @@ def install(app, connect):
             db.execute("INSERT INTO dashboard_calendar VALUES (%s,%s) ON CONFLICT(user_id) DO UPDATE SET mode=excluded.mode",(user["id"],mode))
         return redirect(url_for("portal.dashboard"))
 
-    def upcoming_events():
-        if not g.site_id or "dashboard" in g.disabled:return None
-        with connect() as db:
-            begin_consistent_read(db)
-            obj,user,privileged,allowed=read_event_context(db,g.site_id)
-            if not user or not allowed or db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='dashboard'",(g.site_id,)).fetchone():return None
-            args=(g.site_id,user["id"])
-            setting=db.execute("SELECT mode FROM dashboard_calendar WHERE user_id=%s",args[1:]).fetchone()
-            mode=setting[0] if setting else "all"
-            calendar=dict(mode=mode,events=[],zone=obj["timezone"])
-            if mode=="off":return calendar
-            responses={r["event_id"]:r for r in db.execute("SELECT event_id,name,status FROM event_signups WHERE guild_id=%s AND user_id=%s",args)}
-            now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
-            for event in snapshot(obj,privileged,db=db)["events"]:
-                if event["hidden"] or not event["native"] or event["startTime"]<=now:continue
-                reply=responses.get(event["id"])
-                if mode=="mine" and (not reply or reply["status"] not in raid_signup.ATTENDING):continue
-                if mode=="pending" and reply:continue
-                calendar["events"].append((event,reply))
-                if len(calendar["events"])==5:break
-            return calendar
+    def upcoming_events(*,db=None):
+        if not g.site_id:return None
+        if db is None:
+            with connect() as conn:
+                begin_consistent_read(conn)
+                return upcoming_events(db=conn)
+        obj,user,privileged,allowed=read_event_context(db,g.site_id)
+        if not user or not allowed or db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='dashboard'",(g.site_id,)).fetchone():return None
+        args=(g.site_id,user["id"])
+        setting=db.execute("SELECT mode FROM dashboard_calendar WHERE user_id=%s",args[1:]).fetchone()
+        mode=setting[0] if setting else "all"
+        calendar=dict(mode=mode,events=[],zone=obj["timezone"])
+        if mode=="off":return calendar
+        responses={r["event_id"]:r for r in db.execute("SELECT event_id,name,status FROM event_signups WHERE guild_id=%s AND user_id=%s",args)}
+        now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
+        for event in snapshot(obj,privileged,db=db)["events"]:
+            if event["hidden"] or not event["native"] or event["startTime"]<=now:continue
+            reply=responses.get(event["id"])
+            if mode=="mine" and (not reply or reply["status"] not in raid_signup.ATTENDING):continue
+            if mode=="pending" and reply:continue
+            calendar["events"].append((event,reply))
+            if len(calendar["events"])==5:break
+        return calendar
 
     def legendary_dashboard_allowed(obj, *, db=None):
         if not obj or not g.user:return False
@@ -767,32 +769,45 @@ def install(app, connect):
             dashboard_layout.save(db,user["id"],layout)
         return redirect(url_for("portal.dashboard"),code=303)
 
-    def legendary_dashboard(obj,layout):
-        with connect() as db:
-            begin_consistent_read(db)
-            if not legendary_dashboard_allowed(obj,db=db):return None
-            obj=db.execute("SELECT * FROM guilds WHERE id=%s",(obj["id"],)).fetchone()
-            candidates = legendary_candidates(obj,db=db)
-            selection = layout.get("legendary_selection",{})
-            names = set(selection.get("names",[])) if selection.get("guild")==obj["id"] else set()
-            people = [p for p in candidates if p["name"].casefold() in names]
-            cache = quest_tracker.cached(db,obj["realm"],[p["name"] for p in people])
+    def legendary_dashboard(obj,layout,*,db=None):
+        if db is None:
+            with connect() as conn:
+                begin_consistent_read(conn)
+                return legendary_dashboard(obj,layout,db=conn)
+        if not legendary_dashboard_allowed(obj,db=db):return None
+        obj=db.execute("SELECT * FROM guilds WHERE id=%s",(obj["id"],)).fetchone()
+        candidates = legendary_candidates(obj,db=db)
+        selection = layout.get("legendary_selection",{})
+        names = set(selection.get("names",[])) if selection.get("guild")==obj["id"] else set()
+        people = [p for p in candidates if p["name"].casefold() in names]
+        cache = quest_tracker.cached(db,obj["realm"],[p["name"] for p in people])
         return dict(realm=obj["realm"],candidates=candidates,selected=names,people=[
             dict(name=p["name"],classToken=p["classToken"],
                  progress=quest_tracker.legendary(cache.get(p["name"])),
                  href=url_for("portal.character_page",gid=obj["id"],name=p["name"],tab="legendary"))
             for p in people])
 
-    def dashboard_widgets():
-        obj = guild(g.site_id) if g.site_id else None
-        view = bool(obj and can_view(obj))
-        roster = view and (owner(obj) or roster_visible(obj))
-        calendar = view and event_access(obj) and "dashboard" not in g.disabled
-        available = dashboard_layout.available(
-            calendar=calendar, characters=bool(obj and obj["approved"]),
-            gear=bool(roster and "loot" not in g.disabled and (owner(obj) or module_visible(obj,"loot"))),
-            professions=bool(roster and rank_read(obj,"recipes_read")), raid_activity=bool(calendar and "signups" not in g.disabled),
-            guild_activity=bool(view and event_access(obj)), legendary=legendary_dashboard_allowed(obj))
+    def dashboard_widgets(*,db=None):
+        if db is None:
+            with connect() as conn:
+                begin_consistent_read(conn)
+                return dashboard_widgets(db=conn)
+        if not g.site_id:return [],[]
+        obj,user,privileged,view=read_guild_context(db,g.site_id)
+        if not user:return [],[]
+        gid=obj["id"];uid=user["id"]
+        legacy=db.execute("SELECT visible FROM roster_visibility WHERE guild_id=%s",(gid,)).fetchone()
+        roster=bool(view and read_rank_section(db,obj,user,privileged,"roster_read",legacy and legacy[0]))
+        events=bool(view and rank_permissions.allows(db,gid,uid,"events_read") is not False)
+        disabled=disabled_modules(db,gid)
+        calendar=events and "dashboard" not in disabled
+        loot=db.execute("SELECT visible FROM guild_view_visibility WHERE guild_id=%s AND module='loot'",(gid,)).fetchone()
+        available=dashboard_layout.available(
+            calendar=calendar,characters=bool(obj["approved"]),
+            gear=bool(roster and "loot" not in disabled and read_rank_section(db,obj,user,privileged,"loot_read",loot and loot[0])),
+            professions=bool(roster and rank_permissions.allows(db,gid,uid,"recipes_read") is not False),
+            raid_activity=bool(calendar and "signups" not in disabled),guild_activity=events,
+            legendary=legendary_dashboard_allowed(obj,db=db))
         return available, []
 
     def dashboard_statistics(obj, people, visible, *, db=None):
@@ -860,39 +875,46 @@ def install(app, connect):
     @bp.get("/dashboard")
     def dashboard():
         require_login()
-        gs=rows("SELECT * FROM guilds ORDER BY name") if g.user["admin"] else rows("SELECT * FROM guilds WHERE owner=%s ORDER BY name",(g.user["id"],))
+        # A dashboard must not combine an old administrator/session decision
+        # with newer private guild or character records.
         with connect() as db:
-            named_rows(db)
-            member_guilds=[obj for obj in db.execute("SELECT * FROM guilds WHERE approved=1 ORDER BY name").fetchall() if member_of(db,obj["id"],g.user["id"]) and obj["owner"]!=g.user["id"]]
-        site_guild = guild(g.site_id) if g.site_id else None
-        with connect() as db:
-            can_join = not site_guild or not (owner(site_guild) or member_of(db,g.site_id,g.user["id"]))
-        with connect() as db:
-            layout = dashboard_layout.load(db, g.user["id"])
-        available, _ = dashboard_widgets()
-        widgets = [key for key in layout["order"] if key in available]
-        visible = [key for key in widgets if key not in layout["hidden"]]
-        people = []
-        if set(visible) & {"characters","gear","professions"}:
-            with connect() as db:
-                people = [p for p in character_overview(db,g.user["id"],g.site_id)
-                          if p["eligible"] and p["guild_id"] == g.site_id]
-            # Do not fetch a roster from Blizzard simply to render dashboard links.
-            link_allowed = can_view(site_guild) and rank_read(site_guild,"characters_read") and (owner(site_guild) or roster_visible(site_guild))
-            for person in people:
-                person["href"] = url_for("portal.character_page",gid=g.site_id,name=person["name"]) if link_allowed else ""
-        main = next((p for p in people if p["is_main"]), None)
-        stats=dashboard_statistics(site_guild,people,visible) if site_guild else {}
-        revoked={"gear","professions","raid_activity","guild_activity"} & (set(visible)-set(stats))
-        visible=[k for k in visible if k not in revoked]
-        widgets=[k for k in widgets if k not in revoked]
+            begin_consistent_read(db)
+            user=session_record(db)
+            if not user:abort(403)
+            uid=user["id"]
+            site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+            if (site[0] if site else None)!=g.site_id:abort(409)
+            gs=db.execute("SELECT * FROM guilds ORDER BY name").fetchall() if user["admin"] else db.execute("SELECT * FROM guilds WHERE owner=%s ORDER BY name",(uid,)).fetchall()
+            member_guilds=[obj for obj in db.execute("SELECT * FROM guilds WHERE approved=1 ORDER BY name").fetchall() if member_of(db,obj["id"],uid) and obj["owner"]!=uid]
+            site_guild=db.execute("SELECT * FROM guilds WHERE id=%s",(g.site_id,)).fetchone() if g.site_id else None
+            if g.site_id and not site_guild:abort(404)
+            privileged=bool(site_guild and (user["admin"] or site_guild["owner"]==uid))
+            can_join=not site_guild or not (privileged or member_of(db,g.site_id,uid))
+            layout=dashboard_layout.load(db,uid)
+            available,_=dashboard_widgets(db=db)
+            widgets=[key for key in layout["order"] if key in available]
+            visible=[key for key in widgets if key not in layout["hidden"]]
+            people=[]
+            if site_guild and set(visible)&{"characters","gear","professions"}:
+                people=[p for p in character_overview(db,uid,g.site_id) if p["eligible"] and p["guild_id"]==g.site_id]
+                obj,actor,privileged,view=read_guild_context(db,g.site_id)
+                legacy=db.execute("SELECT visible FROM roster_visibility WHERE guild_id=%s",(g.site_id,)).fetchone()
+                link_allowed=view and read_rank_section(db,obj,actor,privileged,"roster_read",legacy and legacy[0]) and rank_permissions.allows(db,g.site_id,uid,"characters_read") is not False
+                for person in people:
+                    person["href"]=url_for("portal.character_page",gid=g.site_id,name=person["name"]) if link_allowed else ""
+            main=next((p for p in people if p["is_main"]),None)
+            stats=dashboard_statistics(site_guild,people,visible,db=db) if site_guild else {}
+            revoked={"gear","professions","raid_activity","guild_activity"} & (set(visible)-set(stats))
+            visible=[k for k in visible if k not in revoked]
+            widgets=[k for k in widgets if k not in revoked]
+            upcoming=upcoming_events(db=db) if "calendar" in visible else None
+            legendary=legendary_dashboard(site_guild,layout,db=db) if site_guild and "legendary" in visible else None
+        g.user=user
         return render_template("portal.html",view="dashboard",layout=layout,widget_ids=widgets,
                                widget_labels=dashboard_layout.REGISTRY,visible_widgets=visible,
-                               upcoming=upcoming_events() if "calendar" in visible else None,
-                               guilds=gs,member_guilds=member_guilds,
+                               upcoming=upcoming,guilds=gs,member_guilds=member_guilds,
                                main_character=main if "characters" in visible else None,dashboard_characters=people,
-                               dashboard_stats=stats,can_join=can_join,
-                               legendary_dashboard=legendary_dashboard(site_guild,layout) if site_guild and "legendary" in visible else None)
+                               dashboard_stats=stats,can_join=can_join,legendary_dashboard=legendary)
     @bp.post("/guilds")
     def create_guild():
         require_login()
@@ -1968,7 +1990,14 @@ def install(app, connect):
             recipe_flag=db.execute("SELECT visible FROM recipe_visibility WHERE guild_id=%s",(gid,)).fetchone()
             loot_flag=db.execute("SELECT visible FROM guild_view_visibility WHERE guild_id=%s AND module='loot'",(gid,)).fetchone()
             keys=db.execute("SELECT id,kind,label,created,used,revoked,expires,max_uses,use_count,closed FROM guild_keys WHERE guild_id=%s AND kind=%s ORDER BY id DESC",(gid,"calendar" if section=="calendar-access" else "viewer")).fetchall() if section in ("access","calendar-access") else []
-            data=snapshot(obj,privileged,db=db) if section=="events" else {}
+            data={}
+            if section=="events":
+                # Visibility delegates need hidden web-event identifiers to
+                # restore them, not unrestricted participant/description data.
+                hidden={r[0] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=%s",(gid,))}
+                events=read_data(db,obj)["events"]
+                data={"events":[dict(id=e["id"],title=e["title"],startTime=e["startTime"],hidden=e["id"] in hidden)
+                    for e in events if privileged or (e.get("source")=="web" and e["id"].startswith("web-"))]}
             return render_template("portal.html",view="settings",settings_write=writable,settings_owner=privileged,
                 guild_section=section,guild_section_title=guild_settings_sections.get(section,"Gilde"),
                 discord_catalog=discord_catalog,discord_invite=discord_oauth.bot_invite(dc,bound[0] if bound else "") if dc is not None and privileged else "",
