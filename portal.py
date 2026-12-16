@@ -835,7 +835,15 @@ def install(app, connect):
         if rank_permissions.allows(db,gid,uid,"events_read") is False:
             visible.difference_update(("raid_activity","guild_activity"))
         if visible & {"gear","professions"}:
-            people=[p for p in character_overview(db,uid,gid) if p["eligible"] and p["guild_id"]==gid]
+            roster=armory_roster(obj,refresh=False,db=db)
+            people=roster["characters"] if roster else []
+            av=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,)).fetchone()
+            sections=json.loads(av[0]) if av else []
+            if not privileged and av and "gear" not in sections:
+                visible.discard("gear")
+            recipe_visibility=db.execute("SELECT visible FROM recipe_visibility WHERE guild_id=%s",(gid,)).fetchone()
+            if not read_rank_section(db,obj,user,privileged,"recipes_read",recipe_visibility and recipe_visibility[0]) or not (privileged or "professions" in sections):
+                visible.discard("professions")
         result = {}
         if "gear" in visible:
             changes = guild_equipment_changes(lambda:nullcontext(db),obj["realm"],people)
