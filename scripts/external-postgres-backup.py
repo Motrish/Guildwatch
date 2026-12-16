@@ -203,10 +203,12 @@ def restic_env(conf):
                 RESTIC_REST_USERNAME=conf["username"], RESTIC_REST_PASSWORD=conf["server_password"])
 
 
-def remote_digest(env, snapshot, expected_size):
+def remote_digest(env, snapshot, expected_size, filename="guildwatch.dump"):
+    if filename not in ("guildwatch.dump", "guildwatch-dr.tar"):
+        raise ExternalError("verify_failed")
     if not re.fullmatch(r"[a-f0-9]{8,64}",snapshot):
         raise ExternalError("verify_failed")
-    with subprocess.Popen([RESTIC,"--no-cache","dump",snapshot,"/guildwatch.dump"],
+    with subprocess.Popen([RESTIC,"--no-cache","dump",snapshot,"/"+filename],
                           env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as proc:
         digest, size = hashlib.sha256(), 0
@@ -234,17 +236,19 @@ def remote_digest(env, snapshot, expected_size):
     return digest.hexdigest()
 
 
-def transfer(conf, file, size, digest):
+def transfer(conf, file, size, digest, *, filename="guildwatch.dump", tag="guildwatch-postgres"):
     with transport.guarded_environment(conf, restic_env(conf)) as env:
-        return transfer_archive(env, file, size, digest)
+        return transfer_archive(env, file, size, digest, filename=filename, tag=tag)
 
 
-def transfer_archive(env, file, size, digest):
+def transfer_archive(env, file, size, digest, *, filename="guildwatch.dump", tag="guildwatch-postgres"):
+    if (filename, tag) not in (("guildwatch.dump", "guildwatch-postgres"), ("guildwatch-dr.tar", "guildwatch-disaster-recovery")):
+        raise ExternalError("restic_failed")
     # Stream exactly the already-open verified archive; never pass a directory,
     # credentials, original filenames or production paths as backup arguments.
     with subprocess.Popen([RESTIC,"--no-cache","--json","backup","--stdin",
-                           "--stdin-filename","guildwatch.dump","--host","guildwatch",
-                           "--tag","guildwatch-postgres"], env=env, stdin=file,
+                           "--stdin-filename",filename,"--host","guildwatch",
+                           "--tag",tag], env=env, stdin=file,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         output=bytearray()
         deadline=time.monotonic()+TIMEOUT
@@ -274,7 +278,7 @@ def transfer_archive(env, file, size, digest):
     snapshot=summaries[0].get("snapshot_id")
     if not isinstance(snapshot,str) or not re.fullmatch(r"[a-f0-9]{8,64}",snapshot):
         raise ExternalError("restic_failed")
-    if remote_digest(env,snapshot,size)!=digest:
+    if remote_digest(env,snapshot,size,filename)!=digest:
         raise ExternalError("verify_failed")
     return snapshot
 
