@@ -38,6 +38,16 @@ class RankSyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(desired(db,"g1",2,DID,self.now),set())
             db.execute("UPDATE bnet_characters SET verified=0")
             self.assertIsNone(desired(db,"g1",2,DID,self.now))
+    def test_uncertain_roster_and_partial_proof_do_not_reconcile_roles(self):
+        with connect() as db:
+            db.execute("UPDATE bnet_rosters SET payload=%s",(json.dumps([dict(id=42,slug="member",rank=2),dict(id=42,slug="member",rank=3)]),))
+            self.assertIsNone(desired(db,"g1",2,DID,self.now))
+            db.execute("UPDATE bnet_rosters SET payload=%s",(json.dumps([dict(id=42,slug="member",rank=101)]),))
+            self.assertIsNone(desired(db,"g1",2,DID,self.now))
+            db.execute("UPDATE bnet_rosters SET payload=%s",(json.dumps([dict(id=42,slug="member",rank=2)]),))
+            db.execute("INSERT INTO bnet_characters VALUES (2,'eu',43,'alt','Alt',0)")
+            self.assertIsNone(desired(db,"g1",2,DID,self.now))
+
     def test_admin_route(self):
         fixture.PortalTest.login(self)
         self.c.get("/admin")

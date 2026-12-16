@@ -5,7 +5,7 @@ from database import apply_postgres_migrations
 def migration_steps():
     root = Path(__file__).with_name("migrations") / "postgresql"
     migrations = []
-    for version, filename in ((1, "0001_initial.sql"), (2, "0002_discord_guests.sql"), (3, "0003_worker_jobs.sql"), (4, "0004_access_links.sql")):
+    for version, filename in ((1, "0001_initial.sql"), (2, "0002_discord_guests.sql"), (3, "0003_worker_jobs.sql"), (4, "0004_access_links.sql"), (5, "0005_rank_permissions.sql")):
         # Trusted static DDL; no semicolons in literals.
         statements = tuple(s.strip() for s in (root / filename).read_text(encoding="utf-8").split(";") if s.strip())
         migrations.append((version, statements))

@@ -1,4 +1,5 @@
-from database import begin_raid_write, named_rows, snapshot_payload
+import rank_permissions
+from database import begin_raid_write, begin_consistent_read, named_rows, snapshot_payload
 """Opt-in personal raid DMs; durable at-most-once reservation per start time."""
 import datetime as dt
 import json
@@ -61,6 +62,7 @@ def current(db,gid,uid,did,eid,server,start,now,events=None):
     """Revalidate current account, bound server, opt-in, visibility and signup."""
     c=active(db,gid)
     if not c or c["server_id"]!=server:return None
+    if rank_permissions.allows(db,gid,uid,"events_read") is False or rank_permissions.allows(db,gid,uid,"discord_reminders") is False:return None
     p=preferences(db,gid,uid)
     link=account_link(db,uid)
     if not p["enabled"] or not link or link["discord_id"]!=did or not link_member(db,gid,uid):return None
@@ -134,7 +136,9 @@ def install(bp,connect,write_user):
             user=write_user(db)
             c=config(db,g.site_id)
             if not account_link(db,user["id"]) or not c["server_id"] or request.form.get("server_id")!=c["server_id"]:abort(409)
-            if enabled and (not active(db,g.site_id) or not link_member(db,g.site_id,user["id"])):abort(403)
+            if enabled and (not active(db,g.site_id) or not link_member(db,g.site_id,user["id"])
+                    or rank_permissions.allows(db,g.site_id,user["id"],"events_read") is False
+                    or rank_permissions.allows(db,g.site_id,user["id"],"discord_reminders") is False):abort(403)
             db.execute("""INSERT INTO discord_dm_preferences VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT(guild_id,user_id)
               DO UPDATE SET subject=excluded.subject,server_id=excluded.server_id,enabled=excluded.enabled,minutes=excluded.minutes""",
               (g.site_id,user["id"],user["subject"],c["server_id"],enabled,minutes))
@@ -148,7 +152,9 @@ async def run(bot,connect,base):
         db.execute("UPDATE discord_dm_jobs SET status='uncertain' WHERE status='reserved' AND stamp<%s",(now-600,))
         gids=[r[0] for r in db.execute("SELECT guild_id FROM discord_dm_config WHERE enabled=1")]
     for gid in gids:
-        with connect() as db:jobs=candidates(db,gid,int(time.time()))
+        with connect() as db:
+            begin_consistent_read(db)
+            jobs=candidates(db,gid,int(time.time()))
         for j in jobs:
             with connect() as db:token=reserve(db,j,int(time.time()))
             if not token:continue
@@ -157,7 +163,9 @@ async def run(bot,connect,base):
             try:
                 if guild:
                     member=await guild.fetch_member(int(j["did"]))
-                    with connect() as db:fresh=refresh_job(db,j,int(time.time()))
+                    with connect() as db:
+                        begin_consistent_read(db)
+                        fresh=refresh_job(db,j,int(time.time()))
                     if not fresh:status="cancelled"
                     elif member.bot or member.id!=int(j["did"]):status="unavailable"
                     else:
