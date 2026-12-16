@@ -621,6 +621,45 @@ try:
         assert page.locator('.gw-event-fields input[name="revision"]').count()==1
         assert page.locator('.gw-event-side input[name="participant"]').count()==2
         assert page.goto(plan_path).ok
+        # Real rendered calendar density: two compact events share a desktop row,
+        # while a 40-player event retains its entire width. Restore fixture data.
+        with connect() as db:
+            saved_snapshot=db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0]
+        dense_payload=json.loads(saved_snapshot)
+        dense_payload["events"]=[
+            dict(id=event_id,title=title,startTime=f"2099-12-{day:02d}T20:00:00",description="Layout fixture",participantsComplete=True,
+                 participants=[dict(name=f"LongFixtureCharacterName {i:02d}",status=6,level=60,**{"class":"MAGE"}) for i in range(count)])
+            for event_id,title,day,count in (("wide-small-a","Compact raid A",12,5),("wide-small-b","Compact raid B",13,8),("wide-large","Full raid",14,40))]
+        try:
+            with connect() as db:
+                db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(json.dumps(dense_payload),))
+            for width in (390,1920):
+                page.set_viewport_size({"width":width,"height":1080})
+                assert page.goto(origin+"/guild").ok
+                small_a=page.locator("#wide-small-a")
+                small_b=page.locator("#wide-small-b")
+                large=page.locator("#wide-large")
+                assert small_a.count()==small_b.count()==large.count()==1,width
+                assert small_a.get_attribute("data-compact-raid") is not None
+                assert small_b.get_attribute("data-compact-raid") is not None
+                assert large.get_attribute("data-compact-raid") is None
+                geometry=page.locator(".web-raid-grid").evaluate("""e=>{const r=e.getBoundingClientRect();return {width:r.width,cards:[...e.querySelectorAll('#wide-small-a,#wide-small-b,#wide-large')].map(c=>{const b=c.getBoundingClientRect();return {id:c.id,x:b.x,y:b.y,w:b.width}})}}""")
+                cards={c["id"]:c for c in geometry["cards"]}
+                assert abs(cards["wide-large"]["w"]-geometry["width"])<=2,(width,geometry)
+                if width==1920:
+                    assert abs(cards["wide-small-a"]["y"]-cards["wide-small-b"]["y"])<=2,(width,geometry)
+                    assert cards["wide-small-a"]["w"]<geometry["width"]*.6,(width,geometry)
+                    assert abs(cards["wide-small-a"]["w"]-cards["wide-small-b"]["w"])<=2,(width,geometry)
+                else:
+                    assert all(abs(c["w"]-geometry["width"])<=2 for c in cards.values()),(width,geometry)
+                large.locator(".roster summary").click()
+                assert large.locator(".raid-player").count()==40,width
+                audit_page(page,"calendar-density",width,compact=True)
+        finally:
+            with connect() as db:
+                db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(saved_snapshot,))
+        page.set_viewport_size({"width":1920,"height":1080})
+        assert page.goto(plan_path).ok
         # Settings are reachable from the single main navigation, not the profile.
         menu=page.locator("#profile-menu")
         assert menu.locator('a[href="/settings"]').count()==0
