@@ -129,3 +129,9 @@
 @media(min-width:1440px){
  .web-raid-card:not([data-compact-raid]) .imported-roster-players{grid-template-columns:repeat(4,minmax(0,1fr))}
 }
+
+/* Keep the calendar heading intact when tablet toolbar actions need more room. */
+@media(min-width:701px) and (max-width:1023px){
+ .calendar-toolbar{flex-wrap:wrap}
+ .calendar-toolbar>h2{flex:0 0 100%}
+}
