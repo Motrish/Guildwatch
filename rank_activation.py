@@ -48,8 +48,9 @@ def actor(db,gid,sid):
     return row[0]
 
 def context_rows(db,gid):
-    # Hash only authorization inputs. No identities, digests, or configuration
-    # secrets are returned in the review report or signed browser token.
+    # Hash authorization inputs. Raw roster, membership and configuration rows
+    # never enter the report or browser token. The token carries only its
+    # own actor/guild identifiers and binding fingerprints.
     queries=(
         ("SELECT id,owner,approved,visibility,realm,calendar,names,statuses FROM guilds WHERE id=%s",),
         ("SELECT enabled,fetched,payload FROM bnet_rosters WHERE guild_id=%s",),

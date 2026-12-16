@@ -645,6 +645,34 @@ class RankPostgresSecurityTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             with connect() as db:activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"])
 
+    def test_reviewed_first_save_serializes_concurrent_confirmation(self):
+        import rank_activation as activation
+        from threading import Barrier
+        sid=fixture_session("leader")
+        values=self.values(1)
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_preferences',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps({"calendar_ranks":[1]}),))
+        with connect() as db:
+            begin_consistent_read(db)
+            review,token=activation.reviewed(db,"g1",sid,app.secret_key,0,values)
+            self.assertEqual(review["counts"]["legacy_delegates"],1)
+            self.assertEqual(review["counts"]["delegates_losing_write"],1)
+        gate=Barrier(2,timeout=10)
+        def contender():
+            gate.wait()
+            try:
+                with connect() as db:
+                    return activation.commit_review(db,"g1",sid,app.secret_key,0,values,token,["1"])
+            except RuntimeError:
+                return None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures=[pool.submit(contender) for _ in range(2)]
+            self.assertCountEqual([future.result(timeout=20) for future in futures],[1,None])
+        with connect() as db:
+            self.assertEqual(rank_permissions.revision(db,"g1"),1)
+            self.assertEqual(db.execute("SELECT applied_revision,previous_revision FROM rank_policy_rollback WHERE guild_id='g1'").fetchone(),(1,0))
+            self.assertEqual(db.execute("SELECT count(*) FROM security_audit WHERE action='rank.permissions.reviewed_save'").fetchone()[0],1)
+
     def test_reviewed_forward_rollback_preserves_business_data_and_revision(self):
         import rank_activation as activation
         sid=fixture_session("leader")
@@ -660,6 +688,7 @@ class RankPostgresSecurityTests(unittest.TestCase):
         with connect() as db:
             db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','rollback-fixture','calendar','fixture',%s)",(self.now,))
             db.execute("INSERT INTO guild_roles VALUES ('g1',2,'raid_leader')")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-rollback',2,'main','Main','T',6,'')")
         result,review=apply(1,{},"rollback")
         self.assertEqual(result,2)
         self.assertEqual(review["rollback_kind"],"deny_all_nonprivileged")
@@ -670,6 +699,7 @@ class RankPostgresSecurityTests(unittest.TestCase):
             self.assertFalse(rank_permissions.publication_allowed(db,"g1","events_read"))
             self.assertEqual(db.execute("SELECT count(*) FROM snapshots").fetchone()[0],1)
             self.assertEqual(db.execute("SELECT count(*) FROM guild_keys WHERE digest='rollback-fixture'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT user_id,status FROM event_signups WHERE guild_id='g1' AND event_id='web-rollback'").fetchone(),(2,6))
             self.assertEqual(db.execute("SELECT count(*) FROM guild_roles WHERE guild_id='g1'").fetchone()[0],1)
             self.assertEqual(db.execute("SELECT count(*) FROM rank_policy_rollback").fetchone()[0],0)
         self.assertEqual(apply(2,self.values(1))[0],3)

@@ -97,24 +97,26 @@ and current context under the shared write lock before mutation. Revisions
 advance on both save and rollback. A successful mutation invalidates its proof.
 No external calls are made while holding the database lock.
 
-- Enforce initial confirmation server-side, exactly one valid confirmation,
-  tied to the exact proposed matrix and current revision, guild and roster
-  context. The current checkbox is only client-side; current migration-loss
-  display is based on the initial template and explicit raid_leader rows.
-- Provide a reviewable preview of the actual submitted matrix: affected
-  members, automatic/manual delegates, permission gains/losses, publication
-  impact, and incomplete proofs. Recheck under the write lock at activation;
-  stale context must fail closed. Keep existing CSRF/owner checks and audit.
-- Design and test a scoped, explicitly authorized rollback/recovery path,
-  with audit trail, revision conflict protection, a non-reusable revision
-  mechanism and a prior-policy snapshot. Do not create a casual unauthenticated
-  reset endpoint. Preserve emergency platform admin access. Require explicit
-  operator approval for destructive restoration or reverting to broader
-  legacy publication. Test the actual enable/edit/rollback path in an isolated
-  schema (including first-save without confirmation, concurrent changes,
-  stale identity, owner/admin, 0/R/W, legacy roles, ICS and Discord).
-- Keep both current locks while implementing preparation. Any future removal
-  needs explicit authorization, reviewed PR, current main, green full CI and
+Implemented preparation:
+- The review service validates exactly one confirmation and a single signed
+  proof for the precise submitted matrix, actor/session, guild, operation and
+  current revision. The proof expires after five minutes. A change to the
+  hashed authorization inputs or effective grants requires a new review.
+- The owner/admin preview compares aggregate permission gates before and
+  after, including manual and automatic raid delegates, missing rank proof,
+  read/write access to settings and external sharing counts. It does not
+  predict individual event eligibility, live OAuth, or external delivery.
+- A single prior-policy snapshot is saved atomically with a reviewed change.
+  Rollback increases the revision and consumes the snapshot. Initial activation
+  rolls forward to deny all nonprivileged rank grants; subsequent changes can
+  restore the previous rank policy, with new ranks denied. Neither path resets
+  revision to zero or restores anonymous publication. Existing events, signups,
+  keys and roles are left intact. Both operations are tested only against
+  isolated PostgreSQL schemas.
+- Keep both unconditional HTTP 409 locks and disabled confirmation controls.
+  Separate explicit authorization, reviewed PR, current main and full green
+  CI are required before unlocking. Actual activation also requires the
+  target-host evidence, recovery rehearsal, external-publication decision and
   separately approved signed deployment. An activated policy is a runtime
   change, not the same as making the code available.
 
@@ -166,7 +168,7 @@ For the first activation the rollback is a deny-all rank policy, not a return
 to legacy; for later edits it restores the prior rank policy with new ranks
 denied. It consumes the single previous-policy snapshot and advances the
 revision. Both mutation routes remain locked pending a separately authorized
-release and target-host rehearsal. If emergency rollback is necessary before it exists, stop affected
+release and target-host rehearsal. If emergency recovery is necessary before the rollback route is separately authorized, stop affected
 external publishing, isolate affected access, preserve a current forensic/repair
 backup and follow an explicitly approved restore plan. Restore the verified
 pre-activation archive into a NEW isolated project first with matching version,
