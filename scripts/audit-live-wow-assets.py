@@ -98,6 +98,16 @@ named.update(name for name in item_icons.values() if la.named_icon_sources(name)
 urls={url for name in named for url in la.named_icon_sources(name)}
 urls.update(f"https://wow.zamimg.com/images/wow/talents/backgrounds/classic/{n}.jpg" for n in background_ids)
 urls.update(la.VERIFIED_FOREVER_ART)
+# Additional exact candidates discovered from the published item/spell pages.
+# These are NOT production-approved yet; inspect them with a separate exact
+# probe allowlist and do not weaken the application's URL validation.
+new_fixed={"https://assets.wow-forever.gg/icons/5931420.png",
+           "https://assets.wow-forever.gg/icons/1408837.png"}
+la.VERIFIED_FOREVER_ART=la.VERIFIED_FOREVER_ART|new_fixed
+urls.update(new_fixed)
+for name in named:
+    if la.named_icon_sources(name):
+        urls.update(f"https://render.worldofwarcraft.com/{region}/icons/56/{name}.jpg" for region in ("eu","us"))
 urls.update(f"https://cdn.discordapp.com/emojis/{id}.png?size=64" for id in characters.ROLE_EMOJI_IDS.values())
 # Fixed unknown-questionmark control, not an original image.
 urls.add("https://wow.zamimg.com/images/wow/icons/large/inv_misc_questionmark.jpg")
