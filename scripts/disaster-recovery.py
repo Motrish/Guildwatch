@@ -734,7 +734,9 @@ def observe(directory, config_dir, now):
                               assets=s["assets"],tables=s["tables"],duration_ms=s["duration_ms"])
             if state["status"]=="running":
                 if not backup.operation_running(directory,LOCK):
-                    latest=read_state(directory,int(time.time()))
+                    # Use the same observation cutoff for both reads. A later
+                    # wall-clock sample must not invalidate an admitted state.
+                    latest=read_state(directory,now)
                     if latest==state:
                         result.update(health="failed",error="interrupted")
                     else:

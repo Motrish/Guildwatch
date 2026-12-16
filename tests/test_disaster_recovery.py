@@ -168,7 +168,21 @@ class DisasterRecoveryTests(unittest.TestCase):
             dr.external.save(self.private,dr.STATE,state)
             with dr.external.lock(self.private,dr.LOCK):
                 self.assertEqual(dr.observe(self.private,self.config,self.now)["health"],"running")
-            self.assertEqual(dr.observe(self.private,self.config,self.now)["error"],"interrupted")
+            with patch.object(dr.time,"time",return_value=self.now-60):
+                interrupted=dr.observe(self.private,self.config,self.now)
+            self.assertEqual(interrupted["health"],"failed")
+            self.assertEqual(interrupted["error"],"interrupted")
+            self.assertTrue(dr_status.valid(interrupted,self.now))
+            # A normal completion between the initial read and the lock
+            # probe must not be reported as an interrupted operation.
+            def completed_during_probe(*args):
+                dr.external.save(self.private,dr.STATE,dict(state,status="ok"))
+                return False
+            with patch.object(dr.backup,"operation_running",side_effect=completed_during_probe):
+                observed=dr.observe(self.private,self.config,self.now)
+            self.assertEqual(observed["health"],"not_run")
+            self.assertEqual(observed["error"],"")
+            self.assertEqual(dr.observe(self.private,self.config,self.now)["health"],"ok")
             dr.external.save(self.config,"restic.json",dict(conf,password="new fixture"))
             self.assertEqual(dr.observe(self.private,self.config,self.now)["health"],"not_run")
 
