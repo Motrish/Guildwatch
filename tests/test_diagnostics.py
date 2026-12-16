@@ -122,3 +122,20 @@ class DiagnosticTests(unittest.TestCase):
             with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
             self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
             reader.assert_called_once()
+
+
+    def test_disaster_recovery_admin_only(self):
+        from dr_status import blank
+        now=int(time.time())
+        payload=dict(blank(),checked_at=now,health="ok",created=now-120,verified=now-60,
+                     attempt_at=now-120,archive_bytes=1048576,assets=12,tables=79,duration_ms=30000)
+        with patch("diagnostics.read_dr_status",return_value=payload) as reader:
+            page=self.c.get("/settings/admin/diagnostics")
+            self.assertEqual(page.status_code,200)
+            self.assertIn('id="disaster-recovery-diagnostics"',page.text)
+            self.assertIn("DR-Prüfung erfolgreich",page.text)
+            self.assertIn("Geprüfte Asset-Dateien",page.text)
+            self.assertEqual(app.test_client().get("/settings/admin/diagnostics").status_code,403)
+            with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
+            self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
+            reader.assert_called_once()

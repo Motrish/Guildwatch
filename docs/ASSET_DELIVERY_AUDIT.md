@@ -40,6 +40,22 @@ Not every new Forever item or spell has a publicly available original texture.
 ## CI #1011 visual follow-up
 All five CI jobs passed on fe519e4. Review of the 203 screenshots exposed a pre-existing full-size question-mark background on the talent trees when upstream artwork is absent. Full-size backgrounds now fail with 404 rather than returning an icon SVG, allowing the existing neutral background/overlay to remain visible. Browser fixtures now cover all declared named textures and talent backgrounds, with raster-response assertions for the talent tree. These deterministic test images are not original game artwork; live-provider acceptance is still separate. New CI and screenshots required before merge.
 
+## Public source probe (refs #215, #45)
+Run from checkout with installed application dependencies:
+`python scripts/audit-wow-assets.py > wow-asset-audit.json`.
+The separate WoW public asset audit workflow collects a report without making
+third-party availability a merge requirement or changing the existing Server CI.
+It probes the declared named icons on both approved CDNs, talent backgrounds,
+fixed Forever artwork, the public catalog, tracker item tooltips and derived
+named textures. Reports record UTC, URL, HTTP status, content type, decoded
+dimensions and SHA-256; a raster response is not proof of correct artwork.
+Compare visual identity against the referenced item/spell metadata, and test
+authenticated character media, recipe data and Discord profiles separately on a
+controlled instance. No credentials or private character identifiers are used.
+The local review environment could not resolve the public hosts; this is not
+evidence of upstream downtime. Keep #215 open until real-provider and application
+delivery evidence is complete. No security allowlist expansion.
+
 ## External HTTP audit — 2026-12-16
 Read-only GitHub Actions job 153591639635, run 49845889286, audit branch
 `audit/live-wow-assets-20261216`; production source commit 34a9e14.
@@ -63,3 +79,22 @@ when quest items are absent from the auction catalog. Regression checks
 all 42 distinct signed tracker item/spell routes with no Blizzard media
 or cached catalog data. No production host access, authenticated
 Blizzard credentials, or live character/account image verification.
+
+## Follow-up evidence review — 2026-12-16
+Audit #3 (run 49880004045, head dd2fe05) was downloaded and parsed: 123
+raster responses and 93 HTTP 403 responses; 40 metadata responses (catalog
+plus 39 tracker items). All 35 nonempty tooltip icon names match the exact
+curated item mapping; four blank names require fixed references. Only the
+questionmark control matched its decoded pixel hash. This does not establish
+byte-for-byte or semantic identity against the game client. Incendius' Fury
+266139 was independently cross-checked against the item page's linked
+https://assets.wow-forever.gg/icons/132093.png and Wowhead's named texture
+ability_creature_cursed_01.jpg; the images show the same artwork. Hexxed
+Cloth and Commune fixed references were also visually checked via their
+linked public item/spell pages. The public report now covers the exact 42
+tracker media references, reports metadata drift, rejects a questionmark
+match as availability evidence, probes the public recipe and quest catalogs,
+Discord role icons at both configured sizes, and samples regional Blizzard
+icon paths. The report remains non-gating for provider availability and
+never claims semantic identity. Authenticated Blizzard and live application
+QA remain separate. Both rank activation locks are outside this change.

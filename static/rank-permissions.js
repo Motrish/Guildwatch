@@ -6,8 +6,6 @@ for (const form of document.querySelectorAll("[data-rank-matrix]")) {
  const status = form.querySelector("[data-matrix-status]");
  const reset = form.querySelector("[data-matrix-reset]");
  const save = form.querySelector("[data-matrix-save]");
- const activating = form.querySelector('[name="revision"]').value === "0";
- const confirm = form.querySelector('[name="confirm_migration"]');
  const targets = control => cells.filter(cell => cell.dataset.cellGroup === (control.dataset.groupAll || control.dataset.groupRank) && (!control.dataset.rank || cell.dataset.rank === control.dataset.rank));
  const sync = () => {
   let changed = 0;
@@ -25,7 +23,7 @@ for (const form of document.querySelectorAll("[data-rank-matrix]")) {
   status.textContent = changed ? status.dataset.dirty + " " + changed : status.dataset.clean;
   status.dataset.count = String(changed);
   reset.hidden = !changed;
-  save.disabled = form.dataset.activationLocked === '1' || (activating ? !confirm.checked : !changed);
+  save.disabled = true; // Saving requires the separate reviewed confirmation page.
  };
  form.addEventListener("change", event => {
   if (bulk.includes(event.target) && event.target.value !== "") for (const cell of targets(event.target)) cell.value = event.target.value;

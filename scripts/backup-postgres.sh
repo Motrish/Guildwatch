@@ -22,6 +22,11 @@ for parent in p.parents:
         raise SystemExit("Unsafe backup directory ancestor")
 PY
 cd -- "$(dirname -- "$(realpath "$0")")/.."
+# Host backups/rehearsals must not silently target another Docker daemon.
+if [[ -n "${DOCKER_HOST:-}" || ( -n "${DOCKER_CONTEXT:-}" && "$DOCKER_CONTEXT" != default ) || "$(docker context show 2>/dev/null)" != default ]]; then
+    echo 'Nonlocal Docker context refused' >&2
+    exit 1
+fi
 tmp=$(mktemp "$directory/.guildwatch-XXXXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
 trap 'exit 130' INT

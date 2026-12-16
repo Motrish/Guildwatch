@@ -36,6 +36,7 @@ import discord_rank_sync
 import discord_dm_reminders
 import guild_rank_names
 import rank_permissions
+import rank_activation
 
 REGIONS=("EU","US","KR","TW","CN")
 RULESETS=("PvE","PvP","RP-PvE","RP-PvP","Hardcore")
@@ -1470,26 +1471,70 @@ def install(app, connect):
                                rank_names=rank_names, rank_numbers=rank_numbers, rank_revision=rank_revision,
                                policy_ranks=policy_ranks, policy=policy, policy_revision=policy_revision, permission_groups=rank_permissions.GROUPS, migration_losses=migration_losses)
 
+    def submitted_rank_matrix():
+        raw=request.form.get("revision","")
+        if len(request.form.getlist("revision"))!=1 or not re.fullmatch(r"[0-9]{1,9}",raw):abort(400)
+        values={}
+        for key in request.form:
+            if not key.startswith("perm_"):continue
+            match=re.fullmatch(r"perm_(0|[1-9][0-9]{0,2})_([a-z_]+)",key)
+            if not match or len(request.form.getlist(key))!=1 or request.form[key] not in ("0","1","2"):abort(400)
+            values[int(match[1]),match[2]]=int(request.form[key])
+        return int(raw),values
+
+    @bp.post("/settings/roles/permissions/preview")
+    def preview_rank_permissions():
+        gid=current_guild_id(None)
+        expected,values=submitted_rank_matrix()
+        mode=request.form.get("mode","apply")
+        if len(request.form.getlist("mode"))>1 or mode not in ("apply","rollback"):abort(400)
+        if mode=="rollback" and values:abort(400)
+        with connect() as db:
+            begin_consistent_read(db)
+            obj=read_owner(db,gid)
+            if not obj["approved"] or gid!=g.site_id:abort(404)
+            try:
+                review,token=rank_activation.reviewed(db,gid,session.get("sid"),app.secret_key,expected,values,mode)
+            except PermissionError:abort(403)
+            except RuntimeError:abort(409,"Berechtigungsstand wurde geändert. Bitte neu laden.")
+            except (ValueError,TypeError):abort(400,"Ungültige Berechtigungsmatrix.")
+        return render_template("portal.html",view="rank_review",guild=obj,rank_review=review,review_token=token,
+                               permission_groups=rank_permissions.GROUPS,review_ttl=rank_activation.TTL)
+
     @bp.post("/settings/roles/permissions")
     def save_rank_permissions():
         gid=current_guild_id(None)
         with connect() as db:
             obj=write_owner(db,gid,"rank.permissions.update")
             if not obj["approved"] or gid!=g.site_id:abort(404)
-            raw=request.form.get("revision","")
-            if not re.fullmatch(r"[0-9]{1,18}",raw):abort(400)
-            values={}
-            for key in request.form:
-                if not key.startswith("perm_"):continue
-                match=re.fullmatch(r"perm_(0|[1-9][0-9]{0,2})_([a-z_]+)",key)
-                if not match or len(request.form.getlist(key))!=1 or request.form[key] not in ("0","1","2"):abort(400)
-                values[int(match[1]),match[2]]=int(request.form[key])
-            # Activation stays disabled until all authorization surfaces are ported.
+            expected,values=submitted_rank_matrix()
+            # Deliberate unconditional deployment lock. Separate authorization
+            # is required before making either reviewed mutation reachable.
             abort(409,"Rangmatrix noch nicht freigegeben.")
-            try:rank_permissions.save(db,gid,int(raw),values)
-            except RuntimeError:abort(409,"Berechtigungen wurden inzwischen geändert. Bitte neu laden.")
-            except ValueError:abort(400,"Ungültige Berechtigungsmatrix.")
+            try:
+                rank_activation.commit_review(db,gid,session.get("sid"),app.secret_key,expected,values,
+                    request.form.get("review_token") if len(request.form.getlist("review_token"))==1 else None,request.form.getlist("confirm_migration"))
+            except PermissionError:abort(403)
+            except RuntimeError:abort(409,"Berechtigungsstand wurde geändert. Bitte neu laden.")
+            except ValueError:abort(400,"Ungültige Bestätigung oder Matrix.")
         flash("Berechtigungen gespeichert.")
+        return redirect(url_for("portal.roles",gid=gid),code=303)
+
+    @bp.post("/settings/roles/permissions/rollback")
+    def rollback_rank_permissions():
+        gid=current_guild_id(None)
+        with connect() as db:
+            obj=write_owner(db,gid,"rank.permissions.rollback")
+            if not obj["approved"] or gid!=g.site_id:abort(404)
+            expected,values=submitted_rank_matrix()
+            if values:abort(400)
+            abort(409,"Rangmatrix noch nicht freigegeben.")
+            try:
+                rank_activation.commit_review(db,gid,session.get("sid"),app.secret_key,expected,{},
+                    request.form.get("review_token") if len(request.form.getlist("review_token"))==1 else None,request.form.getlist("confirm_migration"),"rollback")
+            except PermissionError:abort(403)
+            except RuntimeError:abort(409,"Berechtigungsstand wurde geändert. Bitte neu laden.")
+            except ValueError:abort(400,"Ungültige Bestätigung.")
         return redirect(url_for("portal.roles",gid=gid),code=303)
 
     @bp.post("/settings/roles/rank-names")
@@ -1627,11 +1672,12 @@ def install(app, connect):
             site=db.execute("SELECT realm FROM guilds WHERE id=%s",(g.site_id,)).fetchone() if g.site_id else None
             my_events=personal_events(uid,mode,50,db=db)
             account_feeds=db.execute("SELECT digest,mode,created FROM account_calendars WHERE user_id=%s",(uid,)).fetchall()
+            guild_calendar_available=rank_permissions.bound_calendar_allowed(db,g.site_id,uid)
         region=realm_parts(site["realm"])["region"].lower() if site else ""
         if region not in ("eu","us"):
             region=next((p["region"] for p in people if p["region"] in ("eu","us")),"eu")
         return render_template("portal.html",view="my-characters",bnet_enabled=configured_for(connect),my_characters=people,
-            bnet_region=region,has_verified=bool(people),my_events=my_events,calendar_mode=mode,account_feeds=account_feeds)
+            bnet_region=region,has_verified=bool(people),my_events=my_events,calendar_mode=mode,account_feeds=account_feeds,guild_calendar_available=guild_calendar_available)
     @bp.post("/my-characters/specializations")
     @bp.post("/settings/my-characters/specializations")
     def character_specializations():
@@ -1655,10 +1701,13 @@ def install(app, connect):
     @bp.post("/settings/my-characters/calendar")
     def account_calendar_create():
         mode=request.form.get("mode")
-        if mode not in ("all","accepted"):abort(400)
+        if mode not in ("all","accepted","guild"):abort(400)
         token="gwa_"+secrets.token_urlsafe(32)
         with connect() as db:
             user=write_user(db)
+            if mode=="guild":
+                if not rank_permissions.bound_calendar_allowed(db,g.site_id,user["id"]):abort(404)
+                mode="guild:"+g.site_id
             if db.execute("SELECT count(*) FROM account_calendars WHERE user_id=%s",(user["id"],)).fetchone()[0]>=10:abort(429)
             db.execute("INSERT INTO account_calendars VALUES (%s,%s,%s,%s)",(digest(token),user["id"],mode,int(time.time())))
             audit(db,user["id"],"calendar.create")
@@ -1680,6 +1729,14 @@ def install(app, connect):
             named_rows(db)
             row=db.execute("SELECT * FROM account_calendars WHERE digest=%s",(digest(token),)).fetchone()
             if not row:abort(404)
+            if row["mode"].startswith("guild:"):
+                gid=row["mode"][6:]
+                if not rank_permissions.bound_calendar_allowed(db,gid,row["user_id"]):abort(404)
+                obj=db.execute("SELECT * FROM guilds WHERE id=%s",(gid,)).fetchone()
+                response=feed(obj,db=db)
+                response.headers["Cache-Control"]="private, no-store"
+                return response
+            if row["mode"] not in ("all","accepted"):abort(404)
             events=personal_events(row["user_id"],row["mode"],db=db)
         lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Guildwatch//Personal Calendar//DE","CALSCALE:GREGORIAN","X-WR-CALNAME:Guildwatch"]
         for e in events:

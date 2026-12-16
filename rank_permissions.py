@@ -156,3 +156,19 @@ def migration_losses(db,gid,values):
         if not ranks or any(values.get((rank,"events_read"),0)<1 or any(values.get((rank,k),0)<2 for k in EVENT_WRITES) for rank in ranks):
             losses.append(uid)
     return losses
+
+
+def bound_calendar_allowed(db,gid,uid):
+    """Private guild-wide ICS: bound to the current site and verified account.
+    
+    Never upgrade an existing shared calendar key or fall back to legacy grants.
+    The bearer token is evaluated against current rank policy on every fetch.
+    """
+    from discord_support import link_member
+    if not gid or uid is None:return False
+    row=db.execute("""SELECT 1 FROM guilds g
+        JOIN portal_config p ON p.name='site_guild' AND p.value=g.id
+        JOIN bnet_identity b ON b.user_id=%s
+        JOIN users u ON u.id=b.user_id
+        WHERE g.id=%s AND g.approved=1 AND g.calendar=1""",(uid,gid)).fetchone()
+    return bool(row and link_member(db,gid,uid) and allows(db,gid,uid,"events_read") is True)

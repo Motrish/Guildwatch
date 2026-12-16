@@ -111,6 +111,20 @@
 <p>{{"Ausstehende Benachrichtigungen"|ui}}: {{e.pending}}</p>
 <p class="muted">{{"Zustellannahme durch ntfy ist kein Nachweis der Anzeige auf einem Endgerät. Hostausfälle benötigen externes Monitoring."|ui}}</p>
 </section>
+<section class="panel stack" id="disaster-recovery-diagnostics">
+<h2>{{"Disaster-Recovery-Gesamtpaket"|ui}}</h2>
+{% set d=diag.disaster_recovery %}
+{% set dr_states={'disabled':'Nicht eingerichtet','not_run':'Noch kein DR-Nachweis','running':'Läuft','ok':'DR-Prüfung erfolgreich','failed':'Fehler','overdue':'DR-Prüfung überfällig','stale':'DR-Nachweis zu alt','timer_inactive':'DR-Timer nicht aktiv','invalid':'Ungültig','monitor_stale':'DR-Monitoring überfällig','not_configured':'DR-Monitoring nicht eingerichtet'} %}
+{% set dr_errors={'configuration':'Konfiguration ungültig','capture':'Erstellung fehlgeschlagen','unstable':'Daten während der Sicherung geändert','transfer':'restic-Übertragung fehlgeschlagen','retrieve':'DR-Rücklesen fehlgeschlagen','verify':'DR-Integritätsprüfung fehlgeschlagen','rehearse':'Anwendungs-Recovery fehlgeschlagen','cleanup':'DR-Bereinigung fehlgeschlagen','interrupted':'Unterbrochen'} %}
+<p><strong>{{dr_states[d.health]|ui}}</strong></p>
+<p>{{"Letzte Statusprüfung"|ui}}: {{timestamp(d.checked_at)}}</p>
+<p>{{"Letzter Versuch:"|ui}} {{timestamp(d.attempt_at)}}</p>
+<p>{{"Geprüfte Sicherung"|ui}}: {{timestamp(d.created)}} · {{"Letzte erfolgreiche DR-Prüfung"|ui}}: {{timestamp(d.verified)}}</p>
+<p>{{"Archivgröße"|ui}}: {{d.size_label}} · {{"Dauer"|ui}}: {{d.duration_label}}</p>
+<p>{{"Geprüfte Asset-Dateien"|ui}}: {{d.assets if d.verified else '–'}} · {{"Lesbare Tabellen"|ui}}: {{d.tables if d.verified else '–'}}</p>
+{% if d.error %}<p>{{"Fehlerursache"|ui}}: {{dr_errors[d.error]|ui}}</p>{% endif %}
+<p class="muted">{{"Offsite-Paket zurückgelesen; isolierte Datenbank- und Webprüfung mit lokal vorhandenen Image-IDs. Kein Nachweis eines vollständigen Neuaufbaus auf einem Ersatzhost."|ui}}</p>
+</section>
 {% if diag.external_worker %}
 <section class="panel stack"><h2>{{"Hintergrundaufgaben"|ui}}</h2>
 {% set job_labels={'armory':'Armory','raid-series':'Raidserien','items':'Gegenstände','recipes':'Rezepte','quests':'Quests'} %}
