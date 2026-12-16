@@ -23,7 +23,9 @@ exit 0
 """
 DOCKER=r"""#!/bin/bash
 echo "docker $*" >> "$MOCK_LOG"
-if [[ "$1" == inspect ]]; then
+if [[ "$1" == context && "$2" == show ]]; then
+  echo "${MOCK_CONTEXT:-default}"
+elif [[ "$1" == inspect ]]; then
   if [[ "$3" == '{{.Image}}' ]]; then echo "sha256:$4"; else echo "project-$4:latest"; fi
 elif [[ "$1" == image ]]; then exit 0
 elif [[ "$1" == compose ]]; then
@@ -148,3 +150,10 @@ class HostUpdaterTests(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertEqual(target.read_text(),"preserve")
         self.assertNotIn("docker ",self.log.read_text())
+
+
+    def test_nonlocal_docker_context_prevents_update(self):
+        r=self.run_update(MOCK_CONTEXT="remote")
+        self.assertNotEqual(r.returncode,0)
+        self.assertEqual(self.head.read_text().strip(),OLD)
+        self.assertNotIn("docker compose",self.log.read_text())
