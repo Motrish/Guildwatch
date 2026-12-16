@@ -1194,7 +1194,7 @@ def install(app, connect):
             if p and main:p["main"]=main["name"] if p is not main else ""
         return characters
 
-    def armory_roster(obj,refresh=True):
+    def armory_roster(obj,refresh=True,*,require_character=False):
         if not can_view(obj) or not (owner(obj) or roster_visible(obj)):
             return None
         from battlenet import refresh_roster, roster_snapshot
@@ -1210,6 +1210,7 @@ def install(app, connect):
             legacy=db.execute("SELECT visible FROM roster_visibility WHERE guild_id=%s",(obj["id"],)).fetchone()
             guild_visible=privileged or (current["approved"] and (current["visibility"] in ("public","unlisted") or (user and member_of(db,obj["id"],user["id"]))))
             if not guild_visible or not (privileged or (bool(legacy and legacy[0]) if decision is None else decision)):return None
+            if require_character and rank_permissions.allows(db,obj["id"],user["id"] if user else None,"characters_read") is False:return None
             imported = roster_snapshot(db,obj["id"])
             if not imported:
                 return None
@@ -1227,7 +1228,7 @@ def install(app, connect):
         if cache is None:cache={};g.profile_names=cache
         gid=obj["id"]
         if gid not in cache:
-            roster=armory_roster(obj,refresh=request.endpoint!="portal.raid_plan_page") if can_view(obj) and (owner(obj) or roster_visible(obj)) else None
+            roster=armory_roster(obj,refresh=request.endpoint!="portal.raid_plan_page",require_character=True) if can_view(obj) and (owner(obj) or roster_visible(obj)) else None
             cache[gid]={p["name"].casefold():p["name"] for p in roster["characters"]} if roster else {}
         canonical=cache[gid].get(name.casefold())
         return url_for("portal.character_page",gid=gid,name=canonical) if canonical else ""
@@ -1246,7 +1247,7 @@ def install(app, connect):
         if len(name)>200:abort(404)
         obj=guild(gid)
         if not rank_read(obj,"characters_read"):abort(404)
-        roster=armory_roster(obj,refresh=request.args.get("tab")!="history")
+        roster=armory_roster(obj,refresh=request.args.get("tab")!="history",require_character=True)
         if not roster:abort(404)
         person=next((p for p in roster["characters"] if p["name"].casefold()==name.casefold()),None)
         if not person:abort(404)
@@ -1767,37 +1768,44 @@ def install(app, connect):
     @bp.get("/guild")
     def guild_page(gid=None):
         gid = current_guild_id(gid)
-        obj=guild(gid)
-        if not can_view(obj) or not event_access(obj):abort(404)
-        calendar_manager=can_manage(obj,"events_roster")
-        data = snapshot(obj,owner(obj),manage_web_events=calendar_manager)
-        # Resolve main labels only in the HTML view, using already projected participant fields.
-        if obj["names"] and obj["statuses"] and obj["classes"] and roster_visible(obj) and "signups" not in g.disabled:
-            from raid_main_context import attach_main_context
-            with connect() as db:
-                begin_consistent_read(db)
-                # Do not expose hidden fields or alter the public API projection.
+        # Keep the actor, projection, optional private guest labels and signup
+        # controls in one repeatable-read snapshot. Never augment a previously
+        # authorized projection using a newer authorization state.
+        with connect() as db:
+            begin_consistent_read(db)
+            obj,user,privileged,allowed=read_event_context(db,gid)
+            if not allowed:abort(404)
+            calendar_manager=bool(user and has_guild_permission(db,obj,user,"events_roster"))
+            data=snapshot(obj,privileged,manage_web_events=calendar_manager,db=db)
+            uid=user["id"] if user else None
+            def visible_rank(key,table):
+                decision=rank_permissions.allows(db,gid,uid,key)
+                if decision is not None:return decision
+                row=db.execute("SELECT visible FROM "+table+" WHERE guild_id=%s",(gid,)).fetchone()
+                return bool(row and row[0])
+            show_roster=privileged or visible_rank("roster_read","roster_visibility")
+            show_recipes=privileged or visible_rank("recipes_read","recipe_visibility")
+            if obj["names"] and obj["statuses"] and obj["classes"] and show_roster and "signups" not in g.disabled:
+                from raid_main_context import attach_main_context
                 events=[dict(event,source="web") for event in data["events"] if event.get("native")]
                 attach_main_context(db,gid,events)
-        choices, responses = [], {}
-        if calendar_manager and "signups" not in g.disabled:
-            with connect() as db:
+            choices,responses=[],{}
+            if calendar_manager and "signups" not in g.disabled:
                 guests={(r[0],r[1]):r[2] for r in db.execute("SELECT event_id,character_key,display_name FROM discord_guest_signups WHERE guild_id=%s",(gid,))}
-            for event in data["events"]:
-                for player in event.get("participants",[]):
-                    if player.get("guest"):player["guestDisplay"]=guests.get((event["id"],player["name"].casefold()),"")
-        if g.user and gid == g.site_id and obj["approved"] and "signups" not in g.disabled:
-            with connect() as db:
+                for event in data["events"]:
+                    for player in event.get("participants",[]):
+                        if player.get("guest"):player["guestDisplay"]=guests.get((event["id"],player["name"].casefold()),"")
+            if user and gid==g.site_id and obj["approved"] and "signups" not in g.disabled and signup_access(db,obj,user):
+                args=(gid,uid)
+                choices=raid_signup.choices(db,*args)
                 named_rows(db)
-                if signup_access(db,obj,g.user):
-                    args = (gid,g.user["id"])
-                    choices = raid_signup.choices(db,*args)
-                    responses = {r["event_id"]:dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=%s AND user_id=%s",args)}
-                    for response in responses.values():response["spec"]=canonical_spec(response["spec"],response["role"])
-                    now = dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
-                    for event in data["events"]:
-                        event["can_reply"] = event["native"] and not event["hidden"] and (dt.datetime.fromisoformat(event["startTime"])-dt.timedelta(minutes=event.get("signupDeadline",0))).isoformat() > now
-        return render_template("portal.html",view="guild",guild=obj,data=data,choices=choices,responses=responses,manage=owner(obj),calendar_manager=calendar_manager,personal=False,show_roster=bool(owner(obj) or roster_visible(obj)),show_recipes=bool(owner(obj) or recipes_visible(obj)))
+                responses={r["event_id"]:dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=%s AND user_id=%s",args)}
+                for response in responses.values():response["spec"]=canonical_spec(response["spec"],response["role"])
+                now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
+                for event in data["events"]:
+                    event["can_reply"]=event["native"] and not event["hidden"] and (dt.datetime.fromisoformat(event["startTime"])-dt.timedelta(minutes=event.get("signupDeadline",0))).isoformat()>now
+        return render_template("portal.html",view="guild",guild=obj,data=data,choices=choices,responses=responses,manage=privileged,calendar_manager=calendar_manager,personal=False,show_roster=show_roster,show_recipes=show_recipes)
+
     @bp.route("/guild/<gid>/settings",methods=["GET","POST"])
     @bp.route("/settings/guild",methods=["GET","POST"])
     def settings(gid=None):
