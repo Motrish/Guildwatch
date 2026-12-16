@@ -65,8 +65,9 @@ class DisasterRecoveryTests(unittest.TestCase):
         restored.mkdir(mode=0o700)
         actual,assets,configs=dr.unpack(package,restored)
         self.assertEqual(actual,manifest)
-        self.assertEqual(set(assets),{"icons/a.png","other.txt"})
-        self.assertEqual(dr.scan_tar(restored/"assets-safe.tar"),assets)
+        self.assertEqual(set(assets),{"icons","icons/a.png","other.txt"})
+        self.assertEqual(dr.asset_count(assets),2)
+        self.assertEqual(dr.scan_tar(restored/"assets-safe.tar",directories=True),assets)
         self.assertEqual((restored/"db-app").stat().st_mode&0o777,0o600)
         self.assertEqual((restored/"config-verified/file-0000").read_bytes(),b"PRIVATE=fixture-only")
         self.assertIn("paths.json",configs)
@@ -180,3 +181,17 @@ class DisasterRecoveryTests(unittest.TestCase):
         self.assertEqual(dr_status.read_dr_status(self.now+1201,path)["health"],"monitor_stale")
         path.write_text(json.dumps(dict(value,private_key="fixture")))
         self.assertEqual(dr_status.read_dr_status(self.now,path)["health"],"invalid")
+
+
+    def test_asset_directory_preserved_and_file_parent_rejected(self):
+        path=self.root/"directories.tar"
+        with tarfile.open(path,"w") as archive:
+            directory=tarfile.TarInfo("empty")
+            directory.type=tarfile.DIRTYPE
+            archive.addfile(directory)
+        self.assertEqual(dr.scan_tar(path,directories=True),{"empty":{"directory":True}})
+        self.assertEqual(dr.asset_count(dr.scan_tar(path,directories=True)),0)
+        path=self.root/"collision.tar"
+        self.archive(path,{"file":b"x","file/child":b"y"})
+        with self.assertRaises(dr.DRError):
+            dr.scan_tar(path,directories=True)

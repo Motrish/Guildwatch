@@ -120,7 +120,7 @@ def canonical_member(name):
     return str(p)
 
 
-def scan_tar(path, destination=None, *, flat=False):
+def scan_tar(path, destination=None, *, flat=False, directories=False):
     """Only regular files/directories. Never tar.extract or follow links."""
     records = {}
     seen = set()
@@ -134,6 +134,8 @@ def scan_tar(path, destination=None, *, flat=False):
                 fail("verify")
             seen.add(name)
             if member.isdir():
+                if directories and name:
+                    records[name]={"directory":True}
                 if destination and name:
                     (destination / name).mkdir(mode=0o700, parents=True, exist_ok=True)
                 continue
@@ -161,6 +163,13 @@ def scan_tar(path, destination=None, *, flat=False):
                         out.write(data)
                     remaining -= len(data)
             records[name] = {"bytes": member.size, "sha256": digest.hexdigest()}
+    if directories:
+        for name in tuple(records):
+            for parent in PurePosixPath(name).parents:
+                if str(parent)!=".":
+                    existing=records.setdefault(str(parent),{"directory":True})
+                    if existing!={"directory":True}:
+                        fail("verify")
     return records
 
 
@@ -315,7 +324,7 @@ def capture(directory, checkout, project, config_dir, updater, extra, work):
             command(args,output=f,**kwargs)
     def assets(name):
         capture_cmd(name,["docker","exec",web["Id"],"tar","-C","/data","-cf","-","."])
-        return scan_tar(work/name)
+        return scan_tar(work/name,directories=True)
     with backup.lock(directory):
         first=assets("assets.tar")
         capture_cmd("database.dump",["docker","exec",pg["Id"],"pg_dump","-U","guildwatch","-d","guildwatch","--format=custom"])
@@ -393,7 +402,7 @@ def unpack(package, destination):
             fail("verify")
     asset_dir=destination/"assets-verified"
     asset_dir.mkdir(mode=0o700)
-    assets=scan_tar(destination/"assets.tar",asset_dir)
+    assets=scan_tar(destination/"assets.tar",asset_dir,directories=True)
     # Re-encode validated regular files; do not hand original tar dialect or
     # PAX metadata to another extractor.
     if shutil.disk_usage(destination).free < (destination/"assets.tar").stat().st_size+512*1024**2:
@@ -422,6 +431,10 @@ def unpack(package, destination):
     # The archived configuration and images are data, never executed or loaded
     # by the automatic rehearsal. Production paths are never used as targets.
     return manifest,assets,configuration
+
+
+def asset_count(records):
+    return sum("sha256" in value for value in records.values())
 
 
 def verify_images(path, expected):
@@ -556,7 +569,7 @@ def rehearse(directory, restored, manifest, assets):
         check=restored/"assets-restored.tar"
         with check.open("xb") as f:
             command(["docker","exec",web,"tar","-C","/data","-cf","-","."],output=f)
-        if scan_tar(check)!=assets:
+        if scan_tar(check,directories=True)!=assets:
             fail("rehearse")
         check.unlink()
         command(["docker","exec",web,"python","-c",
@@ -579,7 +592,10 @@ def retrieve(conf, snapshot, target, expected):
                               stdin=subprocess.DEVNULL) as proc:
             try:
                 with target.open("xb") as f:
-                    size,digest=copy_stream(proc.stdout,f,expected["bytes"],external.TIMEOUT)
+                    try:
+                        size,digest=copy_stream(proc.stdout,f,expected["bytes"],external.TIMEOUT)
+                    except DRError as exc:
+                        raise DRError("retrieve") from exc
                 if proc.wait(timeout=10) or {"bytes":size,"sha256":digest}!=expected:
                     fail("retrieve")
             finally:
@@ -674,7 +690,7 @@ def run(directory, checkout, project, config_dir, updater, opts, conf):
             stage="cleanup"
             cleanup(directory)
             state.update(status="ok",error="",success=dict(snapshot=snapshot,created=now,verified=int(time.time()),
-                         bytes=expected["bytes"],sha256=expected["sha256"],assets=len(assets),tables=tables,
+                         bytes=expected["bytes"],sha256=expected["sha256"],assets=asset_count(assets),tables=tables,
                          duration_ms=(time.monotonic_ns()-started)//1000000))
         except KeyboardInterrupt:
             state.update(status="failed",error="interrupted")
@@ -737,7 +753,7 @@ def observe(directory, config_dir, now):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=("run","check","prepare-status","extract"))
+    parser.add_argument("action",choices=("run","check","prepare-status","extract","rehearse-package"))
     parser.add_argument("--directory",type=Path)
     parser.add_argument("--package",type=Path)
     parser.add_argument("--destination",type=Path)
@@ -758,6 +774,8 @@ def main():
                 fail("configuration")
             # Explicit new private target only, never restore production paths.
             package=args.package
+            if not package.is_absolute() or package.resolve()!=package:
+                fail("configuration")
             backup.private_directory(package.parent)
             file_record(package)
             dest=args.destination
@@ -770,11 +788,33 @@ def main():
             except BaseException:
                 shutil.rmtree(dest)
                 raise
-            print(json.dumps({"status":"ok","files":len(manifest["files"]),"assets":len(assets)}))
+            print(json.dumps({"status":"ok","files":len(manifest["files"]),"assets":asset_count(assets)}))
             return 0
         if not args.directory:
             fail("configuration")
         directory=backup.private_directory(args.directory)
+        if args.action=="rehearse-package":
+            # Use on a replacement host after the operator has independently
+            # loaded/verified the captured images. No production config execution.
+            if (not args.package or not args.package.is_absolute() or args.package.resolve()!=args.package
+                    or directory/WORK in args.package.parents):
+                fail("configuration")
+            backup.private_directory(args.package.parent)
+            file_record(args.package)
+            with external.lock(directory,LOCK):
+                cleanup(directory)
+                work=directory/WORK
+                work.mkdir(mode=0o700)
+                try:
+                    manifest,assets,_=unpack(args.package,work)
+                    for image in set(manifest["images"].values()):
+                        if command(["docker","image","inspect","--format","{{.Id}}",image]).decode().strip()!=image:
+                            fail("rehearse")
+                    tables=rehearse(directory,work,manifest,assets)
+                finally:
+                    cleanup(directory)
+            print(json.dumps({"status":"ok","tables":tables,"assets":asset_count(assets)}))
+            return 0
         if args.action=="run":
             if not args.checkout or not args.project:
                 fail("configuration")

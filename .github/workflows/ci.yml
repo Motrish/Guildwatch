@@ -221,9 +221,19 @@ jobs:
           spec=importlib.util.spec_from_file_location("dr","scripts/disaster-recovery.py")
           dr=importlib.util.module_from_spec(spec)
           spec.loader.exec_module(dr)
+          os.umask(0o077)
           dr.ENV.update(GUILDWATCH_BIND_ADDRESS=os.environ["GUILDWATCH_BIND_ADDRESS"],GUILDWATCH_BIND_PORT=os.environ["GUILDWATCH_BIND_PORT"])
           directory=Path(os.environ["DR_SCHEDULED"])
           conf=dict(repository=os.environ["DR_REPOSITORY"],username="fixture",password="fixture-only",server_password="fixture-only")
+          # Only in the disposable CI Docker daemon: actually load the
+          # retrieved image archive before the rehearsal, validating the export.
+          original_rehearse=dr.rehearse
+          def load_and_rehearse(directory,restored,manifest,assets):
+              dr.command(["docker","image","load","-i",str(restored/"images.tar")],timeout=1800)
+              for image in set(manifest["images"].values()):
+                  assert dr.command(["docker","image","inspect","--format","{{.Id}}",image]).decode().strip()==image
+              return original_rehearse(directory,restored,manifest,assets)
+          dr.rehearse=load_and_rehearse
           result=dr.run(directory,Path.cwd().resolve(),os.environ["COMPOSE_PROJECT_NAME"],Path(os.environ["DR_CONFIG"]),Path(os.environ["DR_UPDATER"]),dict(enabled=True,extra_files=[]),conf)
           assert result["status"]=="ok" and result["tables"]>=79 and result["assets"]>=1
           assert not (directory/dr.WORK).exists()
