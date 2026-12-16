@@ -1,7 +1,7 @@
 {% from "action_icons.html" import action_icon %}
-<section class="panel stack"><p class="eyebrow">Control Center</p><h1>{{"Systemdiagnose"|ui}}</h1>
+<header class="guild-heading compact-page-heading"><div><p class="eyebrow">Control Center</p><h1>{{"Systemdiagnose"|ui}}</h1></div>
 <p class="muted">{{"Messwerte aus lokalen Abrufen; ein erreichbarer Dienst ist kein Nachweis für eine erfolgreiche externe API."|ui}} · {{diag.now|stamp}}</p>
-<a href="{{url_for('portal.control_center')}}">{{"Zurück zur Administration"|ui}}</a></section>
+<a href="{{url_for('portal.control_center')}}">{{"Zurück zur Administration"|ui}}</a></header>
 {% macro timestamp(value) %}{{value|stamp if value else '–'}}{% endmacro %}
 {% macro yesno(value) %}{{("Ja" if value else "Nein")|ui}}{% endmacro %}
 <div class="dashboard-grid">
