@@ -76,7 +76,7 @@ class HostUpdaterTests(unittest.TestCase):
         self.head=self.root/"head";self.head.write_text(OLD+"\n")
         for name,body in (("git",GIT),("docker",DOCKER),("python3",PYTHON),("curl",CURL)):
             p=self.bin/name;p.write_text(body);p.chmod(0o755)
-        self.state=self.root/"state";self.state.mkdir()
+        self.state=self.root/"state";self.state.mkdir(mode=0o700)
         (self.state/"update-public.pem").write_bytes(self.pub.read_bytes())
         self.env=dict(os.environ,PATH=str(self.bin)+":"+os.environ["PATH"],GUILDSYNC_UPDATE_STATE_DIR=str(self.state),MOCK_LOG=str(self.log),MOCK_HEAD=str(self.head),CANDIDATE=NEW,OLD_SHA=OLD,CI_OK="1",TEST_SIGNATURE=str(self.signature))
     def run_update(self,**flags):
@@ -138,3 +138,13 @@ class HostUpdaterTests(unittest.TestCase):
         r=self.run_update()
         self.assertNotEqual(r.returncode,0)
         self.assertEqual(self.head.read_text().strip(),OLD)
+
+
+    def test_updater_refuses_symlink_lock_before_truncating_target(self):
+        target=self.root/"unrelated"
+        target.write_text("preserve")
+        (self.state/"lock").symlink_to(target)
+        result=self.run_update()
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(target.read_text(),"preserve")
+        self.assertNotIn("docker ",self.log.read_text())

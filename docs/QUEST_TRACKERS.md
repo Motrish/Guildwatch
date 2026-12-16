@@ -1,0 +1,47 @@
+# Character quest trackers
+
+The Attunement and Legendary tabs inherit the existing Armory Quests visibility and roster access. The dashboard widget is per account, restricted to the active guild and current visible roster, with up to 20 selected healer-class characters. It never performs upstream requests during dashboard rendering; the Armory worker refreshes one selected candidate per tick within its existing budget. Resetting the dashboard layout clears the selection. No new DB table or migration.
+
+Data comes from completed quest IDs; active quests are shown only on the character page. Incomplete/missing snapshots cannot establish non-completion. The Onyxia final quest proves the quest was completed, not current inventory ownership. BWL/Naxx placeholders intentionally have no speculative Classic quest IDs.
+
+Taldramir is a partial, extendable catalog of verified quest IDs, not overall weapon completion. Crafting and item acquisition are not inferred from quest data. Parallel quest steps do not imply preceding quests. The five tracked IDs were verified from Wowhead quest pages linked by the walkthrough; other stages are intentionally excluded until confirmed. The Horde Onyxia catalog tracks 14 verified quest IDs; additional variant steps may need future verification.
+
+Sources checked 2026-12-15:
+- https://worldofwarcraft.blizzard.com/en-us/news/24303009/
+- https://playermanual.com/games/world-of-warcraft/forever/dungeons-raids/raid-access/
+- https://www.wowhead.com/forever/guide/raids/taldramir-the-whispering-wood-legendary-walkthrough
+- https://www.wowhead.com/forever/quest=94859
+- https://www.wowhead.com/forever/quest=94874
+- https://www.wowhead.com/forever/quest=95013
+- https://www.wowhead.com/forever/quest=95249
+- https://www.wowhead.com/forever/quest=94915
+
+Live QA: verify actual Blizzard completed quest coverage and IDs on both factions; inspect desktop/mobile themes; verify account isolation, visibility revocation and worker refresh on real profiles.
+
+
+## Forever catalog re-verification — 2026-12-16
+
+The main Taldramir chain now tracks seven verified quest IDs: 94859, 94862,
+94874, 95073, 95013, 95249, 94915. The two additional quests are linked directly
+from the preceding quest pages (Whispers of Power and The Cloud of Darkness).
+The six Prove Your Work IDs (95256, 95257, 95258, 95310, 95311, 95323) are
+reference links, not required personal quest flags; faction-specific variants
+are not assumed. Alchemy quest IDs 95356 and 95035 are independently verified.
+The six vessel item IDs, their current guide material lists, 25 Undying Leaves,
+and later-stage item/spell IDs are displayed separately. Material quantities
+are provisional guide requirements, not inventory counts. Crafting and loot
+are not falsely marked complete. Original item/spell artwork is resolved
+through the existing signed Blizzard Armory media endpoint and local cache.
+Other classic legendary records (Thunderfury, Sulfuras, Atiesh, Ashbringer)
+are not evidence of live acquisition in Forever; no such tracker is enabled
+until the relevant content and quest chains are confirmed live.
+
+Sources:
+- https://www.wowhead.com/forever/guide/raids/taldramir-the-whispering-wood-legendary-walkthrough (updated 2026-12-13)
+- https://www.wowhead.com/forever/quest=94862
+- https://www.wowhead.com/forever/quest=95073
+- https://www.wowhead.com/forever/quest=95356
+- https://www.wowhead.com/forever/quest=95035
+- https://www.wowhead.com/forever/quests/miscellaneous/legendary
+- https://www.wowhead.com/forever/item=266153
+- https://legacyofwarcraft.com/db/forever/quests/legendary.html

@@ -25,7 +25,7 @@ Keep encrypted off-host copies. Protect .env, Compose settings, proxy configurat
 
 ### Automatic installation (recommended)
 
-On the Docker host, after the reviewed and approved application version including the backup-history and recovery readers is deployed, run as root from its trusted checkout:
+On the Docker host, after the reviewed and approved application version including the backup-history, recovery and external status readers is deployed, run as root from its trusted checkout:
 
     cd /docker/Guildwatch
     docker compose ls
@@ -37,9 +37,9 @@ The installer requires a local default Docker context, root-owned non-writable c
 
 The installer takes both its own exclusive lock and the existing signed updater's lock. Use --updater-state-directory with the actual updater state directory if customized (default /var/lib/guildsync-auto-update); do not run manual deployments simultaneously. Optional --backup-directory and --status-directory must match any existing backup.env configuration, be distinct dedicated directories outside the checkout and updater state, and not overlap other installation paths. An existing archive collection without scheduled status or unexpected files in the status directory requires operator review; it is not automatically adopted. It creates private directories with mode 0700, the dedicated sanitized export directory with 0755, and checks existing permissions rather than recursively changing ownership. The default private/public paths are the same as the manual procedure below.
 
-On success the JSON summary identifies whether host files, Compose environment, initial backup, initial recovery or web recreation were necessary. Healthy reruns skip a new dump, recovery and web recreation, but revalidate the configuration, reload systemd, ensure all four timers are enabled/active, refresh both monitors, and verify status inside the unprivileged web container. A persistent timer may independently run a due backup. No additional web access to Docker or host archives is granted.
+On success the JSON summary identifies whether host files, Compose environment, initial backup, initial recovery or web recreation were necessary. Healthy reruns skip a new dump, recovery and web recreation, but revalidate the configuration, reload systemd, ensure all six timers are enabled/active, refresh the monitors, and verify status inside the unprivileged web container. A persistent timer may independently run a due backup. No additional web access to Docker or host archives is granted.
 
-On failure the exit code is nonzero and the stage/reason is redacted. If a changed Compose environment leads to a failed web recreation, the installer restores the prior .env and attempts to recreate the prior web configuration using the same local image. Review service health; rollback is best-effort, not a transaction across systemd and Docker. Previously created backups and host files are retained. A crash or failed timer/monitor verification can leave a partial installation; inspect systemd and Compose locally before retrying. In particular, if the active web configuration hash differs from the checkout after an interrupted recreation, resolve it with the approved deployment procedure. No automatic external alert delivery or off-host backup is installed.
+On failure the exit code is nonzero and the stage/reason is redacted. If a changed Compose environment leads to a failed web recreation, the installer restores the prior .env and attempts to recreate the prior web configuration using the same local image. Review service health; rollback is best-effort, not a transaction across systemd and Docker. Previously created backups and host files are retained. A crash or failed timer/monitor verification can leave a partial installation; inspect systemd and Compose locally before retrying. In particular, if the active web configuration hash differs from the checkout after an interrupted recreation, resolve it with the approved deployment procedure. Offsite transfer and ntfy are optional host-only services; without the separate private configuration files they remain disabled. A failed external monitor does not prevent local installation; inspect external_monitor_healthy and the diagnostics panel.
 
 Verify after installation:
 
@@ -143,7 +143,7 @@ To stop future recovery scheduling without touching backups:
 
 For manual provisioning, the additional files are scripts/scheduled-postgres-recovery.py, scripts/rehearse-postgres-restore.sh and recovery_status.py, copied into /usr/local/lib/guildwatch-backup/ (root-owned, executable scripts 0755, module 0644), and deploy/systemd/guildwatch-recovery{,-monitor}.{service,timer} into /etc/systemd/system/ (root-owned 0644). Reinstall the updated backup wrapper as well. Reload systemd, run the recovery service, enable both recovery timers, then run the recovery monitor. Use the same backup.env and status export directory. Do not copy private recovery metadata into the public directory.
 
-This is a database-only recovery rehearsal, not proof of application usability, off-host retrieval, source parity, complete instance recovery or an incident RPO/RTO. External notification delivery, encrypted off-host backups and the target-host recovery acceptance remain separate tasks.
+This is a database-only recovery rehearsal, not proof of application usability, off-host retrieval, source parity, complete instance recovery or an incident RPO/RTO. Optional external notification delivery and encrypted off-host backups are described below; target-host recovery acceptance remains separate.
 
 ## Recovery rehearsal
 
@@ -190,3 +190,84 @@ This is a database-only test, not full #48/#176 acceptance. Compare source/resto
 2. Open a fresh authenticated browser session for the actual HTTPS origin. Run the existing Live QA with the correct account role, `--guild-pages --samples 5 --compose-check`. A 403 at the dashboard probe is a failed session check, not a result for the later guild pages; renew the session or investigate server-side authorization before retrying. Check recipes, raid series, member/admin denial and all selected route timings. Review report for FAIL/SKIP/MANUAL rather than treating an exit code as release approval.
 3. Create a protected backup and transfer it securely to a recovery host. Run the database-only helper above, then complete application-level recovery and protected configuration verification on an isolated host. Agree RPO/RTO and document observed measurements. A separate signed update/rollback rehearsal remains mandatory under #47/#107.
 4. Record the deployed SHA, host sizing, redacted results and remaining exceptions in #48/#176/#86. Keep those issues open until their required real-host evidence and operator decisions exist.
+
+
+## Optional encrypted offsite backups and ntfy alerts
+
+The reviewed application image must contain external_backup_status.py before rerunning the existing installer. It installs guildwatch-offsite{.service,.timer} and guildwatch-backup-alerts{.service,.timer}, the external host wrapper and shared read-only status reader. The original local backup and recovery schedules, retention and authorization remain unchanged. No package is downloaded by the installer, no remote repository is created automatically, and no credentials are written to the checkout, Docker .env, database, or web container.
+
+### restic over HTTPS
+
+Provision a **dedicated remote rest-server repository on a different physical host/site** with a valid TLS certificate, dedicated restricted credentials and preferably server-enforced append-only access for the backup host. Install a supported, security-patched restic package providing /usr/bin/restic through the host's normal package management. The current supported backend is rest:https://, with separate REST authentication; plain HTTP, local paths, embedded credentials, query strings, and command-based backends are refused. The endpoint must be trusted. The authenticated loopback relay uses the host CA store, forwards only REST repository operations to the configured HTTPS origin, rejects all redirects (including HTTP downgrades), and refuses deletion except transient restic locks. The relay uses a fresh random local credential for each transfer; actual server credentials are sent only to the upstream HTTPS server. Repository paths must consist of nonempty URL-safe segments; a dedicated subpath is required. Uploads of a single REST object are capped at 256 MiB. TLS verification is never disabled. The loopback transport handles already encrypted restic objects, not raw database archives.
+
+Initialize the dedicated repository once, using the normal restic procedure on a trusted administration host with the intended encryption password. Keep the encryption password and disaster-recovery access credentials in a separate secure store; loss of the encryption password makes the backups unusable. The Guildwatch uploader does not run restic init, forget, prune, unlock, repair or restore against deployment data.
+
+As root, create the private configuration **after** the installer has created /etc/guildwatch (0700). Use a root-only editor with no world-readable swap or backup files; never use real secrets on the command line. Create /etc/guildwatch/restic.json with mode 0600, replacing the example values locally:
+
+    {
+      "repository": "rest:https://backup.example.net/guildwatch/",
+      "username": "REPLACE_WITH_DEDICATED_USERNAME",
+      "server_password": "REPLACE_WITH_REST_AUTH_SECRET",
+      "password": "REPLACE_WITH_REPOSITORY_ENCRYPTION_SECRET"
+    }
+
+All four keys are required. No extra fields or shell evaluation are supported. The credentials are read from this private file and passed only to the host restic child via its explicitly constructed environment. The restic repository password is distinct from the server authentication password. Remove or move the file to another private location to disable offsite transfer (do not delete the repository or state). Existing config and state are never overwritten by the installer.
+
+    systemctl start guildwatch-offsite.service
+    systemctl start guildwatch-backup-alerts.service
+    systemctl list-timers --all 'guildwatch-offsite*' 'guildwatch-backup-alerts*'
+
+The scheduled offsite transfer runs at 01:00, 07:00, 13:00 and 19:00 UTC, with persistent catch-up. Start it manually after configuration for the initial verification. The local backup lock is held only while opening the latest admitted archive, not for the upload; the descriptor remains usable across an unlink by retention. The archive must be private, match the recorded size and SHA-256, and have a start timestamp within the local seven-hour freshness threshold. restic streams only that archive as guildwatch.dump in a snapshot with fixed host guildwatch and tag guildwatch-postgres. It encrypts the data before storing it remotely. After successful transfer the exact returned snapshot is read back via restic dump with caching disabled, streamed directly through SHA-256 and length verification; no plaintext temporary restore file is written. Each transfer and read-back has a 45-minute deadline and the service has a 100-minute overall limit. This doubles the data transfer for verification; large deployments must plan bandwidth and time accordingly. A failed transfer preserves the last verified snapshot metadata and never deletes the local archive. Missed/failed offsite transfers do not cause the local retention to stop; monitor and resolve failures before the local copies expire.
+
+The independent external monitor runs at minutes 05,20,35,50 UTC, after the existing local monitors. It detects missing, invalid, failed, overdue or stale offsite evidence, and an inactive offsite timer. A verified source older than eight hours is stale; this is an operational threshold, not a proven RPO. Evidence is bound to the exact private configuration (including changed credentials); changing configuration requires a new successful transfer. The freshness threshold uses the original backup start time rather than its completion time. After upgrading from the previous identity scheme, the first offsite transfer must establish new evidence. A prior verification does not prove that the snapshot still exists or that the remote repository is continuously reachable.
+
+### Offsite retention and recovery
+
+Recommended policy: retain 30 daily, 12 weekly and 12 monthly snapshots (plus any protected incident copies). **Apply on the independent backup administration host**, not with the Guildwatch upload credential. For this dedicated repository, with the administrator's securely supplied restic environment, review the dry run first:
+
+    restic forget --host guildwatch --tag guildwatch-postgres --group-by host,paths,tags --keep-daily 30 --keep-weekly 12 --keep-monthly 12 --dry-run
+
+After reviewing the retained snapshots, approving deletion and checking that the repository is healthy, execute the corresponding policy without --dry-run, and perform prune separately with the administrator credential. For an append-only repository, review the official restic append-only retention guidance and use time-window retention/protected copies where appropriate to defend against an attacker adding misleading snapshots. Do not schedule destructive retention on an untrusted upload host. Monitor remote capacity independently. The application cannot enforce remote append-only policy or verify that the destination is physically offsite.
+
+For actual recovery, use a separate trusted host, securely supply the restic repository/password credentials and list snapshots. Choose the exact reviewed snapshot ID, then stream the archive into a new private directory with umask 077:
+
+    restic dump SNAPSHOT_ID /guildwatch.dump > /private/recovery/guildwatch.dump
+
+Verify the retrieved archive using the existing isolated PostgreSQL rehearsal procedure, then separately validate complete application/configuration/asset recovery. Do not restore into production as an automated test. Database dumps do not include assets, Compose/proxy configuration, signing keys or other host files; protect those separately. Read-back verification of one archive is not a full offsite recovery drill.
+
+### ntfy
+
+Provide an HTTPS ntfy endpoint and a dedicated private topic, with an access token restricted to publishing to that topic. Ensure subscribers are authorized; do not use a public topic. Create /etc/guildwatch/ntfy.json with mode 0600:
+
+    {
+      "url": "https://notify.example.net/guildwatch-private",
+      "token": "REPLACE_WITH_NTFY_ACCESS_TOKEN"
+    }
+
+The host monitor publishes fixed generic messages for local backup, isolated recovery and offsite failure, stale or unavailable observations, and a recovery notice after a delivered incident returns to normal. Healthy initial observations do not emit notifications. It deduplicates per component/exact configuration, retries failed deliveries on the next poll while the incident remains actionable and sends a reminder after 24 hours while an incident remains unhealthy. Running attempts are neutral until overdue. A missing ntfy configuration is disabled, not an error. Removing the configuration disables delivery without deleting previous private state. No redirects, inherited proxies, credentials in URLs or raw exception messages are allowed. TLS uses the host trust store. Only HTTP 2xx is treated as accepted, not as proof that a subscriber received or displayed the message. Delivery is at-least-once on a crash between server acceptance and durable acknowledgment; no exactly-once claim is made. A host shutdown or loss of network cannot reliably alert through its own service; use independent external host/heartbeat monitoring. The monitor exits nonzero when configured offsite or notification service is unhealthy, while local backup/recovery remain independent.
+
+### Status and operations
+
+The existing dedicated status directory now contains external.json alongside status.json and recovery.json. The new reader accepts only bounded allowlisted fields: checked/attempt/verified/source timestamps, archive size, duration, fixed status/error codes, last accepted notification and pending count. No repository URL, username, topic, token, password, archive path, hash or snapshot identifier is exported. Only existing platform administrators see these observations; no new API or host execution access is introduced. If the external monitor is stale (over 20 minutes) the panel does not claim current health. The private state files offsite-state.json and backup-alert-state.json live with the scheduled archives and are atomically persisted with mode 0600. Invalid private state fails closed; inspect it locally rather than deleting it or posting it into support chats.
+
+    journalctl -u guildwatch-offsite.service -u guildwatch-backup-alerts.service -n 50 --no-pager
+    systemctl list-timers --all 'guildwatch-backup*' 'guildwatch-recovery*' 'guildwatch-offsite*'
+
+To stop scheduling without touching any local or remote data:
+
+    systemctl disable --now guildwatch-offsite.timer guildwatch-backup-alerts.timer
+
+Disabling the alert timer also stops the combined external-status publisher and is displayed as stale. No production service is stopped.
+
+Official references: https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html , https://restic.readthedocs.io/en/stable/060_forget.html and https://docs.ntfy.sh/publish/ .
+
+
+## Backup security audit and upgrade
+
+The audit-hardened installer examines the declared Compose model and all existing containers labeled with the deployment's project (including stopped optional services and orphans). It rejects exposure of private backups, configuration or installed host code; shadowing the sanitized status path; Docker socket mounts, privileged or host-PID containers and selected dangerous capabilities/devices; and custom volume drivers/options that can disguise a host bind mount. Resolve rejected configurations locally before installing. This is a conservative compatibility boundary, not a general audit of all other workloads on the Docker host. Administrators with root/Docker privileges remain trusted. The standard Compose deployment is supported.
+
+All archive, private metadata and lock opens check type, owner, mode and link count; writable non-sticky ancestors are refused. Manual and signed-updater dumps require a private owned destination; file and directory entries are synchronized before success is reported. The updater refuses symlink or writable lock/key state and prunes only its own strictly named private single-link old archives. The scheduled runner terminates its helper process group on timeout, and stale running metadata without an active operation lock is reported as interrupted/failed without waiting for the time limit. A recovery rehearsal pins the local PostgreSQL image ID and disables container logging, and removes only its verified disposable container ID. Archive snapshots are retained through a private FD, not a public path. Public readers reject duplicate JSON keys and hardlinked observations.
+
+Install the approved application revision before rerunning the installer. Existing root-only configuration and backup state are preserved; the new restic relay module is installed before the external wrapper. A changed identity scheme can require a new offsite transfer and can resend an existing incident after upgrade. Offsite/notification errors and timeouts do not prevent installation of local services. Do not copy secret files into the public status directory. Review any rejected custom unit, mount or driver rather than bypassing validation.
+
+Remaining operational trust boundaries: root/Docker administrators, signed approved checkout and image provenance, host trust store, restic package security, remote server authorization and append-only settings, capacity and physical separation, remote retention, encryption-key escrow, and separate external host liveness. A networked integration test cannot establish production connectivity, delivery to a phone or disaster recovery. Database backups do not cover every application asset/configuration. Run a full offsite and application recovery drill on an independent host.

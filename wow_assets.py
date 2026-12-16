@@ -148,7 +148,8 @@ def install_assets(app,connect):
         if not SAFE.fullmatch(name):abort(404)
         with connect() as db:
             from characters import SPEC_ICONS
-            known=name in set(CLASS_ICONS.values())|set(SPEC_ICONS.values())|set(PROF_ICONS.values())|{FALLBACK} or db.execute("SELECT 1 FROM item_catalog WHERE icon=%s LIMIT 1",(name,)).fetchone()
+            from quest_tracker import TRACKER_ICONS
+            known=name in set(CLASS_ICONS.values())|set(SPEC_ICONS.values())|set(PROF_ICONS.values())|TRACKER_ICONS|{FALLBACK} or db.execute("SELECT 1 FROM item_catalog WHERE icon=%s LIMIT 1",(name,)).fetchone()
         if not known:abort(404)
         file=cache/(name+".jpg")
         return serve_image(app,ICON_ROOT+name+".jpg",legacy=file)

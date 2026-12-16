@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Guildwatch backup alerts every 15 minutes after local monitors
+
+[Timer]
+OnCalendar=*-*-* *:05,20,35,50:00 UTC
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

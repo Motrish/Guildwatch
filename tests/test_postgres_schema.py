@@ -26,8 +26,17 @@ class NativeSchemaTests(unittest.TestCase):
                     apply_postgres_migrations(backend, migration_steps()[:1])
                     with backend.connect() as db:
                         db.execute("INSERT INTO portal_config VALUES ('upgrade-fixture', 'preserved')")
+                    # Upgrade a deployed access-link schema before applying rank permissions.
+                    apply_postgres_migrations(backend, migration_steps()[:4])
+                    with backend.connect() as db:
+                        db.execute("INSERT INTO guilds(id,realm,name) VALUES ('upgrade-g','realm','Upgrade fixture')")
+                        db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created,expires,max_uses,use_count,closed) VALUES ('upgrade-g','upgrade-digest','viewer','Existing invite',1,9999999999,5,2,1)")
                     initialize(backend)
                     initialize(backend)
+                    with backend.connect() as db:
+                        self.assertEqual(db.execute("SELECT expires,max_uses,use_count,closed FROM guild_keys WHERE guild_id='upgrade-g'").fetchone(),(9999999999,5,2,1))
+                        self.assertEqual(db.execute("SELECT count(*) FROM rank_permission_revisions").fetchone()[0],0)
+                        db.execute("DELETE FROM guilds WHERE id='upgrade-g'")
                     with backend.connect() as db:
                         self.assertEqual(db.execute("SELECT value FROM portal_config WHERE name='upgrade-fixture'").fetchone()[0], 'preserved')
                     with backend.connect() as db:
@@ -58,7 +67,7 @@ class NativeSchemaTests(unittest.TestCase):
                         db.execute("INSERT INTO user_languages(user_id) VALUES (%s)", (uid,))
                         db.execute("DELETE FROM users WHERE id=%s", (uid,))
                         self.assertEqual(db.execute("SELECT count(*) FROM user_languages").fetchone()[0], 0)
-                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,), (3,), (4,)])
+                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,), (3,), (4,), (5,)])
                     from raid_signup import issue_dialog, consume_dialog
                     from security import quota, audit
                     from werkzeug.exceptions import Conflict, RequestEntityTooLarge

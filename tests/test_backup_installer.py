@@ -57,9 +57,13 @@ class InstallerTests(unittest.TestCase):
         self.backup_valid = False
         self.recovery_valid = False
         self.fail_recovery = False
+        self.fail_external = False
         self.fail_up = False
         self.bad_config = False
         self.calls = []
+        self.other_mounts = []
+        self.volume_options = None
+        self.other_id = "d"*64
         self.web_id = "a"*64
         self.pg_id = "b"*64
         self.image = "sha256:" + "c"*64
@@ -72,6 +76,10 @@ class InstallerTests(unittest.TestCase):
         code, output = 0, ""
         if args[:3] == ["docker", "context", "show"]:
             output = "default\n"
+        elif args[:3] == ["docker", "ps", "-aq"]:
+            output = "\n".join((self.web_id,self.pg_id,self.other_id))+"\n"
+        elif args[:3] == ["docker", "volume", "inspect"]:
+            output = json.dumps([dict(Name=args[-1],Driver="local",Options=self.volume_options)])
         elif args[:2] == ["docker", "inspect"]:
             web = args[-1] == self.web_id
             output = json.dumps([{
@@ -84,8 +92,9 @@ class InstallerTests(unittest.TestCase):
                     "com.docker.compose.project.config_files": str(self.checkout / "compose.yaml")+","+str(self.checkout / "custom.yaml"),
                 }},
                 "State": {"Running": True, "Health": {"Status": "healthy"}},
-                "Mounts": [{"Type":"bind","Source":str(self.public),"Destination":installer.TARGET,"RW":False}]
-                          if web and self.mounted else [],
+                "Mounts": self.other_mounts if args[-1]==self.other_id else
+                          ([{"Type":"bind","Source":str(self.public),"Destination":installer.TARGET,"RW":False}]
+                           if web and self.mounted else []),
             }])
         elif args[:3] == ["docker", "image", "inspect"]:
             output = self.image
@@ -125,6 +134,8 @@ class InstallerTests(unittest.TestCase):
                 code = 1
             else:
                 self.recovery_valid = True
+        elif args[:3] == ["systemctl", "start", "guildwatch-backup-alerts.service"]:
+            code = int(self.fail_external)
         elif args[0] != "systemctl":
             raise AssertionError(args)
         if code and check:
@@ -271,3 +282,43 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue(self.backup_valid)
         self.assertEqual((self.checkout / ".env").read_bytes(), self.raw)
         self.assertEqual(self.count(["systemctl","enable","--now"]), 0)
+
+
+    def test_optional_external_failure_does_not_break_local_installation(self):
+        self.fail_external = True
+        result=self.i.install()
+        self.assertEqual(result["status"],"ok")
+        self.assertFalse(result["external_monitor_healthy"])
+        self.assertTrue(self.backup_valid)
+        self.assertTrue(self.recovery_valid)
+        self.assertIn(["systemctl","enable","--now",*installer.TIMERS],self.calls)
+
+    def test_reject_config_directory_mount(self):
+        self.before["services"]["guildwatch"]["volumes"].append(
+            {"type":"bind","source":str(self.i.config_dir),"target":"/config","read_only":True})
+        with self.assertRaisesRegex(installer.InstallError,"backup_configuration_exposed"):
+            self.i.install()
+
+
+    def test_existing_orphan_mount_rejected_before_installation(self):
+        self.other_mounts=[dict(Type="bind",Source=str(self.private),Destination="/private",RW=False)]
+        with self.assertRaisesRegex(installer.InstallError,"backup_directory_exposed"):
+            self.i.install()
+        self.assertEqual(self.count(["systemctl","start","guildwatch-backup.service"]),0)
+
+    def test_bind_based_named_volume_rejected(self):
+        self.other_mounts=[dict(Type="volume",Name="custom",Source="/var/lib/docker/volumes/custom/_data",Destination="/data")]
+        self.volume_options={"type":"none","o":"bind","device":str(self.private)}
+        with self.assertRaisesRegex(installer.InstallError,"custom_volume_driver_requires_review"):
+            self.i.install()
+
+    def test_declared_storage_rejects_secrets_and_status_parent(self):
+        config=copy.deepcopy(self.before)
+        config["secrets"]={"bad":{"file":str(self.i.config_dir/"restic.json")}}
+        with self.assertRaisesRegex(installer.InstallError,"backup_configuration_exposed"):
+            installer.validate_declared_storage(config,self.private,self.public,self.i.config_dir,self.i.lib)
+        config=copy.deepcopy(self.before)
+        config["services"]["guildwatch"]["volumes"].append(
+            {"type":"volume","source":"assets","target":"/run"})
+        with self.assertRaisesRegex(installer.InstallError,"unsafe_status_mount"):
+            installer.validate_declared_storage(config,self.private,self.public,self.i.config_dir,self.i.lib)
