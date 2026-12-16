@@ -591,15 +591,20 @@ def install(app, connect):
     def account():
         require_login()
         with connect() as db:
-            discord_link=account_link(db,g.user["id"])
-            discord_ready=discord_oauth.ready(discord_oauth.config(db)) and bool(discord_oauth.eligible_servers(db,g.user["id"]))
+            begin_consistent_read(db)
+            user=session_record(db)
+            if not user:abort(403)
+            uid=user["id"]
+            discord_link=account_link(db,uid)
+            discord_ready=discord_oauth.ready(discord_oauth.config(db)) and bool(discord_oauth.eligible_servers(db,uid))
             discord_profile=discord_oauth.profile(db,discord_link)
-            privacy_protected=privacy.protected_account(db,g.user)
+            privacy_protected=privacy.protected_account(db,user)
             nickname_config=discord_nickname_sync.config(db,g.site_id)
-            nickname_preferences=discord_nickname_sync.preferences(db,g.site_id,g.user['id'])
+            nickname_preferences=discord_nickname_sync.preferences(db,g.site_id,uid)
             dm_config=discord_dm_reminders.config(db,g.site_id)
-            dm_preferences=discord_dm_reminders.preferences(db,g.site_id,g.user['id'])
-        return render_template("portal.html",view="account",nickname_config=nickname_config,nickname_preferences=nickname_preferences,dm_config=dm_config,dm_preferences=dm_preferences,privacy_protected=privacy_protected,discord_link=discord_link,discord_ready=discord_ready,discord_profile=discord_profile,feeds=rows("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=%s",(g.user["id"],)))
+            dm_preferences=discord_dm_reminders.preferences(db,g.site_id,uid)
+            feeds=db.execute("SELECT p.digest,p.character,p.guild_id,g.name FROM personal_feeds p JOIN guilds g ON p.guild_id=g.id WHERE p.user_id=%s",(uid,)).fetchall()
+        return render_template("portal.html",view="account",nickname_config=nickname_config,nickname_preferences=nickname_preferences,dm_config=dm_config,dm_preferences=dm_preferences,privacy_protected=privacy_protected,discord_link=discord_link,discord_ready=discord_ready,discord_profile=discord_profile,feeds=feeds)
 
     @bp.post("/account/privacy/export")
     @bp.post("/settings/account/privacy/export")
@@ -1583,19 +1588,22 @@ def install(app, connect):
     @bp.get("/settings/my-characters")
     def my_characters():
         require_login()
-        uid=g.user["id"]
         mode=request.args.get("mode","all")
         if mode not in ("all","accepted"):mode="all"
         with connect() as db:
             begin_consistent_read(db)
+            user=session_record(db)
+            if not user:abort(403)
+            uid=user["id"]
             people=character_overview(db,uid,g.site_id)
-        site=one("SELECT realm FROM guilds WHERE id=%s",(g.site_id,)) if g.site_id else None
+            site=db.execute("SELECT realm FROM guilds WHERE id=%s",(g.site_id,)).fetchone() if g.site_id else None
+            my_events=personal_events(uid,mode,50,db=db)
+            account_feeds=db.execute("SELECT digest,mode,created FROM account_calendars WHERE user_id=%s",(uid,)).fetchall()
         region=realm_parts(site["realm"])["region"].lower() if site else ""
         if region not in ("eu","us"):
             region=next((p["region"] for p in people if p["region"] in ("eu","us")),"eu")
         return render_template("portal.html",view="my-characters",bnet_enabled=configured_for(connect),my_characters=people,
-            bnet_region=region,has_verified=bool(people),my_events=personal_events(uid,mode,50),calendar_mode=mode,
-            account_feeds=rows("SELECT digest,mode,created FROM account_calendars WHERE user_id=%s",(uid,)))
+            bnet_region=region,has_verified=bool(people),my_events=my_events,calendar_mode=mode,account_feeds=account_feeds)
     @bp.post("/my-characters/specializations")
     @bp.post("/settings/my-characters/specializations")
     def character_specializations():
