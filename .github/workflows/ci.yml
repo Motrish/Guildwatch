@@ -40,7 +40,9 @@ jobs:
           restic version
       - name: Verify systemd backup unit syntax and schedules
         run: |
-          systemd-analyze verify deploy/systemd/guildwatch-{backup,recovery}{,-monitor}.{service,timer} deploy/systemd/guildwatch-{offsite,backup-alerts}.{service,timer}
+          systemd-analyze verify deploy/systemd/guildwatch-{backup,recovery}{,-monitor}.{service,timer} deploy/systemd/guildwatch-{offsite,backup-alerts,dr,dr-monitor}.{service,timer}
+          systemd-analyze calendar --iterations=4 'Sat *-*-* 03:00:00 UTC'
+          systemd-analyze calendar --iterations=4 '*-*-* *:02,17,32,47:00 UTC'
           systemd-analyze calendar --iterations=4 '*-*-* 01,07,13,19:00:00 UTC'
           systemd-analyze calendar --iterations=4 '*-*-* *:05,20,35,50:00 UTC'
           systemd-analyze calendar --iterations=4 'Sun *-*-* 03:00:00 UTC'
@@ -209,6 +211,28 @@ jobs:
           state=module.read_offsite(directory,int(module.time.time()))
           assert state["success"]["sha256"]==module.backup.read_state(directory)["last_success"]["sha256"]
           PYTHON
+          # Real DR: capture assets/config/role keys/source/images, encrypt and
+          # retrieve from a disposable restic repo, restore DB + app without network.
+          "${compose[@]}" exec -T guildwatch python -c 'from pathlib import Path; Path("/data/dr-fixture.txt").write_text("DR fixture asset")'
+          install -d -m 0700 "$tmp/dr-updater"
+          DR_SCHEDULED="$scheduled" DR_CONFIG="$tmp/external-config" DR_UPDATER="$tmp/dr-updater" DR_REPOSITORY="$tmp/restic-fixture" python - <<'PYTHON'
+          import importlib.util,os
+          from pathlib import Path
+          spec=importlib.util.spec_from_file_location("dr","scripts/disaster-recovery.py")
+          dr=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(dr)
+          dr.ENV.update(GUILDWATCH_BIND_ADDRESS=os.environ["GUILDWATCH_BIND_ADDRESS"],GUILDWATCH_BIND_PORT=os.environ["GUILDWATCH_BIND_PORT"])
+          directory=Path(os.environ["DR_SCHEDULED"])
+          conf=dict(repository=os.environ["DR_REPOSITORY"],username="fixture",password="fixture-only",server_password="fixture-only")
+          result=dr.run(directory,Path.cwd().resolve(),os.environ["COMPOSE_PROJECT_NAME"],Path(os.environ["DR_CONFIG"]),Path(os.environ["DR_UPDATER"]),dict(enabled=True,extra_files=[]),conf)
+          assert result["status"]=="ok" and result["tables"]>=79 and result["assets"]>=1
+          assert not (directory/dr.WORK).exists()
+          assert not (directory/".dr-containers.json").exists()
+          print("PASS: encrypted DR bundle round-trip, restored database keys, assets and application health")
+          PYTHON
+          test "$("${compose[@]}" ps -q postgres)" = "$pg_before"
+          test -z "$(docker ps -aq --filter label=org.guildwatch.dr=disposable)"
+          python scripts/disaster-recovery.py prepare-status --directory "$scheduled" --status-directory "$GUILDWATCH_BACKUP_STATUS_DIRECTORY" --config-directory "$tmp/external-config"
           # Only the web container receives the optional sanitized read-only mount.
           docker compose -f compose.yaml -f deploy/compose.backup-status.yaml config --quiet
           # Validate the installer against actual Compose model/hash output
@@ -247,7 +271,7 @@ jobs:
           assert len(data["history"]) == 1 and data["history"][0]["status"] == "ok"
           assert data["history"][0]["duration_ms"] >= 0 and data["history"][0]["bytes"] == data["archive_bytes"]
           assert os.getuid() == 10001
-          assert set(os.listdir(os.path.dirname(STATUS_PATH))) == {"status.json","recovery.json","external.json"}
+          assert set(os.listdir(os.path.dirname(STATUS_PATH))) == {"status.json","recovery.json","external.json","dr.json"}
           from recovery_status import read_recovery_status, PATH
           r = read_recovery_status()
           assert r["health"] == "timer_inactive" and r["last"]["status"] == "ok"
@@ -268,6 +292,14 @@ jobs:
               pass
           else:
               raise AssertionError("external status writable")
+          from dr_status import read_dr_status, PATH as DR_PATH
+          assert read_dr_status()["health"]=="disabled"
+          try:
+              with open(DR_PATH, "a"): pass
+          except OSError:
+              pass
+          else:
+              raise AssertionError("DR status writable")
           assert not os.path.exists("/var/run/docker.sock")
           try:
               with open(STATUS_PATH, "a"): pass
