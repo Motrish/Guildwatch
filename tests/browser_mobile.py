@@ -733,6 +733,14 @@ try:
                     compact.locator(".roster summary").click()
                     assert compact.locator(".imported-roster-players").evaluate(
                         "(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==1,width
+                if 701<=width<=1023:
+                    toolbar=page.locator(".calendar-toolbar").evaluate("""e=>{
+                        const heading=e.querySelector('h2'), actions=e.querySelector('.actions');
+                        const h=heading.getBoundingClientRect(), a=actions.getBoundingClientRect();
+                        const range=document.createRange();range.selectNodeContents(heading);
+                        return {headingBottom:h.bottom,actionsTop:a.top,textLines:range.getClientRects().length};
+                    }""")
+                    assert toolbar["headingBottom"]<=toolbar["actionsTop"]+1 and toolbar["textLines"]==1,(width,toolbar)
                 audit_page(page,"calendar-density",width,compact=True,capture=width in (390,768,1280,1920))
                 summary.focus()
                 summary.press("Enter")
