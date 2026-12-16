@@ -449,7 +449,7 @@ class PortalTest(unittest.TestCase):
     def test_asset_original_fallback_chain(self):
         import io
         from PIL import Image
-        from local_assets import FOREVER_STAFF_ART,allowed_source,named_icon_sources
+        from local_assets import FOREVER_STAFF_ART,FOREVER_HOPE_ART,allowed_source,named_icon_sources
         from armory_ui import clean_icon
         directory=tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -463,6 +463,7 @@ class PortalTest(unittest.TestCase):
             clean_icon(dict(assets=[dict(key="icon",value=question)]))
         self.assertEqual(clean_icon(dict(assets=[dict(key="icon",value=question),dict(key="icon-56",value=primary)])),dict(url=primary))
         self.assertTrue(allowed_source(FOREVER_STAFF_ART))
+        self.assertTrue(allowed_source(FOREVER_HOPE_ART))
         for bad in (FOREVER_STAFF_ART+"?x=1",FOREVER_STAFF_ART.replace("7957679","1"),FOREVER_STAFF_ART.replace("assets.wow-forever.gg","assets.wow-forever.gg.evil.invalid")):
             self.assertFalse(allowed_source(bad))
         with app.test_request_context('/'):
@@ -470,7 +471,7 @@ class PortalTest(unittest.TestCase):
             context={}
             app.update_template_context(context)
             url=lambda kind,id:context["armory_asset_url"]("Forever:EU:PvE:Alliance",kind,id)
-            staff,spell,item=url("item",266153),url("spell",1279507),url("item",2840)
+            staff,spell,item,hope=url("item",266153),url("spell",1279507),url("item",2840),url("item",271789)
         with connect() as db:
             db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
         # Primary metadata may resolve while the original raster is unavailable.
@@ -489,7 +490,7 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(response.data,raw)
             response.close()
             fetch.assert_not_called()
-            for path,expected in ((spell,named_icon_sources("ability_druid_focusedgrowth")[0]),(item,named_icon_sources("inv_ingot_02")[0])):
+            for path,expected in ((spell,named_icon_sources("ability_druid_focusedgrowth")[0]),(item,named_icon_sources("inv_ingot_02")[0]),(hope,FOREVER_HOPE_ART)):
                 fetch.reset_mock()
                 response=self.c.get(path)
                 self.assertEqual(response.mimetype,"image/png")

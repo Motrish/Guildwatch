@@ -25,6 +25,8 @@ _last_trim=0
 # Exact, independently identified Forever client artwork. Do not allow arbitrary
 # paths or third-party hosts. No credentials or character data are sent here.
 FOREVER_STAFF_ART="https://assets.wow-forever.gg/icons/7957679.png"
+FOREVER_HOPE_ART="https://assets.wow-forever.gg/icons/4279015.png"
+VERIFIED_FOREVER_ART=frozenset((FOREVER_STAFF_ART,FOREVER_HOPE_ART))
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
@@ -36,7 +38,7 @@ def allowed_source(url):
     try:p=urlsplit(url)
     except ValueError:return False
     if p.scheme!="https" or p.fragment:return False
-    if url==FOREVER_STAFF_ART:return True
+    if url in VERIFIED_FOREVER_ART:return True
     if p.netloc=="wow.zamimg.com" and not p.query:
         return bool(re.fullmatch(r"/images/wow/(?:icons/large/[a-z0-9_]{1,100}|talents/backgrounds/classic/[0-9]{1,4})\.jpg",p.path))
     if p.netloc=="render.worldofwarcraft.com" and not p.query:
@@ -119,11 +121,11 @@ def serve_candidates(app,urls,legacy=None):
     for allow_fetch in (False,True):
         for index,url in enumerate(candidates):
             result=serve_image(app,url,legacy=legacy if index==0 else None,
-                               fallback=False,allow_fetch=allow_fetch)
+                               fallback=False,allow_fetch=allow_fetch,allow_stale=allow_fetch)
             if result is not None:return result
     return unavailable(app,candidates[0] if candidates else "")
 
-def serve_image(app,url,legacy=None,*,fallback=True,allow_fetch=True):
+def serve_image(app,url,legacy=None,*,fallback=True,allow_fetch=True,allow_stale=True):
     if not allowed_source(url):return Response(status=404) if fallback else None
     cache=cache_dir()
     key=hashlib.sha256(url.encode()).hexdigest()
@@ -160,7 +162,7 @@ def serve_image(app,url,legacy=None,*,fallback=True,allow_fetch=True):
                     if len(_failed)>=2048:_failed.clear()
                     _failed[key]=time.monotonic()+300
         finally:_lock.release()
-    result=cached()
+    result=cached() if allow_stale or fresh() else None
     return result if result is not None else unavailable(app,url) if fallback else None
 
 def purge_discord_avatar(discord_id, avatar):
@@ -192,4 +194,10 @@ def install_local_assets(app,connect):
             result=serve_image(app,url)
             result.headers["Cache-Control"]="private, no-store"
             return result
+        # Signed named texture URLs (including talent and tooltip art) use the
+        # same bounded alternate-CDN policy as the public named icon route.
+        if allowed_source(url):
+            match=re.fullmatch(r"/(?:images/wow/icons/large|(?:forever(?:-(?:eu|us))?|eu|us)/icons/(?:18|36|56|64|128))/([a-z0-9_]{1,100})\.(?:jpg|jpeg|png|webp)",urlsplit(url).path)
+            if match and not match[1].isdecimal():
+                return serve_candidates(app,(url,*named_icon_sources(match[1])))
         return serve_image(app,url)

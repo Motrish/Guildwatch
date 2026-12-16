@@ -9,8 +9,8 @@ failed raster request, bypassing catalog and client fallback; metadata could als
 contain a question-mark texture. It now tries bounded approved sources and cached
 originals first. Existing item metadata and cached tooltips supply icon names.
 Named textures use the existing Wowhead and Blizzard hosts. The exact Forever
-staff texture (file ID 7957679) is allowed as a single fixed public URL, only as a
-fallback; arbitrary paths on that host remain blocked. Three spell texture names
+staff texture (file ID 7957679) and Nordrassil's Hope (4279015) are allowed as two fixed public URLs, only as
+fallbacks; arbitrary paths on that host remain blocked. Signed named-texture URLs also use the existing alternate-CDN logic; expired cache entries still refresh. Three spell texture names
 are taken from the actual Forever spell records. No invented weapon art.
 
 Sources checked:
@@ -18,6 +18,8 @@ Sources checked:
 - https://wow-forever.gg/db/items/266151-twisted-bough-of-the-world-tree/
 - https://wow-forever.gg/db/items/266152-bough-of-the-world-tree/
 - https://assets.wow-forever.gg/icons/7957679.png
+- https://wow-forever.gg/db/items/271789-nordrassil-s-hope/
+- https://assets.wow-forever.gg/icons/4279015.png
 - https://foreverchanges.pro/item/266153/taldramir-the-whispering-wood
 - https://www.wowhead.com/forever/spell=1279507/commune
 - https://www.wowhead.com/forever/spell=1282595/enter-archimondes-fall
