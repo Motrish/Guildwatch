@@ -266,8 +266,25 @@ try:
             for tab in ("professions","quests","reputations","pvp-summary"):
                 visit("/guild/g1/character/VeryLongMainCharacterName%20Example?tab="+tab)
             tracker_path="/guild/g1/character/VeryLongTwinkCharacterName%20Example?tab="
+            # Compare the same character across tabs, not just against a tracker-only layout.
+            def character_shell():
+                return page.locator(".character-hero").evaluate("""e=>{
+                    const n=e.querySelector('.armory-tabs'), main=e.closest('main');
+                    const style=x=>{const s=getComputedStyle(x);return [s.padding,s.border,s.borderRadius,s.fontSize,s.display]};
+                    const bounds=x=>{const r=x.getBoundingClientRect();return [Math.round(r.x),Math.round(r.width)]};
+                    return {main:bounds(main),hero:bounds(e),nav:bounds(n),
+                            navClass:n.className,tabs:[...n.querySelectorAll('a')].map(a=>[a.textContent.trim(),style(a).slice(0,1),getComputedStyle(a).borderRadius])};
+                }""")
+            visit(tracker_path+"gear")
+            baseline=character_shell()
+            if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"character-gear-{width}.png"),full_page=True,animations="disabled")
             visit(tracker_path+"legendary")
-            assert page.locator(".tracker-subtabs a[aria-current=page]").inner_text()=="Legendäre Questreihen"
+            assert character_shell()==baseline,(width,character_shell(),baseline)
+            assert page.locator(".armory-tabs a[aria-current=page]").inner_text()=="Legendary-Tracker"
+            assert page.locator(".armory-tabs a[href$='tab=attunement']").count()==1
+            assert page.locator(".tracker-subtabs").count()==0
+            assert page.locator(".character-hero > .panel.tracker-page").count()==1
+            assert page.locator(".character-hero h1").count()==1
             page.locator(".tracker-switch summary").click()
             assert page.locator(".tracker-switch-options a").count()==2
             page.locator(".tracker-switch summary").click()
@@ -292,6 +309,9 @@ try:
             page.locator(".tracker-banner").click()
             assert page.locator(".tracker-path-panel").is_visible()
             visit(tracker_path+"attunement")
+            assert character_shell()==baseline,(width,character_shell(),baseline)
+            assert page.locator(".armory-tabs a[aria-current=page]").inner_text()=="Attunement"
+            assert page.locator(".character-hero > .panel.tracker-page").count()==1
             assert page.locator(".tracker-step").count()==16
             assert page.locator(".tracker-step.tracker-done").count()==1
             assert page.locator(".tracker-banner .tracker-access-confirmed").is_visible()
