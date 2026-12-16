@@ -227,6 +227,14 @@ try:
                 assert heading.count()==1,(name,width)
                 assert heading.locator("h1").count()==1,(name,width)
                 assert heading.locator("h1").evaluate("(e)=>getComputedStyle(e).fontSize")==page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--gw-font-h1').trim()"),(name,width)
+            # Portal stylesheet must be content-versioned, including after a deployment.
+            if page.locator("main[data-view]").count():
+                import hashlib
+                stylesheet=page.locator('link[rel="stylesheet"][href*="wide-layout.css"]')
+                assert stylesheet.count()==1,(name,width)
+                href=stylesheet.get_attribute("href")
+                fingerprint=hashlib.sha256((Path(__file__).resolve().parents[1]/"static"/"wide-layout.css").read_bytes()).hexdigest()[:12]
+                assert href.endswith("?v="+fingerprint),(name,width,href)
             # CSS-only layout: no dense packing or visual reordering of widgets.
             grids = page.locator(".gw-widget-grid")
             if grids.count():
@@ -256,6 +264,9 @@ try:
             if page.locator(".gw-events-table").count():
                 table=page.locator(".gw-events-table")
                 assert table.locator("tbody tr").count()>0,(name,width)
+                if width>=1024:
+                    panel_widths=table.evaluate("""e=>[e.closest(".panel").getBoundingClientRect().width,e.closest(".gw-settings-grid").getBoundingClientRect().width]""")
+                    assert abs(panel_widths[0]-panel_widths[1])<=2,(name,width,panel_widths)
                 assert table.locator('tbody tr form input[name="event_id"]').count()==table.locator("tbody tr").count(),(name,width)
             if visual_dir and capture:
                 page.screenshot(path=str(Path(visual_dir)/f"audit-{name}-{width}.png"),full_page=True,animations="disabled")

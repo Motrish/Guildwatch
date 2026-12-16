@@ -39,7 +39,6 @@
  .gw-pair-grid>:only-child{grid-column:1/-1}
  .gw-settings-grid>form:only-child,.gw-settings-grid>#modules,.gw-settings-grid>.gw-span-all{grid-column:1/-1}
  .gw-settings-grid>:only-child:not(form):not(#modules):not(.gw-span-all){width:100%;max-width:1000px;justify-self:start}
- main[data-view="settings"][data-guild-section="events"] .gw-settings-grid>:only-child{max-width:none}
  .gw-settings-grid .stack>fieldset.settings-fields>button,.gw-settings-grid .stack>button,.gw-series-grid .stack>button,.gw-wishlist-grid .stack>button,.gw-event-form .stack>button{align-self:flex-start;max-width:100%}
  .gw-settings-grid .stack>label,.gw-series-grid .stack>label{min-width:0;overflow-wrap:anywhere}
  .gw-settings-grid .account-languages{align-content:start}
