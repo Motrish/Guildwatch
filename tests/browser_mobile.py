@@ -70,7 +70,9 @@ from PIL import Image
 from local_assets import cache_dir
 cache_dir().mkdir(parents=True,exist_ok=True)
 from quest_tracker import TRACKER_ICONS, TALDRAMIR_MEDIA, VESSELS, LATER_STAGES
-from wow_assets import ICON_ROOT
+from wow_assets import ICON_ROOT, CLASS_ICONS, PROF_ICONS
+from characters import SPEC_ICONS
+from armory_ui import SPEC_ART
 # Exercise signed media URLs using local fixture art; no network or Blizzard credentials.
 media_ids=set(TALDRAMIR_MEDIA.values())|{("item",266153),("item",266436)}
 media_ids.update((kind,id) for _,kind,id in LATER_STAGES)
@@ -82,8 +84,22 @@ with connect() as db:
         url=f"https://render.worldofwarcraft.com/forever/icons/56/gw_fixture_{kind}_{id}.jpg"
         db.execute("INSERT INTO armory_static VALUES (%s,%s,%s,%s)",("eu",f"ui-{kind}-{id}",stamp,json.dumps(dict(url=url))))
         Image.new("RGBA",(56,56),(30+id%180,40+id%120,70+id%150,255)).save(cache_dir()/(hashlib.sha256(url.encode()).hexdigest()+".png"))
-for source in (render,avatar,"https://render.worldofwarcraft.com/forever/icons/56/inv_ingot_02.jpg",*(ICON_ROOT+name+".jpg" for name in TRACKER_ICONS)):
+# All declared named textures and talent backgrounds receive deterministic
+# synthetic raster fixtures; these are transport tests, not authentic WoW art.
+named=set(TRACKER_ICONS)|set(CLASS_ICONS.values())|set(PROF_ICONS.values())|set(SPEC_ICONS.values())
+backgrounds=set()
+for entries in SPEC_ART.values():
+    for _,art,icon in entries:
+        named.add(icon)
+        backgrounds.add(f"https://wow.zamimg.com/images/wow/talents/backgrounds/classic/{art}.jpg")
+for source in (render,avatar,"https://render.worldofwarcraft.com/forever/icons/56/inv_ingot_02.jpg",*(ICON_ROOT+name+".jpg" for name in named)):
     Image.new("RGBA",(32,32),(30,40,50,255)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
+for source in backgrounds:
+    Image.new("RGB",(256,384),(36,39,58)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
+spell_art="https://render.worldofwarcraft.com/forever/icons/56/gw_fixture_spell_2840.jpg"
+with connect() as db:
+    db.execute("INSERT INTO armory_static VALUES (%s,%s,%s,%s) ON CONFLICT(region,key) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",("eu","ui-spell-2840",stamp,json.dumps(dict(url=spell_art))))
+Image.new("RGB",(56,56),(85,130,70)).save(cache_dir()/(hashlib.sha256(spell_art.encode()).hexdigest()+".png"))
 server=make_server("127.0.0.1",0,app,threaded=True)
 thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
 base=f"http://127.0.0.1:{server.server_port}"
@@ -331,6 +347,15 @@ try:
             assert page.locator(".talent-spec").count()==2
             assert page.locator(".talent-tree-panel").count()==6
             assert "/assets/local/" in page.locator(".talent-tree-panel").first.get_attribute("style")
+            # Verify real raster transport for the backgrounds, tree heads and
+            # talent nodes rather than accepting a 200 question-mark SVG.
+            art_urls=page.locator(".talent-tree-panel").evaluate_all("""els=>els.map(e=>e.style.getPropertyValue('--talent-art').replace(/^url\\(['"]?/, '').replace(/['"]?\\)$/, ''))""")
+            art_urls+=page.locator(".talent-tree-panel img").evaluate_all("els=>els.map(e=>e.getAttribute('src'))")
+            for src in set(art_urls):
+                assert src and src.startswith(("/assets/local/","/assets/armory/","/assets/wow/")),src
+                image=page.request.get(base+src)
+                assert image.ok and image.headers.get("content-type","").startswith("image/png") and image.headers.get("x-guildwatch-asset")!="fallback",(src,image.status,image.headers)
+                assert image.body().startswith(b"\x89PNG\r\n\x1a\n"),src
             assert page.locator(".talent-edges").count()==6
             assert page.locator(".talent-node.maxed").count()==1
             assert page.locator(".talent-node.learned").count()==1
@@ -375,7 +400,12 @@ try:
             assert page.locator(".tracker-meter progress").first.get_attribute("value")=="3"
             assert page.locator(".tracker-raid-row").count()==3
             assert page.locator(".tracker-raid-row").first.locator(".tracker-complete").count()==1
-            assert page.locator(".tracker-node img").evaluate_all("(els)=>els.every(e=>e.complete && e.naturalWidth>0)")
+            # A 200 SVG question mark is not a successful original raster.
+            for src in set(page.locator(".tracker-page .tracker-art").evaluate_all("(els)=>els.map(e=>e.getAttribute('src'))")):
+                assert src.startswith(("/assets/armory/","/assets/wow/","/assets/local/")),src
+                image=page.request.get(base+src)
+                assert image.ok and image.headers.get("content-type","").startswith("image/png") and image.headers.get("x-guildwatch-asset")!="fallback",(src,image.status,image.headers)
+                assert image.body().startswith(b"\x89PNG\r\n\x1a\n"),src
             layout=page.locator(".tracker-path").evaluate("(e)=>[...e.children].map(n=>({x:n.offsetLeft,y:n.offsetTop}))")
             assert all(b["x"]>a["x"] and b["y"]==a["y"] for a,b in zip(layout,layout[1:])),(width,layout)
             grid=page.locator(".tracker-detail-grid").evaluate("(e)=>getComputedStyle(e).gridTemplateColumns.split(' ').length")

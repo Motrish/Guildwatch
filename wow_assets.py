@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from flask import abort, jsonify
 from localization import data_language, wow
-from local_assets import local_asset_url, serve_image
+from local_assets import local_asset_url, serve_image, serve_candidates, named_icon_sources
 from public_catalog_cache import advance_item_generation, from_environment, item_generation, lookup_item_metadata, read_item_metadata
 
 ITEMS_URL="https://umbralmarket.com/api/forever/v1/items?region=eu&set=B&faction=alliance&loc=de"
@@ -44,7 +44,7 @@ def refresh_items(connect):
             values.setdefault(i,(i,n,english[:300],icon.lower(),q))
         if not values:return
         with connect() as db:
-            execute_many(db,"INSERT INTO item_catalog VALUES (%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET name=excluded.name,english=excluded.english,icon=excluded.icon,quality=excluded.quality",values.values())
+            execute_many(db,"INSERT INTO item_catalog VALUES (%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET name=excluded.name,english=excluded.english,icon=CASE WHEN excluded.icon='inv_misc_questionmark' AND item_catalog.icon<>'inv_misc_questionmark' THEN item_catalog.icon ELSE excluded.icon END,quality=excluded.quality",values.values())
             advance_item_generation(db)
     except (OSError,ValueError,TypeError,KeyError,IndexError):return
 
@@ -75,11 +75,10 @@ def fetch_item_tooltip(item_id,language):
     return clean_tooltip(json.loads(raw),item_id)
 
 def install_assets(app,connect):
-    filenames = (
-        "portal.css", "wow-tooltips.css", "wide-layout.css", "wow-tooltips.js", "guild-views.js", "recipe-search.js",
-        "profile-menu.js", "raid-signup.js", "dashboard-order.js", "theme-preview.js", "raid-plan.css",
-        "raid-plan.js", "setup-submit.js", "guildwatch-icon.svg", "guildwatch-logo-dark.svg",
-    )
+    # Every shipped top-level web asset gets a content fingerprint, including
+    # tracker CSS, OAuth continuation scripts and local fallback artwork.
+    filenames = sorted(p.name for p in Path(app.static_folder).iterdir()
+                       if p.is_file() and p.suffix in (".css",".js",".svg"))
     versions = {}
     for filename in filenames:
         path = Path(app.static_folder) / filename
@@ -98,7 +97,7 @@ def install_assets(app,connect):
     def tooltip_response(data):
         result=dict(data)
         icon=result.get("icon","")
-        if isinstance(icon,str) and SAFE.fullmatch(icon):
+        if isinstance(icon,str) and SAFE.fullmatch(icon) and icon!=FALLBACK:
             result["iconUrl"]=local_asset_url(ICON_ROOT+icon+".jpg")
         return jsonify(result)
     @app.get("/assets/wow/item/<int:item_id>/tooltip")
@@ -152,7 +151,8 @@ def install_assets(app,connect):
             known=name in set(CLASS_ICONS.values())|set(SPEC_ICONS.values())|set(PROF_ICONS.values())|TRACKER_ICONS|{FALLBACK} or db.execute("SELECT 1 FROM item_catalog WHERE icon=%s LIMIT 1",(name,)).fetchone()
         if not known:abort(404)
         file=cache/(name+".jpg")
-        return serve_image(app,ICON_ROOT+name+".jpg",legacy=file)
+        if name==FALLBACK:return serve_image(app,ICON_ROOT+name+".jpg",legacy=file)
+        return serve_candidates(app,named_icon_sources(name),legacy=file)
     @app.template_filter("class_icon")
     def class_icon(value):
         return CLASS_ICONS.get(str(value).upper(),FALLBACK)

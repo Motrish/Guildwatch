@@ -446,6 +446,113 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(failed.mimetype,"image/svg+xml")
             failed.close()
 
+    def test_asset_original_fallback_chain(self):
+        import io
+        from PIL import Image
+        from local_assets import FOREVER_STAFF_ART,FOREVER_HOPE_ART,allowed_source,named_icon_sources
+        from armory_ui import clean_icon
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        cache=Path(directory.name)/"web-assets"
+        stream=io.BytesIO()
+        Image.new("RGB",(4,4),(22,55,77)).save(stream,format="PNG")
+        raw=stream.getvalue()
+        primary="https://render.worldofwarcraft.com/forever/icons/56/inv_staff_13.jpg"
+        question="https://render.worldofwarcraft.com/forever/icons/56/inv_misc_questionmark.jpg"
+        with self.assertRaises(ValueError):
+            clean_icon(dict(assets=[dict(key="icon",value=question)]))
+        self.assertEqual(clean_icon(dict(assets=[dict(key="icon",value=question),dict(key="icon-56",value=primary)])),dict(url=primary))
+        self.assertTrue(allowed_source(FOREVER_STAFF_ART))
+        self.assertTrue(allowed_source(FOREVER_HOPE_ART))
+        for bad in (FOREVER_STAFF_ART+"?x=1",FOREVER_STAFF_ART.replace("7957679","1"),FOREVER_STAFF_ART.replace("assets.wow-forever.gg","assets.wow-forever.gg.evil.invalid")):
+            self.assertFalse(allowed_source(bad))
+        with app.test_request_context('/'):
+            app.preprocess_request()
+            context={}
+            app.update_template_context(context)
+            url=lambda kind,id:context["armory_asset_url"]("Forever:EU:PvE:Alliance",kind,id)
+            staff,spell,item,hope=url("item",266153),url("spell",1279507),url("item",2840),url("item",271789)
+        with connect() as db:
+            db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
+        # Primary metadata may resolve while the original raster is unavailable.
+        # Test the route end-to-end including signed URL and real image response.
+        def image_fetch(source):
+            if source==primary:raise OSError("fixture CDN unavailable")
+            return raw
+        with patch("local_assets.cache_dir",return_value=cache),patch("local_assets._failed",{}),patch("armory_ui.static_data",return_value=dict(url=primary)),patch("local_assets.fetch_image",side_effect=image_fetch) as fetch,patch.dict(app.config,TESTING=False):
+            response=self.c.get(staff)
+            self.assertEqual(response.mimetype,"image/png")
+            self.assertEqual(response.data,raw)
+            response.close()
+            self.assertEqual([x.args[0] for x in fetch.call_args_list],[primary,FOREVER_STAFF_ART])
+            fetch.reset_mock()
+            response=self.c.get(staff)
+            self.assertEqual(response.data,raw)
+            response.close()
+            fetch.assert_not_called()
+            for path,expected in ((spell,named_icon_sources("ability_druid_focusedgrowth")[0]),(item,named_icon_sources("inv_ingot_02")[0]),(hope,FOREVER_HOPE_ART)):
+                fetch.reset_mock()
+                response=self.c.get(path)
+                self.assertEqual(response.mimetype,"image/png")
+                response.close()
+                fetch.assert_called_once_with(expected)
+
+    def test_all_known_named_asset_routes_deliver_raster(self):
+        import io
+        from PIL import Image
+        from wow_assets import CLASS_ICONS,PROF_ICONS,ICON_ROOT
+        from characters import SPEC_ICONS
+        from quest_tracker import TRACKER_ICONS
+        from local_assets import named_icon_sources
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        cache=Path(directory.name)/"web-assets"
+        cache.mkdir()
+        stream=io.BytesIO()
+        Image.new("RGB",(4,4),(1,2,3)).save(stream,format="PNG")
+        raw=stream.getvalue()
+        names=set(CLASS_ICONS.values())|set(PROF_ICONS.values())|set(SPEC_ICONS.values())|set(TRACKER_ICONS)
+        names.discard("inv_misc_questionmark")
+        for name in names:
+            (cache/(sha256((ICON_ROOT+name+".jpg").encode()).hexdigest()+".png")).write_bytes(raw)
+        with patch("local_assets.cache_dir",return_value=cache),patch("local_assets.fetch_image",side_effect=AssertionError("Fixture should use cache")):
+            for name in sorted(names):
+                with self.subTest(icon=name):
+                    response=self.c.get("/assets/wow/"+name+".jpg")
+                    self.assertEqual(response.status_code,200)
+                    self.assertEqual(response.mimetype,"image/png")
+                    self.assertEqual(response.data,raw)
+                    self.assertNotIn("X-Guildwatch-Asset",response.headers)
+                    response.close()
+        for filename in ("quest-tracker.css","rank-permissions.js","bnet-continue.js","discord-continue.js","icon-fallback.svg","guildwatch-emblem.svg"):
+            version=app.config["STATIC_ASSET_VERSIONS"][filename]
+            self.assertRegex(version,r"^[0-9a-f]{12}$")
+            response=self.c.get("/static/"+filename+"?v="+version)
+            self.assertEqual(response.status_code,200)
+            self.assertIn("immutable",response.headers["Cache-Control"])
+            response.close()
+
+    def test_linked_discord_avatar_asset_and_revocation(self):
+        from local_assets import local_asset_url
+        did="123456789012345678"
+        avatar="b"*32
+        with app.test_request_context():
+            path=local_asset_url("https://cdn.discordapp.com/avatars/"+did+"/"+avatar+".png?size=64")
+        self.assertEqual(self.c.get(path).status_code,404)
+        fixture_session("leader")
+        with connect() as db:
+            db.execute("INSERT INTO discord_account_links VALUES (%s,%s,%s,1)",("fixture-leader",did,"Fixture Discord"))
+            db.execute("INSERT INTO discord_oauth_profiles VALUES (%s,%s,%s,1)",(did,avatar,did))
+        with patch("local_assets.serve_image",return_value=app.response_class(b"fixture",mimetype="image/png")) as serve:
+            response=self.c.get(path)
+            self.assertEqual(response.status_code,200)
+            self.assertIn("no-store",response.headers["Cache-Control"])
+            serve.assert_called_once()
+            with connect() as db:
+                db.execute("DELETE FROM discord_oauth_profiles WHERE discord_id=%s",(did,))
+            self.assertEqual(self.c.get(path).status_code,404)
+            serve.assert_called_once()
+
     def test_local_armory_art_and_render_urls(self):
         from armory_ui import talent_art
         from local_assets import local_asset_url
@@ -457,6 +564,13 @@ class PortalTest(unittest.TestCase):
         result=self.c.get(render)
         self.assertEqual(result.status_code,404)
         self.assertNotIn("Location",result.headers)
+        # A missing full-size background must not render the icon placeholder.
+        with tempfile.TemporaryDirectory() as directory,patch("local_assets.cache_dir",return_value=Path(directory)):
+            missing=self.c.get(art["background"])
+            self.assertEqual(missing.status_code,404)
+            self.assertEqual(missing.headers.get("X-Guildwatch-Asset"),"fallback")
+            self.assertNotEqual(missing.mimetype,"image/svg+xml")
+            missing.close()
 
     def test_independent_language_preferences(self):
         self.login()
@@ -1317,9 +1431,9 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(response.status_code,200)
             self.assertEqual(response.mimetype,"image/svg+xml")
             self.assertEqual(media.call_args.args[3],"/data/wow/media/item/12")
-        with patch("armory_ui.static_data",return_value={"url":"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg"}),patch("armory_ui.serve_image",return_value="fixture-media") as serve:
+        with patch("armory_ui.static_data",return_value={"url":"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg"}),patch("armory_ui.serve_candidates",return_value="fixture-media") as serve:
             self.assertEqual(self.c.get(url).text,"fixture-media")
-            self.assertEqual(serve.call_args.args[1],"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg")
+            self.assertEqual(serve.call_args.args[1][0],"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg")
         self.assertEqual(self.c.get(url[:-1]+("0" if url[-1]!="0" else "1")).status_code,404)
         self.assertIn("Legendärer Ring",html)
         self.assertEqual(html.count("Armory · Ausrüstungswechsel"),2)
