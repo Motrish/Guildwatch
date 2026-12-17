@@ -78,7 +78,14 @@ def load_event(db,gid,eid,uid,revision,manager=False,guest=False):
 
 def roster_classes(db,gid):
     row=db.execute("SELECT payload FROM bnet_rosters WHERE guild_id=%s AND enabled=1 AND fetched>%s",(gid,int(time.time())-7*86400)).fetchone()
-    return {p["name"].casefold():p.get("classToken","") for p in json.loads(row[0]) if p.get("name")} if row else {}
+    try:
+        people=json.loads(row[0]) if row else []
+    except (ValueError,TypeError):
+        return {}
+    if not isinstance(people,list):return {}
+    return {p["name"].casefold():p.get("classToken","") for p in people
+            if isinstance(p,dict) and isinstance(p.get("name"),str) and p["name"]
+            and isinstance(p.get("classToken",""),str)}
 
 def choices(db,gid,uid):
     named_rows(db)
@@ -349,7 +356,13 @@ def guest_cleanup(db,discord_id,server=None,uid=None,limit=16*1024*1024):
         proof=db.execute("""SELECT c.name FROM character_claims c JOIN bnet_claims b USING(guild_id,user_id,character_key)
             WHERE c.guild_id=%s AND c.user_id=%s AND c.character_key=%s""",(gid,uid,s["character_key"])).fetchone() if uid is not None else None
         existing=db.execute("SELECT 1 FROM event_signups WHERE guild_id=%s AND event_id=%s AND (user_id=%s OR character_key=%s)",(gid,eid,uid,s["character_key"])).fetchone()
-        person=next((p for p in choices(db,gid,uid) if p["character_key"]==s["character_key"]),None) if proof else None
+        # Guest adoption is a signup mutation too: legacy reservations cannot
+        # bypass active rank read/write gates or current character proof.
+        permitted=bool(proof and (not rank_permissions.revision(db,gid) or (
+            rank_permissions.allows(db,gid,uid,"events_read") is True
+            and rank_permissions.allows(db,gid,uid,"events_signup",2) is True
+            and rank_permissions.verified_character(db,gid,uid,s["character_key"]))))
+        person=next((p for p in choices(db,gid,uid) if p["character_key"]==s["character_key"]),None) if permitted else None
         selected=SELECTABLE_SPECS.get(s["spec"])
         if (event and proof and person and selected and selected["class_token"]==person["class_token"] and selected["roles"]==s["role"]
                 and not existing and link_member(db,gid,uid) and link_guild(db,s["server_id"])==gid

@@ -215,7 +215,9 @@ activation is performed by this preparation.
   membership, proof, visibility, deadline, character ownership, spec and
   capacity under the shared write lock. Existing responses can be withdrawn
   privately. Imported events are read-only. Guests and unbound audiences
-  receive no private signup permission. No participant list is disclosed.
+  receive no private signup permission. Existing guest reservations can only
+  be adopted on account linking when current rank read/write grants and
+  verified character ownership allow the signup; otherwise they are withdrawn. No participant list is disclosed.
   The previous public board remains disabled with active policy.
 - Public Discord posts and shared/public ICS remain fail-closed under active
   rank policy. Public news and unattended board publication are not restored.

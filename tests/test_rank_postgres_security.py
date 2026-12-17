@@ -960,3 +960,30 @@ class RankPostgresSecurityTests(unittest.TestCase):
             id=sha256(tokens["personal"].encode()).hexdigest()).status_code,302)
         self.assertEqual(visitor.get(paths["personal"]).status_code,404)
 
+    def test_guest_adoption_respects_active_rank_and_current_character_proof(self):
+        from raid_signup import guest_cleanup
+        eid="web-guest-adoption"
+        self.activate(0)
+        with connect() as db:
+            db.execute("INSERT INTO bnet_character_classes VALUES (2,'eu',42,'SHAMAN')")
+            data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
+            data["events"].append(dict(id=eid,source="web",revision=1,title="Existing guest raid",
+                startTime="2099-12-12T20:00:00",eventType="raid",participantsComplete=True,
+                participants=[]))
+            db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(json.dumps(data),))
+        for index,(level,verified,expected) in enumerate((
+                (0,self.now,False),(1,self.now,False),(2,0,False),(2,self.now,True))):
+            with self.subTest(level=level,verified=verified):
+                with connect() as db:
+                    begin_raid_write(db)
+                    rank_permissions.save(db,"g1",index+1,self.values(level))
+                    db.execute("UPDATE bnet_characters SET verified=%s WHERE user_id=2",(verified,))
+                    # Existing guest reservation from before account linking/activation.
+                    db.execute("INSERT INTO discord_raid_guests VALUES ('g1',%s,%s,'main','Main','SHAMAN','shaman_restoration','Guest',%s)",
+                               (SERVER,ACTOR,self.now))
+                    db.execute("INSERT INTO discord_guest_signups VALUES ('g1',%s,%s,%s,'main','Main','SHAMAN','shaman_restoration','H',6,'Guest')",
+                               (eid,SERVER,ACTOR))
+                    result=guest_cleanup(db,ACTOR,uid=2)
+                    self.assertEqual(result,dict(adopted=int(expected),withdrawn=int(not expected)))
+                    self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups WHERE event_id=%s",(eid,)).fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT count(*) FROM event_signups WHERE event_id=%s AND user_id=2",(eid,)).fetchone()[0],int(expected))
