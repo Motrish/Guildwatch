@@ -1,42 +1,209 @@
 {
-  "version": 2,
+  "version": 3,
   "game": "forever",
   "verified_on": "2026-12-17",
-  "id_note": "item_id is the teaching item; product_id is the crafted item; spell_id is the crafting spell. recipe_id is the public Umbral Market Forever catalog ID, not an authenticated Blizzard profile observation. Accept a reported ID only if the cached recipe, spell, product and profession match unambiguously.",
+  "scope": "Verified currently documented Barrow Deeps and Hyjal Summit trash recipes, Guardians of Hyjal profession quest rewards, crafted Tier 1 vendor recipes, five classic-origin flasks verified in Forever and the portable Alchemy Laboratory. Other raid, dungeon and world-drop sources remain excluded until independently verified.",
+  "id_note": "Recipe IDs are sourced from the live public Umbral Market Forever API, which documents them as Blizzard profession API IDs. A real authenticated Blizzard character response has not yet been inspected. The runtime validates the cached exact recipe/spell/product/profession tuple. Null product means a direct enchant and is represented in the existing SQL cache as 0.",
+  "credit": "Data by Umbral Market — https://umbralmarket.com/forever",
   "recipes": [
     {
-      "spell_id": 22797,
-      "recipe_id": 12321,
-      "item_id": 18291,
-      "product_id": 18168,
-      "profession_id": 202,
-      "profession": "engineering",
+      "spell_id": 1263078,
+      "recipe_id": 57031,
+      "item_id": 273112,
+      "product_id": 279990,
+      "profession_id": 171,
+      "profession": "alchemy",
       "skill": 300,
-      "name": "Schematic: Force Reactive Disk",
-      "source_kind": "raid_drop",
-      "source": "The Barrow Deeps — trash",
+      "name": "Recipe: Alchemy Laboratory",
+      "source_kind": "dungeon_drop",
+      "source": "Scholomance — Ras Frostwhisper",
       "evidence": [
-        "https://www.wowhead.com/forever/spell=22797/force-reactive-disk",
-        "https://guide.wow4ever.se/en/items/18291",
-        "https://www.wowhead.com/forever/guide/raids/barrow-deeps/rewards-loot-item-levels",
+        "https://www.wofwforever.com/en/guides/wow-forever-flask-recipes/",
+        "https://www.zockify.com/forever/professions/alchemy/recipes/",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
       ]
     },
     {
-      "spell_id": 1306535,
-      "recipe_id": 58892,
-      "item_id": 279310,
-      "product_id": 279261,
+      "spell_id": 17638,
+      "recipe_id": 9981,
+      "item_id": 13522,
+      "product_id": 13513,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 300,
+      "name": "Recipe: Flask of Chromatic Resistance",
+      "source_kind": "dungeon_drop",
+      "source": "Upper Blackrock Spire — Gyth",
+      "evidence": [
+        "https://www.wofwforever.com/en/guides/wow-forever-flask-recipes/",
+        "https://www.zockify.com/forever/professions/alchemy/recipes/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 17636,
+      "recipe_id": 9979,
+      "item_id": 13520,
+      "product_id": 13511,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 300,
+      "name": "Recipe: Flask of Distilled Wisdom",
+      "source_kind": "dungeon_drop",
+      "source": "Stratholme — Grand Crusader Dathrohan",
+      "evidence": [
+        "https://www.wofwforever.com/en/guides/wow-forever-flask-recipes/",
+        "https://www.zockify.com/forever/professions/alchemy/recipes/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1293559,
+      "recipe_id": 58410,
+      "item_id": 274277,
+      "product_id": 274273,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 300,
+      "name": "Recipe: Flask of Natural Accuracy",
+      "source_kind": "quest",
+      "source": "A Useful Concoction — Mount Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1293560,
+      "recipe_id": 58411,
+      "item_id": 274278,
+      "product_id": 274274,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 300,
+      "name": "Recipe: Flask of Natural Aggression",
+      "source_kind": "quest",
+      "source": "A Useful Concoction — Mount Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1293561,
+      "recipe_id": 58412,
+      "item_id": 274279,
+      "product_id": 274275,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 300,
+      "name": "Recipe: Flask of Natural Precision",
+      "source_kind": "quest",
+      "source": "A Useful Concoction — Mount Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://www.wowhead.com/forever/item=274279/recipe-flask-of-natural-precision",
+        "https://www.wowhead.com/forever/spell=1293561/flask-of-natural-precision",
+        "https://www.wowhead.com/forever/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards"
+      ]
+    },
+    {
+      "spell_id": 1293562,
+      "recipe_id": 58413,
+      "item_id": 274280,
+      "product_id": 274276,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 300,
+      "name": "Recipe: Flask of Natural Swiftness",
+      "source_kind": "quest",
+      "source": "A Useful Concoction — Mount Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 17634,
+      "recipe_id": 9977,
+      "item_id": 13518,
+      "product_id": 13506,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 300,
+      "name": "Recipe: Flask of Petrification",
+      "source_kind": "world_drop",
+      "source": "Rare world drop — enemies and chests; vendor availability unconfirmed",
+      "evidence": [
+        "https://www.wofwforever.com/en/guides/wow-forever-flask-recipes/",
+        "https://www.zockify.com/forever/professions/alchemy/recipes/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 17637,
+      "recipe_id": 9980,
+      "item_id": 13521,
+      "product_id": 13512,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 300,
+      "name": "Recipe: Flask of Supreme Power",
+      "source_kind": "dungeon_drop",
+      "source": "Scholomance — Ras Frostwhisper",
+      "evidence": [
+        "https://www.wofwforever.com/en/guides/wow-forever-flask-recipes/",
+        "https://www.zockify.com/forever/professions/alchemy/recipes/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 17635,
+      "recipe_id": 9978,
+      "item_id": 13519,
+      "product_id": 13510,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 300,
+      "name": "Recipe: Flask of the Titans",
+      "source_kind": "dungeon_drop",
+      "source": "Upper Blackrock Spire — General Drakkisath",
+      "evidence": [
+        "https://www.wofwforever.com/en/guides/wow-forever-flask-recipes/",
+        "https://www.zockify.com/forever/professions/alchemy/recipes/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1306539,
+      "recipe_id": 58896,
+      "item_id": 279314,
+      "product_id": 279265,
       "profession_id": 164,
       "profession": "blacksmithing",
       "skill": 300,
-      "name": "Plans: Greenhammer",
+      "name": "Plans: Azerothium Legplates",
       "source_kind": "raid_drop",
       "source": "The Barrow Deeps — trash",
       "evidence": [
-        "https://www.wowhead.com/forever/spell=1306535/greenhammer",
-        "https://www.wowhead.com/forever/item=279310/plans-greenhammer",
-        "https://forevertome.com/professions/recipes/1306535",
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
       ]
     },
@@ -52,66 +219,631 @@
       "source_kind": "raid_drop",
       "source": "The Barrow Deeps — trash",
       "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
         "https://www.wowhead.com/forever/spell=1306536/evergreen-shield",
         "https://www.wowhead.com/forever/item=279311/plans-evergreen-shield",
-        "https://forevertome.com/professions/recipes/1306536",
-        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+        "https://forevertome.com/professions/recipes/1306536"
       ]
     },
     {
-      "spell_id": 1293561,
-      "recipe_id": 58412,
-      "item_id": 274279,
-      "product_id": 274275,
-      "profession_id": 171,
-      "profession": "alchemy",
+      "spell_id": 1306534,
+      "recipe_id": 58891,
+      "item_id": 279309,
+      "product_id": 279260,
+      "profession_id": 164,
+      "profession": "blacksmithing",
       "skill": 300,
-      "name": "Recipe: Flask of Natural Precision",
-      "source_kind": "quest",
-      "source": "A Useful Concoction — Mount Hyjal",
-      "reputation": {"faction": "Guardians of Hyjal", "standing": "Friendly"},
-      "evidence": [
-        "https://www.wowhead.com/forever/item=274279/recipe-flask-of-natural-precision",
-        "https://www.wowhead.com/forever/spell=1293561/flask-of-natural-precision",
-        "https://www.wowhead.com/forever/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
-        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
-      ]
-    },
-    {
-      "spell_id": 1306532,
-      "recipe_id": 58889,
-      "item_id": 279307,
-      "product_id": 279258,
-      "profession_id": 165,
-      "profession": "leatherworking",
-      "skill": 300,
-      "name": "Pattern: Wild Leather Armor Kit",
+      "name": "Plans: Forest Defender's Axe",
       "source_kind": "raid_drop",
       "source": "The Barrow Deeps — trash",
       "evidence": [
-        "https://www.wowhead.com/forever/item=279307/pattern-wild-leather-armor-kit",
-        "https://www.wowhead.com/forever/spell=1306532/wild-leather-armor-kit",
-        "https://warcraftmaps.com/item/279258/wild-leather-armor-kit",
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
       ]
     },
     {
-      "spell_id": 1293849,
-      "recipe_id": 58424,
-      "item_id": 274389,
-      "product_id": 274387,
-      "profession_id": 202,
-      "profession": "engineering",
+      "spell_id": 1292982,
+      "recipe_id": 58342,
+      "item_id": 274013,
+      "product_id": 273945,
+      "profession_id": 164,
+      "profession": "blacksmithing",
       "skill": 300,
-      "name": "Schematic: Swiftfeather Arrow",
-      "source_kind": "quest",
-      "source": "Choice Ammunition — Mount Hyjal",
-      "reputation": {"faction": "Guardians of Hyjal", "standing": "Friendly"},
+      "name": "Plans: Gauntlets of Glory",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
       "evidence": [
-        "https://www.wowhead.com/forever/item=274389/schematic-swiftfeather-arrow",
-        "https://www.wowhead.com/forever/spell=1293849/swiftfeather-arrow",
-        "https://www.wowhead.com/forever/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
-        "https://warcraftmaps.com/item/274387/swiftfeather-arrow",
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292984,
+      "recipe_id": 58341,
+      "item_id": 274015,
+      "product_id": 273947,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Greaves of Glory",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1306535,
+      "recipe_id": 58892,
+      "item_id": 279310,
+      "product_id": 279261,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Greenhammer",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://www.wowhead.com/forever/spell=1306535/greenhammer",
+        "https://www.wowhead.com/forever/item=279310/plans-greenhammer",
+        "https://forevertome.com/professions/recipes/1306535"
+      ]
+    },
+    {
+      "spell_id": 1292986,
+      "recipe_id": 58346,
+      "item_id": 274017,
+      "product_id": 273949,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Handguards of Glory",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1306533,
+      "recipe_id": 58890,
+      "item_id": 279308,
+      "product_id": 279259,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Ironwood Blade",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1292951,
+      "recipe_id": 58335,
+      "item_id": 273982,
+      "product_id": 273914,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Justice Epaulets",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292946,
+      "recipe_id": 58330,
+      "item_id": 273977,
+      "product_id": 273909,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Justice Gauntlets",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292950,
+      "recipe_id": 58334,
+      "item_id": 273981,
+      "product_id": 273913,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Justice Gloves",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292948,
+      "recipe_id": 58329,
+      "item_id": 273979,
+      "product_id": 273911,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Justice Greaves",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292954,
+      "recipe_id": 58338,
+      "item_id": 273985,
+      "product_id": 273917,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Justice Handguards",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292945,
+      "recipe_id": 58332,
+      "item_id": 273976,
+      "product_id": 273908,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Justice Leggings",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292953,
+      "recipe_id": 58340,
+      "item_id": 273984,
+      "product_id": 273916,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Justice Legguards",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292949,
+      "recipe_id": 58336,
+      "item_id": 273980,
+      "product_id": 273912,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Justice Legplates",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292955,
+      "recipe_id": 58339,
+      "item_id": 273986,
+      "product_id": 273918,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Justice Pauldrons",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292956,
+      "recipe_id": 58337,
+      "item_id": 273987,
+      "product_id": 273919,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Justice Sabatons",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292947,
+      "recipe_id": 58331,
+      "item_id": 273978,
+      "product_id": 273910,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Justice Spaulders",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292952,
+      "recipe_id": 58333,
+      "item_id": 273983,
+      "product_id": 273915,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Justice Treads",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292985,
+      "recipe_id": 58348,
+      "item_id": 274016,
+      "product_id": 273948,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Legguards of Glory",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292981,
+      "recipe_id": 58344,
+      "item_id": 274012,
+      "product_id": 273944,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Legplates of Glory",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292987,
+      "recipe_id": 58347,
+      "item_id": 274018,
+      "product_id": 273950,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Pauldrons of Glory",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292988,
+      "recipe_id": 58345,
+      "item_id": 274019,
+      "product_id": 273951,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Sabatons of Glory",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292983,
+      "recipe_id": 58343,
+      "item_id": 274014,
+      "product_id": 273946,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Shoulders of Glory",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1219578,
+      "recipe_id": 51802,
+      "item_id": 274392,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant Off Hand - Excellent Spirit",
+      "source_kind": "quest",
+      "source": "Dust to Dust — Mount Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1219577,
+      "recipe_id": 51801,
+      "item_id": 274391,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant Off Hand - Superior Intellect",
+      "source_kind": "quest",
+      "source": "Dust to Dust — Mount Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1220623,
+      "recipe_id": 51806,
+      "item_id": 274400,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant Shield - Critical Strike",
+      "source_kind": "quest",
+      "source": "Dust to Dust — Mount Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1219581,
+      "recipe_id": 51805,
+      "item_id": 274395,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant Shield - Excellent Stamina",
+      "source_kind": "quest",
+      "source": "Dust to Dust — Mount Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1306525,
+      "recipe_id": 58882,
+      "item_id": 279300,
+      "product_id": 279251,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Idol of the Ursine Twins",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps / Hyjal Summit — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://wowfdb.com/zones/hyjal-summit/loot/"
+      ]
+    },
+    {
+      "spell_id": 1306522,
+      "recipe_id": 58879,
+      "item_id": 279297,
+      "product_id": 279248,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Libram of Infusion",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps / Hyjal Summit — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://wowfdb.com/zones/hyjal-summit/loot/"
+      ]
+    },
+    {
+      "spell_id": 1306520,
+      "recipe_id": 58877,
+      "item_id": 279295,
+      "product_id": 279246,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Torch of Light",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
       ]
     },
@@ -127,10 +859,1454 @@
       "source_kind": "raid_drop",
       "source": "The Barrow Deeps — trash",
       "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
         "https://www.wowhead.com/forever/item=279298/formula-totem-of-urgency",
         "https://www.wowhead.com/forever/spell=1306523/totem-of-urgency",
-        "https://www.wowhead.com/forever/npc=266598/deepscar-brute",
+        "https://www.wowhead.com/forever/npc=266598/deepscar-brute"
+      ]
+    },
+    {
+      "spell_id": 22797,
+      "recipe_id": 12321,
+      "item_id": 18291,
+      "product_id": 18168,
+      "profession_id": 202,
+      "profession": "engineering",
+      "skill": 300,
+      "name": "Schematic: Force Reactive Disk",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://www.wowhead.com/forever/spell=22797/force-reactive-disk",
+        "https://guide.wow4ever.se/en/items/18291",
+        "https://www.wowhead.com/forever/guide/raids/barrow-deeps/rewards-loot-item-levels"
+      ]
+    },
+    {
+      "spell_id": 1306547,
+      "recipe_id": 58904,
+      "item_id": 279322,
+      "product_id": 279273,
+      "profession_id": 202,
+      "profession": "engineering",
+      "skill": 300,
+      "name": "Schematic: Hyper Deluxe Sniper Rifle Mk XVII",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1306546,
+      "recipe_id": 58903,
+      "item_id": 279321,
+      "product_id": 279272,
+      "profession_id": 202,
+      "profession": "engineering",
+      "skill": 300,
+      "name": "Schematic: SAF-T Ultra Precision Scope",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1293849,
+      "recipe_id": 58424,
+      "item_id": 274389,
+      "product_id": 274387,
+      "profession_id": 202,
+      "profession": "engineering",
+      "skill": 300,
+      "name": "Schematic: Swiftfeather Arrow",
+      "source_kind": "quest",
+      "source": "Choice Ammunition — Mount Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://www.wowhead.com/forever/item=274389/schematic-swiftfeather-arrow",
+        "https://www.wowhead.com/forever/spell=1293849/swiftfeather-arrow",
+        "https://www.wowhead.com/forever/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://warcraftmaps.com/item/274387/swiftfeather-arrow"
+      ]
+    },
+    {
+      "spell_id": 1293850,
+      "recipe_id": 58425,
+      "item_id": 274390,
+      "product_id": 274388,
+      "profession_id": 202,
+      "profession": "engineering",
+      "skill": 300,
+      "name": "Schematic: Swiftstrike Shot",
+      "source_kind": "quest",
+      "source": "Choice Ammunition — Mount Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1306528,
+      "recipe_id": 58885,
+      "item_id": 279303,
+      "product_id": 279254,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Elderwild Pants",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1306526,
+      "recipe_id": 58883,
+      "item_id": 279301,
+      "product_id": 279252,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Elderwild Waistcord",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1306529,
+      "recipe_id": 58886,
+      "item_id": 279304,
+      "product_id": 279255,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Eternity Pauldrons",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1292968,
+      "recipe_id": 58369,
+      "item_id": 273999,
+      "product_id": 273931,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grimstitch Boots",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292966,
+      "recipe_id": 58370,
+      "item_id": 273997,
+      "product_id": 273929,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grimstitch Gloves",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292965,
+      "recipe_id": 58372,
+      "item_id": 273996,
+      "product_id": 273928,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grimstitch Pants",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292967,
+      "recipe_id": 58371,
+      "item_id": 273998,
+      "product_id": 273930,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grimstitch Spaulders",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292932,
+      "recipe_id": 58357,
+      "item_id": 273963,
+      "product_id": 273895,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Boots",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292934,
+      "recipe_id": 58362,
+      "item_id": 273965,
+      "product_id": 273897,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Gauntlets",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292921,
+      "recipe_id": 58350,
+      "item_id": 273953,
+      "product_id": 273885,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Grips",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292930,
+      "recipe_id": 58358,
+      "item_id": 273961,
+      "product_id": 273893,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Handguards",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292925,
+      "recipe_id": 58356,
+      "item_id": 273956,
+      "product_id": 273888,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Kilt",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292933,
+      "recipe_id": 58364,
+      "item_id": 273964,
+      "product_id": 273896,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Leggings",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292929,
+      "recipe_id": 58360,
+      "item_id": 273960,
+      "product_id": 273892,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Legguards",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292927,
+      "recipe_id": 58355,
+      "item_id": 273958,
+      "product_id": 273890,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Mantle",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292926,
+      "recipe_id": 58354,
+      "item_id": 273957,
+      "product_id": 273889,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Mitts",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292931,
+      "recipe_id": 58359,
+      "item_id": 273962,
+      "product_id": 273894,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Pauldrons",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292928,
+      "recipe_id": 58353,
+      "item_id": 273959,
+      "product_id": 273891,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Sandals",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292923,
+      "recipe_id": 58351,
+      "item_id": 273954,
+      "product_id": 273886,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Shoulderpads",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292935,
+      "recipe_id": 58363,
+      "item_id": 273966,
+      "product_id": 273898,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Spaulders",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292924,
+      "recipe_id": 58349,
+      "item_id": 273955,
+      "product_id": 273887,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Stompers",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292936,
+      "recipe_id": 58361,
+      "item_id": 273967,
+      "product_id": 273899,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Treads",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292920,
+      "recipe_id": 58352,
+      "item_id": 273952,
+      "product_id": 273884,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Grovekeeper Trousers",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1306531,
+      "recipe_id": 58888,
+      "item_id": 279306,
+      "product_id": 279257,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Mourning Handguards",
+      "source_kind": "raid_drop",
+      "source": "Hyjal Summit — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/hyjal-summit/loot/",
+        "https://foreverdiff.com/recipes/mourning-handguards-58888/",
+        "https://www.wowhead.com/forever/spell=1306531/mourning-handguards",
+        "https://wowforeverhelper.com/item/279306/pattern-mourning-handguards",
+        "https://foreverchanges.pro/item/279257/mourning-handguards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1306527,
+      "recipe_id": 58884,
+      "item_id": 279302,
+      "product_id": 279253,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Outlaw's Collar",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps / Hyjal Summit — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://wowfdb.com/zones/hyjal-summit/loot/"
+      ]
+    },
+    {
+      "spell_id": 1299917,
+      "recipe_id": 58666,
+      "item_id": 276545,
+      "product_id": 276541,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Spiritcaller Boots",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292975,
+      "recipe_id": 58379,
+      "item_id": 274006,
+      "product_id": 273938,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Spiritcaller Epaulets",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292974,
+      "recipe_id": 58378,
+      "item_id": 274005,
+      "product_id": 273937,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Spiritcaller Gauntlets",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1299915,
+      "recipe_id": 58667,
+      "item_id": 276543,
+      "product_id": 276539,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Spiritcaller Gloves",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292976,
+      "recipe_id": 58377,
+      "item_id": 274007,
+      "product_id": 273939,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Spiritcaller Greaves",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292970,
+      "recipe_id": 58374,
+      "item_id": 274001,
+      "product_id": 273933,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Spiritcaller Grips",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1299914,
+      "recipe_id": 58669,
+      "item_id": 276542,
+      "product_id": 276538,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Spiritcaller Kilt",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292969,
+      "recipe_id": 58376,
+      "item_id": 274000,
+      "product_id": 273932,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Spiritcaller Leggings",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1299916,
+      "recipe_id": 58668,
+      "item_id": 276544,
+      "product_id": 276540,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Spiritcaller Mantle",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292973,
+      "recipe_id": 58380,
+      "item_id": 274004,
+      "product_id": 273936,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Spiritcaller Pants",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292971,
+      "recipe_id": 58375,
+      "item_id": 274002,
+      "product_id": 273934,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Spiritcaller Spaulders",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292972,
+      "recipe_id": 58373,
+      "item_id": 274003,
+      "product_id": 273935,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Spiritcaller Treads",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1306530,
+      "recipe_id": 58887,
+      "item_id": 279305,
+      "product_id": 279256,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Tranquil Wristguards",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps / Hyjal Summit — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://wowfdb.com/zones/hyjal-summit/loot/"
+      ]
+    },
+    {
+      "spell_id": 1306532,
+      "recipe_id": 58889,
+      "item_id": 279307,
+      "product_id": 279258,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Wild Leather Armor Kit",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://www.wowhead.com/forever/item=279307/pattern-wild-leather-armor-kit",
+        "https://www.wowhead.com/forever/spell=1306532/wild-leather-armor-kit",
+        "https://warcraftmaps.com/item/279258/wild-leather-armor-kit"
+      ]
+    },
+    {
+      "spell_id": 1292938,
+      "recipe_id": 58366,
+      "item_id": 273969,
+      "product_id": 273901,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Wildstalker's Gauntlets",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292940,
+      "recipe_id": 58365,
+      "item_id": 273971,
+      "product_id": 273903,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Wildstalker's Greaves",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292937,
+      "recipe_id": 58368,
+      "item_id": 273968,
+      "product_id": 273900,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Wildstalker's Legguards",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292939,
+      "recipe_id": 58367,
+      "item_id": 273970,
+      "product_id": 273902,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Wildstalker's Spaulders",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292964,
+      "recipe_id": 58389,
+      "item_id": 273995,
+      "product_id": 273927,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Boots of Conviction",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1306544,
+      "recipe_id": 58901,
+      "item_id": 279319,
+      "product_id": 279270,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Cloak of Earth and Sky",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1292980,
+      "recipe_id": 58393,
+      "item_id": 274011,
+      "product_id": 273943,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Demonheart Boots",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292978,
+      "recipe_id": 58394,
+      "item_id": 274009,
+      "product_id": 273941,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Demonheart Gloves",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292977,
+      "recipe_id": 58396,
+      "item_id": 274008,
+      "product_id": 273940,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Demonheart Leggings",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292979,
+      "recipe_id": 58395,
+      "item_id": 274010,
+      "product_id": 273942,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Demonheart Spaulders",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1306543,
+      "recipe_id": 58900,
+      "item_id": 279318,
+      "product_id": 279269,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Fel Cape",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps / Hyjal Summit — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://wowfdb.com/zones/hyjal-summit/loot/"
+      ]
+    },
+    {
+      "spell_id": 1292958,
+      "recipe_id": 58386,
+      "item_id": 273989,
+      "product_id": 273921,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Gloves of Conviction",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292962,
+      "recipe_id": 58390,
+      "item_id": 273993,
+      "product_id": 273925,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Handguards of Conviction",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292961,
+      "recipe_id": 58392,
+      "item_id": 273992,
+      "product_id": 273924,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Leggings of Conviction",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1306541,
+      "recipe_id": 58898,
+      "item_id": 279316,
+      "product_id": 279267,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Mana-infused Cord",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps / Hyjal Summit — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://wowfdb.com/zones/hyjal-summit/loot/"
+      ]
+    },
+    {
+      "spell_id": 1292944,
+      "recipe_id": 58381,
+      "item_id": 273975,
+      "product_id": 273907,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Manaflare Boots",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292942,
+      "recipe_id": 58382,
+      "item_id": 273973,
+      "product_id": 273905,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Manaflare Gloves",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292943,
+      "recipe_id": 58383,
+      "item_id": 273974,
+      "product_id": 273906,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Manaflare Mantle",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292941,
+      "recipe_id": 58384,
+      "item_id": 273972,
+      "product_id": 273904,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Manaflare Pants",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292959,
+      "recipe_id": 58387,
+      "item_id": 273990,
+      "product_id": 273922,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Mantle of Conviction",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292957,
+      "recipe_id": 58388,
+      "item_id": 273988,
+      "product_id": 273920,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Pants of Conviction",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "Friendly"
+      },
+      "requirement": "Friendly Advice",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1292963,
+      "recipe_id": 58391,
+      "item_id": 273994,
+      "product_id": 273926,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Pauldrons of Conviction",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1306542,
+      "recipe_id": 58899,
+      "item_id": 279317,
+      "product_id": 279268,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Rime-encrusted Boots",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps / Hyjal Summit — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/barrow-deeps/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://wowfdb.com/zones/hyjal-summit/loot/"
+      ]
+    },
+    {
+      "spell_id": 1306540,
+      "recipe_id": 58897,
+      "item_id": 279315,
+      "product_id": 279266,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Robes of Fiery Devastation",
+      "source_kind": "raid_drop",
+      "source": "Hyjal Summit — trash",
+      "evidence": [
+        "https://wowfdb.com/zones/hyjal-summit/loot/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1292960,
+      "recipe_id": 58385,
+      "item_id": 273991,
+      "product_id": 273923,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Pattern: Treads of Conviction",
+      "source_kind": "reputation",
+      "source": "Aisarra Nightmeadow — Guardians of Hyjal",
+      "reputation": {
+        "faction": "Guardians of Hyjal",
+        "standing": "unknown"
+      },
+      "requirement": "Slot specialization (exact standing unconfirmed)",
+      "evidence": [
+        "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
       ]
     }
   ]

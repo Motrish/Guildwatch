@@ -26,8 +26,11 @@ def load_catalog(path=CATALOG_PATH):
         item = positive_id(entry.get("item_id"))
         pid = positive_id(entry.get("profession_id"))
         rid = positive_id(entry.get("recipe_id"))
+        product = entry.get("product_id")
+        # Direct enchants have no produced item; the public cache normalizes null to zero.
+        has_product = bool(positive_id(product)) or ("product_id" in entry and product is None and pid == 333)
         if (not spell or not item or not pid or spell in entries or item in item_ids
-                or not rid or rid in recipe_ids or not positive_id(entry.get("product_id"))
+                or not rid or rid in recipe_ids or not has_product
                 or not positive_id(entry.get("skill"))
                 or PROFESSIONS.get(pid, ("",))[0] != entry.get("profession")
                 or entry.get("source_kind") not in SOURCE_KINDS
@@ -56,7 +59,7 @@ def catalog_mapping(rows, entries):
         if len(matches) != 1:
             continue
         rid, item, prof = next(iter(matches))
-        if ((rid, item, prof) != (entry["recipe_id"], entry["product_id"], entry["profession"])
+        if ((rid, item, prof) != (entry["recipe_id"], entry["product_id"] or 0, entry["profession"])
                 or by_id[rid] != {(spell, item, prof)}):
             continue
         result[(entry["profession_id"], rid)] = entry

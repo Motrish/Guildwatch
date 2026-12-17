@@ -74,7 +74,7 @@ from wow_assets import ICON_ROOT, CLASS_ICONS, PROF_ICONS
 from characters import SPEC_ICONS
 from armory_ui import SPEC_ART
 # Exercise signed media URLs using local fixture art; no network or Blizzard credentials.
-media_ids=set(TALDRAMIR_MEDIA.values())|{("item",266153),("item",266436),("item",18291)}
+media_ids=set(TALDRAMIR_MEDIA.values())|{("item",266153),("item",266436),("item",18291),("item",274391)}
 media_ids.update((kind,id) for _,kind,id in LATER_STAGES)
 for _,id,_,_,letter,materials in VESSELS:
     media_ids.update((("item",id),("item",letter)))
@@ -597,10 +597,18 @@ try:
             with connect() as db:
                 if prior:db.execute("UPDATE portal_config SET value=%s WHERE name='site_preferences'",(prior[0],))
                 else:db.execute("DELETE FROM portal_config WHERE name='site_preferences'")
-        # A simulated Blizzard ID is accepted only via the matching catalog tuple.
+        # Exercise the actual snapshot comparison, not a pre-manufactured activity row.
+        from recipe_activity import record_snapshot
         with connect() as db:
             db.execute("INSERT INTO recipe_game_catalog VALUES (12321,22797,18168,'engineering','Disk','Disk') ON CONFLICT DO NOTHING")
-            db.execute("INSERT INTO recipe_activity_events VALUES ('eu',%s,202,12321,22797,%s)",(slug,stamp))
+            db.execute("INSERT INTO recipe_game_catalog VALUES (51801,1219577,0,'enchanting','Intellect','Intellect') ON CONFLICT DO NOTHING")
+            def profession_snapshot(pid, ids):
+                return {"primaries":[{"profession":{"id":pid},"known_recipes":ids}]}
+            for member_slug in (slug,"former-member"):
+                record_snapshot(db,"eu",member_slug,stamp-120,profession_snapshot(202,[10]))
+                record_snapshot(db,"eu",member_slug,stamp-60,profession_snapshot(202,[10,12321]))
+            record_snapshot(db,"eu",slug,stamp-120,profession_snapshot(333,[20]))
+            record_snapshot(db,"eu",slug,stamp-60,profession_snapshot(333,[20,51801]))
         recipe_widget=page.locator('[data-dashboard-widget="new_recipes"]')
         for language,width,title in (("en",1280,"New recipes"),("de",390,"Neue Rezepte")):
             with connect() as db:
@@ -612,9 +620,30 @@ try:
             recipe_icon=recipe_widget.locator('[data-wow-item="18291"] img')
             assert recipe_icon.get_attribute("src").startswith("/assets/armory/eu/item/18291/")
             assert recipe_icon.evaluate("async image => { await image.decode(); return image.naturalWidth; }")==56
-            assert recipe_widget.get_by_role("link",name="VeryLongMainCharacterName Example").get_attribute("href").startswith("/guild/")
+            assert recipe_widget.get_by_role("link",name="VeryLongMainCharacterName Example").first.get_attribute("href").startswith("/guild/")
+            assert recipe_widget.locator('[data-wow-item="274391"]').count()==1
+            assert recipe_widget.locator('[data-wow-item="18291"]').count()==1
+            assert "former-member" not in recipe_widget.inner_text().lower()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             if visual_dir:recipe_widget.screenshot(path=str(Path(visual_dir)/f"dashboard-recipe-{language}-{width}.png"))
+        # Stale roster and module denial must be enforced during an actual HTTP render.
+        try:
+            with connect() as db:
+                db.execute("UPDATE bnet_rosters SET fetched=%s WHERE guild_id='g1'",(stamp-43201,))
+            assert page.goto(origin+"/dashboard").ok
+            assert recipe_widget.locator('[data-wow-item="18291"]').count()==0
+            assert recipe_widget.locator('[data-wow-item="274391"]').count()==0
+            with connect() as db:
+                db.execute("UPDATE bnet_rosters SET fetched=%s WHERE guild_id='g1'",(stamp,))
+                db.execute("INSERT INTO disabled_modules VALUES ('g1','dashboard') ON CONFLICT DO NOTHING")
+            assert page.goto(origin+"/dashboard").ok
+            assert recipe_widget.count()==0
+        finally:
+            with connect() as db:
+                db.execute("UPDATE bnet_rosters SET fetched=%s WHERE guild_id='g1'",(stamp,))
+                db.execute("DELETE FROM disabled_modules WHERE guild_id='g1' AND module='dashboard'")
+        assert page.goto(origin+"/dashboard").ok
+        assert recipe_widget.locator('[data-wow-item="18291"]').count()==1
         widget=page.locator('[data-dashboard-widget="legendary"]')
         widget.locator("summary").click()
         widget.locator('input[name="character"]').check()

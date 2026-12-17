@@ -22,6 +22,23 @@ class RecipeActivityTests(unittest.TestCase):
         self.assertEqual(catalog_mapping([matching,(12321,123,18168,"engineering")],entries),{})
         self.assertEqual(catalog_mapping([(22797,22797,18168,"engineering")],entries),{})
 
+    def test_catalog_coverage_and_no_product_enchants(self):
+        from collections import Counter
+        entries = load_catalog()
+        self.assertEqual(Counter(e["source_kind"] for e in entries.values()),
+                         {"raid_drop":24,"reputation":72,"quest":10,"dungeon_drop":5,"world_drop":1})
+        tiers = [e for e in entries.values() if e["source_kind"] == "reputation"]
+        self.assertEqual(Counter(e["profession"] for e in tiers),
+                         {"blacksmithing":20,"leatherworking":36,"tailoring":16})
+        enchant = entries[1219577]
+        self.assertEqual((enchant["recipe_id"],enchant["item_id"],enchant["product_id"]),(51801,274391,None))
+        row=(51801,1219577,0,"enchanting")
+        self.assertEqual(catalog_mapping([row],entries)[(333,51801)],enchant)
+        self.assertEqual(catalog_mapping([(51801,1219577,274391,"enchanting")],entries),{})
+        self.assertEqual(catalog_mapping([row,(51801,1219577,274391,"enchanting")],entries),{})
+        self.assertEqual(entries[1292945]["recipe_id"],58332)
+        self.assertEqual(entries[17635]["recipe_id"],9978)
+
     def test_snapshot_strict_numeric_ids_and_locale(self):
         self.assertEqual(snapshot_ids(raw([10,20])),snapshot_ids(raw([10,20],"Ingenieurskunst")))
         self.assertEqual(snapshot_ids(raw([10,20])),{202:{10,20}})
