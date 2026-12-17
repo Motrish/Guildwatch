@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "game": "forever",
   "verified_on": "2026-12-17",
   "scope": "Verified currently documented Barrow Deeps and Hyjal Summit trash recipes, Guardians of Hyjal profession quest rewards, crafted Tier 1 vendor recipes, five classic-origin flasks verified in Forever, Tier 3 camp workstations, and selected high-value dungeon/outdoor drops. Other sources remain excluded until independently verified.",
@@ -669,22 +669,6 @@
       ]
     },
     {
-      "spell_id": 16729,
-      "recipe_id": 9331,
-      "item_id": 12717,
-      "product_id": 12640,
-      "profession_id": 164,
-      "profession": "blacksmithing",
-      "skill": 300,
-      "name": "Plans: Lionheart Helm",
-      "source_kind": "world_drop",
-      "source": "Rare world drop — level 56–60",
-      "evidence": [
-        "https://www.wowhead.com/forever/item=12717/plans-lionheart-helm",
-        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
-      ]
-    },
-    {
       "spell_id": 1292987,
       "recipe_id": 58347,
       "item_id": 274018,
@@ -811,7 +795,9 @@
       "source": "Deadwind Pass — Deadwind Ogre Mage",
       "evidence": [
         "https://www.wowhead.com/forever/items/recipes",
-        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://www.wowhead.com/forever/item=249884/recipe-sages-tea",
+        "https://metabot.gg/en/wow-forever/items/recipe-sages-tea"
       ]
     },
     {
@@ -939,7 +925,8 @@
       "source": "Western Plaguelands — Scarlet Spellbinder",
       "evidence": [
         "https://www.wowhead.com/forever/spell=20034/enchant-weapon-crusader",
-        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://forever.wowfun.fyi/en/recipes/formula-enchant-weapon-crusader/"
       ]
     },
     {
@@ -2580,6 +2567,20 @@
         "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
         "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    }
+  ],
+  "excluded_pending_source": [
+    {
+      "recipe_id": 9331,
+      "item_id": 12717,
+      "spell_id": 16729,
+      "product_id": 12640,
+      "name": "Plans: Lionheart Helm",
+      "reason": "The recipe identity is verified, but a live Forever-specific acquisition source has not been demonstrated (Classic-derived world-drop data). Excluded from the active recipes list.",
+      "evidence": [
+        "https://forevermastery.com/en/recipes/16729-lionheart-helm",
+        "https://www.wowhead.com/forever/item=12717/plans-lionheart-helm"
       ]
     }
   ]

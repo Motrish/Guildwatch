@@ -856,7 +856,7 @@ def install(app, connect):
         link_allowed=rank_permissions.allows(db,gid,uid,"characters_read") is not False if visible & {"gear","new_recipes"} else False
         result = {}
         if "gear" in visible:
-            changes = guild_equipment_changes(lambda:nullcontext(db),obj["realm"],roster_people)
+            changes = guild_equipment_changes(lambda:nullcontext(db),obj["realm"],roster_people,include_legacy=False)
             changes.sort(key=lambda item:-item["timestamp"])
             # A missing slot in a previous payload is not evidence that it was empty.
             result["gear"] = [item for item in changes if item["previous"]][:6]

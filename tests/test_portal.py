@@ -321,10 +321,13 @@ class PortalTest(unittest.TestCase):
         self.login()
         now=int(time.time())
         player=dict(id=42, name="Current Crafter", slug="current-crafter", classToken="MAGE", rank=3)
+        legacy_player=dict(id=43,name="Legacy Crafter",slug="legacy-crafter",classToken="MAGE",rank=3)
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance', visibility='private' WHERE id='g1'")
-            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(now,json.dumps([player])))
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(now,json.dumps([player,legacy_player])))
+            for day,item_id in ((now//86400-2,111),(now//86400-1,112)):
+                db.execute("INSERT INTO armory_history VALUES (\'eu\',\'legacy-crafter\',%s,%s)",(day,json.dumps([dict(id=item_id,name="Legacy ring",quality=4,slotType="FINGER_1")])))
             db.execute("INSERT INTO recipe_game_catalog VALUES (12321,22797,18168,'engineering','Disk','Disk')")
             for slug in ("current-crafter","former-member"):
                 record_equipment(db,"eu",slug,now-90,[dict(id=101,name="Old ring",quality=4,slotType="FINGER_1")])
@@ -340,6 +343,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn('/guild/character/Current%20Crafter',html)
         self.assertNotIn('data-wow-item="101"',html)
         self.assertNotIn('data-wow-item="103"',html)
+        self.assertNotIn('data-wow-item="112"',html)  # legacy daily observation has no precise timestamp
         self.assertNotIn("Former Member",html)
         with connect() as db:
             db.execute("UPDATE bnet_rosters SET fetched=%s WHERE guild_id='g1'",(now-43201,))

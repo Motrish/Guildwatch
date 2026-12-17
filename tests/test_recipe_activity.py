@@ -26,7 +26,7 @@ class RecipeActivityTests(unittest.TestCase):
         from collections import Counter
         entries = load_catalog()
         self.assertEqual(Counter(e["source_kind"] for e in entries.values()),
-                         {"raid_drop":24,"reputation":72,"quest":10,"dungeon_drop":17,"world_drop":6})
+                         {"raid_drop":24,"reputation":72,"quest":10,"dungeon_drop":17,"world_drop":5})
         tiers = [e for e in entries.values() if e["source_kind"] == "reputation"]
         self.assertEqual(Counter(e["profession"] for e in tiers),
                          {"blacksmithing":20,"leatherworking":36,"tailoring":16})
@@ -40,6 +40,7 @@ class RecipeActivityTests(unittest.TestCase):
         self.assertEqual(entries[17635]["recipe_id"],9978)
         self.assertEqual(entries[1263073]["item_id"],273113)
         self.assertEqual(entries[20034]["recipe_id"],11394)
+        self.assertNotIn(16729,entries)  # source in Forever not proven
         self.assertEqual(sum(e["name"].startswith("Blueprint:") for e in entries.values()),13)
 
     def test_snapshot_strict_numeric_ids_and_locale(self):

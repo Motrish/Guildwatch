@@ -224,7 +224,7 @@ def record_equipment(db,region,slug,stamp,items):
     db.execute("""DELETE FROM armory_gear_samples WHERE (region,slug,fetched) IN (SELECT region,slug,fetched FROM armory_gear_samples ORDER BY fetched DESC,region,slug,fetched LIMIT 2147483647 OFFSET %s)""",(maximum,))
 
 
-def guild_equipment_changes(connect,realm,roster):
+def guild_equipment_changes(connect,realm,roster,*,include_legacy=True):
     """Compare consecutive known states. A first observation cannot prove a change."""
     from wow_assets import FALLBACK
 
@@ -240,11 +240,11 @@ def guild_equipment_changes(connect,realm,roster):
             WHERE s.region=%s AND s.fetched>=%s
             UNION ALL
             SELECT h.slug,h.day*86400,h.payload FROM members m JOIN armory_history h USING(slug)
-            WHERE h.region=%s AND h.day*86400>=%s
+            WHERE h.region=%s AND h.day*86400>=%s AND %s
             AND h.day<COALESCE((SELECT MIN(s.fetched)/86400 FROM armory_gear_samples s
                                WHERE s.region=h.region AND s.slug=h.slug),9999999)
             ORDER BY 1,2
-        """,(json.dumps(list(people)),region,since,region,since)).fetchall()
+        """,(json.dumps(list(people)),region,since,region,since,include_legacy)).fetchall()
         catalog = {item:(name,icon,quality) for item,name,icon,quality in db.execute(
             "SELECT id,name,icon,quality FROM item_catalog")}
     result = []
