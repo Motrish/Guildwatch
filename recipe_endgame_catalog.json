@@ -1,8 +1,8 @@
 {
-  "version": 3,
+  "version": 4,
   "game": "forever",
   "verified_on": "2026-12-17",
-  "scope": "Verified currently documented Barrow Deeps and Hyjal Summit trash recipes, Guardians of Hyjal profession quest rewards, crafted Tier 1 vendor recipes, five classic-origin flasks verified in Forever and the portable Alchemy Laboratory. Other raid, dungeon and world-drop sources remain excluded until independently verified.",
+  "scope": "Verified currently documented Barrow Deeps and Hyjal Summit trash recipes, Guardians of Hyjal profession quest rewards, crafted Tier 1 vendor recipes, five classic-origin flasks verified in Forever, Tier 3 camp workstations, and selected high-value dungeon/outdoor drops. Other sources remain excluded until independently verified.",
   "id_note": "Recipe IDs are sourced from the live public Umbral Market Forever API, which documents them as Blizzard profession API IDs. A real authenticated Blizzard character response has not yet been inspected. The runtime validates the cached exact recipe/spell/product/profession tuple. Null product means a direct enchant and is represented in the existing SQL cache as 0.",
   "credit": "Data by Umbral Market — https://umbralmarket.com/forever",
   "recipes": [
@@ -14,13 +14,14 @@
       "profession_id": 171,
       "profession": "alchemy",
       "skill": 300,
-      "name": "Recipe: Alchemy Laboratory",
+      "name": "Blueprint: Alchemy Laboratory",
       "source_kind": "dungeon_drop",
       "source": "Scholomance — Ras Frostwhisper",
       "evidence": [
         "https://www.wofwforever.com/en/guides/wow-forever-flask-recipes/",
         "https://www.zockify.com/forever/professions/alchemy/recipes/",
-        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/"
       ]
     },
     {
@@ -188,6 +189,22 @@
       "evidence": [
         "https://www.wofwforever.com/en/guides/wow-forever-flask-recipes/",
         "https://www.zockify.com/forever/professions/alchemy/recipes/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1263073,
+      "recipe_id": 57032,
+      "item_id": 273113,
+      "product_id": 279955,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Blueprint: Master Forge",
+      "source_kind": "dungeon_drop",
+      "source": "Blackrock Depths — Golem Lord Argelmach",
+      "evidence": [
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
       ]
     },
@@ -652,6 +669,22 @@
       ]
     },
     {
+      "spell_id": 16729,
+      "recipe_id": 9331,
+      "item_id": 12717,
+      "product_id": 12640,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Lionheart Helm",
+      "source_kind": "world_drop",
+      "source": "Rare world drop — level 56–60",
+      "evidence": [
+        "https://www.wowhead.com/forever/item=12717/plans-lionheart-helm",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
       "spell_id": 1292987,
       "recipe_id": 58347,
       "item_id": 274018,
@@ -715,6 +748,102 @@
         "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
         "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1291341,
+      "recipe_id": 58290,
+      "item_id": 273101,
+      "product_id": 279974,
+      "profession_id": 185,
+      "profession": "cooking",
+      "skill": 200,
+      "name": "Blueprint: Expert Campfire",
+      "source_kind": "dungeon_drop",
+      "source": "Krol'dok Stronghold — Slavecrusher Grox",
+      "evidence": [
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1263067,
+      "recipe_id": 57033,
+      "item_id": 273115,
+      "product_id": 279982,
+      "profession_id": 185,
+      "profession": "cooking",
+      "skill": 300,
+      "name": "Blueprint: Iron Oven",
+      "source_kind": "dungeon_drop",
+      "source": "Blackrock Spire — Quartermaster Zigris",
+      "evidence": [
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1250146,
+      "recipe_id": 54494,
+      "item_id": 250177,
+      "product_id": 250069,
+      "profession_id": 185,
+      "profession": "cooking",
+      "skill": 275,
+      "name": "Recipe: Flank au Poivre",
+      "source_kind": "world_drop",
+      "source": "Mount Hyjal — Ghostfang Alpha",
+      "evidence": [
+        "https://www.wowhead.com/forever/npc=249225/ghostfang-alpha",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1249962,
+      "recipe_id": 54478,
+      "item_id": 249884,
+      "product_id": 249870,
+      "profession_id": 185,
+      "profession": "cooking",
+      "skill": 250,
+      "name": "Recipe: Sage's Tea",
+      "source_kind": "world_drop",
+      "source": "Deadwind Pass — Deadwind Ogre Mage",
+      "evidence": [
+        "https://www.wowhead.com/forever/items/recipes",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1250149,
+      "recipe_id": 54497,
+      "item_id": 250180,
+      "product_id": 250072,
+      "profession_id": 185,
+      "profession": "cooking",
+      "skill": 275,
+      "name": "Recipe: Swiftstrike Steak",
+      "source_kind": "world_drop",
+      "source": "Winterspring — Frostsaber Pride Watcher",
+      "evidence": [
+        "https://www.wowhead.com/forever/item=250180/recipe-swiftstrike-steak",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1263082,
+      "recipe_id": 57034,
+      "item_id": 273116,
+      "product_id": 279987,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Blueprint: Arcane Forge",
+      "source_kind": "dungeon_drop",
+      "source": "The Shaper's Terrace — Nanaya",
+      "evidence": [
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
       ]
     },
     {
@@ -798,6 +927,22 @@
       ]
     },
     {
+      "spell_id": 20034,
+      "recipe_id": 11394,
+      "item_id": 16252,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant Weapon - Crusader",
+      "source_kind": "world_drop",
+      "source": "Western Plaguelands — Scarlet Spellbinder",
+      "evidence": [
+        "https://www.wowhead.com/forever/spell=20034/enchant-weapon-crusader",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
       "spell_id": 1306525,
       "recipe_id": 58882,
       "item_id": 279300,
@@ -864,6 +1009,22 @@
         "https://www.wowhead.com/forever/item=279298/formula-totem-of-urgency",
         "https://www.wowhead.com/forever/spell=1306523/totem-of-urgency",
         "https://www.wowhead.com/forever/npc=266598/deepscar-brute"
+      ]
+    },
+    {
+      "spell_id": 1263083,
+      "recipe_id": 57035,
+      "item_id": 273117,
+      "product_id": 279989,
+      "profession_id": 202,
+      "profession": "engineering",
+      "skill": 300,
+      "name": "Blueprint: Anarchist's Workbench",
+      "source_kind": "dungeon_drop",
+      "source": "Stratholme — Ezra Grimm",
+      "evidence": [
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
       ]
     },
     {
@@ -958,6 +1119,70 @@
       },
       "evidence": [
         "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1263001,
+      "recipe_id": 57036,
+      "item_id": 273118,
+      "product_id": 279951,
+      "profession_id": 129,
+      "profession": "first-aid",
+      "skill": 300,
+      "name": "Blueprint: Plague Doctor's Laboratory",
+      "source_kind": "dungeon_drop",
+      "source": "Scholomance — Doctor Theolen Krastinov",
+      "evidence": [
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1262998,
+      "recipe_id": 57037,
+      "item_id": 273119,
+      "product_id": 279966,
+      "profession_id": 356,
+      "profession": "fishing",
+      "skill": 300,
+      "name": "Blueprint: Fishing Hut",
+      "source_kind": "dungeon_drop",
+      "source": "Sunken Temple — Jammal'an the Prophet",
+      "evidence": [
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1263070,
+      "recipe_id": 57038,
+      "item_id": 273120,
+      "product_id": 279947,
+      "profession_id": 182,
+      "profession": "herbalism",
+      "skill": 300,
+      "name": "Blueprint: Seed Hybridizer",
+      "source_kind": "dungeon_drop",
+      "source": "Dire Maul — Tendris Warpwood",
+      "evidence": [
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1263079,
+      "recipe_id": 57039,
+      "item_id": 273121,
+      "product_id": 279945,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Blueprint: Sewing Machine",
+      "source_kind": "dungeon_drop",
+      "source": "Scholomance — Vectus",
+      "evidence": [
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
       ]
     },
@@ -1872,6 +2097,54 @@
         "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
         "https://willocompanion.com/articles/wow-forever-crafted-tier-sets"
+      ]
+    },
+    {
+      "spell_id": 1263071,
+      "recipe_id": 57040,
+      "item_id": 273122,
+      "product_id": 279952,
+      "profession_id": 186,
+      "profession": "mining",
+      "skill": 300,
+      "name": "Blueprint: Molten Foundry",
+      "source_kind": "dungeon_drop",
+      "source": "Blackrock Depths — Ambassador Flamelash",
+      "evidence": [
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1262982,
+      "recipe_id": 57029,
+      "item_id": 273109,
+      "product_id": 279938,
+      "profession_id": 393,
+      "profession": "skinning",
+      "skill": 300,
+      "name": "Blueprint: Trapper's Workbench",
+      "source_kind": "dungeon_drop",
+      "source": "Upper Blackrock Spire — The Beast",
+      "evidence": [
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1263080,
+      "recipe_id": 57042,
+      "item_id": 273124,
+      "product_id": 279959,
+      "profession_id": 197,
+      "profession": "tailoring",
+      "skill": 300,
+      "name": "Blueprint: Loom",
+      "source_kind": "dungeon_drop",
+      "source": "Stratholme — Baroness Anastari",
+      "evidence": [
+        "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
       ]
     },
     {
