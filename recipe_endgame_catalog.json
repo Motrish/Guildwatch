@@ -1,52 +1,136 @@
 {
-  "version": 1,
+  "version": 2,
   "game": "forever",
   "verified_on": "2026-12-17",
-  "id_note": "spell_id is the verified crafting spell; item_id is the teaching item, not the crafted product. recipe_id is the Blizzard profession API ID and stays null until independently confirmed; resolve it only through the unambiguous cached spell/profession mapping. Only observed Forever sources, never trainer/unknown/Classic-only sources.",
+  "id_note": "item_id is the teaching item; product_id is the crafted item; spell_id is the crafting spell. recipe_id is the public Umbral Market Forever catalog ID, not an authenticated Blizzard profile observation. Accept a reported ID only if the cached recipe, spell, product and profession match unambiguously.",
   "recipes": [
     {
       "spell_id": 22797,
-      "recipe_id": null,
+      "recipe_id": 12321,
       "item_id": 18291,
+      "product_id": 18168,
       "profession_id": 202,
       "profession": "engineering",
+      "skill": 300,
       "name": "Schematic: Force Reactive Disk",
       "source_kind": "raid_drop",
       "source": "The Barrow Deeps — trash",
       "evidence": [
         "https://www.wowhead.com/forever/spell=22797/force-reactive-disk",
         "https://guide.wow4ever.se/en/items/18291",
-        "https://wowforeverraid.com/raid-loot"
+        "https://www.wowhead.com/forever/guide/raids/barrow-deeps/rewards-loot-item-levels",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
       ]
     },
     {
       "spell_id": 1306535,
-      "recipe_id": null,
+      "recipe_id": 58892,
       "item_id": 279310,
+      "product_id": 279261,
       "profession_id": 164,
       "profession": "blacksmithing",
+      "skill": 300,
       "name": "Plans: Greenhammer",
       "source_kind": "raid_drop",
       "source": "The Barrow Deeps — trash",
       "evidence": [
         "https://www.wowhead.com/forever/spell=1306535/greenhammer",
         "https://www.wowhead.com/forever/item=279310/plans-greenhammer",
-        "https://www.method.gg/wow-forever/all-wow-forever-phase-1-raid-loot-hyjal-summit-the-barrow-deeps-and-onyxias-lair"
+        "https://forevertome.com/professions/recipes/1306535",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
       ]
     },
     {
       "spell_id": 1306536,
-      "recipe_id": null,
+      "recipe_id": 58893,
       "item_id": 279311,
+      "product_id": 279262,
       "profession_id": 164,
       "profession": "blacksmithing",
+      "skill": 300,
       "name": "Plans: Evergreen Shield",
       "source_kind": "raid_drop",
       "source": "The Barrow Deeps — trash",
       "evidence": [
         "https://www.wowhead.com/forever/spell=1306536/evergreen-shield",
         "https://www.wowhead.com/forever/item=279311/plans-evergreen-shield",
-        "https://www.method.gg/wow-forever/all-wow-forever-phase-1-raid-loot-hyjal-summit-the-barrow-deeps-and-onyxias-lair"
+        "https://forevertome.com/professions/recipes/1306536",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1293561,
+      "recipe_id": 58412,
+      "item_id": 274279,
+      "product_id": 274275,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 300,
+      "name": "Recipe: Flask of Natural Precision",
+      "source_kind": "quest",
+      "source": "A Useful Concoction — Mount Hyjal",
+      "reputation": {"faction": "Guardians of Hyjal", "standing": "Friendly"},
+      "evidence": [
+        "https://www.wowhead.com/forever/item=274279/recipe-flask-of-natural-precision",
+        "https://www.wowhead.com/forever/spell=1293561/flask-of-natural-precision",
+        "https://www.wowhead.com/forever/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1306532,
+      "recipe_id": 58889,
+      "item_id": 279307,
+      "product_id": 279258,
+      "profession_id": 165,
+      "profession": "leatherworking",
+      "skill": 300,
+      "name": "Pattern: Wild Leather Armor Kit",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://www.wowhead.com/forever/item=279307/pattern-wild-leather-armor-kit",
+        "https://www.wowhead.com/forever/spell=1306532/wild-leather-armor-kit",
+        "https://warcraftmaps.com/item/279258/wild-leather-armor-kit",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1293849,
+      "recipe_id": 58424,
+      "item_id": 274389,
+      "product_id": 274387,
+      "profession_id": 202,
+      "profession": "engineering",
+      "skill": 300,
+      "name": "Schematic: Swiftfeather Arrow",
+      "source_kind": "quest",
+      "source": "Choice Ammunition — Mount Hyjal",
+      "reputation": {"faction": "Guardians of Hyjal", "standing": "Friendly"},
+      "evidence": [
+        "https://www.wowhead.com/forever/item=274389/schematic-swiftfeather-arrow",
+        "https://www.wowhead.com/forever/spell=1293849/swiftfeather-arrow",
+        "https://www.wowhead.com/forever/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
+        "https://warcraftmaps.com/item/274387/swiftfeather-arrow",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1306523,
+      "recipe_id": 58880,
+      "item_id": 279298,
+      "product_id": 279249,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Totem of Urgency",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://www.wowhead.com/forever/item=279298/formula-totem-of-urgency",
+        "https://www.wowhead.com/forever/spell=1306523/totem-of-urgency",
+        "https://www.wowhead.com/forever/npc=266598/deepscar-brute",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
       ]
     }
   ]

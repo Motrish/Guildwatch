@@ -804,13 +804,14 @@ def install(app, connect):
         calendar=events and "dashboard" not in disabled
         loot=db.execute("SELECT visible FROM guild_view_visibility WHERE guild_id=%s AND module='loot'",(gid,)).fetchone()
         recipe_visibility=db.execute("SELECT visible FROM recipe_visibility WHERE guild_id=%s",(gid,)).fetchone()
-        av=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,)).fetchone()
-        sections=json.loads(av[0]) if av else []
-        recipe_access=bool(roster and rank_permissions.allows(db,gid,uid,"recipes_read") is not False and read_rank_section(db,obj,user,privileged,"recipes_read",recipe_visibility and recipe_visibility[0]) and (privileged or "professions" in sections))
+        armory=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,)).fetchone()
+        sections=set(json.loads(armory[0])) if armory else {"gear","character-media"}
+        professions=bool(roster and rank_permissions.allows(db,gid,uid,"recipes_read") is not False)
+        recipe_access=professions and read_rank_section(db,obj,user,privileged,"recipes_read",recipe_visibility and recipe_visibility[0]) and (privileged or "professions" in sections)
         available=dashboard_layout.available(
             calendar=calendar,characters=bool(obj["approved"]),
-            gear=bool(roster and "loot" not in disabled and read_rank_section(db,obj,user,privileged,"loot_read",loot and loot[0])),
-            professions=recipe_access,new_recipes=recipe_access and "dashboard" not in disabled,
+            gear=bool(roster and "loot" not in disabled and (privileged or "gear" in sections) and read_rank_section(db,obj,user,privileged,"loot_read",loot and loot[0])),
+            professions=professions,new_recipes=recipe_access and "dashboard" not in disabled,
             raid_activity=bool(calendar and "signups" not in disabled),guild_activity=events,
             legendary=legendary_dashboard_allowed(obj,db=db))
         return available, []
@@ -819,6 +820,7 @@ def install(app, connect):
         """Project personal widgets only from a freshly authorized local snapshot."""
         from contextlib import nullcontext
         from armory_v2 import guild_equipment_changes, identity
+        from battlenet import roster_snapshot
         from localization import locale_key, wow_locale
         if db is None:
             with connect() as conn:
@@ -840,27 +842,30 @@ def install(app, connect):
             visible.discard("new_recipes")
         if rank_permissions.allows(db,gid,uid,"events_read") is False:
             visible.difference_update(("raid_activity","guild_activity"))
-        if visible & {"gear","professions","new_recipes"}:
-            roster=armory_roster(obj,refresh=False,db=db)
-            people=roster["characters"] if roster else []
-            av=db.execute("SELECT public_sections FROM armory_visibility WHERE guild_id=%s",(gid,)).fetchone()
-            sections=json.loads(av[0]) if av else []
-            if not privileged and av and "gear" not in sections:
-                visible.discard("gear")
-            recipe_visibility=db.execute("SELECT visible FROM recipe_visibility WHERE guild_id=%s",(gid,)).fetchone()
-            if not read_rank_section(db,obj,user,privileged,"recipes_read",recipe_visibility and recipe_visibility[0]) or not (privileged or "professions" in sections):
-                visible.difference_update(("professions","new_recipes"))
+        roster_people=[]
+        if visible & {"gear","new_recipes"}:
+            try:
+                roster=roster_snapshot(db,gid)
+            except (TypeError,ValueError):
+                roster=None
+            now=time.time()
+            if roster and now-43200<roster["exportedAt"]<=now:
+                rows=roster["characters"]
+                if isinstance(rows,list) and all(isinstance(p,dict) and isinstance(p.get("name"),str) and p["name"] for p in rows):
+                    roster_people=rows
+        link_allowed=rank_permissions.allows(db,gid,uid,"characters_read") is not False if visible & {"gear","new_recipes"} else False
         result = {}
         if "gear" in visible:
-            changes = guild_equipment_changes(lambda:nullcontext(db),obj["realm"],people)
+            changes = guild_equipment_changes(lambda:nullcontext(db),obj["realm"],roster_people)
             changes.sort(key=lambda item:-item["timestamp"])
-            result["gear"] = changes[:6]
+            # A missing slot in a previous payload is not evidence that it was empty.
+            result["gear"] = [item for item in changes if item["previous"]][:6]
         if "new_recipes" in visible:
             from recipe_activity import guild_changes
-            result["new_recipes"]=guild_changes(db,obj["realm"],people)
-            if rank_permissions.allows(db,gid,uid,"characters_read") is not False:
-                for item in result["new_recipes"]:
-                    item["href"]=url_for("portal.character_page",gid=gid,name=item["character"])
+            result["new_recipes"]=guild_changes(db,obj["realm"],roster_people)
+        if link_allowed:
+            for item in result.get("gear",[])+result.get("new_recipes",[]):
+                item["href"]=url_for("portal.character_page",gid=gid,name=item["character"])
         if "professions" in visible:
             keys = {key:p for p in people if (key:=identity(obj["realm"],p["name"]))}
             result["professions"] = [dict(name=p["name"],classToken=p["classToken"],data=None,fetched=None) for p in people]
@@ -916,7 +921,7 @@ def install(app, connect):
             widgets=[key for key in layout["order"] if key in available]
             visible=[key for key in widgets if key not in layout["hidden"]]
             people=[]
-            if site_guild and set(visible)&{"characters","gear","professions"}:
+            if site_guild and set(visible)&{"characters","professions"}:
                 people=[p for p in character_overview(db,uid,g.site_id) if p["eligible"] and p["guild_id"]==g.site_id]
                 obj,actor,privileged,view=read_guild_context(db,g.site_id)
                 legacy=db.execute("SELECT visible FROM roster_visibility WHERE guild_id=%s",(g.site_id,)).fetchone()

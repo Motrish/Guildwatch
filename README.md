@@ -71,6 +71,8 @@ Profiles, guild membership and profession recipes come from the configured Blizz
 
 Raid & Loot lists existing historical loot and newly observed Armory equipment at Epic quality or higher. Each character's first equipment state is a baseline. Moving or re-equipping an item already observed in the comparison history does not create another entry. Timestamps refer to the Armory observation, not the item's acquisition. The history is bounded to 90 days and 20,000 distinct equipment states. New findings respect both module and Gear visibility.
 
+The configurable **New items** and **New recipes** dashboard widgets use a fresh cached Blizzard guild roster. **New items** requires previously observed equipment in the same slot; an unreported slot cannot establish a change. **New recipes** shows up to five newly observed learned recipes from the [Forever source allowlist](recipe_endgame_catalog.json). The teaching item, crafted product, spell and public catalog recipe ID are stored separately. Initial observations establish a baseline; missing or inconsistent data cannot establish a learning event. The public catalog IDs still require confirmation against real Blizzard profession profiles. The widgets make no synchronous Blizzard requests.
+
 Run `python tests/postgres_application.py` with a dedicated test database as described in [PostgreSQL setup](docs/POSTGRESQL.md).
 
 ## Optional Discord integration

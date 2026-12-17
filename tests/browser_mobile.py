@@ -597,7 +597,22 @@ try:
             with connect() as db:
                 if prior:db.execute("UPDATE portal_config SET value=%s WHERE name='site_preferences'",(prior[0],))
                 else:db.execute("DELETE FROM portal_config WHERE name='site_preferences'")
-        page.goto(origin+"/dashboard")
+        # A simulated Blizzard ID is accepted only via the matching catalog tuple.
+        with connect() as db:
+            db.execute("INSERT INTO recipe_game_catalog VALUES (12321,22797,18168,'engineering','Disk','Disk') ON CONFLICT DO NOTHING")
+            db.execute("INSERT INTO recipe_activity_events VALUES ('eu',%s,202,12321,22797,%s)",(slug,stamp))
+        recipe_widget=page.locator('[data-dashboard-widget="new_recipes"]')
+        for language,width,title in (("en",1280,"New recipes"),("de",390,"Neue Rezepte")):
+            with connect() as db:
+                db.execute("""INSERT INTO user_languages VALUES (1,%s,%s) ON CONFLICT(user_id)
+                    DO UPDATE SET ui_language=excluded.ui_language,wow_language=excluded.wow_language""",(language,language))
+            page.set_viewport_size({"width":width,"height":812})
+            assert page.goto(origin+"/dashboard").ok
+            assert recipe_widget.get_by_role("heading",name=title).count()==1
+            assert recipe_widget.locator('[data-wow-item="18291"] img').get_attribute("src").startswith("/")
+            assert recipe_widget.get_by_role("link",name="VeryLongMainCharacterName Example").get_attribute("href").startswith("/guild/")
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            if visual_dir:recipe_widget.screenshot(path=str(Path(visual_dir)/f"dashboard-recipe-{language}-{width}.png"))
         widget=page.locator('[data-dashboard-widget="legendary"]')
         widget.locator("summary").click()
         widget.locator('input[name="character"]').check()
@@ -616,8 +631,10 @@ try:
             assert page.locator('[data-widget-id="shortcuts"]').count()==0
             assert page.locator('[data-dashboard-widget="shortcuts"]').count()==0
             page.locator('[data-widget-id="calendar"] input[name=visible]').uncheck()
+            page.locator('[data-widget-id="new_recipes"] input[name=visible]').uncheck()
             page.locator('.dashboard-editor button[value=save]').click()
             assert page.locator('[data-dashboard-widget="calendar"]').count()==0
+            assert recipe_widget.count()==0
             page.locator(".dashboard-editor summary").click()
             page.locator('[data-widget-id="calendar"] input[name=visible]').check()
             page.locator('.dashboard-editor button[value=save]').click()

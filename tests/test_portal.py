@@ -314,6 +314,45 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn('data-dashboard-widget="professions"',html)
         self.assertNotIn('data-dashboard-widget="guild_activity"',html)
 
+    def test_dashboard_activity_uses_current_roster_and_configured_visibility(self):
+        from armory_v2 import record_equipment
+        from recipe_activity import record_snapshot
+
+        self.login()
+        now=int(time.time())
+        player=dict(id=42, name="Current Crafter", slug="current-crafter", classToken="MAGE", rank=3)
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance', visibility='private' WHERE id='g1'")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(now,json.dumps([player])))
+            db.execute("INSERT INTO recipe_game_catalog VALUES (12321,22797,18168,'engineering','Disk','Disk')")
+            for slug in ("current-crafter","former-member"):
+                record_equipment(db,"eu",slug,now-90,[dict(id=101,name="Old ring",quality=4,slotType="FINGER_1")])
+                record_equipment(db,"eu",slug,now-60,[dict(id=102,name="New ring",quality=4,slotType="FINGER_1"),
+                                                     dict(id=103,name="Previously unreported slot",quality=4,slotType="FINGER_2")])
+                profession=dict(profession={"id":202},known_recipes=[10])
+                record_snapshot(db,"eu",slug,now-90,{"primaries":[profession]})
+                record_snapshot(db,"eu",slug,now-60,{"primaries":[dict(profession,known_recipes=[10,12321])]})
+        html=self.c.get("/dashboard").text
+        self.assertIn('data-wow-item="102"',html)
+        self.assertIn('data-wow-item="18291"',html)
+        self.assertIn('/guild/character/Current%20Crafter',html)
+        self.assertNotIn('data-wow-item="101"',html)
+        self.assertNotIn('data-wow-item="103"',html)
+        self.assertNotIn("Former Member",html)
+        with connect() as db:
+            db.execute("UPDATE bnet_rosters SET fetched=%s WHERE guild_id='g1'",(now-43201,))
+        html=self.c.get("/dashboard").text
+        self.assertNotIn('data-wow-item="102"',html)
+        self.assertNotIn('data-wow-item="18291"',html)
+        with connect() as db:
+            db.execute("UPDATE bnet_rosters SET fetched=%s WHERE guild_id='g1'",(now,))
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','loot'),('g1','dashboard')")
+        html=self.c.get("/dashboard").text
+        self.assertNotIn('data-dashboard-widget="gear"',html)
+        self.assertNotIn('data-dashboard-widget="new_recipes"',html)
+        self.assertIn('data-dashboard-widget="professions"',html)
+
     def test_legendary_dashboard_media_with_legacy_and_forever_realm(self):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
@@ -380,7 +419,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="wrong")).status_code,400)
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,order=["calendar","unknown","calendar"],hidden=["shortcuts","unknown"],visibility="1",user_id=2)).status_code,303)
         with connect() as db:
-            self.assertEqual(layout.load(db,1),{"order":["calendar","characters","gear","professions","raid_activity","guild_activity","legendary"],"hidden":[]})
+            self.assertEqual(layout.load(db,1),{"order":["calendar","characters","gear","professions","new_recipes","raid_activity","guild_activity","legendary"],"hidden":[]})
             self.assertEqual(layout.load(db,2),layout.normalize({}))
             layout.migrate(db)
             self.assertEqual(layout.load(db,1)["hidden"],[])
