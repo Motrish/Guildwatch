@@ -96,8 +96,8 @@ def refresh_roster(connect,guild,testing=False,force=False):
         begin_raid_write(db)
         row=db.execute("SELECT slug,enabled,fetched,attempted FROM bnet_rosters WHERE guild_id=%s",(gid,)).fetchone()
         if not row or not row[1]:return "disabled"
-        if not force and now-row[2]<21600:return "fresh"
-        if now-row[3]<(60 if force else 900):return "cooldown"
+        if not force and 0<=now-row[2]<21600:return "fresh"
+        if 0<=now-row[3]<(60 if force else 900):return "cooldown"
         slug=guild_slug(row[0])
         if not slug:return "invalid"
         budget="armory-budget:"+str(now//60)
@@ -132,8 +132,9 @@ def refresh_roster(connect,guild,testing=False,force=False):
         log.warning("Blizzard roster refresh failed (%s)",type(exc).__name__)
         return "invalid" if isinstance(exc,ValueError) else "unavailable"
 def roster_snapshot(db,gid):
+    now=int(time.time())
     row=db.execute("SELECT fetched,payload FROM bnet_rosters WHERE guild_id=%s AND enabled=1",(gid,)).fetchone()
-    if not row or not row[0] or row[0]<=time.time()-7*86400:return None
+    if not row or not row[0] or not now-7*86400<row[0]<=now:return None
     return dict(exportedAt=row[0],characters=json.loads(row[1]))
 
 def cached_roster(db,gid):

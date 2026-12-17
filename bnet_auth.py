@@ -57,15 +57,16 @@ def new_user(db,subject,tag,admin=False):
 def matched_roster(db,gid,region,people,now=None):
     now=int(time.time()) if now is None else now
     row=db.execute("SELECT r.fetched,r.payload,g.realm FROM bnet_rosters r JOIN guilds g ON g.id=r.guild_id WHERE r.guild_id=%s AND r.enabled=1 AND g.approved=1",(gid,)).fetchone()
-    if not row or row[0]<=now-21600 or not row[2].startswith("Forever:"+region.upper()+":"):return []
+    if not row or not now-21600<row[0]<=now or not row[2].startswith("Forever:"+region.upper()+":"):return []
     ids={p["id"]:p["slug"] for p in people}
     return [p for p in json.loads(row[1]) if ids.get(p["id"])==p["slug"]]
 
 def auto_access(db,gid,uid):
     now=int(time.time())
     return db.execute("""SELECT a.rank FROM bnet_access a JOIN bnet_rosters r ON r.guild_id=a.guild_id
-        WHERE a.guild_id=%s AND a.user_id=%s AND a.expires>%s AND r.enabled=1 AND r.fetched>%s""",
-        (gid,uid,now,now-43200)).fetchone()
+        WHERE a.guild_id=%s AND a.user_id=%s AND a.expires>%s AND r.enabled=1
+        AND r.fetched>%s AND r.fetched<=%s""",
+        (gid,uid,now,now-43200,now)).fetchone()
 
 def sync_characters(db,uid,region,people,site_id=None):
     raid_write_lock(db)
@@ -122,7 +123,7 @@ def character_overview(db,uid,site_id=None):
           SELECT 1 FROM bnet_claims b WHERE b.guild_id=g.id AND b.user_id=%s)))""",(site_id,site_id,uid)).fetchall()
     roster_maps={}
     for gid,name,realm,enabled,fetched,payload in guilds:
-        if enabled and fetched and fetched>now-43200:
+        if enabled and fetched and now-43200<fetched<=now:
             roster_maps[gid]={(p["id"],p["slug"]):p for p in json.loads(payload)}
     proofs={(gid,region,cid):key for gid,region,cid,key in db.execute("""SELECT b.guild_id,b.region,b.character_id,b.character_key
         FROM bnet_claims b JOIN character_claims c ON c.guild_id=b.guild_id AND c.character_key=b.character_key AND c.user_id=b.user_id

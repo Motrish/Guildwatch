@@ -145,6 +145,17 @@ class GuildImportContract:
             db.execute("UPDATE bnet_rosters SET fetched=%s,payload=%s WHERE guild_id='g'",(int(time.time())-8*86400,json.dumps([self.member])))
             self.assertIsNone(roster_snapshot(db,"g"))
 
+    def test_future_cache_requires_a_new_authoritative_fetch(self):
+        with self.connect() as db:
+            future=int(time.time())+3600
+            db.execute("UPDATE bnet_rosters SET fetched=%s,attempted=%s,payload=%s WHERE guild_id='g'",
+                       (future,future,json.dumps([self.member])))
+            self.assertIsNone(roster_snapshot(db,"g"))
+        self.assertEqual(self.refresh(self.meta,self.roster),("imported",2))
+        with self.connect() as db:
+            self.assertEqual(roster_snapshot(db,"g")["characters"][0]["rank"],2)
+        self.assertEqual(self.refresh(),("fresh",0))
+
     def test_native_import_reconciles_recent_account_proof(self):
         verified=int(time.time())-300
         with self.connect() as db:
