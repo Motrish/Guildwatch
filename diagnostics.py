@@ -10,10 +10,6 @@ from discord_oauth import config as discord_config
 from warcraft_logs import config as wcl_config
 from armory_v2 import identity
 from security import audit
-from backup_status import read_backup_status, format_archive_size, format_duration, summarize_history
-from recovery_status import read_recovery_status, WINDOW as RECOVERY_WINDOW
-from external_backup_status import read_external_status
-from dr_status import read_dr_status
 
 COMPONENTS={"armory_worker","discord_gateway","discord_board","discord_news","discord_reminders","roster_manual","wcl_probe"}
 STATES={"ok","error","skipped","pending","imported","fresh","cooldown","budget","disabled","unconfigured","invalid","unavailable","changed","unsupported","testing","disconnected"}
@@ -112,27 +108,4 @@ def install(bp,app,connect,write_owner,read_owner):
             begin_consistent_read(db)
             read_owner(db,g.site_id,admin_only=True)
             data=collect(db,g.site_id)
-        data["backup"]=read_backup_status(data["now"])
-        data["backup"]["size_label"]=format_archive_size(data["backup"]["archive_bytes"])
-        data["backup_history"]=summarize_history(data["backup"], data["now"])
-        recovery=read_recovery_status(data["now"])
-        def display_recovery(row):
-            return dict(row, size_label=format_archive_size(row["archive_bytes"]),
-                        duration_label=format_duration(row["duration_ms"]))
-        recovery["last"]=display_recovery(recovery["last"]) if recovery["last"] else None
-        recovery["history"]=[display_recovery(row) for row in reversed(recovery["history"])]
-        recovery["total"]=len(recovery["history"])
-        recovery["successes"]=sum(row["status"]=="ok" for row in recovery["history"])
-        recovery["failures"]=recovery["total"]-recovery["successes"]
-        recovery["partial"]=bool(recovery["since"] and recovery["since"]>data["now"]-RECOVERY_WINDOW)
-        recovery["since"]=max(recovery["since"],data["now"]-RECOVERY_WINDOW) if recovery["since"] else 0
-        data["recovery"]=recovery
-        external=read_external_status(data["now"])
-        external["size_label"]=format_archive_size(external["archive_bytes"])
-        external["duration_label"]=format_duration(external["duration_ms"] if external["verified_at"] else None)
-        data["external_backup"]=external
-        dr=read_dr_status(data["now"])
-        dr["size_label"]=format_archive_size(dr["archive_bytes"])
-        dr["duration_label"]=format_duration(dr["duration_ms"] if dr["verified"] else None)
-        data["disaster_recovery"]=dr
         return render_template("portal.html",view="diagnostics",diag=data)
