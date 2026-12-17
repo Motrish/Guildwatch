@@ -129,27 +129,14 @@ Implemented preparation:
   separately approved signed deployment. An activated policy is a runtime
   change, not the same as making the code available.
 
-## 4. Backup, rehearsal and rollout
+## 4. Rehearsal and rollout
 
-Follow [OPERATIONS](OPERATIONS.md) and [POSTGRESQL](POSTGRESQL.md). Verify
-target-host backup/recovery status and actual restoration on an isolated
-environment. Repository fixture CI is not evidence that a specific host's
-backup is restorable. Before the approved cutover quiesce all writes and
-coordinate the signed updater; make a fresh verified pre-activation archive
-and protect the matching secrets, .env, assets, Compose and proxy config.
-For the database-only rehearsal, the documented commands are:
-
-```bash
-install -d -m 0700 /var/backups/guildwatch
-archive=$(bash scripts/backup-postgres.sh /var/backups/guildwatch) || exit 1
-bash scripts/rehearse-postgres-restore.sh "$archive" || exit 1
-```
-
-Run only on the correct host/project, with sufficient disk space and approved
-operational window. The rehearsal restores into a disposable isolated container;
-it does not restore production. Rehearse the full application with matching
-configuration and isolated credentials/network, not a clone connected to
-production Discord or OAuth endpoints. Keep encrypted off-host copies.
+Guildwatch's integrated backup/DR system has been retired. This does not
+authorize rank activation or weaken its gates. A separately reviewed
+operator recovery/forward-repair plan, target-host evidence and an isolated
+rehearsal of the exact matrix and rollback remain prerequisites. If that
+evidence is unavailable, activation remains NO-GO. Never use live credentials
+or production data for unapproved testing.
 
 At the later authorized cutover, use the reviewed matrix and confirmation in
 the actual GUI, not direct SQL or ad hoc database calls. Verify representative
@@ -177,15 +164,12 @@ For the first activation the rollback is a deny-all rank policy, not a return
 to legacy; for later edits it restores the prior rank policy with new ranks
 denied. It consumes the single previous-policy snapshot and advances the
 revision. Both mutation routes remain locked pending a separately authorized
-release and target-host rehearsal. If emergency recovery is necessary before the rollback route is separately authorized, stop affected
-external publishing, isolate affected access, preserve a current forensic/repair
-backup and follow an explicitly approved restore plan. Restore the verified
-pre-activation archive into a NEW isolated project first with matching version,
-secrets and config; validate before switching. Full database restoration may
-lose every write since the backup, including revocations and security changes.
-Reconcile those changes and invalidate/revoke affected sessions, links and
-delegations before exposing a restored instance. Never restore blindly over the
-live volume. Historical Discord messages and external caches cannot be undone.
+release and target-host rehearsal. If emergency recovery is necessary before the rollback route is separately
+authorized, stop affected external publishing, isolate affected access and
+preserve evidence. Use an explicitly approved scoped forward repair plan;
+do not reset revisions, delete data or re-enable legacy grants. Reconcile
+sessions, links and delegations before reopening access. Historical Discord
+messages and external caches cannot be undone.
 
 **GO/NO-GO:** NO-GO until software gates, exact-matrix review, target-host
 preflight, recovery rehearsal, external-publication decision and explicit
