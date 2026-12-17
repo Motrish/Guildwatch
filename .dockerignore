@@ -3,6 +3,7 @@
 !requirements-cache.txt
 !*.py
 !translations.json
+!recipe_endgame_catalog.json
 !templates/
 !templates/**
 !static/
