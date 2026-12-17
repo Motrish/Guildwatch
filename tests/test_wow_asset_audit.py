@@ -34,3 +34,34 @@ class PublicAssetAuditTests(unittest.TestCase):
             self.assertEqual(audit.probe_image("https://example.invalid/a.png")["status"],"rejected")
             read.assert_not_called()
             self.assertEqual(audit.probe_image(audit.ICON_ROOT+"inv_staff_13.jpg")["status"],"error")
+
+    def test_tracker_evidence_covers_every_signed_route_and_detects_drift(self):
+        rows = [{"item_id": 7191, "status": "metadata", "icon": "inv_misc_gear_03"},
+                {"item_id": 8170, "status": "metadata", "icon": "inv_staff_13"},
+                {"item_id": 266143, "status": "metadata", "icon": ""}]
+        good = audit.named_icon_sources("inv_misc_gear_03")[0]
+        bad = audit.named_icon_sources(audit.TRACKER_ITEM_ICON_NAMES[8170])[0]
+        images = [{"url": good, "status": "raster", "identity": "unverified"},
+                  {"url": bad, "status": "raster", "identity": "matches_questionmark_reference"},
+                  {"url": audit.FOREVER_HEXXED_ART, "status": "raster", "identity": "unverified"}]
+        report = {(r["kind"], r["id"]): r for r in audit.tracker_media_evidence(rows, images)}
+        self.assertEqual(len(report), 42)
+        self.assertTrue(all(r["sources"] and all(audit.allowed_source(u) for u in r["sources"])
+                            for r in report.values()))
+        self.assertEqual(report["item", 7191]["evidence"], "metadata_match")
+        self.assertEqual(report["item", 7191]["available_sources"], [good])
+        self.assertEqual(report["item", 8170]["evidence"], "metadata_mismatch")
+        self.assertFalse(report["item", 8170]["available_sources"])
+        self.assertEqual(report["item", 266143]["evidence"], "fixed_reference_metadata_missing")
+        self.assertEqual(report["item", 266143]["available_sources"], [audit.FOREVER_HEXXED_ART])
+        self.assertTrue(all(r["semantic_identity"] == "unverified" for r in report.values()))
+
+    def test_public_role_icons_and_aux_catalog(self):
+        manifest = audit.manifest()
+        for i in audit.ROLE_EMOJI_IDS.values():
+            for size in (64, 128):
+                self.assertIn(f"https://cdn.discordapp.com/emojis/{i}.png?size={size}", manifest)
+        with patch.object(audit, "read_public", return_value=(b'[{"id":123,"name":"Quest"}]', 200, "application/json")):
+            self.assertEqual(audit.probe_aux_catalog("quests")["rows"], 1)
+        with patch.object(audit, "read_public", return_value=(b'{"recipes":[]}', 200, "application/json")):
+            self.assertEqual(audit.probe_aux_catalog("recipes")["status"], "error")

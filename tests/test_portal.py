@@ -449,7 +449,7 @@ class PortalTest(unittest.TestCase):
     def test_asset_original_fallback_chain(self):
         import io
         from PIL import Image
-        from local_assets import FOREVER_STAFF_ART,FOREVER_HOPE_ART,allowed_source,named_icon_sources
+        from local_assets import FOREVER_STAFF_ART,FOREVER_HOPE_ART,FOREVER_COMMUNE_ART,allowed_source,named_icon_sources
         from armory_ui import clean_icon
         directory=tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -490,12 +490,68 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(response.data,raw)
             response.close()
             fetch.assert_not_called()
-            for path,expected in ((spell,named_icon_sources("ability_druid_focusedgrowth")[0]),(item,named_icon_sources("inv_ingot_02")[0]),(hope,FOREVER_HOPE_ART)):
+            for path,expected in ((spell,FOREVER_COMMUNE_ART),(item,named_icon_sources("inv_ingot_02")[0]),(hope,FOREVER_HOPE_ART)):
                 fetch.reset_mock()
                 response=self.c.get(path)
                 self.assertEqual(response.mimetype,"image/png")
                 response.close()
                 fetch.assert_called_once_with(expected)
+
+    def test_tracker_originals_without_blizzard_or_catalog_metadata(self):
+        import io
+        from PIL import Image
+        from quest_tracker import (TALDRAMIR_MEDIA,VESSELS,LATER_STAGES,
+                                   TRACKER_ITEM_ICON_NAMES)
+        from armory_ui import SPELL_ICON_NAMES,STAFF_ITEM_IDS
+        from local_assets import (FOREVER_STAFF_ART,FOREVER_HOPE_ART,
+                                  FOREVER_HEXXED_ART,FOREVER_COMMUNE_ART,
+                                  allowed_source,named_icon_sources)
+        media=set(TALDRAMIR_MEDIA.values())|{("item",266153),("item",266436)}
+        media.update((kind,id) for _,kind,id in LATER_STAGES)
+        for _,id,_,_,letter,materials in VESSELS:
+            media.update((("item",id),("item",letter)))
+            media.update(("item",mid) for mid,_,_ in materials)
+        fixed={**{("item",id):FOREVER_STAFF_ART for id in STAFF_ITEM_IDS},
+               ("item",271789):FOREVER_HOPE_ART,("item",266143):FOREVER_HEXXED_ART,
+               ("spell",1279507):FOREVER_COMMUNE_ART}
+        sources={}
+        for kind,id in media:
+            names=TRACKER_ITEM_ICON_NAMES if kind=="item" else SPELL_ICON_NAMES
+            candidates=named_icon_sources(names.get(id))
+            self.assertTrue((kind,id) in fixed or candidates,(kind,id))
+            sources[kind,id]=fixed.get((kind,id)) or candidates[0]
+            self.assertTrue(allowed_source(sources[kind,id]))
+        self.assertEqual(len(media),42)
+        self.assertFalse(allowed_source(FOREVER_HEXXED_ART.replace("5931420","5931421")))
+        self.assertFalse(allowed_source(FOREVER_COMMUNE_ART+"?arbitrary=1"))
+        with app.test_request_context("/"):
+            app.preprocess_request()
+            context={}
+            app.update_template_context(context)
+            urls={key:context["armory_asset_url"]("Forever:EU:PvE:Alliance",*key)
+                  for key in media}
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        cache=Path(directory.name)/"web-assets"
+        stream=io.BytesIO()
+        Image.new("RGB",(4,4),(22,55,77)).save(stream,format="PNG")
+        raw=stream.getvalue()
+        with patch("local_assets.cache_dir",return_value=cache),patch("local_assets._failed",{}),patch("armory_ui.static_data",return_value=None),patch("local_assets.fetch_image",return_value=raw) as fetch,patch.dict(app.config,TESTING=False):
+            for key,source in sorted(sources.items()):
+                with self.subTest(media=key):
+                    response=self.c.get(urls[key])
+                    self.assertEqual(response.status_code,200)
+                    self.assertEqual(response.mimetype,"image/png")
+                    self.assertEqual(response.data,raw)
+                    self.assertNotEqual(response.headers.get("X-Guildwatch-Asset"),"fallback")
+                    response.close()
+            self.assertEqual({call.args[0] for call in fetch.call_args_list},set(sources.values()))
+            fetch.reset_mock()
+            for url in urls.values():
+                response=self.c.get(url)
+                self.assertEqual(response.data,raw)
+                response.close()
+            fetch.assert_not_called()
 
     def test_all_known_named_asset_routes_deliver_raster(self):
         import io

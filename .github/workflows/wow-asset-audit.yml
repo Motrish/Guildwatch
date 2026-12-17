@@ -5,11 +5,23 @@ on:
     paths:
       - scripts/audit-wow-assets.py
       - .github/workflows/wow-asset-audit.yml
+      - local_assets.py
+      - armory_ui.py
+      - quest_tracker.py
+      - wow_assets.py
+      - characters.py
+      - recipe_assets.py
   push:
     branches: [main]
     paths:
       - scripts/audit-wow-assets.py
       - .github/workflows/wow-asset-audit.yml
+      - local_assets.py
+      - armory_ui.py
+      - quest_tracker.py
+      - wow_assets.py
+      - characters.py
+      - recipe_assets.py
 permissions:
   contents: read
 jobs:
