@@ -1,4 +1,5 @@
 {
+  "Notfall-Rollback ohne aktuellen Rangnachweis: Alle Rangrechte werden verweigert, auch nach erneutem Roster-Import. Die Vorschau zeigt nur aktuell nachweisbare Rechte.": "Emergency rollback without current rank proof: All rank grants are denied, even after a roster refresh. The preview shows only currently provable rights.",
   "Startseite": "Home",
   "Gilden entdecken": "Discover guilds",
   "Meine Gilden": "My guilds",
