@@ -15,7 +15,7 @@
 <details class="tracker-expander" open>
 <summary class="panel tracker-banner">
 <div class="tracker-heading">{% if legendary %}{{original_icon('item',266153)}}{% else %}{{tracker_icon(icon)}}{% endif %}<div><h2>{{title}}</h2><span class="muted">{{('Legendäre Questreihe' if legendary else 'Raidzugang')|ui}}</span></div></div>
-<div class="tracker-banner-progress"><span class="muted">{% if t.known or t.done %}{{t.done}} / {{t.total}} {{'nachgewiesene Schritte'|ui}}{% else %}{{'Questdaten fehlen oder sind unvollständig.'|ui}}{% endif %}</span>{% if t.finished %}<strong class="tracker-access-confirmed tracker-complete">✓ {{'Zugangsquest abgeschlossen'|ui}}</strong>{% else %}<div class="tracker-meter">{{bar(t)}}<strong>{{t.percent ~ ' %' if t.percent is not none else ('Unbekannt'|ui)}}</strong></div>{% endif %}</div>
+<div class="tracker-banner-progress"><span class="muted">{% if t.known or t.done %}{{t.done}} / {{t.total}} {{'nachgewiesene Schritte'|ui}}{% else %}{{'Questdaten fehlen oder sind unvollständig.'|ui}}{% endif %}</span>{% if t.finished %}<strong class="tracker-access-confirmed tracker-complete">✓ {{'Zugangsquest abgeschlossen'|ui}}</strong>{% else %}<div class="tracker-meter">{{bar(t)}}<strong>{% if t.provisional and t.percent is not none %}{{t.done}} / {{t.total}}{% else %}{{t.percent ~ ' %' if t.percent is not none else ('Unbekannt'|ui)}}{% endif %}</strong></div>{% endif %}</div>
 <span class="tracker-chevron" aria-hidden="true">⌄</span>
 </summary>
 <section class="panel tracker-path-panel">
@@ -93,7 +93,7 @@
 <div class="tracker-heading">{{original_icon('item',id)}}<div><h3><a href="https://www.wowhead.com/forever/item={{id}}" target="_blank" rel="noopener noreferrer">{{name}}</a></h3><small class="muted">{{profession|wow}}</small></div></div>
 <div class="tracker-detail-row">{{tracker_item(letter,'Letter of Recommendation')}}<a href="https://www.wowhead.com/forever/quest={{quest}}" target="_blank" rel="noopener noreferrer">#{{quest}} ↗</a></div>
 {% for mid,mname,quantity in materials %}<div class="tracker-material-line">{{tracker_item(mid,mname)}}<strong>× {{quantity}}</strong></div>{% endfor %}
-{% if profession=='Alchemy' %}<div class="tracker-crafter-quests">{% for qid,qname in t.crafter_quests %}<a href="https://www.wowhead.com/forever/quest={{qid}}" target="_blank" rel="noopener noreferrer">{{qname}} · #{{qid}}</a>{% endfor %}</div>{% endif %}
+{% if profession in t.crafter_references %}<div class="tracker-crafter-quests">{% for qid,qname in t.crafter_references[profession] %}<a href="https://www.wowhead.com/forever/quest={{qid}}" target="_blank" rel="noopener noreferrer">{{qname}} · #{{qid}}</a>{% endfor %}</div>{% endif %}
 </article>
 {% endfor %}
 </div>

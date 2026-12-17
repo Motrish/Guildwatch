@@ -18,8 +18,8 @@ HORDE = (
     ((4974,), "For The Horde!"), ((6566,), "What the Wind Carries"),
     ((6567,), "The Champion of the Horde"), ((6568,), "The Testament of Rexxar"),
     ((6569,), "Oculus Illusions"), ((6570,), "Emberstrife"),
-    ((6582,), "The Test of Skulls, Chronalis"), ((6583,), "The Test of Skulls, Scryer"),
-    ((6584,), "The Test of Skulls, Somnus"), ((6585,), "The Test of Skulls, Axtroz"),
+    ((6582,), "The Test of Skulls, Scryer"), ((6583,), "The Test of Skulls, Somnus"),
+    ((6584,), "The Test of Skulls, Chronalis"), ((6585,), "The Test of Skulls, Axtroz"),
     ((6601,), "Ascension..."), ((6602,), "Blood of the Black Dragon Champion"),
 )
 # Parallel branches are independent. This is a confirmed subset, not the entire legendary.
@@ -59,6 +59,8 @@ VESSELS = (
 )
 # Additional confirmed quest IDs in the independent Alchemy branch.
 CRAFTER_QUESTS = ((95356,"Letter of Recommendation: Alchemy"),(95035,"Where the Water Runs Green"))
+# Confirmed database reference, not a mandatory personal completion flag.
+CRAFTER_REFERENCES = {"Alchemy": CRAFTER_QUESTS, "Tailoring": ((95361,"Letter of Recommendation: Tailoring"),)}
 # Future stages have documented item/spell IDs, but no verified completion
 # quest IDs. Never feed these IDs into the quest completion matcher.
 LATER_STAGES = (
@@ -98,12 +100,14 @@ def ids(records):
     return {r["id"] for r in records if isinstance(r, dict) and type(r.get("id")) is int and r["id"] > 0}
 
 def progress(steps, completed=None, active=None, *, terminal=False, provisional=False):
-    data = completed.get("data", {}) if completed else {}
+    data = completed.get("data", {}) if isinstance(completed, dict) else {}
+    data = data if isinstance(data, dict) else {}
     records = data.get("records")
     done = ids(records)
     # A truncated or malformed response is positive evidence only, not negative evidence.
     known = isinstance(records, list) and type(data.get("total")) is int and data["total"] == len(records) == len(done)
-    active_ids = ids(active.get("data", {}).get("active_records")) if active else set()
+    active_data = active.get("data", {}) if isinstance(active, dict) else {}
+    active_ids = ids(active_data.get("active_records")) if isinstance(active_data, dict) else set()
     finished = bool(terminal and steps and done.intersection(steps[-1][0]))
     rows = []
     for qids, name in steps:
@@ -115,7 +119,7 @@ def progress(steps, completed=None, active=None, *, terminal=False, provisional=
     # Do not mark individual prerequisites complete without evidence.
     return dict(steps=rows,done=count,total=len(rows),known=known,finished=finished,
                 percent=round(100*count/len(rows)) if rows and (known or count) else None,
-                provisional=provisional,stamp=completed.get("stamp") if completed else None)
+                provisional=provisional,stamp=completed.get("stamp") if isinstance(completed, dict) else None)
 
 def attunement(realm, completed=None, active=None):
     faction = realm.rsplit(":", 1)[-1].casefold()
@@ -128,6 +132,7 @@ def legendary(completed=None, active=None):
         step["media_kind"], step["media_id"] = TALDRAMIR_MEDIA[step["id"]]
     result["vessels"] = VESSELS
     result["crafter_quests"] = CRAFTER_QUESTS
+    result["crafter_references"] = CRAFTER_REFERENCES
     result["later_stages"] = LATER_STAGES
     result["leaf_requirement"] = (266436, "Undying Leaf", 25)
     return result
