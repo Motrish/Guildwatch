@@ -26,10 +26,17 @@ class RecipeActivityTests(unittest.TestCase):
         from collections import Counter
         entries = load_catalog()
         self.assertEqual(Counter(e["source_kind"] for e in entries.values()),
-                         {"raid_drop":24,"reputation":72,"quest":10,"dungeon_drop":17,"world_drop":5})
-        tiers = [e for e in entries.values() if e["source_kind"] == "reputation"]
+                         {"raid_drop":24,"reputation":108,"quest":10,"dungeon_drop":17,"world_drop":5})
+        tiers = [e for e in entries.values() if e["source_kind"] == "reputation" and not e["source"].startswith("Merchant\u0027s Favor")]
         self.assertEqual(Counter(e["profession"] for e in tiers),
                          {"blacksmithing":20,"leatherworking":36,"tailoring":16})
+        merchants = [e for e in entries.values() if e["source"].startswith("Merchant\u0027s Favor")]
+        self.assertEqual(len(merchants),36)
+        self.assertTrue(all(275 <= e["skill"] <= 300 for e in merchants))
+        self.assertEqual((entries[1250800]["recipe_id"],entries[1250800]["item_id"]),(54558,250387))
+        self.assertEqual((entries[1328948]["recipe_id"],entries[1328948]["item_id"],entries[1328948]["product_id"]),(59890,289560,None))
+        self.assertNotIn(1266925,entries)
+        self.assertNotIn(1213626,entries)
         enchant = entries[1219577]
         self.assertEqual((enchant["recipe_id"],enchant["item_id"],enchant["product_id"]),(51801,274391,None))
         row=(51801,1219577,0,"enchanting")

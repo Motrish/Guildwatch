@@ -1,8 +1,8 @@
 {
-  "version": 5,
+  "version": 6,
   "game": "forever",
   "verified_on": "2026-12-17",
-  "scope": "Verified currently documented Barrow Deeps and Hyjal Summit trash recipes, Guardians of Hyjal profession quest rewards, crafted Tier 1 vendor recipes, five classic-origin flasks verified in Forever, Tier 3 camp workstations, and selected high-value dungeon/outdoor drops. Other sources remain excluded until independently verified.",
+  "scope": "Verified currently documented Barrow Deeps and Hyjal Summit trash recipes, Guardians of Hyjal profession quest rewards, crafted Tier 1 vendor recipes, five classic-origin flasks verified in Forever, Tier 3 camp workstations, and selected high-value dungeon/outdoor drops. Other sources remain excluded until independently verified. Includes independently documented Merchant's Favor endgame recipes requiring skill 275–300 and Honored reputation. Ambiguous teaching item or unconfirmed availability is excluded.",
   "id_note": "Recipe IDs are sourced from the live public Umbral Market Forever API, which documents them as Blizzard profession API IDs. A real authenticated Blizzard character response has not yet been inspected. The runtime validates the cached exact recipe/spell/product/profession tuple. Null product means a direct enchant and is represented in the existing SQL cache as 0.",
   "credit": "Data by Umbral Market — https://umbralmarket.com/forever",
   "recipes": [
@@ -22,6 +22,142 @@
         "https://www.zockify.com/forever/professions/alchemy/recipes/",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
         "https://wowforever.be/news/every-tier-3-blueprint-and-where-it-drops/"
+      ]
+    },
+    {
+      "spell_id": 1250777,
+      "recipe_id": 54535,
+      "item_id": 250364,
+      "product_id": 250328,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 275,
+      "name": "Recipe: Elixir of Cunning",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1250799,
+      "recipe_id": 54557,
+      "item_id": 250386,
+      "product_id": 250350,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 275,
+      "name": "Recipe: Elixir of Ferocity",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1250792,
+      "recipe_id": 54550,
+      "item_id": 250379,
+      "product_id": 250343,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 285,
+      "name": "Recipe: Elixir of Nature Power",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1250787,
+      "recipe_id": 54545,
+      "item_id": 250374,
+      "product_id": 250338,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 275,
+      "name": "Recipe: Elixir of Sages",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1250800,
+      "recipe_id": 54558,
+      "item_id": 250387,
+      "product_id": 250351,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 300,
+      "name": "Recipe: Elixir of the Grizzly",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1250786,
+      "recipe_id": 54544,
+      "item_id": 250373,
+      "product_id": 250337,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 280,
+      "name": "Recipe: Elixir of the Owl",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1250797,
+      "recipe_id": 54555,
+      "item_id": 250384,
+      "product_id": 250348,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 275,
+      "name": "Recipe: Elixir of the Whale",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1250785,
+      "recipe_id": 54543,
+      "item_id": 250372,
+      "product_id": 250336,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 285,
+      "name": "Recipe: Elixir of Wicked Regeneration",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
       ]
     },
     {
@@ -193,6 +329,91 @@
       ]
     },
     {
+      "spell_id": 1251740,
+      "recipe_id": 54666,
+      "item_id": 250987,
+      "product_id": 250943,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 290,
+      "name": "Recipe: Major Frenzy Potion",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1251747,
+      "recipe_id": 54672,
+      "item_id": 250993,
+      "product_id": 250949,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 280,
+      "name": "Recipe: Major Mender's Potion",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1251734,
+      "recipe_id": 54660,
+      "item_id": 250981,
+      "product_id": 250937,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 285,
+      "name": "Recipe: Major Spellblasting Potion",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1251752,
+      "recipe_id": 54677,
+      "item_id": 250998,
+      "product_id": 250954,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 280,
+      "name": "Recipe: Potion of Elemental Purging",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1251748,
+      "recipe_id": 54673,
+      "item_id": 250994,
+      "product_id": 250950,
+      "profession_id": 171,
+      "profession": "alchemy",
+      "skill": 275,
+      "name": "Recipe: Potion of Venomous Blood",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
       "spell_id": 1263073,
       "recipe_id": 57032,
       "item_id": 273113,
@@ -222,6 +443,57 @@
       "evidence": [
         "https://wowfdb.com/zones/barrow-deeps/loot/",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1252344,
+      "recipe_id": 54807,
+      "item_id": 251447,
+      "product_id": 250595,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Enriched Thorium Breastplate",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1252346,
+      "recipe_id": 54809,
+      "item_id": 251449,
+      "product_id": 250597,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Enriched Thorium Helm",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1252345,
+      "recipe_id": 54808,
+      "item_id": 251448,
+      "product_id": 250596,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Enriched Thorium Leggings",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
       ]
     },
     {
@@ -647,6 +919,23 @@
       ]
     },
     {
+      "spell_id": 1252368,
+      "recipe_id": 54831,
+      "item_id": 251471,
+      "product_id": 250619,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "skill": 300,
+      "name": "Plans: Legionite Glaive",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
       "spell_id": 1292981,
       "recipe_id": 58344,
       "item_id": 274012,
@@ -833,6 +1122,176 @@
       ]
     },
     {
+      "spell_id": 1248650,
+      "recipe_id": 54447,
+      "item_id": 249537,
+      "product_id": 249385,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 275,
+      "name": "Formula: Brilliant Wand",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1248636,
+      "recipe_id": 54442,
+      "item_id": 249526,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant 2H Weapon - Mighty Healing Power",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1248607,
+      "recipe_id": 54441,
+      "item_id": 249525,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant 2H Weapon - Mighty Spell Power",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1219580,
+      "recipe_id": 51804,
+      "item_id": 274394,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant 2H Weapon - Spellblasting",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1328948,
+      "recipe_id": 59890,
+      "item_id": 289560,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 280,
+      "name": "Formula: Enchant Boots - Speed",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1220624,
+      "recipe_id": 51807,
+      "item_id": 274401,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant Bracer - Greater Spellpower",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1248665,
+      "recipe_id": 54449,
+      "item_id": 249539,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant Bracer - Superior Deflection",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1248661,
+      "recipe_id": 54448,
+      "item_id": 249538,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant Bracer - Superior Intellect",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1219587,
+      "recipe_id": 51809,
+      "item_id": 274399,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant Cloak - Agility",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1248645,
+      "recipe_id": 54446,
+      "item_id": 249535,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant Gloves - Natural Power",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
       "spell_id": 1219578,
       "recipe_id": 51802,
       "item_id": 274392,
@@ -870,6 +1329,23 @@
       "evidence": [
         "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1219579,
+      "recipe_id": 51803,
+      "item_id": 274393,
+      "product_id": null,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Enchant Off Hand - Wisdom",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
       ]
     },
     {
@@ -930,6 +1406,23 @@
       ]
     },
     {
+      "spell_id": 1249128,
+      "recipe_id": 54443,
+      "item_id": 249529,
+      "product_id": 220606,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Idol of the Dream",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
       "spell_id": 1306525,
       "recipe_id": 58882,
       "item_id": 279300,
@@ -944,6 +1437,23 @@
         "https://wowfdb.com/zones/barrow-deeps/loot/",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de",
         "https://wowfdb.com/zones/hyjal-summit/loot/"
+      ]
+    },
+    {
+      "spell_id": 1249152,
+      "recipe_id": 54444,
+      "item_id": 249530,
+      "product_id": 228175,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Libram of Holy Alacrity",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
       ]
     },
     {
@@ -977,6 +1487,23 @@
       "evidence": [
         "https://wowfdb.com/zones/barrow-deeps/loot/",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1249154,
+      "recipe_id": 54445,
+      "item_id": 249532,
+      "product_id": 228176,
+      "profession_id": 333,
+      "profession": "enchanting",
+      "skill": 300,
+      "name": "Formula: Totem of Thunder",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
       ]
     },
     {
@@ -1034,6 +1561,23 @@
       ]
     },
     {
+      "spell_id": 1266937,
+      "recipe_id": 56789,
+      "item_id": 264234,
+      "product_id": 260824,
+      "profession_id": 202,
+      "profession": "engineering",
+      "skill": 300,
+      "name": "Schematic: Gnomish Poultryizer",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
       "spell_id": 1306547,
       "recipe_id": 58904,
       "item_id": 279322,
@@ -1063,6 +1607,40 @@
       "evidence": [
         "https://wowfdb.com/zones/barrow-deeps/loot/",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1317961,
+      "recipe_id": 59488,
+      "item_id": 285288,
+      "product_id": 285278,
+      "profession_id": 202,
+      "profession": "engineering",
+      "skill": 285,
+      "name": "Schematic: Satchel of Dark Iron Bombs",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1266940,
+      "recipe_id": 56792,
+      "item_id": 264237,
+      "product_id": 260827,
+      "profession_id": 202,
+      "profession": "engineering",
+      "skill": 300,
+      "name": "Schematic: Stealthman 52",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
       ]
     },
     {
@@ -1107,6 +1685,40 @@
       "evidence": [
         "https://www.wowhead.com/forever/de/guide/reputation/guardians-of-hyjal-quests-quartermaster-rewards",
         "https://umbralmarket.com/api/forever/v1/recipes?loc=de"
+      ]
+    },
+    {
+      "spell_id": 1266938,
+      "recipe_id": 56790,
+      "item_id": 264235,
+      "product_id": 260825,
+      "profession_id": 202,
+      "profession": "engineering",
+      "skill": 300,
+      "name": "Schematic: Ultralight Goblin Glider",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "spell_id": 1266935,
+      "recipe_id": 56787,
+      "item_id": 264232,
+      "product_id": 260822,
+      "profession_id": 202,
+      "profession": "engineering",
+      "skill": 300,
+      "name": "Schematic: Ultrasafe Rechargeable Battery",
+      "source_kind": "reputation",
+      "source": "Merchant's Favor — Azeroth Commerce Authority / Durotar Supply and Logistics (Honored)",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
       ]
     },
     {
@@ -2581,6 +3193,63 @@
       "evidence": [
         "https://forevermastery.com/en/recipes/16729-lionheart-helm",
         "https://www.wowhead.com/forever/item=12717/plans-lionheart-helm"
+      ]
+    },
+    {
+      "recipe_id": 56777,
+      "item_id": 264222,
+      "spell_id": 1266925,
+      "product_id": 260812,
+      "name": "Schematic: Loot-A-Rang",
+      "reason": "Vendor listings conflict with a report that it is no longer available and the observed GuildLoot stock omits it; require current in-game proof.",
+      "evidence": [
+        "https://www.wowhead.com/forever/item%3D264222/schematic-loot-a-rang",
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/"
+      ]
+    },
+    {
+      "recipe_id": 51697,
+      "spell_id": 1213626,
+      "name": "Formula: Enchant Gloves - Arcane Power",
+      "candidate_item_ids": [
+        233999,
+        249534
+      ],
+      "reason": "Two teaching items in the live API; require vendor item ID confirmation before choosing icon/item identity.",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "recipe_id": 51696,
+      "spell_id": 1213622,
+      "name": "Formula: Enchant Gloves - Holy Power",
+      "candidate_item_ids": [
+        233998,
+        249536
+      ],
+      "reason": "Two teaching items in the live API; require vendor item ID confirmation before choosing icon/item identity.",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
+      ]
+    },
+    {
+      "recipe_id": 54452,
+      "spell_id": 1248640,
+      "name": "Formula: Enchant Gloves - Superior Strength",
+      "candidate_item_ids": [
+        249533,
+        274398
+      ],
+      "reason": "Two teaching items in the live API; require vendor item ID confirmation before choosing icon/item identity.",
+      "evidence": [
+        "https://guildloot.de/en/forever/guide/azeroth-commerce-authority/",
+        "https://metammo.com/wow-forever/merchants-favor",
+        "https://umbralmarket.com/api/forever/v1/recipes?loc=en"
       ]
     }
   ]
