@@ -74,7 +74,7 @@ from wow_assets import ICON_ROOT, CLASS_ICONS, PROF_ICONS
 from characters import SPEC_ICONS
 from armory_ui import SPEC_ART
 # Exercise signed media URLs using local fixture art; no network or Blizzard credentials.
-media_ids=set(TALDRAMIR_MEDIA.values())|{("item",266153),("item",266436)}
+media_ids=set(TALDRAMIR_MEDIA.values())|{("item",266153),("item",266436),("item",18291)}
 media_ids.update((kind,id) for _,kind,id in LATER_STAGES)
 for _,id,_,_,letter,materials in VESSELS:
     media_ids.update((("item",id),("item",letter)))
@@ -609,7 +609,9 @@ try:
             page.set_viewport_size({"width":width,"height":812})
             assert page.goto(origin+"/dashboard").ok
             assert recipe_widget.get_by_role("heading",name=title).count()==1
-            assert recipe_widget.locator('[data-wow-item="18291"] img').get_attribute("src").startswith("/")
+            recipe_icon=recipe_widget.locator('[data-wow-item="18291"] img')
+            assert recipe_icon.get_attribute("src").startswith("/assets/armory/eu/item/18291/")
+            assert recipe_icon.evaluate("async image => { await image.decode(); return image.naturalWidth; }")==56
             assert recipe_widget.get_by_role("link",name="VeryLongMainCharacterName Example").get_attribute("href").startswith("/guild/")
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             if visual_dir:recipe_widget.screenshot(path=str(Path(visual_dir)/f"dashboard-recipe-{language}-{width}.png"))

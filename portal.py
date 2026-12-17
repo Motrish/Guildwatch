@@ -940,7 +940,8 @@ def install(app, connect):
                                widget_labels=dashboard_layout.REGISTRY,visible_widgets=visible,
                                upcoming=upcoming,guilds=gs,member_guilds=member_guilds,
                                main_character=main if "characters" in visible else None,dashboard_characters=people,
-                               dashboard_stats=stats,can_join=can_join,legendary_dashboard=legendary)
+                               dashboard_stats=stats,dashboard_realm=site_guild["realm"] if site_guild else "",
+                               can_join=can_join,legendary_dashboard=legendary)
     @bp.post("/guilds")
     def create_guild():
         require_login()

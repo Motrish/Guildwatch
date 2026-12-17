@@ -336,6 +336,7 @@ class PortalTest(unittest.TestCase):
         html=self.c.get("/dashboard").text
         self.assertIn('data-wow-item="102"',html)
         self.assertIn('data-wow-item="18291"',html)
+        self.assertRegex(html,r'src="/assets/armory/eu/item/18291/[a-f0-9]{64}"')
         self.assertIn('/guild/character/Current%20Crafter',html)
         self.assertNotIn('data-wow-item="101"',html)
         self.assertNotIn('data-wow-item="103"',html)
