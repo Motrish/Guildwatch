@@ -124,7 +124,7 @@ def inventory(db):
             reminder_opt_ins=scalar("SELECT count(*) FROM discord_dm_preferences WHERE guild_id=%s AND enabled=1",(gid,))),
         blockers=blockers, activation_authorized=False,
         scope="stored_matrix" if revision else "initial_template_only",
-        note="Inventory only; live authentication, approved final matrix, external publishing decision, backup and rollback remain separate gates.")
+        note="Inventory only; live authentication, approved final matrix, external publishing decision, independently reviewed recovery and rollback remain separate gates.")
 
 
 def main():

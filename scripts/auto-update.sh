@@ -20,11 +20,9 @@ for parent in p.parents:
             or (info.st_mode & 0o022 and not (info.st_uid==0 and info.st_mode & stat.S_ISVTX))):
         raise SystemExit("Unsafe updater state ancestor")
 p.mkdir(mode=0o700,exist_ok=True)
-for path in (p,p/"backups"):
-    path.mkdir(mode=0o700,exist_ok=True)
-    info=path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o077:
-        raise SystemExit("Unsafe updater state directory")
+info=p.lstat()
+if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o077:
+    raise SystemExit("Unsafe updater state directory")
 for name in ("lock","failed","update-public.pem"):
     try:
         info=(p/name).lstat()
@@ -90,7 +88,7 @@ fi
 if ! openssl dgst -sha256 -verify "$key" -signature "$signature_dir/server.sig" "$signature_dir/manifest" >/dev/null; then
   die "Invalid release approval signature."
 fi
-# Host backups/rehearsals must not silently target another Docker daemon.
+# Deployment must not silently target another Docker daemon.
 if [[ -n "${DOCKER_HOST:-}" || ( -n "${DOCKER_CONTEXT:-}" && "$DOCKER_CONTEXT" != default ) || "$(docker context show 2>/dev/null)" != default ]]; then
     echo 'Nonlocal Docker context refused' >&2
     exit 1
@@ -111,9 +109,6 @@ for service in "${services[@]}"; do
   old_images+=("$iid"); old_tags+=("$tag")
 done
 
-backup_final=$(bash scripts/backup-postgres.sh "$state/backups") || die "PostgreSQL backup failed; update cancelled."
-log "Database backup: $backup_final"
-
 healthy(){
   local attempt service cid
   for attempt in $(seq 1 30); do
@@ -133,22 +128,20 @@ rollback(){
   log "Deployment failed; restoring previous checkout and container images."
   printf '%s\n' "$candidate" > "$state/failed"
   # Do not silently restore the database: that would discard writes made during deployment.
-  # A destructive future migration needs manual recovery from the backup.
+  # Database/schema changes require a separate forward repair plan.
   if ! git reset --keep "$old"; then log "Checkout rollback failed; manual intervention required."; return 1; fi
   local i
   for i in "${!old_images[@]}"; do
     docker image tag "${old_images[i]}" "${old_tags[i]}" || return 1
   done
   "${compose[@]}" up -d --no-build --no-deps --force-recreate "${services[@]}" || return 1
-  healthy || { log "Rollback health check failed. Backup: $backup_final"; return 1; }
-  log "Previous version restored; database backup retained."
+  healthy || { log "Rollback health check failed; manual intervention required."; return 1; }
+  log "Previous version restored; database data unchanged by rollback."
 }
 log "Deploying $candidate after successful CI."
 if ! git -c core.hooksPath=/dev/null -c merge.autoStash=false merge --ff-only "$candidate"; then die "Fast-forward failed."; fi
 if "${compose[@]}" build "${services[@]}" && "${compose[@]}" up -d --no-build --no-deps --force-recreate "${services[@]}" && healthy; then
   rm -f "$state/failed"
-  # Retain recent consistent backups; never touch .env or Docker volumes.
-  find "$state/backups" -regextype posix-extended -maxdepth 1 -type f -links 1 -uid "$EUID" -perm 0600 -regex '.*/guildwatch-[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]{8}\.dump' -mtime +14 -delete
   log "Deployment successful: $candidate"
 else
   rollback || true

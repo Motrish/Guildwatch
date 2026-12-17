@@ -7,7 +7,7 @@ Merge policy and required checks: [docs/MERGE_POLICY.md](docs/MERGE_POLICY.md).
 
 - [Installation and HTTPS](docs/INSTALLATION.md)
 - [Configuration and integrations](docs/CONFIGURATION.md)
-- [Operations, backup and recovery](docs/OPERATIONS.md)
+- [Operations and updates](docs/OPERATIONS.md)
 - [PostgreSQL setup and tests](docs/POSTGRESQL.md)
 - [Live QA: non-destructive automated checks](docs/LIVE_QA.md)
 - [Privacy](docs/PRIVACY.md) · [Recurring raids](docs/RAID_SERIES.md)
@@ -109,7 +109,7 @@ docker compose --profile discord up -d --build
 sudo bash scripts/install-auto-update.sh
 ```
 
-Omit `--profile discord` if you do not use the bot. The timer checks GitHub every two minutes and requires successful push CI AND independent RSA approval of the exact fast-forward main commit. Complete the one-time service transition and validate signed updates (#47) before enabling this updater. It preserves .env, Docker volumes and the running/disabled state of the optional Discord service. Before deploying it stores a verified PostgreSQL dump (permissions 0600) in /var/lib/guildsync-auto-update/backups/. Recent backups are kept for at least 14 days; retain independent off-host backups as well. The updater builds images before recreating the services, then verifies /health and running container state. On failure it restores the prior checkout and image tags and blocks that failed commit until a new commit arrives. It does not roll back database writes or automatically reverse schema changes. The bot's live Discord authentication is not verified by the health check. Do not perform concurrent manual Git operations/deployments while the timer is active.
+Omit `--profile discord` if you do not use the bot. The timer checks GitHub every two minutes and requires successful push CI AND independent RSA approval of the exact fast-forward main commit. Complete the one-time service transition and validate signed updates (#47) before enabling this updater. It preserves .env, Docker volumes and the running/disabled state of the optional Discord service. No integrated backup or restore is performed. Existing installations with legacy timers or a status override must follow the [retirement procedure](docs/OPERATIONS.md#transition-from-the-retired-backup-integration) before deployment. The updater builds images before recreating the services, then verifies /health and running container state. On failure it restores the prior checkout and image tags and blocks that failed commit until a new commit arrives. It does not roll back database writes or automatically reverse schema changes. The bot's live Discord authentication is not verified by the health check. Do not perform concurrent manual Git operations/deployments while the timer is active.
 
 ```bash
 systemctl list-timers guildsync-auto-update.timer
@@ -123,7 +123,7 @@ sudo rm -f /var/lib/guildsync-auto-update/failed
 sudo systemctl start guildsync-auto-update.service
 ```
 
-The updater uses outbound GitHub access, no webhook, no GitHub credentials and no privileged updater inside Docker. Only trusted maintainers should have write access to main: a successful CI build is not a security review. A host interruption during deployment or a failed rollback can require manual recovery. The mock-host tests exercise CI gating, backups and rollback decisions, not a real Docker production deployment.
+The updater uses outbound GitHub access, no webhook, no GitHub credentials and no privileged updater inside Docker. Only trusted maintainers should have write access to main: a successful CI build is not a security review. A host interruption during deployment or a failed rollback can require manual recovery. The mock-host tests exercise CI gating, archive preservation and rollback decisions, not a real Docker production deployment.
 
 ## Rebranding and domain migration
 Follow the [service setup](docs/SERVICE_MIGRATION.md), [environment settings](docs/ENV_MIGRATION.md), [repository guide](docs/REPOSITORY_MIGRATION.md) and [hostname guide](docs/DOMAIN_MIGRATION.md). Keep the Compose project name stable across future updates.
@@ -140,7 +140,7 @@ Browser authentication uses Battle.net. Security logs remain available.
 
 Guild calendar data has a 16 MiB storage limit per guild. Writes that exceed it roll back. Discord allows up to 16 queued searches globally and 12 searches per minute per guild.
 
-The web, worker and bot containers use read-only root filesystems, drop Linux capabilities, prohibit privilege escalation, limit CPU/memory/PIDs and use an isolated temporary filesystem. For compatibility the existing published port is preserved. Set `GUILDWATCH_BIND_ADDRESS=127.0.0.1` for a host-local reverse proxy, or use a restricted private interface/network for a remote reverse proxy; block external access to port 8080. Set `GUILDWATCH_TRUSTED_HOSTS=YOUR-GUILDWATCH-HOST,127.0.0.1,localhost` to match actual hostnames including internal health probes. Enable proxy trust only behind a trusted proxy that overwrites forwarding headers. Keep database and backups private. Calendar URL tokens should be redacted in upstream proxy access logs.
+The web, worker and bot containers use read-only root filesystems, drop Linux capabilities, prohibit privilege escalation, limit CPU/memory/PIDs and use an isolated temporary filesystem. For compatibility the existing published port is preserved. Set `GUILDWATCH_BIND_ADDRESS=127.0.0.1` for a host-local reverse proxy, or use a restricted private interface/network for a remote reverse proxy; block external access to port 8080. Set `GUILDWATCH_TRUSTED_HOSTS=YOUR-GUILDWATCH-HOST,127.0.0.1,localhost` to match actual hostnames including internal health probes. Enable proxy trust only behind a trusted proxy that overwrites forwarding headers. Keep database and any existing archives private. Calendar URL tokens should be redacted in upstream proxy access logs.
 
 ### Signed automatic updates (mandatory after security upgrade)
 
