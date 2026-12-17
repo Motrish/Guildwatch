@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "game": "forever",
+  "verified_on": "2026-12-17",
+  "id_note": "spell_id is the verified crafting spell; item_id is the teaching item, not the crafted product. recipe_id is the Blizzard profession API ID and stays null until independently confirmed; resolve it only through the unambiguous cached spell/profession mapping. Only observed Forever sources, never trainer/unknown/Classic-only sources.",
+  "recipes": [
+    {
+      "spell_id": 22797,
+      "recipe_id": null,
+      "item_id": 18291,
+      "profession_id": 202,
+      "profession": "engineering",
+      "name": "Schematic: Force Reactive Disk",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://www.wowhead.com/forever/spell=22797/force-reactive-disk",
+        "https://guide.wow4ever.se/en/items/18291",
+        "https://wowforeverraid.com/raid-loot"
+      ]
+    },
+    {
+      "spell_id": 1306535,
+      "recipe_id": null,
+      "item_id": 279310,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "name": "Plans: Greenhammer",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://www.wowhead.com/forever/spell=1306535/greenhammer",
+        "https://www.wowhead.com/forever/item=279310/plans-greenhammer",
+        "https://www.method.gg/wow-forever/all-wow-forever-phase-1-raid-loot-hyjal-summit-the-barrow-deeps-and-onyxias-lair"
+      ]
+    },
+    {
+      "spell_id": 1306536,
+      "recipe_id": null,
+      "item_id": 279311,
+      "profession_id": 164,
+      "profession": "blacksmithing",
+      "name": "Plans: Evergreen Shield",
+      "source_kind": "raid_drop",
+      "source": "The Barrow Deeps — trash",
+      "evidence": [
+        "https://www.wowhead.com/forever/spell=1306536/evergreen-shield",
+        "https://www.wowhead.com/forever/item=279311/plans-evergreen-shield",
+        "https://www.method.gg/wow-forever/all-wow-forever-phase-1-raid-loot-hyjal-summit-the-barrow-deeps-and-onyxias-lair"
+      ]
+    }
+  ]
+}

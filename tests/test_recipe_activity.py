@@ -1,0 +1,58 @@
+import time
+import unittest
+from recipe_activity import additions, catalog_mapping, load_catalog, snapshot_ids, record_snapshot, guild_changes
+from pg_fixture import isolated_backend
+
+def raw(ids, name="Engineering"):
+    return {"primaries":[{"profession":{"id":202,"name":name},
+                           "tiers":[{"known_recipes":[{"id":i,"name":str(i)} for i in ids]}]}],
+            "secondaries":[]}
+
+class RecipeActivityTests(unittest.TestCase):
+    def test_catalog_only_verified_nontrainer(self):
+        entries = load_catalog()
+        self.assertIn(22797, entries)
+        self.assertTrue(all(entry["source_kind"] != "trainer" for entry in entries.values()))
+        self.assertEqual(entries[22797]["item_id"],18291)
+        self.assertEqual(catalog_mapping([(991,22797,"engineering")],entries)[(202,991)]["item_id"],18291)
+        self.assertEqual(catalog_mapping([(991,22797,"alchemy")],entries),{})
+        self.assertEqual(catalog_mapping([(991,22797,"engineering"),(992,22797,"engineering")],entries),{})
+        self.assertEqual(catalog_mapping([(991,22797,"engineering"),(991,123,"engineering")],entries),{})
+        self.assertEqual(catalog_mapping([(991,123,"engineering")],entries),{})
+
+    def test_snapshot_strict_numeric_ids_and_locale(self):
+        self.assertEqual(snapshot_ids(raw([10,20])),snapshot_ids(raw([10,20],"Ingenieurskunst")))
+        self.assertEqual(snapshot_ids(raw([10,20])),{202:{10,20}})
+        self.assertEqual(snapshot_ids(raw([True,20])),{})
+        self.assertEqual(snapshot_ids({"primaries":[{"profession":{"id":202},"tiers":[{}]}]}),{})
+        self.assertEqual(snapshot_ids(raw([])),{})
+        self.assertEqual(additions(None,{1,2}),set())
+        self.assertEqual(additions({1,2},{2,3}),set())
+        self.assertEqual(additions({1,2},{1,2,3}),{3})
+
+    def test_postgres_baseline_changes_partial_stale_and_roster(self):
+        with isolated_backend() as backend:
+            now=int(time.time())
+            with backend.connect() as db:
+                db.execute("INSERT INTO recipe_game_catalog VALUES (%s,%s,%s,%s,%s,%s)",
+                           (991,22797,18168,"engineering","Disk","Disk"))
+                record_snapshot(db,"eu","fixture",now-60,raw([10]))
+                self.assertEqual(db.execute("SELECT count(*) FROM recipe_activity_events").fetchone()[0],0)
+                record_snapshot(db,"eu","fixture",now-50,raw([991]))  # missing previous ID
+                record_snapshot(db,"eu","fixture",now-55,raw([10,991])) # stale
+                self.assertEqual(db.execute("SELECT count(*) FROM recipe_activity_events").fetchone()[0],0)
+                record_snapshot(db,"eu","fixture",now-40,raw([10,991,999])) # one confirmed, one unknown
+                record_snapshot(db,"eu","fixture",now-30,raw([10,991,999],"Ingenieurskunst"))
+                record_snapshot(db,"eu","outsider",now-60,raw([10]))
+                record_snapshot(db,"eu","outsider",now-20,raw([10,991]))
+                rows=db.execute("SELECT slug,recipe_id,fetched FROM recipe_activity_events ORDER BY slug").fetchall()
+                self.assertEqual(rows,[("fixture",991,now-40),("outsider",991,now-20)])
+                # A roster query must never surface a character outside the authorized roster.
+                from unittest.mock import patch
+                with patch("armory_v2.identity",side_effect=lambda realm,name:("eu",name.lower())):
+                    values=guild_changes(db,"Forever:eu:PvE:Alliance",[{"name":"Fixture","classToken":"WARRIOR"}])
+                self.assertEqual([(v["character"],v["itemId"],v["recipeId"]) for v in values],
+                                 [("Fixture",18291,991)])
+
+if __name__ == "__main__":
+    unittest.main()

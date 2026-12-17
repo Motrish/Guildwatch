@@ -185,10 +185,14 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
             token=credentials(settings_for(connect))
             if token:
                 url=f"https://{region}.api.blizzard.com/profile/wow/character/{quote(slug,safe='')}/{section}?"+urlencode({"namespace":"profile-forever-"+region,"locale":locale if section!="character-media" else ("de_DE" if region=="eu" else "en_US")})
-                data=clean(section,read_json(Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"})),slug,region)
+                raw=read_json(Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"}))
+                data=clean(section,raw,slug,region)
                 payload=json.dumps(data,ensure_ascii=False,allow_nan=False)
                 if len(payload.encode())>256*1024:raise ValueError("Section too large")
                 with connect() as db:
+                    if section=="professions":
+                        from recipe_activity import record_snapshot
+                        record_snapshot(db,region,slug,now,raw)
                     db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s) ON CONFLICT(region,slug,section) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(*args,now,payload))
                     if section=="statistics" and locale==region_locale(region):
                         character_history.record_stats(db,region,slug,now,data.get("rows",[]))
