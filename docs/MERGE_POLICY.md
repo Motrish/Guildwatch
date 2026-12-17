@@ -2,7 +2,7 @@
 
 ## One-time owner configuration (required)
 
-The repository was observed with unprotected main; the integration cannot read or modify branch protection (HTTP 403). A workflow alone is **not** branch protection. After this PR is merged and the new check has run on main, configure [Settings → Branches](https://github.com/Motrish/Guildwatch/settings/branches). Use a classic branch protection rule matching exactly main (the operator script verifies this policy).
+On 2026-12-17, GitHub reported `main` as unprotected, with no effective branch rules. The classic protection endpoint returned HTTP 404 (“Branch not protected”), and the merge guard refused the dry run for PR #223. A workflow alone is **not** branch protection. The five checks are available from the [main push run](https://github.com/Motrish/Guildwatch/actions/runs/49938385359). The owner must configure a classic rule matching exactly `main` in [Settings → Branches](https://github.com/Motrish/Guildwatch/settings/branches); the operator script verifies this policy. Until then, keep merges blocked. See [#102](https://github.com/Motrish/Guildwatch/issues/102#issuecomment-7790441898).
 
 - Require a pull request before merging. For a single-maintainer repository, zero required approvals is acceptable; enable one independent approval when a second reviewer is available. Require conversation resolution. Do not allow bypass allowances.
 - Require status checks to pass before merging; require branches to be up to date before merging. Select the five checks below, each from the GitHub Actions app. Names are case-sensitive; do not select the separate CodeQL check from GitHub Advanced Security in place of codeql.
