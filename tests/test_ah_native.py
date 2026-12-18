@@ -1,0 +1,108 @@
+"""Native AH storage and configuration regression tests. No real API requests."""
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import timedelta
+from uuid import uuid4
+
+from auctionhouse.config import Settings
+from auctionhouse.catalog import load_catalog
+from auctionhouse.db import connect, latest, save_snapshot, overview, history, spend, now
+from auctionhouse.statistics import Offer
+from auctionhouse.schema import initialize
+from auctionhouse.jobs import collect_news, report
+
+class SettingsTests(unittest.TestCase):
+    def setUp(self):
+        self.s = Settings(lambda: None, "eu", 2, 111, "alliance")
+
+    def test_disabled_defaults_and_no_connection(self):
+        self.assertFalse(self.s.ai_enabled)
+        self.assertFalse(self.s.news_enabled)
+        self.assertEqual(self.s.market, "eu:2:111")
+        self.assertEqual(collect_news(self.s), "News disabled")
+        self.assertIn("deaktiviert", report(self.s, {}))
+
+    def test_validation(self):
+        for kwargs in ({"region":"invalid"}, {"house":True}, {"provider":"custom"},
+                       {"item_locale":"xx_XX"}, {"news_enabled":"true"}, {"ai_daily_limit":0},
+                       {"ai_key":"bad\nkey"}, {"poll_minutes":0}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                replace(self.s, **kwargs)
+
+    def test_repr_does_not_expose_keys(self):
+        cfg = replace(self.s, provider="openai", model="model", ai_key="MARKER_A",
+                      blizzard_id="MARKER_B", blizzard_secret="MARKER_C")
+        self.assertTrue(cfg.ai_enabled)
+        for marker in ("MARKER_A","MARKER_B","MARKER_C"):
+            self.assertNotIn(marker, repr(cfg))
+
+
+@unittest.skipUnless(os.getenv("GUILDWATCH_TEST_POSTGRES_DSN"), "Dedicated PostgreSQL test DB required")
+class NativePostgresTests(unittest.TestCase):
+    def setUp(self):
+        import psycopg
+        from psycopg import sql
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+        from database import PostgreSQLBackend
+        dsn = os.environ["GUILDWATCH_TEST_POSTGRES_DSN"]
+        self.assertEqual(conninfo_to_dict(dsn).get("dbname"), "guildwatch_test")
+        self.schema = "gw_ah_" + uuid4().hex
+        with psycopg.connect(dsn, autocommit=True) as db:
+            db.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.schema)))
+        def cleanup():
+            with psycopg.connect(dsn, autocommit=True) as db:
+                db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(self.schema)))
+        self.addCleanup(cleanup)
+        self.backend = PostgreSQLBackend(make_conninfo(dsn, options="-c search_path="+self.schema))
+        self.addCleanup(self.backend.close)
+        self.s = Settings(self.backend.connect,"eu",2,111,"alliance")
+        with self.backend.connect() as db:
+            db.execute("CREATE TABLE snapshots (payload text)")
+            db.execute("INSERT INTO snapshots VALUES ('guildwatch sentinel')")
+        initialize(self.backend)
+        initialize(self.backend)
+
+    def test_migrations_isolate_core_schema(self):
+        with self.backend.connect() as db:
+            self.assertEqual(db.execute("SELECT payload FROM snapshots").fetchone()[0], "guildwatch sentinel")
+            self.assertEqual(db.execute("SELECT version FROM ah_schema_versions").fetchall(), [(1,)])
+            self.assertEqual(db.execute("SELECT count(*) FROM ah_snapshots").fetchone()[0], 0)
+        with connect(self.s) as db:
+            self.assertEqual(db.execute("SELECT 1 AS test").fetchone(), {"test":1})
+        with self.backend.connect() as db:
+            self.assertEqual(db.execute("SELECT 1").fetchone(),(1,))
+
+    def test_unknown_migration_fails_closed(self):
+        with self.backend.connect() as db:
+            db.execute("INSERT INTO ah_schema_versions VALUES (2)")
+        with self.assertRaises(RuntimeError):
+            initialize(self.backend)
+
+    def test_snapshot_history_and_market_isolation(self):
+        now_ = now()
+        catalog = load_catalog()
+        other = replace(self.s, house=112, faction="horde")
+        offers = [Offer(13444,1,100,50000,"commodity"), Offer(13463,2,3,1000,"commodity"),
+                  Offer(13467,3,2,2000,"commodity"), Offer(8925,4,1,500,"commodity")]
+        sid = save_snapshot(self.s,offers,catalog,now_,now_)
+        self.assertIsNotNone(sid)
+        self.assertIsNone(save_snapshot(self.s,offers,catalog,now_,now_+timedelta(seconds=1)))
+        with connect(self.s) as db:
+            shot, rows = overview(db,self.s,catalog)
+            self.assertEqual(shot["id"], sid)
+            item = next(row for row in rows if row["item_id"]==13444)
+            self.assertEqual(item["market"],50000)
+            self.assertEqual(item["craft_cost"],7500)
+            self.assertEqual(len(history(db,self.s,13444,7)),1)
+            self.assertIsNone(latest(db,other.market))
+            self.assertEqual(history(db,other,13444,7),[])
+            self.assertEqual(db.execute("SELECT payload FROM snapshots").fetchone()["payload"], "guildwatch sentinel")
+
+    def test_daily_budget_atomic(self):
+        cfg = replace(self.s, ai_daily_limit=3)
+        with ThreadPoolExecutor(max_workers=4) as threads:
+            self.assertEqual(sum(threads.map(lambda _: spend(cfg), range(12))),3)
+        self.assertFalse(spend(replace(cfg,house=112)))
