@@ -121,6 +121,7 @@
 {{theme_sample()}}
 </section></div><button>{{action_icon('save')}}<span class="action-label">{{ "Änderungen speichern"|ui }}</span></button><a href="{{url_for('portal.dashboard')}}">{{ "Zurück zum Dashboard"|ui }}</a></form>
 {% elif admin_section=='blizzard' %}<section class="panel"><h2>{{ "Battle.net & Blizzard-API"|ui }}</h2><p class="muted">{{ ('Zugangsdaten vorhanden' if bnet_ready else 'Noch nicht eingerichtet')|ui }} · {{'Einziger Anmeldeanbieter'|ui}}</p><form class="stack" method="post" action="{{url_for('portal.blizzard_settings')}}">{{hidden_csrf()}}{{blizzard_fields()}}<button>{{action_icon('save')}}<span class="action-label">{{ "Verbindung testen & speichern"|ui }}</span></button></form></section>
+{% elif admin_section=='auctionhouse' %}{% include 'auctionhouse_settings.html' %}
 {% elif admin_section=='warcraft-logs' %}<section class="panel stack" id="warcraft-logs">
 <h2>Warcraft Logs (Forever)</h2>
 <p class="muted">{% if wcl_admin.enabled %}{{'Aktiviert' if ui_language=='de' else 'Enabled'}}{% else %}{{'Deaktiviert' if ui_language=='de' else 'Disabled'}}{% endif %}{% if wcl_admin.verified_at %} · {{'Verifiziert' if ui_language=='de' else 'Verified'}}: {{wcl_admin.verified_at|stamp}}{% endif %}</p>

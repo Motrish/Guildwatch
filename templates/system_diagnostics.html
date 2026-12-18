@@ -13,6 +13,7 @@
 <section class="panel stack"><h2>Discord</h2><p>{{"Bot-Token vorhanden"|ui}}: {{yesno(diag.discord_configured)}}</p><p>OAuth: {{yesno(diag.discord_oauth)}}</p><p>{{"Aktiviert"|ui}}: {{yesno(diag.discord_enabled)}}</p><p>{{"Aktueller Gateway-Herzschlag"|ui}}: {{yesno(diag.discord_recent)}}</p></section>
 <section class="panel stack"><h2>Warcraft Logs</h2><p>{{"Zugangsdaten vorhanden"|ui}}: {{yesno(diag.wcl_configured)}}</p><p>{{"Aktiviert"|ui}}: {{yesno(diag.wcl_enabled)}}</p><p>{{"Letzte erfolgreiche Verifikation"|ui}}: {{timestamp(diag.wcl_verified)}}</p><p>{{"Kein periodischer Reportimport eingerichtet."|ui}}</p></section></div>
 
+{% include 'auctionhouse_diagnostics.html' %}
 <div class="gw-pair-grid gw-diagnostics-grid">
 {% if diag.external_worker %}
 <section class="panel stack"><h2>{{"Hintergrundaufgaben"|ui}}</h2>

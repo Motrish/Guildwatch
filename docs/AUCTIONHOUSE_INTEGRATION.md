@@ -16,3 +16,6 @@ The copied domain code/catalogs were verified against the source commit's blob S
 4. Optional non-destructive, idempotent history import (not backup/DR). Integration/browser/security/live tests, branch protection, CI and explicit operator approval.
 
 No production activation or migration of existing RaidWatch history is part of phase 1.
+
+## Phase 2 configuration/diagnostic staging
+A new platform-admin Auktionshaus settings section stores revision-protected, server-side settings and masked API keys; the current realm maps only to the source project's documented EU PvE Alliance market (111, ruleset 2). Other markets fail closed until verified. The native system diagnostics include configuration presence, snapshots, source timestamp, Blueposts/events, and today's usage. All activation requests still return HTTP 409; no live provider call, worker or new market route is enabled. Provider switches do not reuse another provider's key. The remaining activation, scheduling, market UI and user widgets are still gated.

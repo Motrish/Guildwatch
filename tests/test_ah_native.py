@@ -101,6 +101,20 @@ class NativePostgresTests(unittest.TestCase):
             self.assertEqual(history(db,other,13444,7),[])
             self.assertEqual(db.execute("SELECT payload FROM snapshots").fetchone()["payload"], "guildwatch sentinel")
 
+    def test_settings_storage_and_safe_diagnostics(self):
+        from auctionhouse.settings import save,load,diagnostics
+        with self.backend.connect() as db:
+            db.execute("CREATE TABLE portal_config(name text PRIMARY KEY,value text NOT NULL)")
+            form=dict(revision="0",provider="openai",model="model",ai_key="fixture-secret",
+                      poll_minutes="15",ai_minutes="30",news_minutes="15",ai_daily_limit="120")
+            self.assertEqual(save(db,form),1)
+            self.assertEqual(load(db)["ai_key"],"fixture-secret")
+            result=diagnostics(db,"Forever:EU:PvE:Alliance",True)
+            self.assertEqual(result["snapshot_count"],0)
+            self.assertNotIn("fixture-secret",repr(result))
+            self.assertTrue(result["key_present"])
+            self.assertFalse(result["runtime_ready"])
+
     def test_daily_budget_atomic(self):
         cfg = replace(self.s, ai_daily_limit=3)
         with ThreadPoolExecutor(max_workers=4) as threads:

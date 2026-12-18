@@ -10,6 +10,7 @@ from discord_oauth import config as discord_config
 from warcraft_logs import config as wcl_config
 from armory_v2 import identity
 from security import audit
+from auctionhouse import settings as ah_settings
 
 COMPONENTS={"armory_worker","discord_gateway","discord_board","discord_news","discord_reminders","roster_manual","wcl_probe"}
 STATES={"ok","error","skipped","pending","imported","fresh","cooldown","budget","disabled","unconfigured","invalid","unavailable","changed","unsupported","testing","disconnected"}
@@ -72,7 +73,9 @@ def collect(db,gid):
     worker=states.get("armory_worker",{})
     external = worker_mode() == "external"
     jobs = worker_health(db, now) if external else []
-    return dict(now=now, backend="PostgreSQL",
+    try: ah_diag=ah_settings.diagnostics(db,site["realm"],bool(bnet["client"] and bnet["secret"]))
+    except (ValueError,TypeError,KeyError): ah_diag={"invalid":True}
+    return dict(now=now, backend="PostgreSQL", auctionhouse=ah_diag,
         external_worker=external, worker_jobs=jobs, db_ok=db.execute("SELECT 1").fetchone()[0]==1,
         blizzard_ready=bool(bnet["client"] and bnet["secret"]),roster_enabled=bool(roster and roster["enabled"]),
         roster_success=roster["fetched"] if roster else 0,roster_attempt=roster["attempted"] if roster else 0,

@@ -27,7 +27,7 @@ def reset_postgres_fixture(db):
         raise RuntimeError("Run tests via tests/postgres_application.py in an isolated schema")
     tables = [name for name, in db.execute("""
         SELECT tablename FROM pg_tables WHERE schemaname=current_schema()
-        AND tablename NOT IN ('portal_config','guildwatch_schema_versions')
+        AND tablename NOT IN ('portal_config','guildwatch_schema_versions','ah_schema_versions')
     """)]
     db.execute(sql.SQL("TRUNCATE {} RESTART IDENTITY").format(sql.SQL(", ").join(map(sql.Identifier, tables))))
     # Most fixtures insert explicit IDs in the range 1–3. Reserve that range.
@@ -46,7 +46,7 @@ class PortalTest(unittest.TestCase):
             import hashlib
             for key,kind in (("upload-key","upload"),("read-key","calendar")):
                 db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1',%s,%s,%s,0)",(hashlib.sha256(key.encode()).hexdigest(),kind,kind))
-            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs')")
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs','auctionhouse_settings')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
     def test_fingerprinted_assets_are_public_without_database_access(self):
@@ -1085,6 +1085,35 @@ class PortalTest(unittest.TestCase):
         with connect() as db:
             self.assertFalse(__import__("warcraft_logs").config(db)["enabled"])
             db.execute("DELETE FROM portal_config WHERE name='warcraft_logs'")
+
+    def test_native_ah_admin_configuration_and_diagnostics(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+        path="/settings/admin/auctionhouse"
+        self.assertEqual(self.c.get(path).status_code,403)
+        self.login()
+        response=self.c.get(path)
+        self.assertEqual(response.status_code,200)
+        self.assertIn("eu:2:111",response.text)
+        self.assertIn("AH-Aktivierung bis zur technischen Abnahme gesperrt.",response.text)
+        with self.c.session_transaction() as session: token=session["csrf"]
+        values=dict(csrf=token,revision="0",provider="openai",model="model",ai_key="fixture-ah-private-marker",
+                    poll_minutes="15",ai_minutes="30",news_minutes="15",ai_daily_limit="120")
+        self.assertEqual(self.c.post(path,data=dict(values,csrf="invalid")).status_code,400)
+        self.assertEqual(self.c.post(path,data=dict(values,enabled="1")).status_code,409)
+        self.assertEqual(self.c.post(path,data=values).status_code,303)
+        self.assertEqual(self.c.post(path,data=values).status_code,409)
+        for endpoint in (path,"/settings/admin/diagnostics"):
+            page=self.c.get(endpoint)
+            self.assertEqual(page.status_code,200)
+            self.assertNotIn("fixture-ah-private-marker",page.text)
+            self.assertIn("eu:2:111",page.text)
+        with connect() as db:
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+        self.assertEqual(self.c.get(path).status_code,403)
+        self.assertEqual(self.c.post(path,data=dict(values,revision="1")).status_code,403)
+        self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
 
     def test_admin_sections_permissions_and_isolation(self):
         with connect() as db:

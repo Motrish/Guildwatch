@@ -37,6 +37,7 @@ import discord_dm_reminders
 import guild_rank_names
 import rank_permissions
 import rank_activation
+from auctionhouse import settings as ah_settings
 
 REGIONS=("EU","US","KR","TW","CN")
 RULESETS=("PvE","PvP","RP-PvE","RP-PvP","Hardcore")
@@ -282,7 +283,7 @@ def install(app, connect):
 
     admin_sections = {"appearance": "Portal & Design", "blizzard": "Battle.net & Blizzard-API",
                       "warcraft-logs": "Warcraft Logs", "discord": "Discord-API",
-                      "landing": "Öffentliche Startseite", "modules": "Module"}
+                      "landing": "Öffentliche Startseite", "modules": "Module", "auctionhouse": "Auktionshaus"}
 
     @bp.route("/admin", methods=["GET", "POST"])
     @bp.route("/settings/admin", methods=["GET", "POST"])
@@ -320,7 +321,25 @@ def install(app, connect):
             nickname_config=discord_nickname_sync.config(db,g.site_id)
             rank_sync=discord_rank_sync.settings(db,g.site_id)
             dm_config=discord_dm_reminders.config(db,g.site_id)
-        return render_template("portal.html",view="control",admin_section=section,admin_title=admin_sections[section],nickname_config=nickname_config,rank_sync=rank_sync,dm_config=dm_config,landing=landing,wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
+            ah_admin=None
+            if section=="auctionhouse":
+                realm=db.execute("SELECT realm FROM guilds WHERE id=%s AND approved=1",(g.site_id,)).fetchone()
+                if not realm:abort(404)
+                try:ah_admin=ah_settings.public(ah_settings.load(db),realm[0],bool(cfg["client"] and cfg["secret"]))
+                except (ValueError,TypeError,KeyError):abort(503)
+        return render_template("portal.html",view="control",admin_section=section,admin_title=admin_sections[section],ah_admin=ah_admin,nickname_config=nickname_config,rank_sync=rank_sync,dm_config=dm_config,landing=landing,wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
+
+    @bp.post("/settings/admin/auctionhouse")
+    def save_auctionhouse_settings():
+        if not g.site_id or not g.user or not g.user["admin"]:abort(403)
+        with connect() as db:
+            obj=write_owner(db,g.site_id,"site.auctionhouse-settings",admin_only=True)
+            site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+            if not site or site[0]!=g.site_id or not obj["approved"]:abort(404)
+            try:ah_settings.save(db,request.form)
+            except ah_settings.Conflict:abort(409)
+            except (ValueError,TypeError,KeyError):abort(400)
+        return redirect(url_for("portal.admin_section",section="auctionhouse",saved=1),code=303)
 
     features = {
         "wishlist": ("BiS & Wunschliste", "Private Itemwünsche je Charakter und Spezialisierung"),
