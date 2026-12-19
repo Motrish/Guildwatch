@@ -652,10 +652,10 @@ try:
         with ah_patch.object(ah_settings,"RUNTIME_READY",True):
             assert page.goto(origin+"/ah").status==404
             with connect() as db:
-                context,blocker=ah_settings.activation_context(db)
+                ah_context,blocker=ah_settings.activation_context(db)
                 assert blocker is None
                 # Synthetic feature-parity fixture, not a production approval.
-                db.execute("INSERT INTO portal_config VALUES (%s,%s)",(ah_settings.RECEIPT,ah_settings.receipt(value,context)))
+                db.execute("INSERT INTO portal_config VALUES (%s,%s)",(ah_settings.RECEIPT,ah_settings.receipt(value,ah_context)))
             for width in (390,1280,1920):
                 page.set_viewport_size({"width":width,"height":900})
                 for path,compact in (("/dashboard",True),("/ah",False),("/ah/items",False),("/ah/items/13444",False),("/ah/news",False)):
