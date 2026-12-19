@@ -63,7 +63,7 @@
 {% if not groups %}<p class="muted">{{"Noch keine Teilnehmer."|ui}}</p>{% endif %}
 </div>
 {% else %}
-<details class="roster"><summary>{{ "Teilnehmer anzeigen"|ui }}</summary>{% if show_status %}{% for status,label,players in e|roster_groups %}<section class="roster-group"><h4 class="status-{{status}}">{{ label|ui }} · {{players|length}}</h4>{% for p in players %}{{raid_player(p,true)}}{% endfor %}</section>{% endfor %}{% else %}{% for p in e.participants|sort(attribute='name') %}{{raid_player(p)}}{% endfor %}{% endif %}</details>
+<details class="roster"><summary>{{ "Teilnehmer anzeigen"|ui }}</summary>{% if show_status %}{% for status,label,players in e|roster_groups %}<section class="roster-group"><h4 class="status-{{status}}">{{ label|ui }} · {{players|length}}</h4>{% if players %}<div class="imported-roster-players">{% for p in players %}{{raid_player(p,true)}}{% endfor %}</div>{% endif %}</section>{% endfor %}{% else %}<div class="imported-roster-players">{% for p in e.participants|sort(attribute='name') %}{{raid_player(p)}}{% endfor %}</div>{% endif %}</details>
 {% endif %}
 {% endif %}
 {% endmacro %}
