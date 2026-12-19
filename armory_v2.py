@@ -148,6 +148,24 @@ def clean(section,data,slug,region):
             if name:maps.append(dict(name=name,value=stat_value(stats),stats=[dict(name=caption,value=stats[k]) for k,caption in (("played","Gespielt"),("won","Gewonnen"),("lost","Verloren"),("draw","Unentschieden")) if number(stats.get(k)) is not None]))
         return dict(rows=rows,rank=rank_id if type(rank_id) is int and 1<=rank_id<=14 else 0,rank_name=label(rank.get("title")) or label(rank),maps=maps)
     raise ValueError("Unknown section")
+def profile_section_url(region,slug,section,locale):
+    """Fixed Blizzard origins, a single encoded character segment and enumerated paths."""
+    if region=="eu":
+        base="https://eu.api.blizzard.com/profile/wow/character/"
+        namespace="profile-forever-eu"
+    elif region=="us":
+        base="https://us.api.blizzard.com/profile/wow/character/"
+        namespace="profile-forever-us"
+    else:
+        raise ValueError("Invalid profile region")
+    if section not in SECTIONS or not slug or character_slug(slug)!=slug:
+        raise ValueError("Invalid profile path")
+    if section=="character-media":
+        locale="de_DE" if region=="eu" else "en_US"
+    if locale not in ("de_DE","en_US"):
+        raise ValueError("Invalid profile locale")
+    return base+quote(slug,safe="")+"/"+section+"?"+urlencode({"namespace":namespace,"locale":locale})
+
 def section_data(connect,realm,name,section,testing=False,*,background=False):
     key=identity(realm,name)
     if not key or section not in SECTIONS:return None
@@ -184,7 +202,7 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
         try:
             token=credentials(settings_for(connect))
             if token:
-                url=f"https://{region}.api.blizzard.com/profile/wow/character/{quote(slug,safe='')}/{section}?"+urlencode({"namespace":"profile-forever-"+region,"locale":locale if section!="character-media" else ("de_DE" if region=="eu" else "en_US")})
+                url=profile_section_url(region,slug,section,locale)
                 raw=read_json(Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"}))
                 data=clean(section,raw,slug,region)
                 payload=json.dumps(data,ensure_ascii=False,allow_nan=False)
