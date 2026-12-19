@@ -159,13 +159,32 @@ def profile_section_url(region,slug,section,locale):
         namespace="profile-forever-us"
     else:
         raise ValueError("Invalid profile region")
-    if section not in SECTIONS or not slug or character_slug(slug)!=slug:
+    # Translate each permitted selector to a literal endpoint, never concatenate the caller selector.
+    if section=="statistics":
+        endpoint="statistics"
+    elif section=="specializations":
+        endpoint="specializations"
+    elif section=="professions":
+        endpoint="professions"
+    elif section=="reputations":
+        endpoint="reputations"
+    elif section=="pvp-summary":
+        endpoint="pvp-summary"
+    elif section=="quests":
+        endpoint="quests"
+    elif section=="quests/completed":
+        endpoint="quests/completed"
+    elif section=="character-media":
+        endpoint="character-media"
+    else:
+        raise ValueError("Invalid profile section")
+    if not slug or character_slug(slug)!=slug:
         raise ValueError("Invalid profile path")
-    if section=="character-media":
+    if endpoint=="character-media":
         locale="de_DE" if region=="eu" else "en_US"
     if locale not in ("de_DE","en_US"):
         raise ValueError("Invalid profile locale")
-    return base+quote(slug,safe="")+"/"+section+"?"+urlencode({"namespace":namespace,"locale":locale})
+    return base+quote(slug,safe="")+"/"+endpoint+"?"+urlencode({"namespace":namespace,"locale":locale})
 
 def read_profile_section(region,slug,section,locale,token):
     """Send only an origin-form request to a literal TLS authority; never follow redirects."""
