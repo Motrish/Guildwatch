@@ -118,8 +118,14 @@ def snapshot_ids(raw):
                     if type(recipe) is int:
                         rid = positive_id(recipe)
                     elif isinstance(recipe, dict):
-                        nested = recipe.get("recipe")
-                        rid = positive_id(nested.get("id")) if isinstance(nested, dict) else positive_id(recipe.get("id"))
+                        if "recipe" in recipe:
+                            nested = recipe["recipe"]
+                            rid = positive_id(nested.get("id")) if isinstance(nested, dict) else 0
+                            # Reject ambiguous wrapper/direct IDs rather than guessing which is authoritative.
+                            if "id" in recipe and positive_id(recipe["id"]) != rid:
+                                rid = 0
+                        else:
+                            rid = positive_id(recipe.get("id"))
                     if not rid:
                         valid = False
                         break
@@ -139,6 +145,12 @@ def additions(previous, current):
 def record_snapshot(db, region, slug, stamp, raw):
     from database import raid_write_lock
     from character_history import limits
+    from armory import character_matches, character_slug
+    # UI can display section data without a character object, but history must be identity-bound.
+    if (region not in ("eu","us") or not slug or character_slug(slug)!=slug
+            or not isinstance(raw,dict) or not character_matches(raw.get("character"),slug)
+            or type(stamp) is not int or not 0 < stamp <= int(time.time())):
+        return
     snapshots = snapshot_ids(raw)
     if not snapshots:
         return

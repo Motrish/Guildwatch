@@ -334,8 +334,8 @@ class PortalTest(unittest.TestCase):
                 record_equipment(db,"eu",slug,now-60,[dict(id=102,name="New ring",quality=4,slotType="FINGER_1"),
                                                      dict(id=103,name="Previously unreported slot",quality=4,slotType="FINGER_2")])
                 profession=dict(profession={"id":202},known_recipes=[10])
-                record_snapshot(db,"eu",slug,now-90,{"primaries":[profession]})
-                record_snapshot(db,"eu",slug,now-60,{"primaries":[dict(profession,known_recipes=[10,12321])]})
+                record_snapshot(db,"eu",slug,now-90,{"character":{"name":slug},"primaries":[profession]})
+                record_snapshot(db,"eu",slug,now-60,{"character":{"name":slug},"primaries":[dict(profession,known_recipes=[10,12321])]})
         html=self.c.get("/dashboard").text
         self.assertIn('data-wow-item="102"',html)
         self.assertIn('data-wow-item="18291"',html)

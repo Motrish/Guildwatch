@@ -610,13 +610,13 @@ try:
         with connect() as db:
             db.execute("INSERT INTO recipe_game_catalog VALUES (12321,22797,18168,'engineering','Disk','Disk') ON CONFLICT DO NOTHING")
             db.execute("INSERT INTO recipe_game_catalog VALUES (51801,1219577,0,'enchanting','Intellect','Intellect') ON CONFLICT DO NOTHING")
-            def profession_snapshot(pid, ids):
-                return {"primaries":[{"profession":{"id":pid},"known_recipes":ids}]}
+            def profession_snapshot(character, pid, ids):
+                return {"character":{"name":character},"primaries":[{"profession":{"id":pid},"known_recipes":ids}]}
             for member_slug in (slug,"former-member"):
-                record_snapshot(db,"eu",member_slug,stamp-120,profession_snapshot(202,[10]))
-                record_snapshot(db,"eu",member_slug,stamp-60,profession_snapshot(202,[10,12321]))
-            record_snapshot(db,"eu",slug,stamp-120,profession_snapshot(333,[20]))
-            record_snapshot(db,"eu",slug,stamp-60,profession_snapshot(333,[20,51801]))
+                record_snapshot(db,"eu",member_slug,stamp-120,profession_snapshot(member_slug,202,[10]))
+                record_snapshot(db,"eu",member_slug,stamp-60,profession_snapshot(member_slug,202,[10,12321]))
+            record_snapshot(db,"eu",slug,stamp-120,profession_snapshot(slug,333,[20]))
+            record_snapshot(db,"eu",slug,stamp-60,profession_snapshot(slug,333,[20,51801]))
         recipe_widget=page.locator('[data-dashboard-widget="new_recipes"]')
         for language,width,title in (("en",1280,"New recipes"),("de",390,"Neue Rezepte")):
             with connect() as db:

@@ -3,8 +3,8 @@ import unittest
 from recipe_activity import additions, catalog_mapping, load_catalog, snapshot_ids, record_snapshot, guild_changes
 from pg_fixture import isolated_backend
 
-def raw(ids, name="Engineering"):
-    return {"primaries":[{"profession":{"id":202,"name":name},
+def raw(ids, name="Engineering", character="fixture"):
+    return {"character":{"name":character},"primaries":[{"profession":{"id":202,"name":name},
                            "tiers":[{"known_recipes":[{"id":i,"name":str(i)} for i in ids]}]}],
             "secondaries":[]}
 
@@ -57,6 +57,11 @@ class RecipeActivityTests(unittest.TestCase):
         self.assertEqual(snapshot_ids({"primaries":[{"profession":{"id":202},"tiers":[{}]}]}),{})
         self.assertEqual(snapshot_ids({"primaries":[{"profession":{"id":202},"recipes":[10,20]}]}),{})
         self.assertEqual(snapshot_ids(raw([])),{})
+        for ambiguous in ({"id":10,"recipe":{"id":20}}, {"id":10,"recipe":"invalid"},
+                          {"id":True,"recipe":{"id":1}}):
+            payload=raw([10])
+            payload["primaries"][0]["tiers"][0]["known_recipes"]=[ambiguous]
+            self.assertEqual(snapshot_ids(payload),{})
         self.assertEqual(additions(None,{1,2}),set())
         self.assertEqual(additions({1,2},{2,3}),set())
         self.assertEqual(additions({1,2},{1,2,3}),{3})
@@ -67,6 +72,12 @@ class RecipeActivityTests(unittest.TestCase):
             with backend.connect() as db:
                 db.execute("INSERT INTO recipe_game_catalog VALUES (%s,%s,%s,%s,%s,%s)",
                            (12321,22797,18168,"engineering","Disk","Disk"))
+                missing=raw([10])
+                missing.pop("character")
+                record_snapshot(db,"eu","fixture",now-70,missing)
+                record_snapshot(db,"eu","fixture",now-65,raw([10],character="outsider"))
+                record_snapshot(db,"eu","fixture",now+60,raw([10]))
+                self.assertEqual(db.execute("SELECT count(*) FROM recipe_activity_baseline").fetchone()[0],0)
                 record_snapshot(db,"eu","fixture",now-60,raw([10]))
                 self.assertEqual(db.execute("SELECT count(*) FROM recipe_activity_events").fetchone()[0],0)
                 record_snapshot(db,"eu","fixture",now-50,raw([12321]))  # missing previous ID
@@ -74,8 +85,8 @@ class RecipeActivityTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT count(*) FROM recipe_activity_events").fetchone()[0],0)
                 record_snapshot(db,"eu","fixture",now-40,raw([10,12321,999])) # one confirmed, one unknown
                 record_snapshot(db,"eu","fixture",now-30,raw([10,12321,999],"Ingenieurskunst"))
-                record_snapshot(db,"eu","outsider",now-60,raw([10]))
-                record_snapshot(db,"eu","outsider",now-20,raw([10,12321]))
+                record_snapshot(db,"eu","outsider",now-60,raw([10],character="outsider"))
+                record_snapshot(db,"eu","outsider",now-20,raw([10,12321],character="outsider"))
                 rows=db.execute("SELECT slug,recipe_id,fetched FROM recipe_activity_events ORDER BY slug").fetchall()
                 self.assertEqual(rows,[("fixture",12321,now-40),("outsider",12321,now-20)])
                 # A roster query must never surface a character outside the authorized roster.

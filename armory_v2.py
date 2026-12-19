@@ -6,6 +6,7 @@ from functools import lru_cache
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request
 from urllib.error import HTTPError
+from http.client import HTTPSConnection, HTTPException
 from blizzard_config import configured
 from armory import credentials, read_json, character_slug, character_matches, log
 from localization import wow_locale, locale_key, region_locale
@@ -166,6 +167,33 @@ def profile_section_url(region,slug,section,locale):
         raise ValueError("Invalid profile locale")
     return base+quote(slug,safe="")+"/"+section+"?"+urlencode({"namespace":namespace,"locale":locale})
 
+def read_profile_section(region,slug,section,locale,token):
+    """Send only an origin-form request to a literal TLS authority; never follow redirects."""
+    url=profile_section_url(region,slug,section,locale)
+    parts=urlsplit(url)
+    if region=="eu":
+        connection=HTTPSConnection("eu.api.blizzard.com",timeout=4)
+    elif region=="us":
+        connection=HTTPSConnection("us.api.blizzard.com",timeout=4)
+    else:
+        raise ValueError("Invalid profile region")
+    try:
+        # Validated path is encoded as a single character segment; query is encoded separately.
+        connection.request("GET",parts.path+"?"+parts.query,headers={
+            "Authorization":"Bearer "+token,"Accept":"application/json"})
+        response=connection.getresponse()
+        if response.status!=200:
+            raise HTTPError(url,response.status,"Profile request failed",None,None)
+        raw=response.read(1024*1024+1)
+        if len(raw)>1024*1024:
+            raise ValueError("Armory response too large")
+        data=json.loads(raw)
+        if not isinstance(data,dict):
+            raise ValueError("Invalid response")
+        return data
+    finally:
+        connection.close()
+
 def section_data(connect,realm,name,section,testing=False,*,background=False):
     key=identity(realm,name)
     if not key or section not in SECTIONS:return None
@@ -202,8 +230,7 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
         try:
             token=credentials(settings_for(connect))
             if token:
-                url=profile_section_url(region,slug,section,locale)
-                raw=read_json(Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"}))
+                raw=read_profile_section(region,slug,section,locale,token)
                 data=clean(section,raw,slug,region)
                 payload=json.dumps(data,ensure_ascii=False,allow_nan=False)
                 if len(payload.encode())>256*1024:raise ValueError("Section too large")
@@ -218,7 +245,7 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
                     db.execute("""DELETE FROM armory_sections WHERE (region,slug,section) IN (SELECT region,slug,section FROM armory_sections WHERE (section='professions' OR section LIKE %s)=%s
                         ORDER BY fetched DESC,region,slug,section LIMIT 2147483647 OFFSET 5000)""", ("professions:%",section=="professions"))
                 return dict(stamp=now,data=data)
-        except (OSError,ValueError,TypeError,KeyError,OverflowError) as exc:log.warning("Armory section %s failed (%s, HTTP %s)",section,type(exc).__name__,exc.code if isinstance(exc,HTTPError) else "-")
+        except (OSError,HTTPException,ValueError,TypeError,KeyError,OverflowError) as exc:log.warning("Armory section %s failed (%s, HTTP %s)",section,type(exc).__name__,exc.code if isinstance(exc,HTTPError) else "-")
     if row and now-row[0]<7*86400:return dict(stamp=row[0],data=json.loads(row[1]))
     if section=="professions" and cache_section!=section:
         with connect() as db:
