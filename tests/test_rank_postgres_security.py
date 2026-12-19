@@ -901,6 +901,15 @@ class RankPostgresSecurityTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],0)
         _,old,ticket=choose(connect,*context,1)
         self.assertEqual(old["status"],6)
+        self.assertEqual(respond(connect,*context,"8",key="main",revision=1,spec="shaman_restoration",ticket=ticket,note="private-board-note"),"8")
+        with self.assertRaises(HTTPException):
+            respond(connect,*context,"8",key="main",revision=1,spec="shaman_restoration",ticket=ticket,note="replay")
+        _,old,ticket=choose(connect,*context,1)
+        self.assertEqual(old["note"],"private-board-note")
+        with connect() as db:
+            self.assertNotIn("private-board-note",db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
+            _,board=private_raid_board(db,SERVER,ACTOR,self.now)
+            self.assertNotIn("private-board-note",json.dumps(board))
         with connect() as db:rank_permissions.save(db,"g1",1,self.values(2))
         with self.assertRaises(HTTPException):submit(ticket)
         _,_,ticket=choose(connect,*context,1)
@@ -918,6 +927,7 @@ class RankPostgresSecurityTests(unittest.TestCase):
         with self.assertRaises(HTTPException):submit(ticket)
         with connect() as db:
             self.assertEqual(db.execute("SELECT count(*) FROM event_signups WHERE event_id=%s",(eid,)).fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM raid_signup_notes WHERE event_id=%s",(eid,)).fetchone()[0],0)
             self.assertIsNone(private_raid_board(db,SERVER,ACTOR,self.now))
 
     def test_all_ics_modes_rank_revocation_and_cache_policy(self):

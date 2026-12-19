@@ -1200,5 +1200,8 @@
   "Geprüfte AH-Basisaktivierung ausdrücklich bestätigen": "Explicitly confirm reviewed base AH activation",
   "AH aktiv": "AH active",
   "AH deaktiviert oder Preflight ungültig": "AH disabled or preflight invalid",
-  "Revision": "Revision"
+  "Revision": "Revision",
+  "Optionale Notiz (Verspätet oder Unsicher)": "Optional note (late or tentative)",
+  "Nur du und die Raidleitung sehen diese Notiz.": "Only you and the raid leaders can see this note.",
+  "Anmeldenotiz darf maximal 160 Zeichen enthalten.": "Signup note must not exceed 160 characters."
 }
