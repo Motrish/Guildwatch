@@ -148,6 +148,24 @@ def clean(section,data,slug,region):
             if name:maps.append(dict(name=name,value=stat_value(stats),stats=[dict(name=caption,value=stats[k]) for k,caption in (("played","Gespielt"),("won","Gewonnen"),("lost","Verloren"),("draw","Unentschieden")) if number(stats.get(k)) is not None]))
         return dict(rows=rows,rank=rank_id if type(rank_id) is int and 1<=rank_id<=14 else 0,rank_name=label(rank.get("title")) or label(rank),maps=maps)
     raise ValueError("Unknown section")
+def profile_section_url(region,slug,section,locale):
+    """Fixed Blizzard origins, a single encoded character segment and enumerated paths."""
+    if region=="eu":
+        base="https://eu.api.blizzard.com/profile/wow/character/"
+        namespace="profile-forever-eu"
+    elif region=="us":
+        base="https://us.api.blizzard.com/profile/wow/character/"
+        namespace="profile-forever-us"
+    else:
+        raise ValueError("Invalid profile region")
+    if section not in SECTIONS or not slug or character_slug(slug)!=slug:
+        raise ValueError("Invalid profile path")
+    if section=="character-media":
+        locale="de_DE" if region=="eu" else "en_US"
+    if locale not in ("de_DE","en_US"):
+        raise ValueError("Invalid profile locale")
+    return base+quote(slug,safe="")+"/"+section+"?"+urlencode({"namespace":namespace,"locale":locale})
+
 def section_data(connect,realm,name,section,testing=False,*,background=False):
     key=identity(realm,name)
     if not key or section not in SECTIONS:return None
@@ -184,11 +202,15 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
         try:
             token=credentials(settings_for(connect))
             if token:
-                url=f"https://{region}.api.blizzard.com/profile/wow/character/{quote(slug,safe='')}/{section}?"+urlencode({"namespace":"profile-forever-"+region,"locale":locale if section!="character-media" else ("de_DE" if region=="eu" else "en_US")})
-                data=clean(section,read_json(Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"})),slug,region)
+                url=profile_section_url(region,slug,section,locale)
+                raw=read_json(Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"}))
+                data=clean(section,raw,slug,region)
                 payload=json.dumps(data,ensure_ascii=False,allow_nan=False)
                 if len(payload.encode())>256*1024:raise ValueError("Section too large")
                 with connect() as db:
+                    if section=="professions":
+                        from recipe_activity import record_snapshot
+                        record_snapshot(db,region,slug,now,raw)
                     db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s) ON CONFLICT(region,slug,section) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(*args,now,payload))
                     if section=="statistics" and locale==region_locale(region):
                         character_history.record_stats(db,region,slug,now,data.get("rows",[]))
@@ -220,7 +242,7 @@ def record_equipment(db,region,slug,stamp,items):
     db.execute("""DELETE FROM armory_gear_samples WHERE (region,slug,fetched) IN (SELECT region,slug,fetched FROM armory_gear_samples ORDER BY fetched DESC,region,slug,fetched LIMIT 2147483647 OFFSET %s)""",(maximum,))
 
 
-def guild_equipment_changes(connect,realm,roster):
+def guild_equipment_changes(connect,realm,roster,*,include_legacy=True):
     """Compare consecutive known states. A first observation cannot prove a change."""
     from wow_assets import FALLBACK
 
@@ -236,11 +258,11 @@ def guild_equipment_changes(connect,realm,roster):
             WHERE s.region=%s AND s.fetched>=%s
             UNION ALL
             SELECT h.slug,h.day*86400,h.payload FROM members m JOIN armory_history h USING(slug)
-            WHERE h.region=%s AND h.day*86400>=%s
+            WHERE h.region=%s AND h.day*86400>=%s AND %s
             AND h.day<COALESCE((SELECT MIN(s.fetched)/86400 FROM armory_gear_samples s
                                WHERE s.region=h.region AND s.slug=h.slug),9999999)
             ORDER BY 1,2
-        """,(json.dumps(list(people)),region,since,region,since)).fetchall()
+        """,(json.dumps(list(people)),region,since,region,since,include_legacy)).fetchall()
         catalog = {item:(name,icon,quality) for item,name,icon,quality in db.execute(
             "SELECT id,name,icon,quality FROM item_catalog")}
     result = []
