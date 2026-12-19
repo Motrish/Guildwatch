@@ -37,7 +37,7 @@ jobs:
           python-version: '3.13'
       - run: pip install -r requirements.txt -r requirements-cache.txt
       - run: python scripts/audit-wow-assets.py > wow-asset-audit.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: wow-public-asset-audit
