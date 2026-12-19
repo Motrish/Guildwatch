@@ -52,6 +52,17 @@ class AHWorkerTests(unittest.TestCase):
                 json_call.assert_not_called()
                 raw_call.assert_not_called()
 
+    def test_lost_lease_blocks_callback_and_provider(self):
+        expected=Runtime("g",1,replace(self.s,news_enabled=True))
+        with patch("auctionhouse.scheduler.runtime",return_value=expected):
+            run_once(self.connect,self.runner)
+        callback=self.runner.call_args_list[0].args[2]
+        lost=Mock(side_effect=RuntimeError("Worker lease lost"))
+        with patch("auctionhouse.jobs.collect_news") as news, self.assertRaises(RuntimeError):
+            callback(lost)
+        news.assert_not_called()
+        self.connect.assert_not_called()
+
     def test_no_new_jobs_after_stop_signal(self):
         stop=Event()
         stop.set()

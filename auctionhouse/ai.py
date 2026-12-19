@@ -24,6 +24,7 @@ def ask(s,task,payload):
     s.require_active()
     doc,_=json_request(ENDPOINTS[s.provider],headers={"Authorization":"Bearer "+s.ai_key,"Content-Type":"application/json"},
                        data=json.dumps(body).encode(),limit=1024*1024,timeout=60)
+    s.require_active()
     try:
         text=doc["choices"][0]["message"]["content"]
         if not isinstance(text,str) or len(text)>30000:

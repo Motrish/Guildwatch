@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 
 def capture(s,blizzard,catalog):
     offers,source_at=blizzard.fetch(catalog)
+    s.require_active()
     sid=save_snapshot(s,offers,catalog,source_at)
     return f"New snapshot {sid}" if sid else "No new market observation (unchanged or older source)"
 
@@ -136,6 +137,7 @@ def collect_news(s):
     for source_name,fn in (("forum_posts",forum_posts),("hotfix_post",hotfix_post)):
         try:
             records=fn(s.require_active)
+            s.require_active()
             if not isinstance(records,list) or any(
                 not isinstance(n,dict) or any(k not in n for k in fields) for n in records
             ):
@@ -152,6 +154,7 @@ def collect_news(s):
             details.append(f"{source_name}: {len(records)} observed, {inserted} new")
         except (TransportError,ValueError,TypeError,KeyError) as exc:
             errors.append(f"{source_name}: {type(exc).__name__}")
+    s.require_active()
     with connect(s) as c:
         reconcile_news(c)
     summary=f"Stored {count} new revisions" + (" ("+"; ".join(details)+")" if details else "")

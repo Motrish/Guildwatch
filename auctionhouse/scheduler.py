@@ -88,7 +88,9 @@ class BudgetedBlizzard(Blizzard):
             self.reserved-=1
         elif not reserve_blizzard(self.factory):
             raise TransportError("Shared Blizzard API budget reached")
-        return super().get(*args,**kwargs)
+        result=super().get(*args,**kwargs)
+        self.s.require_active()
+        return result
 
 
 def run_once(connect,run_job,stop=None):
@@ -133,11 +135,15 @@ def run_once(connect,run_job,stop=None):
             break
         if not enabled:
             continue
-        def perform(task=task,callback=callback):
-            guard()
-            cfg=replace(expected.settings,activation_check=guard)
+        def perform(require_lease,task=task,callback=callback):
+            def active():
+                require_lease()
+                guard()
+            active()
+            cfg=replace(expected.settings,activation_check=active)
             try:
                 detail=callback(cfg) or "Completed"
+                active()
             except Exception as exc:
                 with ah_connect(cfg) as db:
                     record_task(db,cfg,task,"error",type(exc).__name__)

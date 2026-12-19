@@ -29,3 +29,12 @@ The existing external Guildwatch worker can start a separate AH scheduling threa
 - Item analysis uses a CSRF-protected POST and transactionally revalidated member access, per-account rate limit and deduplicated snapshot/provider job queue. The worker independently enforces the daily paid-provider cap. Stale reports marked historical; stale snapshots suppress actionable signals.
 - CI #1163 passed PostgreSQL and Chromium, but Compose build failed because .dockerignore excluded auctionhouse/. Explicitly allow the module source, pinned JSON and SQL migration files (not whole unrestricted build context).
 - Test-only readiness patches exercise member/anonymous/revoked scenarios, cross-market history and event access, CSRF, deduplication, stale data and responsive 390/1280/1920 layouts. Production readiness remains false.
+
+## Phase 5 optional import / worker lease fences
+An explicit operator CLI, not an HTTP endpoint, imports the pinned standalone PostgreSQL schema. It requires the AH module disabled and a supported approved site guild. Mount a source DSN file with a dedicated read-only source role; inspect a read-only inventory first:
+```sh
+python -m auctionhouse.history_import --source-dsn-file /run/secrets/raidwatch_readonly_dsn
+python -m auctionhouse.history_import --source-dsn-file /run/secrets/raidwatch_readonly_dsn --apply
+```
+Run in an isolated rehearsal or during an operator-approved maintenance window, with the destination set by the existing Guildwatch database configuration. The apply transaction remaps snapshot/event IDs, matches immutable natural keys, rejects ambiguous or divergent existing history, and imports only supported-market snapshots/prices/recipes, analyses, official Blueposts/revisions, predictions and completed or pending historical checkpoints. It never imports pending item requests, tasks, quotas, configuration, or credentials; never deletes or overwrites rows. No data migration has been run against live history. Dry-run is an inventory rather than a full conflict rehearsal; validate on a disposable restore before apply. Very large imports are maintenance operations.
+AH worker checks durable token ownership before each upstream request and after return; no new paid calls after observed lease loss (a request already accepted by a vendor cannot be recalled). The daily cap still includes attempted calls. Closed networks and missing real credentials prevent live API acceptance in development. All activation gates remain unchanged.

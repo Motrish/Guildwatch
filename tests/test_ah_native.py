@@ -122,6 +122,7 @@ class NativePostgresTests(unittest.TestCase):
         with self.backend.connect() as db:
             db.execute("CREATE TABLE portal_config(name text PRIMARY KEY,value text NOT NULL)")
             db.execute("CREATE TABLE guilds(id text PRIMARY KEY,realm text,approved int)")
+            db.execute("CREATE TABLE disabled_modules(guild_id text,module text)")
             db.execute("INSERT INTO guilds VALUES ('g','Forever:EU:PvE:Alliance',1)")
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g')")
             db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s)",
@@ -137,9 +138,56 @@ class NativePostgresTests(unittest.TestCase):
             self.assertEqual(cfg.settings.market,"eu:2:111")
             self.assertEqual(cfg.settings.blizzard_id,"fixture-id")
             self.assertEqual(cfg.settings.blizzard_secret,"fixture-value")
+            with self.backend.connect() as db:
+                db.execute("INSERT INTO disabled_modules VALUES ('g','auctionhouse')")
+            self.assertIsNone(runtime(self.backend.connect))
         self.assertIsNone(runtime(self.backend.connect))
         with patch("auctionhouse.scheduler._minute",return_value=123),ThreadPoolExecutor(max_workers=4) as threads:
             self.assertEqual(sum(threads.map(lambda _:reserve_blizzard(self.backend.connect),range(12))),8)
+
+    def test_read_only_history_import_remaps_ids_and_preserves_history(self):
+        import psycopg
+        from psycopg import sql
+        from psycopg.conninfo import make_conninfo
+        from auctionhouse.history_import import import_history,inventory
+        source_schema="gw_ah_source_"+uuid4().hex
+        dsn=os.environ["GUILDWATCH_TEST_POSTGRES_DSN"]
+        with psycopg.connect(dsn,autocommit=True) as db:
+            db.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(source_schema)))
+        def cleanup_source():
+            with psycopg.connect(dsn,autocommit=True) as db:
+                db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(source_schema)))
+        self.addCleanup(cleanup_source)
+        source_dsn=make_conninfo(dsn,options="-c search_path="+source_schema)
+        from auctionhouse.schema import migration_steps
+        with psycopg.connect(source_dsn) as source:
+            source.execute(migration_steps()[0][1].replace("ah_",""))
+            source.execute("INSERT INTO snapshots(id,market,observed_at,source_at,fingerprint) VALUES (10,%s,now(),now(),'imported'),(11,'eu:2:999',now(),now(),'other')",(self.s.market,))
+            source.execute("INSERT INTO prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (10,13444,20,2,10000,12000,15000,1),(11,13444,20,2,99999,99999,99999,1)")
+        with self.backend.connect() as target:
+            target.execute("INSERT INTO ah_snapshots(id,market,observed_at,fingerprint) VALUES (10,'eu:2:999',now(),'native')")
+        with psycopg.connect(source_dsn) as source,self.backend.connect() as target:
+            source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            self.assertEqual(inventory(source,self.s.market)["snapshots"],1)
+            self.assertEqual(target.execute("SELECT count(*) FROM ah_snapshots").fetchone()[0],1)
+            result=import_history(source,target,self.s.market)
+            self.assertEqual(result["snapshots"],1)
+            self.assertEqual(result["prices"],1)
+        with psycopg.connect(source_dsn) as source,self.backend.connect() as target:
+            source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            self.assertFalse(any(import_history(source,target,self.s.market).values()))
+            row=target.execute("SELECT s.id,p.market FROM ah_prices p JOIN ah_snapshots s ON s.id=p.snapshot_id").fetchone()
+            self.assertNotEqual(row[0],10)
+            self.assertEqual(row[1],12000)
+            self.assertEqual(target.execute("SELECT payload FROM snapshots").fetchone()[0],"guildwatch sentinel")
+            self.assertEqual(target.execute("SELECT count(*) FROM ah_item_jobs").fetchone()[0],0)
+        with psycopg.connect(source_dsn) as source:
+            source.execute("UPDATE prices SET market=13000 WHERE snapshot_id=10")
+        with self.assertRaises(ValueError),psycopg.connect(source_dsn) as source,self.backend.connect() as target:
+            source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            import_history(source,target,self.s.market)
+        with self.backend.connect() as target:
+            self.assertEqual(target.execute("SELECT market FROM ah_prices").fetchone()[0],12000)
 
     def test_daily_budget_atomic(self):
         cfg = replace(self.s, ai_daily_limit=3)

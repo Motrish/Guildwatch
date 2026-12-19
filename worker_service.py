@@ -5,7 +5,7 @@ from threading import Event, Thread
 
 from database import application_backend
 from env_compat import setting
-from worker_jobs import claim, renew, finish
+from worker_jobs import claim, renew, finish, AH_JOBS
 
 log = logging.getLogger("guildwatch.worker")
 
@@ -38,13 +38,30 @@ def run_job(connect, name, callback, interval, ttl=90):
                 log.warning("Lease renewal failed for %s (%s)", name, type(exc).__name__)
                 return
 
+    def require_lease():
+        if lost.is_set() or done.is_set():
+            raise RuntimeError("Worker lease lost")
+        # No new remote request after loss of the durable lease, even if a
+        # heartbeat has not yet noticed that another process took ownership.
+        with connect() as db:
+            owned=db.execute("""SELECT 1 FROM worker_jobs WHERE name=%s AND token=%s
+                AND lease_until>floor(extract(epoch FROM clock_timestamp()))::bigint""",(name,token)).fetchone()
+        if not owned:
+            lost.set()
+            raise RuntimeError("Worker lease lost")
+
     thread = Thread(target=heartbeat, name="worker-lease-"+name, daemon=True)
     thread.start()
     success = False
     try:
         # Job implementations must remain idempotent. Lease expiry cannot
         # forcibly cancel a network call already in progress.
-        callback()
+        if name in AH_JOBS:
+            require_lease()
+            callback(require_lease)
+            require_lease()
+        else:
+            callback()
         success = True
     except Exception as exc:
         log.warning("Job %s failed (%s)", name, type(exc).__name__)
