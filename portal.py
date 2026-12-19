@@ -37,6 +37,7 @@ import discord_dm_reminders
 import guild_rank_names
 import rank_permissions
 import rank_activation
+from auctionhouse import settings as ah_settings, views as ah_views
 
 REGIONS=("EU","US","KR","TW","CN")
 RULESETS=("PvE","PvP","RP-PvE","RP-PvP","Hardcore")
@@ -282,7 +283,7 @@ def install(app, connect):
 
     admin_sections = {"appearance": "Portal & Design", "blizzard": "Battle.net & Blizzard-API",
                       "warcraft-logs": "Warcraft Logs", "discord": "Discord-API",
-                      "landing": "Öffentliche Startseite", "modules": "Module"}
+                      "landing": "Öffentliche Startseite", "modules": "Module", "auctionhouse": "Auktionshaus"}
 
     @bp.route("/admin", methods=["GET", "POST"])
     @bp.route("/settings/admin", methods=["GET", "POST"])
@@ -320,7 +321,27 @@ def install(app, connect):
             nickname_config=discord_nickname_sync.config(db,g.site_id)
             rank_sync=discord_rank_sync.settings(db,g.site_id)
             dm_config=discord_dm_reminders.config(db,g.site_id)
-        return render_template("portal.html",view="control",admin_section=section,admin_title=admin_sections[section],nickname_config=nickname_config,rank_sync=rank_sync,dm_config=dm_config,landing=landing,wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
+            ah_admin=None
+            if section=="auctionhouse":
+                realm=db.execute("SELECT realm FROM guilds WHERE id=%s AND approved=1",(g.site_id,)).fetchone()
+                if not realm:abort(404)
+                try:
+                    ah_admin=ah_settings.public(ah_settings.load(db),realm[0],bool(cfg["client"] and cfg["secret"]))
+                    ah_admin["preflight"]=ah_settings.preflight(db,session.get("sid"),app.secret_key,external_worker=worker_mode()=="external")
+                except (ValueError,TypeError,KeyError):abort(503)
+        return render_template("portal.html",view="control",admin_section=section,admin_title=admin_sections[section],ah_admin=ah_admin,nickname_config=nickname_config,rank_sync=rank_sync,dm_config=dm_config,landing=landing,wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
+
+    @bp.post("/settings/admin/auctionhouse")
+    def save_auctionhouse_settings():
+        if not g.site_id or not g.user or not g.user["admin"]:abort(403)
+        with connect() as db:
+            obj=write_owner(db,g.site_id,"site.auctionhouse-settings",admin_only=True)
+            site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+            if not site or site[0]!=g.site_id or not obj["approved"]:abort(404)
+            try:ah_settings.save(db,request.form,sid=session.get("sid"),secret=app.secret_key,external_worker=worker_mode()=="external")
+            except ah_settings.Conflict:abort(409)
+            except (ValueError,TypeError,KeyError):abort(400)
+        return redirect(url_for("portal.admin_section",section="auctionhouse",saved=1),code=303)
 
     features = {
         "wishlist": ("BiS & Wunschliste", "Private Itemwünsche je Charakter und Spezialisierung"),
@@ -328,6 +349,7 @@ def install(app, connect):
         "dashboard": ("Meine Termine", "Persönliche Terminliste und Filter im Dashboard"),
         "discord": ("Discord", "Bot-Nachrichten, Raidübersicht und Rezeptanfragen"),
         "loot": ("Raid & Loot", "Ausrüstungsfunde und bisherige Beutehistorie"),
+        "auctionhouse": ("Auktionshaus", "AH-Preise, Marktberichte und Blueposts"),
     }
 
     def disabled_modules(db, gid):
@@ -788,6 +810,117 @@ def install(app, connect):
                  href=url_for("portal.character_page",gid=obj["id"],name=p["name"],tab="legendary"))
             for p in people])
 
+    def ah_scope(db):
+        # Shared access decision for navigation, widgets, HTML, and API routes.
+        if not ah_settings.RUNTIME_READY or not g.site_id or not g.user:
+            return None
+        site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+        if not site or site[0]!=g.site_id:
+            return None
+        obj,actor,privileged,visible=read_guild_context(db,g.site_id)
+        if not actor or not obj["approved"] or not visible:
+            return None
+        if not privileged and not member_of(db,obj["id"],actor["id"]):
+            return None
+        if "auctionhouse" in disabled_modules(db,obj["id"]):
+            return None
+        return ah_views.config(db,obj["realm"],"de_DE" if g.wow_language=="de" else "en_GB")
+
+    def require_ah(db):
+        scope=ah_scope(db)
+        if scope is None:abort(404)
+        return scope
+
+    from auctionhouse.presentation import EVENT_TYPES,STAGES,DIRECTIONS
+    from auctionhouse.catalog import CATEGORY_LABELS
+    app.jinja_env.filters.update(ah_money=ah_views.money,ah_utc=ah_views.utc,ah_source=ah_views.official_url)
+    app.jinja_env.globals.update(ah_event_types=EVENT_TYPES,ah_stages=STAGES,ah_directions=DIRECTIONS,
+                                 ah_categories=CATEGORY_LABELS)
+
+    def ah_render(section,data,**extra):
+        return render_template("portal.html",view="auctionhouse",ah_section=section,ah=data,**extra)
+
+    @bp.get("/ah")
+    def ah_dashboard():
+        with connect() as db:
+            begin_consistent_read(db)
+            scope=require_ah(db)
+            data=ah_views.overview(db,scope)
+        return ah_render("dashboard",data)
+
+    @bp.get("/ah/items")
+    def ah_items():
+        with connect() as db:
+            begin_consistent_read(db)
+            scope=require_ah(db)
+            data=ah_views.overview(db,scope,{"ah_prices"})
+        category=request.args.get("category","")
+        if category not in CATEGORY_LABELS:category=""
+        q=request.args.get("q","")[:100]
+        filtered=ah_views.filter_items(data["rows"],q,category)
+        return ah_render("items",data,ah_filtered=filtered,ah_query=q,ah_category=category)
+
+    @bp.get("/ah/items/<int:item_id>")
+    def ah_item(item_id):
+        with connect() as db:
+            begin_consistent_read(db)
+            scope=require_ah(db)
+            data=ah_views.item_detail(db,scope,item_id) if item_id<=2147483647 else None
+            if data is None:abort(404)
+        return ah_render("item",data)
+
+    @bp.get("/api/ah/items/<int:item_id>/history")
+    def ah_history(item_id):
+        with connect() as db:
+            begin_consistent_read(db)
+            scope=require_ah(db)
+            days=request.args.get("days","7")
+            if days not in {str(n) for n in ah_views.PERIODS}:abort(400)
+            points=ah_views.history(db,scope,item_id,int(days))
+            if points is None:abort(404)
+        return jsonify(points=points)
+
+    @bp.post("/ah/items/<int:item_id>/analysis")
+    def ah_analysis(item_id):
+        # Form CSRF uses existing portal middleware. Only approved members
+        # can queue work; no direct access to provider credentials.
+        with connect() as db:
+            begin_raid_write(db)
+            scope=require_ah(db)
+            if not scope.ai_enabled:abort(409)
+            actor=session_record(db)
+            if not actor:abort(403)
+            now=int(time.time())
+            key="ah-analysis:"+str(actor["id"])
+            token=db.execute("""INSERT INTO attempts(bucket,start,count) VALUES (%s,%s,1)
+                ON CONFLICT(bucket) DO UPDATE SET start=CASE WHEN attempts.start<=%s THEN excluded.start ELSE attempts.start END,
+                count=CASE WHEN attempts.start<=%s THEN 1 ELSE attempts.count+1 END
+                WHERE attempts.start<=%s OR attempts.count<8 RETURNING count""",
+                (key,now,now-900,now-900,now-900)).fetchone()
+            if token is None:abort(429)
+            if not ah_views.queue(db,scope,item_id):abort(409)
+        flash("Itemanalyse angefordert oder bereits vorhanden.")
+        return redirect(url_for("portal.ah_item",item_id=item_id),code=303)
+
+    @bp.get("/ah/news")
+    def ah_news():
+        with connect() as db:
+            begin_consistent_read(db)
+            scope=require_ah(db)
+            if not scope.news_enabled:abort(404)
+            with ah_views.rows(db):
+                data=dict(posts=ah_views.posts(db,scope,200,relations=True),events=ah_views.events(db,scope,100),news_enabled=True)
+        return ah_render("news",data)
+
+    @bp.get("/ah/events/<int:event_id>")
+    def ah_event(event_id):
+        with connect() as db:
+            begin_consistent_read(db)
+            scope=require_ah(db)
+            data=ah_views.event_detail(db,scope,event_id) if event_id<=9223372036854775807 else None
+            if data is None:abort(404)
+        return ah_render("event",data)
+
     def dashboard_widgets(*,db=None):
         if db is None:
             with connect() as conn:
@@ -803,12 +936,14 @@ def install(app, connect):
         disabled=disabled_modules(db,gid)
         calendar=events and "dashboard" not in disabled
         loot=db.execute("SELECT visible FROM guild_view_visibility WHERE guild_id=%s AND module='loot'",(gid,)).fetchone()
+        ah=ah_scope(db)
         available=dashboard_layout.available(
             calendar=calendar,characters=bool(obj["approved"]),
             gear=bool(roster and "loot" not in disabled and read_rank_section(db,obj,user,privileged,"loot_read",loot and loot[0])),
             professions=bool(roster and rank_permissions.allows(db,gid,uid,"recipes_read") is not False),
             raid_activity=bool(calendar and "signups" not in disabled),guild_activity=events,
-            legendary=legendary_dashboard_allowed(obj,db=db))
+            legendary=legendary_dashboard_allowed(obj,db=db),
+            **{key:bool(ah and (key not in {"ah_events","blueposts"} or ah.news_enabled)) for key in ah_views.WIDGETS})
         return available, []
 
     def dashboard_statistics(obj, people, visible, *, db=None):
@@ -910,12 +1045,20 @@ def install(app, connect):
             widgets=[k for k in widgets if k not in revoked]
             upcoming=upcoming_events(db=db) if "calendar" in visible else None
             legendary=legendary_dashboard(site_guild,layout,db=db) if site_guild and "legendary" in visible else None
+            ah=None
+            if set(visible)&ah_views.WIDGETS.keys():
+                scope=ah_scope(db)
+                if scope:
+                    ah=ah_views.overview(db,scope,visible)
+                else:
+                    visible=[key for key in visible if key not in ah_views.WIDGETS]
+                    widgets=[key for key in widgets if key not in ah_views.WIDGETS]
         g.user=user
         return render_template("portal.html",view="dashboard",layout=layout,widget_ids=widgets,
                                widget_labels=dashboard_layout.REGISTRY,visible_widgets=visible,
                                upcoming=upcoming,guilds=gs,member_guilds=member_guilds,
                                main_character=main if "characters" in visible else None,dashboard_characters=people,
-                               dashboard_stats=stats,can_join=can_join,legendary_dashboard=legendary)
+                               dashboard_stats=stats,can_join=can_join,legendary_dashboard=legendary,ah=ah)
     @bp.post("/guilds")
     def create_guild():
         require_login()
@@ -1023,6 +1166,11 @@ def install(app, connect):
         if obj is not None:
             result.extend(guild_nav(obj))
         if g.user:
+            if ah_settings.RUNTIME_READY and g.site_id:
+                with connect() as db:
+                    begin_consistent_read(db)
+                    if ah_scope(db):
+                        result.append(("auctionhouse","AH Dashboard",url_for("portal.ah_dashboard")))
             result.append(("preferences","Einstellungen",url_for("portal.settings_index")))
         else:
             if g.site_id:
@@ -1743,7 +1891,7 @@ def install(app, connect):
             uid=hashlib.sha256((e["guild_id"]+":"+e["id"]).encode()).hexdigest()+"@guildwatch"
             lines+=["BEGIN:VEVENT","UID:"+uid,"DTSTAMP:"+e["stamp"],"DTSTART:"+e["start"],"SUMMARY:"+escape_ics(e["title"]),"DESCRIPTION:"+escape_ics(e["guild"]+" · "+", ".join(p["name"] for p in e["people"])),"END:VEVENT"]
         lines.append("END:VCALENDAR")
-        return Response("\r\n".join(fold(line) for line in lines)+"\r\n",mimetype="text/calendar")
+        return Response("\r\n".join(fold(line) for line in lines)+"\r\n",mimetype="text/calendar",headers={"Cache-Control":"private, no-store"})
     @bp.get("/guild/<gid>/roster")
     @bp.get("/guild/roster")
     def roster_page(gid=None):
@@ -2252,7 +2400,7 @@ def install(app, connect):
             if e.get("description"): lines.append("DESCRIPTION:"+escape_ics(e["description"]))
             lines.append("END:VEVENT")
         lines.append("END:VCALENDAR")
-        return Response("\r\n".join(fold(line) for line in lines)+"\r\n",mimetype="text/calendar",headers={"Content-Disposition":"inline; filename=guildsync.ics"})
+        return Response("\r\n".join(fold(line) for line in lines)+"\r\n",mimetype="text/calendar",headers={"Content-Disposition":"inline; filename=guildsync.ics","Cache-Control":"private, no-store"})
     @bp.get("/guild/<gid>/calendar.ics")
     def public_feed(gid):
         with connect() as db:

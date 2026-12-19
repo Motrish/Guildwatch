@@ -6,6 +6,8 @@ VERSION = 1
 REGISTRY = {"calendar": "Meine Termine", "characters": "Meine bestätigten Charaktere",
             "gear": "Meine Ausrüstungsänderungen", "professions": "Meine Berufe",
             "raid_activity": "Meine Raid-Anmeldungen", "guild_activity": "Gildenaktivität", "legendary": "Legendary-Fortschritt"}
+from auctionhouse.views import WIDGETS as AH_WIDGETS
+REGISTRY.update(AH_WIDGETS)
 WIDGETS = tuple(REGISTRY)
 
 def available(**enabled):

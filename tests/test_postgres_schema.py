@@ -44,7 +44,14 @@ class NativeSchemaTests(unittest.TestCase):
                         tables = {r[0] for r in db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'")}
                         self.assertTrue({"site_binary_config", "worker_jobs", "guildwatch_schema_versions",
                                          "snapshots", "users", "event_signups", "discord_config"} <= tables)
-                        self.assertEqual(len(tables), 84)
+                        ah_tables = {"ah_snapshots", "ah_prices", "ah_tasks", "ah_ai_usage",
+                                     "ah_analyses", "ah_item_jobs", "ah_news", "ah_news_reviews",
+                                     "ah_events", "ah_event_checks", "ah_item_metadata",
+                                     "ah_item_visual_metadata", "ah_recipe_quotes", "ah_news_deltas",
+                                     "ah_schema_versions"}
+                        self.assertEqual({name for name in tables if name.startswith("ah_")}, ah_tables)
+                        self.assertEqual(len(tables - ah_tables), 84)
+                        self.assertEqual(db.execute("SELECT version FROM ah_schema_versions").fetchall(), [(1,)])
                         self.assertEqual(db.execute("""SELECT data_type FROM information_schema.columns
                             WHERE table_schema=current_schema() AND table_name='site_binary_config'
                             AND column_name='value'""").fetchone(), ("bytea",))

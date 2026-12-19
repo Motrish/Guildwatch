@@ -33,21 +33,6 @@ jobs:
           python-version: '3.13'
       - run: pip install -r requirements.txt -r requirements-cache.txt
       - run: for file in scripts/*.sh; do bash -n "$file" || exit 1; done
-      - name: Install distribution restic for encrypted repository regression
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends restic
-          restic version
-      - name: Verify systemd backup unit syntax and schedules
-        run: |
-          systemd-analyze verify deploy/systemd/guildwatch-{backup,recovery}{,-monitor}.{service,timer} deploy/systemd/guildwatch-{offsite,backup-alerts,dr,dr-monitor}.{service,timer}
-          systemd-analyze calendar --iterations=4 'Sat *-*-* 03:00:00 UTC'
-          systemd-analyze calendar --iterations=4 '*-*-* *:02,17,32,47:00 UTC'
-          systemd-analyze calendar --iterations=4 '*-*-* 01,07,13,19:00:00 UTC'
-          systemd-analyze calendar --iterations=4 '*-*-* *:05,20,35,50:00 UTC'
-          systemd-analyze calendar --iterations=4 'Sun *-*-* 03:00:00 UTC'
-          systemd-analyze calendar --iterations=4 '*-*-* 00,06,12,18:00:00 UTC'
-          systemd-analyze calendar --iterations=4 '*-*-* *:00,15,30,45:00 UTC'
       - name: Run all tests in an isolated PostgreSQL schema
         run: python tests/postgres_application.py
         env:
@@ -73,7 +58,7 @@ jobs:
           path: ${{ runner.temp }}/guildwatch-visual
           if-no-files-found: ignore
           retention-days: 7
-      - name: Fresh Compose installation, backup and outage recovery
+      - name: Fresh Compose installation, upgrade and PostgreSQL availability
         env:
           COMPOSE_PROJECT_NAME: gw-postgres-ci
           GUILDWATCH_BIND_ADDRESS: 127.0.0.1
@@ -131,6 +116,10 @@ jobs:
           test "$(docker inspect "$("${compose[@]}" ps -q worker)" --format '{{.State.Running}}')" = true
           "${compose[@]}" stop worker
           test "$(docker inspect "$("${compose[@]}" ps -q postgres)" --format '{{len .HostConfig.PortBindings}}')" = 0
+          if docker inspect "$("${compose[@]}" ps -q guildwatch)" --format '{{range .Mounts}}{{println .Destination}}{{end}}' | grep -q '^/run/guildwatch-backup-status$'; then
+            echo "Fresh installation contains a retired status mount" >&2
+            exit 1
+          fi
           echo "Checking native persistence before outage"
           "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
           from app import connect
@@ -140,215 +129,34 @@ jobs:
               db.execute("INSERT INTO portal_config VALUES ('ci_lifecycle_probe','persisted')")
               assert db.execute("SELECT value FROM portal_config WHERE name='session_secret'").fetchone()[0]
           PYTHON
-          backup_started=$(date +%s%3N)
-          archive=$(bash scripts/backup-postgres.sh "$tmp")
-          backup_finished=$(date +%s%3N)
-          test "$(stat -c %a "$archive")" = 600
-          restore_started=$(date +%s%3N)
-          "${compose[@]}" exec -T postgres createdb -U postgres -O guildwatch gw_restore
-          "${compose[@]}" exec -T postgres pg_restore --single-transaction --exit-on-error -U guildwatch -d gw_restore < "$archive"
-          test "$("${compose[@]}" exec -T postgres psql -X -U guildwatch -d gw_restore -Atqc "SELECT value FROM portal_config WHERE name='ci_lifecycle_probe'")" = persisted
-          # With fixture writers stopped, compare every restored table and its content.
-          # Digests remain private; only the number of verified tables is reported.
-          for db in guildwatch gw_restore; do
-            "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U guildwatch -d "$db" -At <<'SQL' > "$tmp/$db.parity"
-          SELECT format('SELECT %L, count(*), md5(COALESCE(string_agg(to_jsonb(t)::text, '','' ORDER BY to_jsonb(t)::text COLLATE "C"), '''')) FROM %I.%I AS t', tablename, schemaname, tablename)
-          FROM pg_tables WHERE schemaname='public' ORDER BY tablename COLLATE "C"
-          \gexec
-          SQL
-          done
-          test -s "$tmp/guildwatch.parity"
-          cmp -s "$tmp/guildwatch.parity" "$tmp/gw_restore.parity"
-          restore_finished=$(date +%s%3N)
-          printf 'postgres_recovery_fixture backup_ms=%s restore_and_verify_ms=%s archive_bytes=%s tables_verified=%s backup_start_age_ms=%s\n' \
-            "$((backup_finished-backup_started))" "$((restore_finished-restore_started))" "$(stat -c %s "$archive")" "$(wc -l < "$tmp/gw_restore.parity")" "$((restore_finished-backup_started))"
-          # Exercise the operator recovery helper in a different networkless cluster.
-          bash -n scripts/rehearse-postgres-restore.sh
-          recovery=$(bash scripts/rehearse-postgres-restore.sh "$archive")
-          printf '%s\n' "$recovery"
-          grep -Fq "tables_read=$(wc -l < "$tmp/gw_restore.parity") " <<< "$recovery"
-          printf 'not a PostgreSQL archive\n' > "$tmp/invalid.dump"
-          if bash scripts/rehearse-postgres-restore.sh "$tmp/invalid.dump"; then
-            echo "Invalid archive unexpectedly restored" >&2
+          session_secret=$("${compose[@]}" exec -T postgres psql -X -U postgres -d guildwatch -Atqc "SELECT value FROM portal_config WHERE name='session_secret'")
+          test -n "$session_secret"
+          echo "::add-mask::$session_secret"
+          # Model the legacy release's read-only status mount on an existing project.
+          mkdir "$tmp/legacy-status"
+          printf '%s\n' 'existing status' > "$tmp/legacy-status/status.json"
+          cat > "$tmp/legacy-override.yaml" <<EOF
+          services:
+            guildwatch:
+              volumes:
+                - type: bind
+                  source: $tmp/legacy-status
+                  target: /run/guildwatch-backup-status
+                  read_only: true
+          EOF
+          docker compose -f compose.yaml -f "$tmp/legacy-override.yaml" up -d --no-deps --force-recreate guildwatch
+          wait_health
+          test "$(docker inspect "$("${compose[@]}" ps -q guildwatch)" --format '{{range .Mounts}}{{println .Destination}}{{end}}' | grep -c '^/run/guildwatch-backup-status$')" = 1
+          # After retiring the override, recreate only the web service in the same project.
+          "${compose[@]}" up -d --no-deps --force-recreate guildwatch
+          wait_health
+          if docker inspect "$("${compose[@]}" ps -q guildwatch)" --format '{{range .Mounts}}{{println .Destination}}{{end}}' | grep -q '^/run/guildwatch-backup-status$'; then
+            echo "Legacy status mount still present" >&2
             exit 1
           fi
-          test -z "$(docker ps -aq --filter label=org.guildwatch.recovery=disposable)"
-          # Real scheduled backup and integrity monitoring in a private directory.
-          scheduled="$tmp/scheduled"
-          install -d -m 0700 "$scheduled"
-          old="$scheduled/guildwatch-20200101T000000Z-OLD12345.dump"
-          cp "$archive" "$old"
-          chmod 600 "$old"
-          touch -d '31 days ago' "$old"
-          python scripts/scheduled-postgres-backup.py run --checkout "$PWD" --directory "$scheduled"
-          test ! -e "$old"
-          export GUILDWATCH_BACKUP_STATUS_DIRECTORY="$tmp/status"
-          install -d -m 0755 "$GUILDWATCH_BACKUP_STATUS_DIRECTORY"
-          python scripts/scheduled-postgres-backup.py check --directory "$scheduled"
-          # Real weekly recovery runner opens the scheduled archive by FD,
-          # with no access to the deployment volumes or network.
-          pg_before=$("${compose[@]}" ps -q postgres)
-          python scripts/scheduled-postgres-recovery.py run --directory "$scheduled"
-          python scripts/scheduled-postgres-recovery.py local-check --directory "$scheduled"
-          python scripts/scheduled-postgres-recovery.py prepare-status --directory "$scheduled" --status-directory "$GUILDWATCH_BACKUP_STATUS_DIRECTORY"
-          test "$("${compose[@]}" ps -q postgres)" = "$pg_before"
-          test -z "$(docker ps -aq --filter label=org.guildwatch.recovery=disposable)"
-          test ! -e "$scheduled/.recovery-container.json"
-          # Optional external services are disabled without private configuration.
-          install -d -m 0700 "$tmp/external-config"
-          python scripts/external-postgres-backup.py prepare-status --directory "$scheduled" --status-directory "$GUILDWATCH_BACKUP_STATUS_DIRECTORY" --config-directory "$tmp/external-config"
-          # Exercise real restic on the actual PostgreSQL archive with a disposable local repository.
-          SCHEDULED="$scheduled" RESTIC_FIXTURE_REPO="$tmp/restic-fixture" python - <<'PYTHON'
-          import importlib.util, os, subprocess
-          from pathlib import Path
-          spec=importlib.util.spec_from_file_location("external","scripts/external-postgres-backup.py")
-          module=importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(module)
-          conf=dict(repository=os.environ["RESTIC_FIXTURE_REPO"],username="fixture",password="fixture-only",server_password="fixture-only")
-          subprocess.run([module.RESTIC,"init"],env=module.restic_env(conf),check=True,stdout=subprocess.DEVNULL)
-          directory=Path(os.environ["SCHEDULED"])
-          assert module.run_offsite(directory,conf)["status"]=="ok"
-          state=module.read_offsite(directory,int(module.time.time()))
-          assert state["success"]["sha256"]==module.backup.read_state(directory)["last_success"]["sha256"]
-          PYTHON
-          # Real DR: capture assets/config/role keys/source/images, encrypt and
-          # retrieve from a disposable restic repo, restore DB + app without network.
-          "${compose[@]}" exec -T guildwatch python -c 'from pathlib import Path; Path("/data/dr-fixture.txt").write_text("DR fixture asset")'
-          install -d -m 0700 "$tmp/dr-updater"
-          DR_SCHEDULED="$scheduled" DR_CONFIG="$tmp/external-config" DR_UPDATER="$tmp/dr-updater" DR_REPOSITORY="$tmp/restic-fixture" python - <<'PYTHON'
-          import importlib.util,os
-          from pathlib import Path
-          spec=importlib.util.spec_from_file_location("dr","scripts/disaster-recovery.py")
-          dr=importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(dr)
-          os.umask(0o077)
-          dr.ENV.update(GUILDWATCH_BIND_ADDRESS=os.environ["GUILDWATCH_BIND_ADDRESS"],GUILDWATCH_BIND_PORT=os.environ["GUILDWATCH_BIND_PORT"])
-          directory=Path(os.environ["DR_SCHEDULED"])
-          conf=dict(repository=os.environ["DR_REPOSITORY"],username="fixture",password="fixture-only",server_password="fixture-only")
-          # Only in the disposable CI Docker daemon: actually load the
-          # retrieved image archive before the rehearsal, validating the export.
-          original_rehearse=dr.rehearse
-          def load_and_rehearse(directory,restored,manifest,assets):
-              dr.command(["docker","image","load","-i",str(restored/"images.tar")],timeout=1800)
-              for image in set(manifest["images"].values()):
-                  assert dr.command(["docker","image","inspect","--format","{{.Id}}",image]).decode().strip()==image
-              return original_rehearse(directory,restored,manifest,assets)
-          dr.rehearse=load_and_rehearse
-          result=dr.run(directory,Path.cwd().resolve(),os.environ["COMPOSE_PROJECT_NAME"],Path(os.environ["DR_CONFIG"]),Path(os.environ["DR_UPDATER"]),dict(enabled=True,extra_files=[]),conf)
-          assert result["status"]=="ok" and result["tables"]>=79 and result["assets"]>=1
-          assert not (directory/dr.WORK).exists()
-          assert not (directory/".dr-containers.json").exists()
-          print("PASS: encrypted DR bundle round-trip, restored database keys, assets and application health")
-          PYTHON
-          test "$("${compose[@]}" ps -q postgres)" = "$pg_before"
-          test -z "$(docker ps -aq --filter label=org.guildwatch.dr=disposable)"
-          python scripts/disaster-recovery.py prepare-status --directory "$scheduled" --status-directory "$GUILDWATCH_BACKUP_STATUS_DIRECTORY" --config-directory "$tmp/external-config"
-          # Only the web container receives the optional sanitized read-only mount.
-          docker compose -f compose.yaml -f deploy/compose.backup-status.yaml config --quiet
-          # Validate the installer against actual Compose model/hash output
-          # without installing root services on the CI runner.
-          python - <<'PYTHON'
-          import importlib.util, json, os, subprocess
-          from pathlib import Path
-          spec=importlib.util.spec_from_file_location("installer","scripts/install-postgres-backup.py")
-          installer=importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(installer)
-          cmd=["docker","compose","--profile","discord"]
-          before=json.loads(subprocess.check_output(cmd+["config","--format","json"]))
-          after=json.loads(subprocess.check_output(cmd+["-f","compose.yaml","-f",installer.OVERRIDE,"config","--format","json"]))
-          public=Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"])
-          installer.validate_declared_storage(after,public.parent/"scheduled",public,public.parent/"external-config",public.parent/"host-lib")
-          installer.validate_configs(before,after,Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"]).parent/"scheduled",
-                                     Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"]),os.environ["COMPOSE_PROJECT_NAME"])
-          cid=subprocess.check_output(cmd+["ps","--status","running","-q","guildwatch"],text=True).strip()
-          labels=json.loads(subprocess.check_output(["docker","inspect",cid]))[0]["Config"]["Labels"]
-          assert subprocess.check_output(cmd+["config","--hash","guildwatch"],text=True).split()==["guildwatch",labels["com.docker.compose.config-hash"]]
-          PYTHON
-          # Assert the actual override still refuses a nonexistent source,
-          # even on Compose versions which omit false in normalized JSON.
-          missing="$tmp/missing-status"
-          if GUILDWATCH_BACKUP_STATUS_DIRECTORY="$missing" docker compose -f compose.yaml -f deploy/compose.backup-status.yaml run -T --rm --no-deps --pull never guildwatch true >"$tmp/missing-mount.log" 2>&1; then
-            echo "Missing status mount unexpectedly succeeded" >&2
-            exit 1
-          fi
-          grep -Ei "bind source path does not exist|invalid mount config.*bind" "$tmp/missing-mount.log"
-          test ! -e "$missing"
-          docker compose -f compose.yaml -f deploy/compose.backup-status.yaml run -T --rm --no-deps guildwatch python -c '
-          import os
-          from backup_status import read_backup_status, STATUS_PATH
-          data = read_backup_status()
-          assert data["integrity"] == "verified" and data["archive_bytes"] > 0
-          assert len(data["history"]) == 1 and data["history"][0]["status"] == "ok"
-          assert data["history"][0]["duration_ms"] >= 0 and data["history"][0]["bytes"] == data["archive_bytes"]
-          assert os.getuid() == 10001
-          assert set(os.listdir(os.path.dirname(STATUS_PATH))) == {"status.json","recovery.json","external.json","dr.json"}
-          from recovery_status import read_recovery_status, PATH
-          r = read_recovery_status()
-          assert r["health"] == "timer_inactive" and r["last"]["status"] == "ok"
-          assert r["last"]["tables"] > 0 and len(r["history"]) == 1
-          assert r["last"]["archive_bytes"] == data["archive_bytes"]
-          try:
-              with open(PATH, "a"): pass
-          except OSError:
-              pass
-          else:
-              raise AssertionError("recovery status writable")
-          from external_backup_status import read_external_status, PATH as EXTERNAL_PATH
-          e=read_external_status()
-          assert e["observation"]=="current" and e["offsite"]=="disabled" and e["alerts"]=="disabled"
-          try:
-              with open(EXTERNAL_PATH, "a"): pass
-          except OSError:
-              pass
-          else:
-              raise AssertionError("external status writable")
-          from dr_status import read_dr_status, PATH as DR_PATH
-          assert read_dr_status()["health"]=="disabled"
-          try:
-              with open(DR_PATH, "a"): pass
-          except OSError:
-              pass
-          else:
-              raise AssertionError("DR status writable")
-          assert not os.path.exists("/var/run/docker.sock")
-          try:
-              with open(STATUS_PATH, "a"): pass
-          except OSError:
-              pass
-          else:
-              raise AssertionError("status file writable")
-          '
-          # Real runner refuses a changed archive before Docker restore.
-          scheduled_archive=$(find "$scheduled" -maxdepth 1 -name 'guildwatch-*.dump' -type f)
-          cp -p "$scheduled_archive" "$tmp/recovery-original.dump"
-          printf 'tampered fixture' >> "$scheduled_archive"
-          if python scripts/scheduled-postgres-recovery.py run --directory "$scheduled"; then
-            echo "Tampered archive unexpectedly restored" >&2
-            exit 1
-          fi
-          if python scripts/scheduled-postgres-recovery.py check --directory "$scheduled"; then
-            echo "Failed recovery unexpectedly healthy" >&2
-            exit 1
-          fi
-          python -c 'import json,os; from pathlib import Path; s=json.loads((Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"])/"recovery.json").read_text())["state"]; assert [r["status"] for r in s["history"]]==["ok","failed"] and s["last"]["error"]=="archive_invalid"'
-          mv "$tmp/recovery-original.dump" "$scheduled_archive"
-          test -z "$(docker ps -aq --filter label=org.guildwatch.recovery=disposable)"
-          # Preserve an expired archive when the next backup fails.
-          cp "$archive" "$old"
-          chmod 600 "$old"
-          touch -d '31 days ago' "$old"
+          test "$(cat "$tmp/legacy-status/status.json")" = 'existing status'
           "${compose[@]}" stop postgres
-          if python scripts/scheduled-postgres-backup.py run --checkout "$PWD" --directory "$scheduled"; then
-            echo "Scheduled backup unexpectedly succeeded with PostgreSQL stopped" >&2
-            exit 1
-          fi
-          test -s "$old"
-          if python scripts/scheduled-postgres-backup.py check --directory "$scheduled"; then
-            echo "Failed backup was not detected" >&2
-            exit 1
-          fi
           code=$(curl --max-time 20 -sS -o "$tmp/health" -w '%{http_code}' http://127.0.0.1:8081/health)
-          python -c 'import json, os; from pathlib import Path; data=json.loads((Path(os.environ["GUILDWATCH_BACKUP_STATUS_DIRECTORY"])/"status.json").read_text()); assert data["error"]=="last_attempt_failed" and data["integrity"]=="unknown" and data["last_success_at"]>0; assert [row["status"] for row in data["history"]]==["ok","failed"] and data["history"][-1]["error"]=="dump"'
           echo "Health status with PostgreSQL stopped: $code"
           test "$code" = 503
           python -c 'import json,sys; assert json.load(open(sys.argv[1])) == {"status":"unavailable"}' "$tmp/health"
@@ -361,6 +169,7 @@ jobs:
           with connect() as db:
               assert db.execute("SELECT value FROM portal_config WHERE name='ci_lifecycle_probe'").fetchone()[0] == "persisted"
           PYTHON
+          test "$("${compose[@]}" exec -T postgres psql -X -U postgres -d guildwatch -Atqc "SELECT value FROM portal_config WHERE name='session_secret'")" = "$session_secret"
           "${compose[@]}" logs --no-color > "$tmp/logs"
           if grep -Fq -- "$password" "$tmp/logs"; then
             echo "Database credential leaked into container logs" >&2

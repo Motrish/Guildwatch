@@ -17,9 +17,15 @@ def revision(db, gid):
 def known_ranks(db, gid):
     # Keep configured names even when the last character of a rank leaves.
     ranks = set(names(db, gid))
-    row = db.execute("SELECT payload FROM bnet_rosters WHERE guild_id=%s AND enabled=1 AND fetched>%s", (gid,int(time.time())-43200)).fetchone()
+    now = int(time.time())
+    row = db.execute("SELECT payload FROM bnet_rosters WHERE guild_id=%s AND enabled=1 AND fetched>%s AND fetched<=%s", (gid,now-43200,now)).fetchone()
     if row:
-        ranks.update(p["rank"] for p in json.loads(row[0]) if isinstance(p,dict) and valid_rank(p.get("rank")))
+        try:
+            people = json.loads(row[0])
+        except (ValueError,TypeError):
+            people = None
+        if isinstance(people,list):
+            ranks.update(p["rank"] for p in people if isinstance(p,dict) and valid_rank(p.get("rank")))
     return sorted(ranks)
 
 def save(db, gid, expected, values):

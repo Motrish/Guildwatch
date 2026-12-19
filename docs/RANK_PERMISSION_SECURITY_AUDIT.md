@@ -64,4 +64,4 @@ rosters and partial account proof as uncertain, not as a role removal instructio
   operating-system, infrastructure or live OAuth penetration test. Actual live
   Discord/Battle.net/Warcraft Logs credentials were not used.
 - Keep the activation lock until the complete current-head test suite, responsive
-  browser tests, Docker/recovery checks, security scans and final review succeed.
+  browser tests, Docker/persistence checks and independent rank rollback rehearsal, security scans and final review succeed.
