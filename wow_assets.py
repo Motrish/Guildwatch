@@ -6,7 +6,8 @@ import os
 import hashlib
 import threading
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from security import public_urlopen as urlopen
 from flask import abort, jsonify
 from localization import data_language, wow
 from local_assets import local_asset_url, serve_image, serve_candidates, named_icon_sources

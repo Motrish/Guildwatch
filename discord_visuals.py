@@ -4,7 +4,8 @@ import io
 import json
 import logging
 import time
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from security import public_urlopen as urlopen
 
 import discord
 from PIL import Image, ImageDraw, ImageFont
