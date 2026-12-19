@@ -86,6 +86,49 @@ TRACKER_ICONS = frozenset(QUEST_ICONS.values()) | {
     "inv_scroll_03", "inv_staff_13", "inv_misc_head_dragon_01",
     "inv_misc_head_dragon_black", "spell_shadow_raisedead"
 }
+# Read-only public item metadata, checked against actual raster responses in
+# GitHub Actions live audit 49845889286 (2026-12-16). The auction-house catalog
+# does not enumerate every quest-bound reagent/letter. These exact IDs allow
+# the tracker to work on a fresh install without cached item tooltips or a
+# successful Blizzard media request. Never extrapolate to other item IDs.
+TRACKER_ITEM_ICON_NAMES = {
+    7191: "inv_misc_gear_03",
+    8170: "inv_misc_leatherscrap_02",
+    11371: "inv_ingot_mithril",
+    12360: "inv_misc_stonetablet_05",
+    13463: "inv_misc_herb_dreamfoil",
+    13468: "inv_misc_herb_blacklotus",
+    14048: "inv_fabric_purplefire_02",
+    14342: "inv_fabric_moonrag_01",
+    15407: "inv_misc_pelt_bear_03",
+    16000: "inv_gizmo_pipe_04",
+    16006: "inv_gizmo_07",
+    16203: "inv_enchant_essenceeternallarge",
+    20725: "inv_enchant_shardnexuslarge",
+    266138: "spell_druid_wildmushroom_frenzy",
+    266139: "ability_creature_cursed_01",
+    266140: "inv_helm_misc_candle_a_01",
+    266141: "inv_jewelcrafting_70_songcrystal",
+    266142: "inv_misc_leatherfelhide",
+    266144: "inv_potion_17",
+    266145: "achievement_dungeon_blackrockcaverns",
+    266146: "inv_misc_trinket6oih_lanterna3",
+    266147: "inv_engineering_90_scope_blue",
+    266149: "inv_misc_drum_01",
+    266150: "inv_fabric_celestial_cloth",
+    266217: "inv_10_herb_seed_magiccolor1",
+    266436: "spell_lfieblood",
+    267307: "inv_misc_book_04",
+    267309: "inv_misc_note_04",
+    268605: "inv_scroll_11",
+    268606: "inv_scroll_11",
+    268607: "inv_scroll_11",
+    268608: "inv_scroll_11",
+    268609: "inv_scroll_11",
+    268610: "inv_scroll_11",
+    271789: "inv_collections_armor_flowerbracelet_a_01",
+}
+
 MAX_SELECTED = 20
 CACHE_TTL = 7 * 86400
 

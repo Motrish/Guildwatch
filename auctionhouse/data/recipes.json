@@ -1,0 +1,1092 @@
+{
+  "version": "2026-12-18.1",
+  "source": "https://umbralmarket.com/api/forever/v1/recipes",
+  "attribution": "Data by Umbral Market",
+  "retrieved_at": "2026-12-18",
+  "recipes": [
+    {
+      "product_id": 3824,
+      "spell_id": 3449,
+      "recipe_id": 1932,
+      "name": "Shadow Oil",
+      "name_de": "Schattenöl",
+      "profession": "alchemy",
+      "skill": 165,
+      "ingredients": [
+        {
+          "id": 3818,
+          "quantity": 4
+        },
+        {
+          "id": 3369,
+          "quantity": 4
+        },
+        {
+          "id": 3372,
+          "quantity": 1
+        }
+      ],
+      "yield": 2
+    },
+    {
+      "product_id": 7068,
+      "spell_id": 25146,
+      "recipe_id": 13146,
+      "name": "Transmute: Elemental Fire",
+      "name_de": "Elementarfeuer transmutieren",
+      "profession": "alchemy",
+      "skill": 300,
+      "ingredients": [
+        {
+          "id": 7077,
+          "quantity": 1
+        }
+      ],
+      "yield": 3
+    },
+    {
+      "product_id": 7076,
+      "spell_id": 17560,
+      "recipe_id": 9946,
+      "name": "Transmute: Fire to Earth",
+      "name_de": "Transmutieren: Feuer zu Erde",
+      "profession": "alchemy",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 7078,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 7076,
+      "spell_id": 17565,
+      "recipe_id": 9950,
+      "name": "Transmute: Life to Earth",
+      "name_de": "Transmutieren: Leben zu Erde",
+      "profession": "alchemy",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 12803,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 7078,
+      "spell_id": 17559,
+      "recipe_id": 9943,
+      "name": "Transmute: Air to Fire",
+      "name_de": "Transmutieren: Luft zu Feuer",
+      "profession": "alchemy",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 7082,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 7080,
+      "spell_id": 17561,
+      "recipe_id": 9944,
+      "name": "Transmute: Earth to Water",
+      "name_de": "Transmutieren: Erde zu Wasser",
+      "profession": "alchemy",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 7076,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 7080,
+      "spell_id": 17563,
+      "recipe_id": 9947,
+      "name": "Transmute: Undeath to Water",
+      "name_de": "Transmutieren: Untod zu Wasser",
+      "profession": "alchemy",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 12808,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 7082,
+      "spell_id": 17562,
+      "recipe_id": 9948,
+      "name": "Transmute: Water to Air",
+      "name_de": "Transmutieren: Wasser zu Luft",
+      "profession": "alchemy",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 7080,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 9264,
+      "spell_id": 11476,
+      "recipe_id": 6017,
+      "name": "Elixir of Shadow Power",
+      "name_de": "Elixier der Schattenmacht",
+      "profession": "alchemy",
+      "skill": 250,
+      "ingredients": [
+        {
+          "id": 8845,
+          "quantity": 3
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 12404,
+      "spell_id": 16641,
+      "recipe_id": 9156,
+      "name": "Dense Sharpening Stone",
+      "name_de": "Verdichteter Wetzstein",
+      "profession": "blacksmithing",
+      "skill": null,
+      "ingredients": [
+        {
+          "id": 12365,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 12803,
+      "spell_id": 17566,
+      "recipe_id": 9945,
+      "name": "Transmute: Earth to Life",
+      "name_de": "Transmutieren: Erde zu Leben",
+      "profession": "alchemy",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 7076,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 12808,
+      "spell_id": 17564,
+      "recipe_id": 9949,
+      "name": "Transmute: Water to Undeath",
+      "name_de": "Transmutieren: Wasser zu Untod",
+      "profession": "alchemy",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 7080,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13423,
+      "spell_id": 17551,
+      "recipe_id": 9936,
+      "name": "Stonescale Oil",
+      "name_de": "Steinschuppenöl",
+      "profession": "alchemy",
+      "skill": null,
+      "ingredients": [
+        {
+          "id": 13422,
+          "quantity": 1
+        },
+        {
+          "id": 3372,
+          "quantity": 1
+        }
+      ],
+      "yield": 2
+    },
+    {
+      "product_id": 13442,
+      "spell_id": 17552,
+      "recipe_id": 9937,
+      "name": "Mighty Rage Potion",
+      "name_de": "Mächtiger Wuttrank",
+      "profession": "alchemy",
+      "skill": 255,
+      "ingredients": [
+        {
+          "id": 8846,
+          "quantity": 3
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13443,
+      "spell_id": 17553,
+      "recipe_id": 9938,
+      "name": "Superior Mana Potion",
+      "name_de": "Überragender Manatrank",
+      "profession": "alchemy",
+      "skill": 260,
+      "ingredients": [
+        {
+          "id": 8838,
+          "quantity": 2
+        },
+        {
+          "id": 8839,
+          "quantity": 2
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13444,
+      "spell_id": 17580,
+      "recipe_id": 9961,
+      "name": "Major Mana Potion",
+      "name_de": "Erheblicher Manatrank",
+      "profession": "alchemy",
+      "skill": 295,
+      "ingredients": [
+        {
+          "id": 13463,
+          "quantity": 3
+        },
+        {
+          "id": 13467,
+          "quantity": 2
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13446,
+      "spell_id": 1244436,
+      "recipe_id": 54196,
+      "name": "Major Healing Potion",
+      "name_de": "Erheblicher Heiltrank",
+      "profession": "first-aid",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 8925,
+          "quantity": 1
+        },
+        {
+          "id": 3713,
+          "quantity": 3
+        },
+        {
+          "id": 13464,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13454,
+      "spell_id": 17573,
+      "recipe_id": 9954,
+      "name": "Greater Arcane Elixir",
+      "name_de": "Großes Arkanelixier",
+      "profession": "alchemy",
+      "skill": 285,
+      "ingredients": [
+        {
+          "id": 13463,
+          "quantity": 3
+        },
+        {
+          "id": 13465,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13456,
+      "spell_id": 17575,
+      "recipe_id": 9956,
+      "name": "Greater Frost Protection Potion",
+      "name_de": "Großer Frostschutztrank",
+      "profession": "alchemy",
+      "skill": 290,
+      "ingredients": [
+        {
+          "id": 7070,
+          "quantity": 1
+        },
+        {
+          "id": 13463,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13457,
+      "spell_id": 17574,
+      "recipe_id": 9955,
+      "name": "Greater Fire Protection Potion",
+      "name_de": "Großer Feuerschutztrank",
+      "profession": "alchemy",
+      "skill": 290,
+      "ingredients": [
+        {
+          "id": 7068,
+          "quantity": 1
+        },
+        {
+          "id": 13463,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13458,
+      "spell_id": 17576,
+      "recipe_id": 9957,
+      "name": "Greater Nature Protection Potion",
+      "name_de": "Großer Naturschutztrank",
+      "profession": "alchemy",
+      "skill": 290,
+      "ingredients": [
+        {
+          "id": 7067,
+          "quantity": 1
+        },
+        {
+          "id": 13463,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13459,
+      "spell_id": 17578,
+      "recipe_id": 9959,
+      "name": "Greater Shadow Protection Potion",
+      "name_de": "Großer Schattenschutztrank",
+      "profession": "alchemy",
+      "skill": 290,
+      "ingredients": [
+        {
+          "id": 3824,
+          "quantity": 1
+        },
+        {
+          "id": 13463,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13461,
+      "spell_id": 17577,
+      "recipe_id": 9958,
+      "name": "Greater Arcane Protection Potion",
+      "name_de": "Großer Arkanschutztrank",
+      "profession": "alchemy",
+      "skill": 290,
+      "ingredients": [
+        {
+          "id": 11176,
+          "quantity": 1
+        },
+        {
+          "id": 13463,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13510,
+      "spell_id": 17635,
+      "recipe_id": 9978,
+      "name": "Flask of the Titans",
+      "name_de": "Fläschchen der Titanen",
+      "profession": "alchemy",
+      "skill": 300,
+      "ingredients": [
+        {
+          "id": 8846,
+          "quantity": 30
+        },
+        {
+          "id": 13423,
+          "quantity": 10
+        },
+        {
+          "id": 13468,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13511,
+      "spell_id": 17636,
+      "recipe_id": 9979,
+      "name": "Flask of Distilled Wisdom",
+      "name_de": "Fläschchen mit destillierter Weisheit",
+      "profession": "alchemy",
+      "skill": 300,
+      "ingredients": [
+        {
+          "id": 13463,
+          "quantity": 30
+        },
+        {
+          "id": 13467,
+          "quantity": 10
+        },
+        {
+          "id": 13468,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13512,
+      "spell_id": 17637,
+      "recipe_id": 9980,
+      "name": "Flask of Supreme Power",
+      "name_de": "Fläschchen mit oberster Macht",
+      "profession": "alchemy",
+      "skill": 300,
+      "ingredients": [
+        {
+          "id": 13463,
+          "quantity": 30
+        },
+        {
+          "id": 13465,
+          "quantity": 10
+        },
+        {
+          "id": 13468,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13513,
+      "spell_id": 17638,
+      "recipe_id": 9981,
+      "name": "Flask of Chromatic Resistance",
+      "name_de": "Flask of Chromatic Resistance",
+      "profession": "alchemy",
+      "skill": 300,
+      "ingredients": [
+        {
+          "id": 13467,
+          "quantity": 30
+        },
+        {
+          "id": 13465,
+          "quantity": 10
+        },
+        {
+          "id": 13468,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13928,
+      "spell_id": 18240,
+      "recipe_id": 10246,
+      "name": "Grilled Squid",
+      "name_de": "Gegrillter Kalmar",
+      "profession": "cooking",
+      "skill": 240,
+      "ingredients": [
+        {
+          "id": 13755,
+          "quantity": 1
+        },
+        {
+          "id": 3713,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 13931,
+      "spell_id": 18243,
+      "recipe_id": 10248,
+      "name": "Nightfin Soup",
+      "name_de": "Nachtflossensuppe",
+      "profession": "cooking",
+      "skill": 250,
+      "ingredients": [
+        {
+          "id": 13759,
+          "quantity": 1
+        },
+        {
+          "id": 159,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 18254,
+      "spell_id": 22761,
+      "recipe_id": 12304,
+      "name": "Runn Tum Tuber Surprise",
+      "name_de": "Runn Tum Knolle Surprise",
+      "profession": "cooking",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 18255,
+          "quantity": 1
+        },
+        {
+          "id": 3713,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 20748,
+      "spell_id": 25130,
+      "recipe_id": 13143,
+      "name": "Brilliant Mana Oil",
+      "name_de": "Hervorragendes Manaöl",
+      "profession": "enchanting",
+      "skill": 300,
+      "ingredients": [
+        {
+          "id": 14344,
+          "quantity": 2
+        },
+        {
+          "id": 8831,
+          "quantity": 3
+        },
+        {
+          "id": 18256,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 20749,
+      "spell_id": 25129,
+      "recipe_id": 13142,
+      "name": "Brilliant Wizard Oil",
+      "name_de": "Hervorragendes Zauberöl",
+      "profession": "enchanting",
+      "skill": 300,
+      "ingredients": [
+        {
+          "id": 14344,
+          "quantity": 2
+        },
+        {
+          "id": 4625,
+          "quantity": 3
+        },
+        {
+          "id": 18256,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 246948,
+      "spell_id": 1244421,
+      "recipe_id": 54190,
+      "name": "Distilled Firewater",
+      "name_de": "Distilled Firewater",
+      "profession": "alchemy",
+      "skill": 250,
+      "ingredients": [
+        {
+          "id": 3819,
+          "quantity": 4
+        },
+        {
+          "id": 8846,
+          "quantity": 2
+        },
+        {
+          "id": 3372,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250328,
+      "spell_id": 1250777,
+      "recipe_id": 54535,
+      "name": "Elixir of Cunning",
+      "name_de": "Elixier der Gerissenheit",
+      "profession": "alchemy",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 13463,
+          "quantity": 3
+        },
+        {
+          "id": 8846,
+          "quantity": 2
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250329,
+      "spell_id": 1250778,
+      "recipe_id": 54536,
+      "name": "Elixir of the Phalanx",
+      "name_de": "Elixier der Phalanx",
+      "profession": "alchemy",
+      "skill": 250,
+      "ingredients": [
+        {
+          "id": 13464,
+          "quantity": 2
+        },
+        {
+          "id": 8838,
+          "quantity": 4
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250333,
+      "spell_id": 1250782,
+      "recipe_id": 54540,
+      "name": "Greater Cleric's Elixir",
+      "name_de": "Großes Klerikerelixier",
+      "profession": "alchemy",
+      "skill": 195,
+      "ingredients": [
+        {
+          "id": 8836,
+          "quantity": 3
+        },
+        {
+          "id": 8831,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250335,
+      "spell_id": 1250784,
+      "recipe_id": 54542,
+      "name": "Elixir of Greater Fortitude",
+      "name_de": "Elixier der großen Seelenstärke",
+      "profession": "alchemy",
+      "skill": 200,
+      "ingredients": [
+        {
+          "id": 8838,
+          "quantity": 4
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250336,
+      "spell_id": 1250785,
+      "recipe_id": 54543,
+      "name": "Elixir of Wicked Regeneration",
+      "name_de": "Elixier der bösartigen Regeneration",
+      "profession": "alchemy",
+      "skill": 285,
+      "ingredients": [
+        {
+          "id": 13464,
+          "quantity": 3
+        },
+        {
+          "id": 13463,
+          "quantity": 2
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250337,
+      "spell_id": 1250786,
+      "recipe_id": 54544,
+      "name": "Elixir of the Owl",
+      "name_de": "Elixier der Eule",
+      "profession": "alchemy",
+      "skill": 280,
+      "ingredients": [
+        {
+          "id": 13463,
+          "quantity": 4
+        },
+        {
+          "id": 13465,
+          "quantity": 2
+        },
+        {
+          "id": 18256,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250338,
+      "spell_id": 1250787,
+      "recipe_id": 54545,
+      "name": "Elixir of Sages",
+      "name_de": "Elixier der Weisen",
+      "profession": "alchemy",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 13463,
+          "quantity": 4
+        },
+        {
+          "id": 13464,
+          "quantity": 2
+        },
+        {
+          "id": 18256,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250341,
+      "spell_id": 1250790,
+      "recipe_id": 54548,
+      "name": "Greater Mageblood Elixir",
+      "name_de": "Großes Magierblutelixier",
+      "profession": "alchemy",
+      "skill": 175,
+      "ingredients": [
+        {
+          "id": 8839,
+          "quantity": 3
+        },
+        {
+          "id": 8836,
+          "quantity": 2
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250343,
+      "spell_id": 1250792,
+      "recipe_id": 54550,
+      "name": "Elixir of Nature Power",
+      "name_de": "Elixier der Naturmacht",
+      "profession": "alchemy",
+      "skill": 285,
+      "ingredients": [
+        {
+          "id": 13464,
+          "quantity": 4
+        },
+        {
+          "id": 8838,
+          "quantity": 2
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250347,
+      "spell_id": 1250796,
+      "recipe_id": 54554,
+      "name": "Elixir of Greater Spirit",
+      "name_de": "Elixier der großen Willenskraft",
+      "profession": "alchemy",
+      "skill": 165,
+      "ingredients": [
+        {
+          "id": 8836,
+          "quantity": 3
+        },
+        {
+          "id": 8831,
+          "quantity": 2
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250348,
+      "spell_id": 1250797,
+      "recipe_id": 54555,
+      "name": "Elixir of the Whale",
+      "name_de": "Elixier des Wals",
+      "profession": "alchemy",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 13463,
+          "quantity": 3
+        },
+        {
+          "id": 8846,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250350,
+      "spell_id": 1250799,
+      "recipe_id": 54557,
+      "name": "Elixir of Ferocity",
+      "name_de": "Elixier der Wildheit",
+      "profession": "alchemy",
+      "skill": 275,
+      "ingredients": [
+        {
+          "id": 8846,
+          "quantity": 3
+        },
+        {
+          "id": 8845,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250351,
+      "spell_id": 1250800,
+      "recipe_id": 54558,
+      "name": "Elixir of the Grizzly",
+      "name_de": "Elixier des Grizzlybären",
+      "profession": "alchemy",
+      "skill": 300,
+      "ingredients": [
+        {
+          "id": 8846,
+          "quantity": 3
+        },
+        {
+          "id": 8839,
+          "quantity": 1
+        },
+        {
+          "id": 8925,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250937,
+      "spell_id": 1251734,
+      "recipe_id": 54660,
+      "name": "Major Spellblasting Potion",
+      "name_de": "Erheblicher Trank des Zauberschlags",
+      "profession": "alchemy",
+      "skill": 285,
+      "ingredients": [
+        {
+          "id": 13463,
+          "quantity": 2
+        },
+        {
+          "id": 13465,
+          "quantity": 1
+        },
+        {
+          "id": 18256,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250943,
+      "spell_id": 1251740,
+      "recipe_id": 54666,
+      "name": "Major Frenzy Potion",
+      "name_de": "Erheblicher Trank der Raserei",
+      "profession": "alchemy",
+      "skill": 290,
+      "ingredients": [
+        {
+          "id": 13466,
+          "quantity": 3
+        },
+        {
+          "id": 8839,
+          "quantity": 2
+        },
+        {
+          "id": 18256,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    },
+    {
+      "product_id": 250949,
+      "spell_id": 1251747,
+      "recipe_id": 54672,
+      "name": "Major Mender's Potion",
+      "name_de": "Erheblicher Trank des Heilers",
+      "profession": "alchemy",
+      "skill": 280,
+      "ingredients": [
+        {
+          "id": 13463,
+          "quantity": 3
+        },
+        {
+          "id": 8838,
+          "quantity": 1
+        },
+        {
+          "id": 18256,
+          "quantity": 1
+        }
+      ],
+      "yield": 1
+    }
+  ]
+}

@@ -9,7 +9,7 @@ Run `docker compose up -d --build` from the checkout. The single Compose file st
 | app_connection | Generated connection URL mounted read-only into the application containers |
 | assets | Downloaded game assets |
 
-Keep the project name and the matching database and secrets volumes together. If credentials are missing for an initialized cluster, startup stops. Recover the matching secrets or use a [logical restore](OPERATIONS.md) into a new project. The database publishes no host port. The application role owns its database and has no cluster administration privileges.
+Keep the project name and the matching database and secrets volumes together. If credentials are missing for an initialized cluster, startup stops. Retain the matching secrets; Guildwatch does not provide integrated backup or restoration. The database publishes no host port. The application role owns its database and has no cluster administration privileges.
 
 Outside Compose, supply exactly one of `GUILDWATCH_DATABASE_URL_FILE` or `GUILDWATCH_DATABASE_URL` to each process. Use a private secret file in preference to a literal URL. Provide a database owned by the application role. Set `GUILDWATCH_ASSET_DIR` to a writable directory (default /data). `GUILDWATCH_DB_POOL_SIZE` controls connections per process (1–16, default 4). Include web workers, background jobs and optional bot processes in the connection budget.
 
@@ -24,4 +24,4 @@ Use a disposable PostgreSQL database named `guildwatch_test` owned by the test u
     python tests/postgres_application.py
     python tests/postgres_application.py --browser
 
-The runner creates isolated schemas and removes them after use. CI also exercises the Compose lifecycle, a backup and restore, an outage and a container restart. See [benchmark procedure](POSTGRES_BENCHMARK.md).
+The runner creates isolated schemas and removes them after use. CI also exercises the Compose lifecycle, legacy status-mount retirement, an outage and a container restart. See [benchmark procedure](POSTGRES_BENCHMARK.md).

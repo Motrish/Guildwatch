@@ -11,3 +11,9 @@
 !migrations/
 !migrations/postgresql/
 !migrations/postgresql/*.sql
+!auctionhouse/
+!auctionhouse/*.py
+!auctionhouse/data/
+!auctionhouse/data/*.json
+!auctionhouse/migrations/
+!auctionhouse/migrations/*.sql

@@ -1,0 +1,9 @@
+{% from 'auctionhouse_components.html' import chart, freshness, report, intelligence, event_list, blueposts with context %}
+<section class="panel ah-widget" data-dashboard-widget="{{widget}}">
+<div class="section-title"><h2>{{widget_labels[widget]|ui}}</h2><a href="{{url_for('portal.ah_news' if widget in ('ah_events','blueposts') else 'portal.ah_dashboard')}}">{{'Details'|ui}} →</a></div>
+{% if widget=='ah_prices' %}{{freshness(ah)}}{{chart(ah)}}
+{% elif widget=='ah_intelligence' %}{{freshness(ah)}}{{intelligence(ah)}}
+{% elif widget=='ah_report' %}{{report(ah,true)}}
+{% elif widget=='ah_events' %}{{event_list(ah.events)}}
+{% elif widget=='blueposts' %}{{blueposts(ah.posts)}}{% endif %}
+</section>

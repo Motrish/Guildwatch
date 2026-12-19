@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from flask import Response, current_app, send_file, url_for
 from PIL import Image, UnidentifiedImageError
+from auctionhouse.item_visuals import safe_icon_url
 
 MAX_DOWNLOAD=8*1024*1024
 MAX_IMAGE=12*1024*1024
@@ -26,7 +27,9 @@ _last_trim=0
 # paths or third-party hosts. No credentials or character data are sent here.
 FOREVER_STAFF_ART="https://assets.wow-forever.gg/icons/7957679.png"
 FOREVER_HOPE_ART="https://assets.wow-forever.gg/icons/4279015.png"
-VERIFIED_FOREVER_ART=frozenset((FOREVER_STAFF_ART,FOREVER_HOPE_ART))
+FOREVER_HEXXED_ART="https://assets.wow-forever.gg/icons/5931420.png"
+FOREVER_COMMUNE_ART="https://assets.wow-forever.gg/icons/1408837.png"
+VERIFIED_FOREVER_ART=frozenset((FOREVER_STAFF_ART,FOREVER_HOPE_ART,FOREVER_HEXXED_ART,FOREVER_COMMUNE_ART))
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
@@ -41,8 +44,9 @@ def allowed_source(url):
     if url in VERIFIED_FOREVER_ART:return True
     if p.netloc=="wow.zamimg.com" and not p.query:
         return bool(re.fullmatch(r"/images/wow/(?:icons/large/[a-z0-9_]{1,100}|talents/backgrounds/classic/[0-9]{1,4})\.jpg",p.path))
+    if safe_icon_url(url):return True
     if p.netloc=="render.worldofwarcraft.com" and not p.query:
-        return bool(re.fullmatch(r"/forever-(?:eu|us)/character/[0-9]{1,20}/[0-9]{1,20}-(?:avatar|avatar-sd|inset|main|main-raw|main-sd-raw)\.(?:png|jpg|jpeg|webp)",p.path) or re.fullmatch(r"/(?:forever(?:-(?:eu|us))?|eu|us)/icons/(?:18|36|56|64|128)/[a-zA-Z0-9_-]{1,120}\.(?:jpg|jpeg|png|webp)",p.path))
+        return bool(re.fullmatch(r"/forever-(?:eu|us)/character/[0-9]{1,20}/[0-9]{1,20}-(?:avatar|avatar-sd|inset|main|main-raw|main-sd-raw)\.(?:png|jpg|jpeg|webp)",p.path))
     if p.netloc=="cdn.discordapp.com" and p.query in ("","size=64","size=128"):
         return bool(re.fullmatch(r"/(?:emojis/[0-9]{17,20}|avatars/[0-9]{17,20}/(?:a_)?[0-9a-f]{32})\.png",p.path))
     return False
@@ -51,8 +55,17 @@ def signature(app,token):
     secret=app.secret_key.encode() if isinstance(app.secret_key,str) else app.secret_key
     return hmac.new(secret,("local-asset-v1:"+token).encode(),hashlib.sha256).hexdigest()
 
-def local_asset_url(url):
+def ah_icon_pair(url,alternate):
+    # Only a named texture plus an independently validated Blizzard icon.
+    # In particular, never accept a profile avatar or arbitrary URL as a pair.
+    return (allowed_source(url) and url.startswith("https://wow.zamimg.com/images/wow/icons/large/")
+            and bool(safe_icon_url(alternate)))
+
+
+def local_asset_url(url,alternate=None):
     if not allowed_source(url):return ""
+    if ah_icon_pair(url,alternate):
+        url=url+"\n"+alternate
     token=base64.urlsafe_b64encode(url.encode()).decode().rstrip("=")
     return url_for("local_image",token=token,sig=signature(current_app,token))
 
@@ -183,10 +196,17 @@ def install_local_assets(app,connect):
     app.jinja_env.globals.update(role_asset_url=role_asset_url,discord_avatar_url=discord_avatar_url)
     @app.get("/assets/local/<token>/<sig>")
     def local_image(token,sig):
-        if len(token)>700 or not re.fullmatch(r"[A-Za-z0-9_-]+",token) or not re.fullmatch(r"[0-9a-f]{64}",sig) or not hmac.compare_digest(sig,signature(app,token)):
+        if len(token)>1400 or not re.fullmatch(r"[A-Za-z0-9_-]+",token) or not re.fullmatch(r"[0-9a-f]{64}",sig) or not hmac.compare_digest(sig,signature(app,token)):
             return Response(status=404)
         try:url=base64.urlsafe_b64decode(token+"="*(-len(token)%4)).decode("ascii")
         except (ValueError,UnicodeError):return Response(status=404)
+        if "\n" in url:
+            parts=url.split("\n")
+            if len(parts)!=2 or not ah_icon_pair(*parts):return Response(status=404)
+            primary,alternate=parts
+            name=urlsplit(primary).path.rsplit("/",1)[1][:-4]
+            return serve_candidates(app,(primary,alternate,*named_icon_sources(name)))
+        if len(url)>512:return Response(status=404)
         if url.startswith("https://cdn.discordapp.com/avatars/"):
             match=re.fullmatch(r"/avatars/([0-9]{17,20})/((?:a_)?[0-9a-f]{32})\.png",urlsplit(url).path)
             if not match or not allowed_source(url):
@@ -200,7 +220,7 @@ def install_local_assets(app,connect):
         # Signed named texture URLs (including talent and tooltip art) use the
         # same bounded alternate-CDN policy as the public named icon route.
         if allowed_source(url):
-            match=re.fullmatch(r"/(?:images/wow/icons/large|(?:forever(?:-(?:eu|us))?|eu|us)/icons/(?:18|36|56|64|128))/([a-z0-9_]{1,100})\.(?:jpg|jpeg|png|webp)",urlsplit(url).path)
+            match=re.fullmatch(r"/(?:images/wow/icons/large|(?:(?:forever(?:-(?:eu|us))?|eu|us)/)?icons/(?:18|36|56|64|128))/([a-z0-9_]{1,100})\.(?:jpg|jpeg|png|webp)",urlsplit(url).path)
             if match and not match[1].isdecimal():
                 return serve_candidates(app,(url,*named_icon_sources(match[1])))
         return serve_image(app,url)

@@ -81,10 +81,36 @@ def context_rows(db,gid):
     )
     return [sorted(canonical(list(r)) for r in db.execute(q[0],(gid,) if len(q)==1 else ())) for q in queries]
 
+def usable_roster(db,gid,realm,now):
+    if not isinstance(realm,str) or not re.fullmatch(r"Forever:(EU|US):[^:]+:[^:]+",realm):
+        return False
+    roster=db.execute("SELECT enabled,fetched,payload FROM bnet_rosters WHERE guild_id=%s",(gid,)).fetchone()
+    try:
+        people=json.loads(roster[2]) if roster and roster[0] and now-43200<roster[1]<=now else []
+        if not isinstance(people,list) or not people:
+            return False
+        ids=set()
+        for p in people:
+            if not (isinstance(p,dict) and type(p.get("id")) is int and p["id"] not in ids
+                    and isinstance(p.get("slug"),str) and p["slug"] and isinstance(p.get("name"),str)
+                    and p["name"] and valid_rank(p.get("rank"))):
+                return False
+            ids.add(p["id"])
+    except (ValueError,TypeError):
+        return False
+    return True
+
+
 def rollback_values(db,gid,expected):
     row=db.execute("SELECT applied_revision,previous_revision,payload FROM rank_policy_rollback WHERE guild_id=%s",(gid,)).fetchone()
     if not row or row[0]!=expected or expected!=policy.revision(db,gid):
         raise RuntimeError("rollback unavailable")
+    guild=db.execute("SELECT realm FROM guilds WHERE id=%s AND approved=1",(gid,)).fetchone()
+    if not guild:raise ValueError("guild")
+    if not usable_roster(db,gid,guild[0],int(time.time())):
+        # Without proof, do not restore any previous grants. Stored ranks
+        # remain covered and unknown ranks are denied by the resolver.
+        return {(r,k):0 for r in policy.ranks(db,gid) for k in policy.KEYS}, "emergency_deny_all"
     old={(r,k):v for r,k,v in json.loads(row[2])}
     # First activation has no previous active policy. Contain rather than
     # revive legacy grants or public publication. New ranks deny by default.
@@ -96,22 +122,10 @@ def report(db,gid,expected,values,mode="apply"):
     guild=db.execute("SELECT owner,approved,visibility,realm,calendar FROM guilds WHERE id=%s",(gid,)).fetchone()
     if not guild or not guild[1]:raise ValueError("guild")
     now=int(time.time())
-    roster=db.execute("SELECT enabled,fetched,payload FROM bnet_rosters WHERE guild_id=%s",(gid,)).fetchone()
+    valid=usable_roster(db,gid,guild[3],now)
     blockers=[]
-    try:
-        people=json.loads(roster[2]) if roster and roster[0] and now-43200<roster[1]<=now else []
-        ids=set()
-        valid=isinstance(people,list) and bool(people)
-        for p in people:
-            if not (isinstance(p,dict) and type(p.get("id")) is int and p["id"] not in ids
-                    and isinstance(p.get("slug"),str) and p["slug"] and isinstance(p.get("name"),str)
-                    and p["name"] and valid_rank(p.get("rank"))):
-                valid=False
-                break
-            ids.add(p["id"])
-    except (ValueError,TypeError):
-        valid=False
-    if not valid or not re.fullmatch(r"Forever:(EU|US):[^:]+:[^:]+",guild[3]):
+    emergency=mode=="rollback" and expected>0 and not valid and not any(values.values())
+    if not valid and not emergency:
         blockers.append("fresh_authoritative_roster_required")
     if not db.execute("SELECT 1 FROM users u JOIN bnet_identity b ON b.user_id=u.id WHERE u.admin=1").fetchone():
         blockers.append("linked_platform_admin_required")
@@ -201,7 +215,7 @@ def report(db,gid,expected,values,mode="apply"):
         tracked_raid_posts=db.execute("SELECT count(*) FROM discord_raid_posts WHERE guild_id=%s",(gid,)).fetchone()[0],
         reminder_opt_ins=db.execute("SELECT count(*) FROM discord_dm_preferences WHERE guild_id=%s AND enabled=1",(gid,)).fetchone()[0])
     result=dict(revision=expected,mode=mode,counts=counts,permissions=effects,settings_reads=settings_reads,publication=publication,
-        blockers=blockers, matrix=encode(values), activation_authorized=False,
+        blockers=blockers, matrix=encode(values), activation_authorized=False, roster_unavailable=not valid,
         scope="rank_and_legacy_permission_gates_not_live_feature_eligibility")
     state=fingerprint([context_rows(db,gid),encode(prior),account_states,result])
     return result,state
@@ -245,5 +259,5 @@ def commit_review(db,gid,sid,secret,expected,values,token,confirmation,mode="app
             (gid,expected+1,expected,canonical(previous)))
     policy.save(db,gid,expected,values)
     if mode=="rollback":db.execute("DELETE FROM rank_policy_rollback WHERE guild_id=%s",(gid,))
-    audit(db,uid,"rank.permissions."+("rollback" if mode=="rollback" else "reviewed_save"),gid)
+    audit(db,uid,"rank.permissions."+("emergency_containment" if mode=="rollback" and kind=="emergency_deny_all" else "rollback" if mode=="rollback" else "reviewed_save"),gid)
     return expected+1
