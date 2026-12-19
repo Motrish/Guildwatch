@@ -1,6 +1,6 @@
 # Guildwatch Roadmap
 
-Stand der Integrationsprüfung: 19.12.2026. Geprüfter `main`: [`ce1689b`](https://github.com/Motrish/Guildwatch/commit/ce1689beedcedfde5f4039388042337f4dcd2c9c). [Push-CI #1207](https://github.com/Motrish/Guildwatch/actions/runs/50482377389) erfolgreich.
+Stand der Integrationsprüfung: 19.12.2026. Letzter vollständig CI-verifizierter `main`: [`ce1689b`](https://github.com/Motrish/Guildwatch/commit/ce1689beedcedfde5f4039388042337f4dcd2c9c). [Push-CI #1207](https://github.com/Motrish/Guildwatch/actions/runs/50482377389) erfolgreich. Security-PR #227 wurde danach als [`d4ce626`](https://github.com/Motrish/Guildwatch/commit/d4ce6262d8f77731521d25a6997e2c6d1b3a370e) integriert; seine [Push-CI #1222](https://github.com/Motrish/Guildwatch/actions/runs/50484618439) ist zum Zeitpunkt dieser Bestandsaufnahme noch nicht vollständig abgenommen.
 GitHub Issues bleiben verbindlich; diese Momentaufnahme trennt Codeintegration, CI, Live-Abnahme und Betreiberfreigabe.
 
 ## Produktziel
@@ -17,7 +17,7 @@ Der [offene Backlog auf GitHub](https://github.com/Motrish/Guildwatch/issues?q=i
 | [#215–217](https://github.com/Motrish/Guildwatch/issues/217) · Tracker | #218/#219 integriert; #226 ergänzt den belegten Horde-Einstieg. | Authentifizierte Blizzard-Profile, Originalgrafiken und belegte BWL-/Naxx-Anforderungen. |
 | [#220](https://github.com/Motrish/Guildwatch/pull/220) · Raidlisten | Vorherige Chromium-Fixtures bei 390/768/1280/1920 px mit 1/2/3/4 Spalten gesichtet. | Aktuelle CI und visuelle Abnahme, reale Touch-QA in #46. |
 | [#222](https://github.com/Motrish/Guildwatch/issues/222) · Aktivitätswidgets | #224 als Draft mit 164 belegten öffentlichen Katalogeinträgen, PostgreSQL-Historie und Browserregressionen. | Aktuelle CI, CodeQL und authentifizierte Rezept-ID-Abnahme. |
-| [#166](https://github.com/Motrish/Guildwatch/pull/166) · private Anmeldenotiz | Altbranch mit Konflikten gegen aktuelle PostgreSQL- und Discord-Policy-Implementierung. | Privacy, Migration, Ticketbindung und Regressionen. |
+| [#166](https://github.com/Motrish/Guildwatch/pull/166) · private Anmeldenotiz | Auf main d4ce626 synchronisiert; Konflikte mit PostgreSQL-/Discord-Policy aufgelöst, zusätzliche private Notes-/Ticket-/Datenschutzregressionen ergänzt. | Privacy, Migration, Ticketbindung und Regressionen. |
 | [#229](https://github.com/Motrish/Guildwatch/issues/229) · Auktionshaus | AH-Integration und gesperrter Aktivierungs-Preflight (#241) integriert, Main-Push-CI #1207 erfolgreich. | Sämtliche AH-Aktivierungs- und Laufzeitsperren erhalten; verbleibende Live-Abnahme separat. |
 | [#48](https://github.com/Motrish/Guildwatch/issues/48) · Backup/DR | Integrierte Backup-Funktionen bewusst entfernt. | Keine Wiederintegration; vorhandene externe Archive bleiben unangetastet. |
 
@@ -39,7 +39,7 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 
 | Issue | Priorität | Stand | Nachweis / Grundlage | Nächster konkreter Schritt |
 |---|---|---|---|---|
-| [#102](https://github.com/Motrish/Guildwatch/issues/102) [P0][INT-02] Merge-Regeln und verpflichtende CI absichern | undefined | Teilimplementiert | PR #112; negativer CI-Test #113 | Betreiberaufschub: Ruleset/Branch Protection aktivieren, wirksame Regeln und Negativtest belegen; vor Release zwingend. |
+| [#102](https://github.com/Motrish/Guildwatch/issues/102) [P0][INT-02] Merge-Regeln und verpflichtende CI absichern | undefined | Teilimplementiert | PR #112; negativer CI-Test #113 | Ruleset 29755502 aktiv und API-verifiziert; Negativtest und Operatorabnahme ausstehend; vor Release zwingend. |
 | [#33](https://github.com/Motrish/Guildwatch/issues/33) [0.8][P1][QA-01] Neuinstallation einer Gildeninstanz abnehmen | undefined | Live-Nachweis offen | Setup vorhanden; #133 | Frischer Host, HTTPS, echtes Battle.net und SHA-Nachweis; abgehakte Checkliste allein reicht nicht. |
 | [#34](https://github.com/Motrish/Guildwatch/issues/34) [0.8][P1][QA-02] Battle.net-Login mit neuen Benutzern und Recovery abnehmen | undefined | Live-Nachweis offen | Battle.net-Login vorhanden | Registrierungsmodi, Recovery und Negativfälle mit echten Konten. |
 | [#35](https://github.com/Motrish/Guildwatch/issues/35) [0.8][P1][QA-03] Gildeneintritt und -austritt synchronisieren | undefined | Live-Nachweis offen | Roster/Charakter-Sync vorhanden | Eintritt/Austritt, Rechteentzug und Cachefehler prüfen. |
