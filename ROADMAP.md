@@ -19,7 +19,7 @@ Der [offene Backlog auf GitHub](https://github.com/Motrish/Guildwatch/issues?q=i
 | [#222](https://github.com/Motrish/Guildwatch/issues/222) · Aktivitätswidgets | #224 als Draft mit 164 belegten öffentlichen Katalogeinträgen, PostgreSQL-Historie und Browserregressionen. | Aktuelle CI, CodeQL und authentifizierte Rezept-ID-Abnahme. |
 | [#166](https://github.com/Motrish/Guildwatch/pull/166) · private Anmeldenotiz | Altbranch mit Konflikten gegen aktuelle PostgreSQL- und Discord-Policy-Implementierung. | Privacy, Migration, Ticketbindung und Regressionen. |
 | [#229](https://github.com/Motrish/Guildwatch/issues/229) · Auktionshaus | AH-Integration und gesperrter Aktivierungs-Preflight (#241) integriert, Main-Push-CI #1207 erfolgreich. | Sämtliche AH-Aktivierungs- und Laufzeitsperren erhalten; verbleibende Live-Abnahme separat. |
-| [#48](https://github.com/Motrish/Guildwatch/issues/48) Backup und Disaster Recovery | – | Entfällt (Funktionsumfang entfernt) | – | Bestehende Archive bleiben unangetastet. |
+| [#48](https://github.com/Motrish/Guildwatch/issues/48) · Backup/DR | Integrierte Backup-Funktionen bewusst entfernt. | Keine Wiederintegration; vorhandene externe Archive bleiben unangetastet. |
 
 CI ist kein Ersatz für echte OAuth-/Discord-/Host-Tests. Keine produktive Aktivierung oder Migration durch die Bestandsaufnahme.
 
