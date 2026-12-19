@@ -1,0 +1,49 @@
+{% macro item(row) -%}
+<a class="wow-ref ah-item" href="{{url_for('portal.ah_item',item_id=row.item_id)}}" data-wow-item="{{row.item_id}}" data-wow-name="{{row.name}}" data-wow-quality="1"><img class="wow-icon" src="{{row.icon_url|local_asset if row.icon_url else url_for('wow_icon',name='inv_misc_questionmark')}}" alt="" width="24" height="24" loading="lazy" data-icon-fallback="{{url_for('wow_icon',name='inv_misc_questionmark')}}"><strong>{{row.name}}</strong></a>
+{%- endmacro %}
+{% macro freshness(ah) %}
+<p class="muted ah-freshness">{% if ah.shot %}{{'Letzter Snapshot'|ui}}: {{ah.shot.observed_at|ah_utc}} · {{'API-Datenstand'|ui}}: {{ah.shot.source_at|ah_utc}}{% else %}{{'Noch keine AH-Daten vorhanden.'|ui}}{% endif %}</p>
+{% if ah.shot and not ah.fresh %}<p class="notice">{{'Marktdaten sind veraltet. Keine aktuellen Kaufsignale.'|ui}}</p>{% endif %}
+{% endmacro %}
+{% macro craft(row, fresh) %}
+{% if row.craft_status=='available' %}{{row.craft_cost|ah_money}}{% if not fresh %} ({{'veraltet'|ui}}){% elif row.craft_saving is not none %}<small>{{('Selbst herstellen' if row.craft_saving>0 else 'Fertig kaufen' if row.craft_saving<0 else 'Gleich teuer')|ui}}{% if row.craft_saving %} · {{(row.craft_saving|abs)|ah_money}} {{'günstiger'|ui}}{% endif %}</small>{% endif %}
+{% elif row.craft_status=='missing' %}{{'Materialpreis oder Menge fehlt'|ui}}{% elif row.craft_status=='pending' %}{{'Warte auf neuen AH-Snapshot'|ui}}{% else %}—{% endif %}
+{% endmacro %}
+{% macro chart(ah) %}
+<div class="ah-chart" data-ah-chart data-market-label="{{'Marktpreis'|ui}}" data-minimum-label="{{'Niedrigstes Angebot'|ui}}" data-empty="{{'Keine Preishistorie für diesen Zeitraum.'|ui}}" data-error="{{'Preishistorie konnte nicht geladen werden.'|ui}}" data-loading="{{'Lade Preishistorie…'|ui}}" data-locale="{{ui_language}}" data-events="{{(ah.linked|default([])|map(attribute='announced_at')|list)|tojson|forceescape}}">
+{% if ah.rows %}
+{% set initial=ah.lookup.get(13444,ah.rows[0]) if ah.rows|length>1 else ah.rows[0] %}
+<div class="ah-controls">
+{% if ah.rows|length>1 %}<label>{{'Kategorie'|ui}}<select data-ah-category><option value="">{{'Alle'|ui}}</option>{% for key,label in ah_categories.items() %}<option value="{{key}}" {% if key==initial.category %}selected{% endif %}>{{label|ui}}</option>{% endfor %}</select></label>{% endif %}
+<label>{{'Gegenstand'|ui}}<select data-ah-item>{% for row in ah.rows %}<option value="{{row.item_id}}" data-category="{{row.category}}" data-url="{{url_for('portal.ah_history',item_id=row.item_id)}}" {% if row.item_id==initial.item_id %}selected{% endif %}>{{row.name}}</option>{% endfor %}</select></label>
+<label>{{'Zeitraum'|ui}}<select data-ah-period>{% for days,label in [(1,'24 h'),(7,'7 Tage'),(30,'30 Tage'),(90,'90 Tage'),(365,'1 Jahr')] %}<option value="{{days}}" {% if days==7 %}selected{% endif %}>{{label|ui}}</option>{% endfor %}</select></label>
+</div>
+{% for row in ah.rows %}<div data-ah-detail="{{row.item_id}}" {% if row.item_id!=initial.item_id %}hidden{% endif %}>
+<div class="module-row">{{item(row)}}<span>{{'Marktpreis'|ui}}: <strong>{{row.market|ah_money}}</strong></span><span>{{'Niedrigstes Angebot'|ui}}: <strong>{{row.minimum|ah_money}}</strong></span><span>{{'Herstellung / Stück'|ui}}: {{craft(row,ah.fresh)}}</span></div>
+{% if row.recipes %}<details><summary>{{'Herstellungsmaterialien'|ui}}</summary>{% for recipe in row.recipes %}<p class="muted">{{recipe.name_de if wow_language=='de' else recipe.name}} · {{recipe.yield}} {{'Stück'|ui}}</p><div class="ah-materials">{% for material in recipe.ingredients %}{% if material.id in ah.lookup %}<span>{{material.quantity}}× {{item(ah.lookup[material.id])}}</span>{% endif %}{% endfor %}</div>{% endfor %}</details>{% endif %}
+</div>{% endfor %}
+<canvas class="ah-canvas" role="img" aria-label="{{'Historische Angebots- und Marktpreise (Gold)'|ui}}"></canvas>
+<p class="muted" data-ah-status aria-live="polite"></p>
+<div class="ah-legend"><span>{{'Marktpreis'|ui}}</span><span>{{'Niedrigstes Angebot'|ui}}</span>{% if ah.linked %}<span>{{'Marktereignisse'|ui}}</span>{% endif %}</div>
+{% else %}<p class="muted">{{'Noch keine AH-Daten vorhanden.'|ui}}</p>{% endif %}
+</div>
+{% endmacro %}
+{% macro table(items,ah) %}
+<div class="table-wrap"><table class="ah-table"><thead><tr>{% for label in ('Gegenstand','Marktpreis','Niedrigstes Angebot','7-Tage-Referenz','Verfügbare Stückzahl','Signal','Herstellung / Stück') %}<th>{{label|ui}}</th>{% endfor %}</tr></thead><tbody>
+{% for row in items %}<tr><td>{{item(row)}}</td><td>{{row.market|ah_money}}</td><td>{{row.minimum|ah_money}}</td><td>{{row.reference|default(none)|ah_money}}</td><td>{{row.units}}</td><td>{% set signal={'buy':'Günstig','wait':'Teuer','normal':'Normal','insufficient':'Zu wenig Daten'}.get(row.signal,'Zu wenig Daten') %}<span class="ah-signal" data-signal="{{row.signal if ah.fresh else 'insufficient'}}">{{(signal if ah.fresh else 'veraltet' if ah.shot else 'Zu wenig Daten')|ui}}</span>{% if ah.fresh and row.delta is not none %}<small>{{'%+.1f'|format(row.delta)}} %</small>{% endif %}</td><td>{{craft(row,ah.fresh)}}</td></tr>
+{% else %}<tr><td colspan="7" class="muted">{{'Keine passenden Angebote.'|ui}}</td></tr>{% endfor %}</tbody></table></div>
+{% endmacro %}
+{% macro event_list(events) %}
+{% for e in events %}<div class="ah-row"><a href="{{url_for('portal.ah_event',event_id=e.id)}}">{{e.prediction.summary}}</a><small>{{ah_event_types.get(e.event_type,e.event_type)|ui}} · {{e.announced_at|ah_utc}}{% if e.effective_confirmed %} · {{'Inkrafttreten bestätigt'|ui}}{% endif %}</small></div>{% else %}<p class="muted">{{'Noch keine klassifizierten Marktereignisse.'|ui}}</p>{% endfor %}
+{% endmacro %}
+{% macro blueposts(posts) %}
+{% for post in posts %}<div class="ah-row">{% if post.url|ah_source %}<a href="{{post.url|ah_source}}" target="_blank" rel="noopener noreferrer">{{post.title}}</a>{% else %}<strong>{{post.title}}</strong>{% endif %}<small>{{post.published_at|ah_utc}}</small>{% if post.related %}<details><summary>{{'Zugehörige Blueposts / Hotfixes'|ui}}</summary>{% for r in post.related %}<p>{% if r.url|ah_source %}<a href="{{r.url|ah_source}}" target="_blank" rel="noopener noreferrer">{{r.title}}</a>{% else %}{{r.title}}{% endif %}</p>{% endfor %}</details>{% endif %}</div>{% else %}<p class="muted">{{'Noch keine Blueposts verfügbar.'|ui}}</p>{% endfor %}
+{% endmacro %}
+{% macro report(ah, compact=false) %}
+{% if ah.report %}<small>{{ah.report.provider}} · {{ah.report.model}} · {{ah.report.created_at|ah_utc}}</small>{% if not ah.report_current %}<p class="notice">{{'Historische Analyse; nicht als aktuelles Kaufsignal verwenden.'|ui}}</p>{% endif %}<p>{{ah.report.payload.summary}}</p>{% for a in ah.report.payload['items'][:(5 if compact else 30)] %}<div class="ah-row">{% if a.item_id in ah.lookup %}{{item(ah.lookup[a.item_id])}}{% else %}#{{a.item_id}}{% endif %}<span>{{a.reason}}</span></div>{% endfor %}{% else %}<p class="muted">{{('Noch keine KI-Marktanalyse verfügbar.' if ah.ai_enabled else 'KI nicht konfiguriert')|ui}}</p>{% endif %}
+{% endmacro %}
+{% macro intelligence(ah, limit=5) %}
+<p class="muted">{{'Aktuelle Marktsignale aus der Preishistorie. Einzelangebote sind nicht zwingend noch verfügbar.'|ui}}</p>
+{% for row in ah.deals[:limit] %}<div class="module-row">{{item(row)}}<strong>{{row.minimum|ah_money}}</strong><span class="ah-signal" data-signal="buy">{{'%+.1f'|format(row.delta)}} %</span></div>{% else %}<p class="muted">{{'Keine aktuellen Kaufsignale.'|ui}}</p>{% endfor %}
+{% if ah.news_enabled %}{{event_list(ah.events[:3])}}{% endif %}
+{% endmacro %}

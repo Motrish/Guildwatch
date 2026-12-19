@@ -1,0 +1,21 @@
+<section class="panel stack" id="auctionhouse-settings">
+<h2>{{"Auktionshaus"|ui}}</h2>
+<p class="notice">{{"AH-Aktivierung bis zur technischen Abnahme gesperrt."|ui}}</p>
+<p>{{"Markt"|ui}}: {{ah_admin.market or ("Noch nicht unterstützt"|ui)}} · {{"Blizzard-Zugangsdaten vorhanden"|ui}}: {{("Ja" if ah_admin.blizzard_ready else "Nein")|ui}}</p>
+<form class="stack" method="post" action="{{url_for('portal.save_auctionhouse_settings')}}">{{hidden_csrf()}}
+<input type="hidden" name="revision" value="{{ah_admin.revision}}">
+<label><input name="enabled" value="1" type="checkbox" {% if ah_admin.enabled and ah_admin.runtime_ready %}checked{% endif %} {% if not ah_admin.runtime_ready %}disabled{% endif %}> {{"Auktionshaus"|ui}} {{"Aktiviert"|ui}}</label>
+<label>{{"Auktionshaus-Abrufintervall (Minuten)"|ui}}<input type="number" name="poll_minutes" min="5" max="1440" required value="{{ah_admin.poll_minutes}}"></label>
+<h3>{{"KI-Marktanalyse"|ui}}</h3>
+<label>{{"KI-Anbieter"|ui}}<select name="provider">{% for key,name in [('none','Deaktiviert'),('nvidia','NVIDIA'),('google','Google Gemini'),('openai','OpenAI')] %}<option value="{{key}}" {% if ah_admin.provider==key %}selected{% endif %}>{{name|ui}}</option>{% endfor %}</select></label>
+<label>{{"KI-Modell"|ui}}<input name="model" maxlength="256" value="{{ah_admin.model}}" autocomplete="off"></label>
+<label>{{"KI-API-Schlüssel"|ui}}<input type="password" maxlength="4096" name="ai_key" autocomplete="new-password" placeholder="{{('Schlüssel gespeichert' if ah_admin.key_present else 'Nicht konfiguriert')|ui}}"></label>
+<label><input name="clear_key" value="1" type="checkbox"> {{"API-Schlüssel löschen"|ui}}</label>
+<p class="muted">{{"Leeres Schlüsselfeld behält den Schlüssel nur beim selben Anbieter."|ui}}</p>
+<label>{{"Analyseintervall (Minuten)"|ui}}<input type="number" name="ai_minutes" min="10" max="1440" required value="{{ah_admin.ai_minutes}}"></label>
+<label>{{"KI-Aufrufe pro UTC-Tag"|ui}}<input type="number" name="ai_daily_limit" min="1" max="2000" required value="{{ah_admin.ai_daily_limit}}"></label>
+<h3>Blueposts</h3>
+<label><input type="checkbox" name="news_enabled" value="1" {% if ah_admin.news_enabled %}checked{% endif %}> {{"Bluepost-Abruf nach Freigabe"|ui}}</label>
+<label>{{"Bluepost-Abrufintervall (Minuten)"|ui}}<input type="number" name="news_minutes" min="10" max="1440" required value="{{ah_admin.news_minutes}}"></label>
+<button type="submit">{{"Änderungen speichern"|ui}}</button></form>
+</section>

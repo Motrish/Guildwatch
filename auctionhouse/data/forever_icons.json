@@ -1,0 +1,351 @@
+{
+  "environment": 16,
+  "items": {
+    "11176": {
+      "icon": "inv_enchant_dustdream",
+      "name": "Dream Dust"
+    },
+    "12365": {
+      "icon": "inv_misc_stonetablet_07",
+      "name": "Dense Stone"
+    },
+    "12404": {
+      "icon": "inv_stone_sharpeningstone_05",
+      "name": "Dense Sharpening Stone"
+    },
+    "12451": {
+      "icon": "inv_misc_monsterscales_11",
+      "name": "Juju Power"
+    },
+    "12460": {
+      "icon": "inv_misc_monsterscales_07",
+      "name": "Juju Might"
+    },
+    "12803": {
+      "icon": "spell_nature_abolishmagic",
+      "name": "Living Essence"
+    },
+    "12808": {
+      "icon": "spell_shadow_shadetruesight",
+      "name": "Essence of Undeath"
+    },
+    "12820": {
+      "icon": "inv_potion_92",
+      "name": "Winterfall Firewater"
+    },
+    "13422": {
+      "icon": "inv_misc_fish_11",
+      "name": "Stonescale Eel"
+    },
+    "13423": {
+      "icon": "inv_potion_68",
+      "name": "Stonescale Oil"
+    },
+    "13442": {
+      "icon": "inv_potion_41",
+      "name": "Mighty Rage Potion"
+    },
+    "13443": {
+      "icon": "inv_potion_74",
+      "name": "Superior Mana Potion"
+    },
+    "13444": {
+      "icon": "inv_potion_76",
+      "name": "Major Mana Potion"
+    },
+    "13446": {
+      "icon": "inv_potion_54",
+      "name": "Major Healing Potion"
+    },
+    "13454": {
+      "icon": "inv_potion_109",
+      "name": "Greater Arcane Elixir"
+    },
+    "13456": {
+      "icon": "inv_potion_20",
+      "name": "Greater Frost Protection Potion"
+    },
+    "13457": {
+      "icon": "inv_potion_24",
+      "name": "Greater Fire Protection Potion"
+    },
+    "13458": {
+      "icon": "inv_potion_22",
+      "name": "Greater Nature Protection Potion"
+    },
+    "13459": {
+      "icon": "inv_potion_23",
+      "name": "Greater Shadow Protection Potion"
+    },
+    "13461": {
+      "icon": "inv_potion_83",
+      "name": "Greater Arcane Protection Potion"
+    },
+    "13463": {
+      "icon": "inv_misc_herb_dreamfoil",
+      "name": "Dreamfoil"
+    },
+    "13464": {
+      "icon": "inv_misc_herb_sansamroot",
+      "name": "Golden Sansam"
+    },
+    "13465": {
+      "icon": "inv_misc_herb_mountainsilversage",
+      "name": "Mountain Silversage"
+    },
+    "13466": {
+      "icon": "inv_misc_herb_plaguebloom",
+      "name": "Plaguebloom"
+    },
+    "13467": {
+      "icon": "inv_misc_herb_icecap",
+      "name": "Icecap"
+    },
+    "13468": {
+      "icon": "inv_misc_herb_blacklotus",
+      "name": "Black Lotus"
+    },
+    "13510": {
+      "icon": "inv_potion_62",
+      "name": "Flask of the Titans"
+    },
+    "13511": {
+      "icon": "inv_potion_97",
+      "name": "Flask of Distilled Wisdom"
+    },
+    "13512": {
+      "icon": "inv_potion_41",
+      "name": "Flask of Supreme Power"
+    },
+    "13513": {
+      "icon": "inv_potion_48",
+      "name": "Flask of Chromatic Resistance"
+    },
+    "13755": {
+      "icon": "inv_misc_fish_13",
+      "name": "Raw Winter Squid"
+    },
+    "13759": {
+      "icon": "inv_misc_fish_23",
+      "name": "Raw Nightfin Snapper"
+    },
+    "13928": {
+      "icon": "inv_misc_fish_13",
+      "name": "Grilled Squid"
+    },
+    "13931": {
+      "icon": "inv_drink_17",
+      "name": "Nightfin Soup"
+    },
+    "14344": {
+      "icon": "inv_enchant_shardbrilliantlarge",
+      "name": "Large Brilliant Shard"
+    },
+    "159": {
+      "icon": "inv_drink_07",
+      "name": "Refreshing Spring Water"
+    },
+    "16203": {
+      "icon": "inv_enchant_essenceeternallarge",
+      "name": "Greater Eternal Essence"
+    },
+    "16204": {
+      "icon": "inv_enchant_dustillusion",
+      "name": "Illusion Dust"
+    },
+    "18254": {
+      "icon": "inv_misc_food_63",
+      "name": "Runn Tum Tuber Surprise"
+    },
+    "18255": {
+      "icon": "inv_misc_food_55",
+      "name": "Runn Tum Tuber"
+    },
+    "18256": {
+      "icon": "inv_potion_87",
+      "name": "Imbued Vial"
+    },
+    "20520": {
+      "icon": "spell_shadow_sealofkings",
+      "name": "Dark Rune"
+    },
+    "20748": {
+      "icon": "inv_potion_100",
+      "name": "Brilliant Mana Oil"
+    },
+    "20749": {
+      "icon": "inv_potion_105",
+      "name": "Brilliant Wizard Oil"
+    },
+    "246948": {
+      "icon": "inv_potion_92",
+      "name": "Distilled Firewater"
+    },
+    "250328": {
+      "icon": "inv_potion_166",
+      "name": "Elixir of Cunning"
+    },
+    "250329": {
+      "icon": "trade_alchemy_dpotion_a25",
+      "name": "Elixir of the Phalanx"
+    },
+    "250333": {
+      "icon": "inv_potion_150",
+      "name": "Greater Cleric's Elixir"
+    },
+    "250335": {
+      "icon": "inv_potion_45",
+      "name": "Elixir of Greater Fortitude"
+    },
+    "250336": {
+      "icon": "trade_alchemy_dpotion_a22",
+      "name": "Elixir of Wicked Regeneration"
+    },
+    "250337": {
+      "icon": "inv_potion_164",
+      "name": "Elixir of the Owl"
+    },
+    "250338": {
+      "icon": "inv_potion_165",
+      "name": "Elixir of Sages"
+    },
+    "250341": {
+      "icon": "inv_potion_168",
+      "name": "Greater Mageblood Elixir"
+    },
+    "250343": {
+      "icon": "inv_potion_97",
+      "name": "Elixir of Nature Power"
+    },
+    "250347": {
+      "icon": "inv_potion_116",
+      "name": "Elixir of Greater Spirit"
+    },
+    "250348": {
+      "icon": "inv_potion_163",
+      "name": "Elixir of the Whale"
+    },
+    "250350": {
+      "icon": "inv_potion_161",
+      "name": "Elixir of Ferocity"
+    },
+    "250351": {
+      "icon": "inv_potion_160",
+      "name": "Elixir of the Grizzly"
+    },
+    "250937": {
+      "icon": "inv_potione_4",
+      "name": "Major Spellblasting Potion"
+    },
+    "250943": {
+      "icon": "inv_potione_6",
+      "name": "Major Frenzy Potion"
+    },
+    "250949": {
+      "icon": "inv_potione_2",
+      "name": "Major Mender's Potion"
+    },
+    "3369": {
+      "icon": "inv_misc_dust_02",
+      "name": "Grave Moss"
+    },
+    "3372": {
+      "icon": "inv_potion_85",
+      "name": "Leaded Vial"
+    },
+    "3713": {
+      "icon": "inv_misc_food_vendor_rice",
+      "name": "Soothing Spices"
+    },
+    "3818": {
+      "icon": "inv_misc_herb_12",
+      "name": "Fadeleaf"
+    },
+    "3819": {
+      "icon": "inv_misc_flower_03",
+      "name": "Wintersbite"
+    },
+    "3824": {
+      "icon": "inv_potion_23",
+      "name": "Shadow Oil"
+    },
+    "4496": {
+      "icon": "inv_misc_bag_09",
+      "name": "Small Brown Pouch"
+    },
+    "4625": {
+      "icon": "inv_misc_herb_19",
+      "name": "Firebloom"
+    },
+    "7067": {
+      "icon": "inv_ore_iron_01",
+      "name": "Elemental Earth"
+    },
+    "7068": {
+      "icon": "spell_fire_fire",
+      "name": "Elemental Fire"
+    },
+    "7069": {
+      "icon": "spell_nature_tranquility",
+      "name": "Elemental Air"
+    },
+    "7070": {
+      "icon": "inv_potion_03",
+      "name": "Elemental Water"
+    },
+    "7076": {
+      "icon": "spell_nature_strengthofearthtotem02",
+      "name": "Essence of Earth"
+    },
+    "7077": {
+      "icon": "spell_fire_lavaspawn",
+      "name": "Heart of Fire"
+    },
+    "7078": {
+      "icon": "spell_fire_volcano",
+      "name": "Essence of Fire"
+    },
+    "7080": {
+      "icon": "spell_nature_acid_01",
+      "name": "Essence of Water"
+    },
+    "7082": {
+      "icon": "spell_nature_earthbind",
+      "name": "Essence of Air"
+    },
+    "8831": {
+      "icon": "inv_misc_herb_17",
+      "name": "Purple Lotus"
+    },
+    "8836": {
+      "icon": "inv_misc_herb_13",
+      "name": "Arthas' Tears"
+    },
+    "8838": {
+      "icon": "inv_misc_herb_18",
+      "name": "Sungrass"
+    },
+    "8839": {
+      "icon": "inv_misc_herb_14",
+      "name": "Blindweed"
+    },
+    "8845": {
+      "icon": "inv_mushroom_08",
+      "name": "Ghost Mushroom"
+    },
+    "8846": {
+      "icon": "inv_misc_herb_16",
+      "name": "Gromsblood"
+    },
+    "8925": {
+      "icon": "inv_potion_86",
+      "name": "Crystal Vial"
+    },
+    "9264": {
+      "icon": "inv_potion_48",
+      "name": "Elixir of Shadow Power"
+    }
+  },
+  "locale": 0,
+  "source": "https://nether.wowhead.com/tooltip/item/{id}?dataEnv=16&locale=0"
+}

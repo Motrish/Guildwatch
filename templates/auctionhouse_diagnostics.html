@@ -1,0 +1,17 @@
+<section class="panel stack" id="auctionhouse-diagnostics">
+<h2>{{"Auktionshaus"|ui}} / Market Intelligence</h2>
+{% set ah=diag.auctionhouse %}
+{% if ah.invalid %}<p class="notice">{{"Ungültige AH-Konfiguration"|ui}}</p>
+{% else %}
+<p class="notice">{{"AH-Aktivierung bis zur technischen Abnahme gesperrt."|ui}}</p>
+<p>{{"Markt"|ui}}: {{ah.market or ("Noch nicht unterstützt"|ui)}} · {{"Blizzard-Zugangsdaten vorhanden"|ui}}: {{("Ja" if ah.blizzard_ready else "Nein")|ui}}</p>
+<p>{{"Letzter AH-Snapshot"|ui}}: {{timestamp(ah.last_snapshot)}} · {{"API-Datenstand"|ui}}: {{timestamp(ah.source_at)}}</p>
+<p>{{"Gespeicherte Preissnapshots"|ui}}: {{ah.snapshot_count}} · Blueposts: {{ah.blueposts}} · {{"Marktereignisse"|ui}}: {{ah.events}}</p>
+<p>{{"KI-Anbieter"|ui}}: {{ah.provider}} · {{"KI-Modell"|ui}}: {{ah.model or '–'}} · {{"Schlüssel gespeichert"|ui}}: {{("Ja" if ah.key_present else "Nein")|ui}}</p>
+<p>{{"KI-Aufrufe pro UTC-Tag"|ui}}: {{ah.ai_used}} / {{ah.ai_daily_limit}} · {{"Ausstehende Itemanalysen"|ui}}: {{ah.pending}}</p>
+{% set task_labels={'capture':'Auktionshaus-Abruf','market_ai':'KI-Marktbericht','news':'Bluepost-Abruf','event_classification':'KI-Marktanalyse','event_checks':'Marktereignisse','item_ai':'Itemanalysen','item_names':'Gegenstände','item_visuals':'Item-Icons & Tooltips'} %}
+{% for task in ah.tasks %}<div class="module-row"><div><strong>{{task_labels[task.name]|ui}}</strong> · {{("Erfolgreich" if task.status=="ok" else "Fehler")|ui}}<div class="muted">{{"Letzter Versuch:"|ui}} {{timestamp(task.last_attempt)}} · {{"Letzter Erfolg"|ui}} {{timestamp(task.last_success)}}</div></div></div>{% endfor %}
+{% for job in ah.worker_jobs %}<div class="module-row"><div><strong>{{job.name}}</strong> · {{"Nächster frühestmöglicher Lauf"|ui}} {{timestamp(job.next_run)}}</div></div>{% endfor %}
+<a href="{{url_for('portal.admin_section',section='auctionhouse')}}">{{"Auktionshaus-Einstellungen"|ui}}</a>
+{% endif %}
+</section>

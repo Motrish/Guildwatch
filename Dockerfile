@@ -6,6 +6,7 @@ COPY database.py postgres_schema.py env_compat.py VERSION release_version.py app
 COPY guild_rank_names.py rank_permissions.py rank_activation.py worker_jobs.py worker_service.py public_catalog_cache.py ./
 COPY dashboard_layout.py quest_tracker.py theme_config.py localization.py recipe_assets.py local_assets.py translations.json ./
 COPY migrations ./migrations
+COPY auctionhouse ./auctionhouse
 COPY templates ./templates
 COPY static ./static
 ENV PYTHONDONTWRITEBYTECODE=1
