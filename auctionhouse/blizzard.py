@@ -14,6 +14,7 @@ class Blizzard:
         self.token=None
         self.expires=0
         self.validated=False
+        self.item_media_status=None
 
     def authenticate(self):
         self.s.require_active()
@@ -59,10 +60,14 @@ class Blizzard:
 
     def item_visual(self,item_id,locale):
         # Resolve the original game icon by ID, never by a guessed filename.
+        # Only bounded reason codes are exposed to the isolated QA report.
+        self.item_media_status=None
         try:
             doc,_=self.get(f"/data/wow/item/{item_id}",namespace="static",locale=locale)
         except TransportError as exc:
-            if str(exc)=="Upstream HTTP 404": return None,None
+            if str(exc)=="Upstream HTTP 404":
+                self.item_media_status="item_not_found"
+                return None,None
             raise
         if not isinstance(doc,dict) or doc.get("id")!=item_id:
             raise TransportError("Unexpected item metadata response")
@@ -70,13 +75,17 @@ class Blizzard:
         try:
             media,_=self.get(f"/data/wow/media/item/{item_id}",namespace="static",locale=locale)
         except TransportError as exc:
-            if str(exc)=="Upstream HTTP 404": return None,tooltip
+            if str(exc)=="Upstream HTTP 404":
+                self.item_media_status="media_not_found"
+                return None,tooltip
             raise
         if not isinstance(media,dict) or media.get("id")!=item_id:
             raise TransportError("Unexpected item media response")
         assets=media.get("assets",[])
         if not isinstance(assets,list): raise TransportError("Invalid item media response")
-        icon=next((url for a in assets if isinstance(a,dict) and a.get("key")=="icon" and (url:=safe_icon_url(a.get("value")))),None)
+        icons=[a.get("value") for a in assets if isinstance(a,dict) and a.get("key")=="icon"]
+        icon=next((url for value in icons if (url:=safe_icon_url(value))),None)
+        self.item_media_status="validated" if icon else "icon_rejected" if icons else "icon_missing"
         return icon,tooltip
 
     def fetch(self, tracked):

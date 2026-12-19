@@ -81,7 +81,7 @@ class LiveAcceptanceTests(unittest.TestCase):
             if "/auctions/111?" in url:
                 return {"id": 111, "auctions": [{"id": 1, "item": {"id": 13444}, "quantity": 2, "buyout": 201}]}, {"Last-Modified": stamp}
             if "/media/item/13444?" in url:
-                return {"id": 13444, "assets": [{"key": "icon", "value": "https://render.worldofwarcraft.com/icons/56/item.jpg"}]}, {}
+                return {"id": 13444, "assets": [{"key": "icon", "value": "https://render.worldofwarcraft.com/forever/icons/56/item.jpg"}]}, {}
             if "/item/13444?" in url:
                 return {"id": 13444, "name": "Fixture", "description": "Fixture description"}, {}
             self.fail("Unexpected request")
@@ -94,6 +94,8 @@ class LiveAcceptanceTests(unittest.TestCase):
         self.assertEqual(value["sample_units"], 22)
         self.assertTrue(value["freshness_verified"])
         self.assertTrue(value["validated_media_url_present"])
+        self.assertEqual(value["media_status"],"validated")
+        self.assertTrue(value["pinned_icon_available"])
         self.assertEqual(value["status"], "review_required")
         self.assertNotIn("MARKER", json.dumps(value))
         self.assertTrue(value["manual_market_comparison_required"])

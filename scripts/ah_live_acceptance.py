@@ -17,6 +17,7 @@ from auctionhouse.blizzard import Blizzard
 from auctionhouse.catalog import load_catalog
 from auctionhouse.config import Settings
 from auctionhouse.http import TransportError, json_request
+from auctionhouse.item_visuals import forever_icon_url
 from auctionhouse.news import forum_posts, hotfix_post
 from auctionhouse.statistics import summarize
 
@@ -140,6 +141,8 @@ def check_blizzard(credentials, item_id, catalog):
         "sample_units": sample["units"],
         "localized_name_present": names,
         "validated_media_url_present": bool(icon),
+        "media_status": client.item_media_status,
+        "pinned_icon_available": bool(forever_icon_url(item_id)),
         "tooltip_present": bool(tooltip and (tooltip.get("lines") or tooltip.get("quality"))),
         "data_requests": len(client.calls),
         "oauth_attempts": client.auth_attempts,
