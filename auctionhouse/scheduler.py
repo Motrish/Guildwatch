@@ -29,7 +29,8 @@ def runtime(connect):
         begin_consistent_read(db)
         row = db.execute("""SELECT g.id,g.realm FROM guilds g
              JOIN portal_config p ON p.name='site_guild' AND p.value=g.id
-             WHERE g.approved=1""").fetchone()
+             WHERE g.approved=1 AND NOT EXISTS (
+                 SELECT 1 FROM disabled_modules d WHERE d.guild_id=g.id AND d.module='auctionhouse')""").fetchone()
         if not row:
             return None
         guild,realm=row

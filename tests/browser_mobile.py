@@ -625,6 +625,45 @@ try:
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.locator(".dashboard-editor summary").click()
             page.locator('.dashboard-editor button[value=reset]').click()
+        # AH is locked by default. Unlock ONLY in this isolated browser fixture.
+        from unittest.mock import patch as ah_patch
+        from auctionhouse import settings as ah_settings
+        from datetime import datetime, timezone
+        from psycopg.types.json import Jsonb
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('auctionhouse_settings',%s)",
+                       (json.dumps(dict(ah_settings.DEFAULT,revision=1,enabled=True,news_enabled=True)),))
+            now=datetime.now(timezone.utc)
+            snapshot=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:111',%s,%s,'browser-fixture') RETURNING id",(now,now)).fetchone()[0]
+            db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,10000,12000,15000,1)",(snapshot,))
+            db.execute("INSERT INTO ah_news(source_key,revision,topic,title,url,published_at,observed_at,body) VALUES ('forum:1','r','forum:1','Browser Bluepost','https://us.forums.blizzard.com/en/wow/t/1/1',%s,%s,'body')",(now,now))
+        assert page.goto(origin+"/ah").status==404
+        with ah_patch.object(ah_settings,"RUNTIME_READY",True):
+            for width in (390,1280,1920):
+                page.set_viewport_size({"width":width,"height":900})
+                for path,compact in (("/dashboard",True),("/ah",False),("/ah/items",False),("/ah/items/13444",False),("/ah/news",False)):
+                    assert page.goto(origin+path).ok,path
+                    audit_page(page,"ah-"+path.replace("/","-"),width,compact=compact,capture=False)
+                    if path=="/dashboard":
+                        for key in ("ah_prices","ah_intelligence","ah_report","ah_events","blueposts"):
+                            assert page.locator('[data-dashboard-widget="'+key+'"]').count()==1
+                    if path in ("/dashboard","/ah","/ah/items/13444"):
+                        chart=page.locator("[data-ah-chart]").first
+                        chart.locator("[data-ah-status]").wait_for()
+                        page.wait_for_function("() => document.querySelector('[data-ah-status]').textContent.includes('UTC')")
+                        chart.locator("[data-ah-period]").select_option("30")
+                        page.wait_for_function("() => document.querySelector('[data-ah-status]').textContent.includes('UTC')")
+                        if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"ah-{path.replace('/','-')}-{width}.png"),full_page=True,animations="disabled")
+            page.goto(origin+"/dashboard")
+            page.locator(".dashboard-editor summary").click()
+            page.locator('[data-widget-id="ah_prices"] input[name=visible]').uncheck()
+            page.locator('.dashboard-editor button[value=save]').click()
+            assert page.locator('[data-dashboard-widget="ah_prices"]').count()==0
+            page.locator(".dashboard-editor summary").click()
+            page.locator('.dashboard-editor button[value=reset]').click()
+        with connect() as db:
+            db.execute("DELETE FROM portal_config WHERE name='auctionhouse_settings'")
+        assert page.goto(origin+"/ah").status==404
         # Exercise the actual persisted lineup form, drag/swap and mobile select fallback.
         with connect() as db:
             db.execute("INSERT INTO users VALUES (2,'plan-fixture-member','',0)")

@@ -380,7 +380,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="wrong")).status_code,400)
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,order=["calendar","unknown","calendar"],hidden=["shortcuts","unknown"],visibility="1",user_id=2)).status_code,303)
         with connect() as db:
-            self.assertEqual(layout.load(db,1),{"order":["calendar","characters","gear","professions","raid_activity","guild_activity","legendary"],"hidden":[]})
+            self.assertEqual(layout.load(db,1),{"order":list(layout.WIDGETS),"hidden":[]})
             self.assertEqual(layout.load(db,2),layout.normalize({}))
             layout.migrate(db)
             self.assertEqual(layout.load(db,1)["hidden"],[])
@@ -1114,6 +1114,70 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.get(path).status_code,403)
         self.assertEqual(self.c.post(path,data=dict(values,revision="1")).status_code,403)
         self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
+
+    def test_native_ah_ui_and_market_scoped_history(self):
+        from auctionhouse import settings as ah
+        from psycopg.types.json import Jsonb
+        from datetime import datetime, timezone, timedelta
+        value=dict(ah.DEFAULT,revision=1,enabled=True,news_enabled=True,provider="openai",model="model",ai_key="fixture-ah-secret-marker")
+        market="eu:2:111"
+        now=datetime.now(timezone.utc)
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO portal_config VALUES ('auctionhouse_settings',%s)",(json.dumps(value),))
+            sid=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES (%s,%s,%s,'fixture') RETURNING id",(market,now,now)).fetchone()[0]
+            other=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:999',%s,%s,'other') RETURNING id",(now,now)).fetchone()[0]
+            for snapshot,price in ((sid,10000),(other,999999)):
+                db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,%s,%s,%s,1)",(snapshot,price,price,price))
+            db.execute("INSERT INTO ah_news(source_key,revision,topic,title,url,published_at,observed_at,body) VALUES ('forum:1','r','forum:1','Fixture Bluepost','https://us.forums.blizzard.com/en/wow/t/1/1',%s,%s,'body')",(now,now))
+            pred=Jsonb(dict(summary="Fixture AH prediction",items=[dict(item_id=13444,direction="up",percent=5,reason="fixture")],evidence="body",similar_events=0))
+            event=db.execute("INSERT INTO ah_events(market,source_key,revision,topic,event_type,announced_at,prediction,provider,model) VALUES (%s,'forum:1','r','forum:1','raid',%s,%s,'openai','model') RETURNING id",(market,now,pred)).fetchone()[0]
+            other_event=db.execute("INSERT INTO ah_events(market,source_key,revision,topic,event_type,announced_at,prediction,provider,model) VALUES ('eu:2:999','forum:1','r','forum:1','raid',%s,%s,'openai','model') RETURNING id",(now,pred)).fetchone()[0]
+            db.execute("INSERT INTO ah_analyses(market,kind,target,snapshot_id,provider,model,payload) VALUES (%s,'market','all',%s,'openai','model',%s)",(market,sid,Jsonb(dict(summary="Fixture AI report",items=[]))))
+        self.login()
+        paths=("/ah","/ah/items","/ah/items/13444","/ah/news",f"/ah/events/{event}","/api/ah/items/13444/history")
+        # No path or widget can bypass the production activation lock, even with a manipulated DB flag.
+        for path in paths:self.assertEqual(self.c.get(path).status_code,404,path)
+        self.assertNotIn('data-dashboard-widget="ah_prices"',self.c.get("/dashboard").text)
+        with patch.object(ah,"RUNTIME_READY",True),patch("auctionhouse.ai.json_request",side_effect=AssertionError("paid API call")),patch("auctionhouse.blizzard.Blizzard.get",side_effect=AssertionError("Blizzard AH API call")):
+            guest=app.test_client()
+            for path in paths:
+                self.assertEqual(guest.get(path).status_code,404,path)
+                result=self.c.get(path)
+                self.assertEqual(result.status_code,200,path)
+                self.assertNotIn("fixture-ah-secret-marker",result.text,path)
+                self.assertIn("no-store",result.headers["Cache-Control"])
+            dashboard=self.c.get("/dashboard").text
+            for key in ("ah_prices","ah_intelligence","ah_report","ah_events","blueposts"):
+                self.assertIn('data-dashboard-widget="'+key+'"',dashboard)
+            self.assertIn("Fixture AI report",dashboard)
+            html=self.c.get("/ah").text
+            for label in ("Überwachte Items","Günstigste Angebote","Ausreißer-Signale","Marktereignisse (zuletzt)"):
+                self.assertNotIn(label,html)
+            self.assertIn("Schnäppchenradar",html)
+            history=self.c.get("/api/ah/items/13444/history?days=7").json["points"]
+            self.assertEqual(len(history),1)
+            self.assertEqual(history[0]["market"],10000)
+            self.assertEqual(self.c.get("/api/ah/items/13444/history?days=999").status_code,400)
+            self.assertEqual(self.c.get("/api/ah/items/999999/history").status_code,404)
+            self.assertEqual(self.c.get(f"/ah/events/{other_event}").status_code,404)
+            with self.c.session_transaction() as session: token=session["csrf"]
+            self.assertEqual(self.c.post("/ah/items/13444/analysis",data={}).status_code,400)
+            for _ in range(2):
+                self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,303)
+            with connect() as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM ah_item_jobs").fetchone()[0],1)
+                db.execute("UPDATE ah_snapshots SET observed_at=%s,source_at=%s WHERE id=%s",(now-timedelta(hours=3),now-timedelta(hours=3),sid))
+            self.assertIn("Marktdaten sind veraltet",self.c.get("/ah").text)
+            self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,409)
+            with connect() as db:
+                db.execute("INSERT INTO users(id,username,password) VALUES (2,'newowner','unused')")
+                db.execute("UPDATE users SET admin=0 WHERE id=1")
+                db.execute("UPDATE guilds SET owner=2 WHERE id='g1'")
+            for path in paths:self.assertEqual(self.c.get(path).status_code,404,path)
+            self.assertNotIn('data-dashboard-widget="ah_prices"',self.c.get("/dashboard").text)
+            self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,404)
 
     def test_admin_sections_permissions_and_isolation(self):
         with connect() as db:
