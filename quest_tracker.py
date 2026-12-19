@@ -14,6 +14,7 @@ ALLIANCE = (
     ((6501,), "The Dragon's Eye"), ((6502,), "Drakefire Amulet"),
 )
 HORDE = (
+    ((98325,), "Blood and Thunder"),
     ((4903,), "Warlord's Command"), ((4941,), "Eitrigg's Wisdom"),
     ((4974,), "For The Horde!"), ((6566,), "What the Wind Carries"),
     ((6567,), "The Champion of the Horde"), ((6568,), "The Testament of Rexxar"),
