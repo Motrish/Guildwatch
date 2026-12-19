@@ -64,6 +64,27 @@ class RankPostgresSecurityTests(unittest.TestCase):
         with c.session_transaction() as s:csrf=s["csrf"]
         return c.post(path,data=dict(csrf=csrf,**data))
 
+    def test_future_roster_is_not_membership_or_character_proof(self):
+        from bnet_auth import auto_access, character_overview, matched_roster
+        from discord_support import link_member
+
+        with connect() as db:
+            db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
+            self.assertTrue(auto_access(db,"g1",2))
+            self.assertTrue(link_member(db,"g1",2))
+            self.assertEqual(matched_roster(db,"g1","eu",self.people,now=self.now),self.people)
+            self.assertTrue(any(p["is_main"] for p in character_overview(db,2,"g1")))
+            db.execute("UPDATE bnet_rosters SET fetched=%s WHERE guild_id='g1'",(self.now+3600,))
+            with self.subTest(path="legacy membership"):
+                self.assertIsNone(auto_access(db,"g1",2))
+            with self.subTest(path="Discord membership"):
+                self.assertFalse(link_member(db,"g1",2))
+            with self.subTest(path="account-to-roster match"):
+                self.assertEqual(matched_roster(db,"g1","eu",self.people,now=self.now),[])
+            with self.subTest(path="character overview"):
+                self.assertFalse(any(p["eligible"] or p["is_main"] for p in character_overview(db,2,"g1")))
+        self.assertEqual(self.member_client().get("/guild").status_code,404)
+
     def test_matrix_no_privilege_union_and_stale_identity(self):
         values=self.values()
         values[1,"events_read"]=2
