@@ -244,6 +244,19 @@ def interaction_language(interaction):
 def signup_message(status, language="de"):
     return translate_ui("Antwort zurückgezogen.",language) if status=="remove" else translate_ui("Gespeichert:",language)+" "+translate_ui(STATUS[int(status)],language)
 
+class SignupNoteModal(discord.ui.Modal):
+    def __init__(self,selection):
+        super().__init__(title="Anmeldenotiz")
+        self.selection=selection
+        self.note=discord.ui.TextInput(label="Nur für dich und die Raidleitung",required=False,max_length=160,default=selection.note)
+        self.add_item(self.note)
+
+    async def on_submit(self,interaction):
+        if not await self.selection.interaction_check(interaction) or self.selection.is_finished():
+            await interaction.response.send_message("Nicht erlaubt.",ephemeral=True);return
+        self.selection.note=str(self.note.value)
+        await interaction.response.send_message("Notiz übernommen. Speichere anschließend die Antwort.",ephemeral=True)
+
 class SignupSelection(discord.ui.View):
     def __init__(self,actor,context,revision,people,old,classes,icons,spec_icons=None,initial_role=None,initial_status=None,role_icons=None,ticket=None,private=False):
         super().__init__(timeout=180)
@@ -251,6 +264,7 @@ class SignupSelection(discord.ui.View):
         self.actor=actor;self.context=context;self.revision=revision;self.ticket=ticket
         self.key=None;self.role_filter=initial_role;self.status=initial_status or (str(old["status"]) if old and str(old["status"]) in raid_signup.STATUSES else "6")
         self.spec=canonical_spec(old.get("spec",""),old["role"]) if old else ""
+        self.note=old.get("note","") if old else ""
         self.spec_icons=spec_icons or {}
         self.class_icons=icons
         preferred=old["character_key"] if old else next((p["character_key"] for p in people if p["main"]),None)
@@ -304,6 +318,12 @@ class SignupSelection(discord.ui.View):
         self.spec_select.placeholder="Specc wählen" if options else "Keine passenden Speccs verfügbar"
     async def interaction_check(self,interaction):
         return interaction.user.id==self.actor and (not self.private or str(interaction.guild_id)==self.context[0])
+    @discord.ui.button(label="Notiz",style=discord.ButtonStyle.secondary,row=3)
+    async def edit_note(self,interaction,button):
+        if self.status not in ("8","9"):
+            await interaction.response.send_message("Notizen sind bei Verspätet oder Unsicher möglich.",ephemeral=True);return
+        await interaction.response.send_modal(SignupNoteModal(self))
+
     @discord.ui.button(label="Antwort speichern",style=discord.ButtonStyle.success,row=4)
     async def submit(self,interaction,button):
         if not self.key:
@@ -313,7 +333,7 @@ class SignupSelection(discord.ui.View):
         await interaction.response.defer(ephemeral=True)
         try:
             handler=raid_signup.private_discord_respond if self.private else raid_signup.discord_respond
-            result=await asyncio.to_thread(handler,connect,*self.context,self.status,None,self.key,self.revision,app.config["GUILD_STORAGE_LIMIT"],spec=self.spec or None,ticket=self.ticket)
+            result=await asyncio.to_thread(handler,connect,*self.context,self.status,None,self.key,self.revision,app.config["GUILD_STORAGE_LIMIT"],spec=self.spec or None,ticket=self.ticket,note=self.note)
             await interaction.edit_original_response(content=signup_message(result,interaction_language(interaction)),view=None)
             self.stop()
         except HTTPException as exc:
@@ -428,7 +448,7 @@ class SignupBoard(discord.ui.View):
             gid,revision,people,old,ticket=await asyncio.to_thread(raid_signup.discord_choices,connect,*context,with_ticket=True)
             if not people:
                 await interaction.followup.send(translate_ui("Keine verifizierten Gildencharaktere.",interaction_language(interaction))+" "+BASE+"/settings/my-characters",ephemeral=True);return
-            if role is None and old and (int(status) not in raid_signup.ATTENDING or old.get("spec")):
+            if role is None and old and status not in ("8","9") and (int(status) not in raid_signup.ATTENDING or old.get("spec")):
                 result=await asyncio.to_thread(raid_signup.discord_respond,connect,*context,status,revision=revision,limit=app.config["GUILD_STORAGE_LIMIT"],ticket=ticket)
                 await interaction.followup.send(signup_message(result,interaction_language(interaction)),ephemeral=True);return
             classes=await asyncio.to_thread(class_map_for,one,{"guild_id":gid})

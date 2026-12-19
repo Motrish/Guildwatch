@@ -50,7 +50,7 @@ class NativeSchemaTests(unittest.TestCase):
                                      "ah_item_visual_metadata", "ah_recipe_quotes", "ah_news_deltas",
                                      "ah_schema_versions"}
                         self.assertEqual({name for name in tables if name.startswith("ah_")}, ah_tables)
-                        self.assertEqual(len(tables - ah_tables), 84)
+                        self.assertEqual(len(tables - ah_tables), 85)
                         self.assertEqual(db.execute("SELECT version FROM ah_schema_versions").fetchall(), [(1,)])
                         self.assertEqual(db.execute("""SELECT data_type FROM information_schema.columns
                             WHERE table_schema=current_schema() AND table_name='site_binary_config'
@@ -75,7 +75,7 @@ class NativeSchemaTests(unittest.TestCase):
                         db.execute("INSERT INTO user_languages(user_id) VALUES (%s)", (uid,))
                         db.execute("DELETE FROM users WHERE id=%s", (uid,))
                         self.assertEqual(db.execute("SELECT count(*) FROM user_languages").fetchone()[0], 0)
-                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,)])
+                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,), (7,)])
                     from raid_signup import issue_dialog, consume_dialog
                     from security import quota, audit
                     from werkzeug.exceptions import Conflict, RequestEntityTooLarge
