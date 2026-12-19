@@ -27,16 +27,11 @@ def runtime(connect):
     from blizzard_config import settings as blizzard_settings
     with connect() as db:
         begin_consistent_read(db)
-        row = db.execute("""SELECT g.id,g.realm FROM guilds g
-             JOIN portal_config p ON p.name='site_guild' AND p.value=g.id
-             WHERE g.approved=1 AND NOT EXISTS (
-                 SELECT 1 FROM disabled_modules d WHERE d.guild_id=g.id AND d.module='auctionhouse')""").fetchone()
-        if not row:
+        active=admin_settings.active_config(db)
+        if active is None:
             return None
-        guild,realm=row
-        value=admin_settings.load(db)
-        if not value["enabled"] or realm not in admin_settings.MARKETS:
-            return None
+        value,context=active
+        guild,realm=context["guild"],context["realm"]
         cfg=blizzard_settings(db)
         settings=Settings(connect,*admin_settings.MARKETS[realm],
                           blizzard_id=cfg["client"],blizzard_secret=cfg["secret"],

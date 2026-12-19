@@ -142,7 +142,8 @@ class NativePostgresTests(unittest.TestCase):
 
     def test_shared_blizzard_budget_and_runtime_gate(self):
         from auctionhouse.scheduler import reserve_blizzard,runtime
-        from auctionhouse.settings import save
+        from auctionhouse.settings import save,preflight,Conflict,NAME,RECEIPT,DEFAULT
+        import json
         from unittest.mock import patch
         with self.backend.connect() as db:
             db.execute("CREATE TABLE portal_config(name text PRIMARY KEY,value text NOT NULL)")
@@ -158,13 +159,56 @@ class NativePostgresTests(unittest.TestCase):
         with patch("auctionhouse.settings.RUNTIME_READY",True):
             self.assertIsNone(runtime(self.backend.connect))
             with self.backend.connect() as db:
-                save(db,form)
+                # A legacy enabled flag cannot start the worker after a future unlock.
+                db.execute("INSERT INTO portal_config VALUES (%s,%s)",(NAME,json.dumps(dict(DEFAULT,revision=1,enabled=True))))
+            self.assertIsNone(runtime(self.backend.connect))
+            with self.backend.connect() as db:
+                save(db,dict(form,revision="1",enabled="0"))
+                form["revision"]="2"
+                review=preflight(db,"session-a","fixture-signing-key",external_worker=True,now=1000)
+                self.assertEqual(review["blockers"],[])
+                self.assertIn("worker",preflight(db,"session-a","fixture-signing-key",external_worker=False)["blockers"])
+                db.execute("UPDATE guilds SET realm='Forever:EU:PvP:Horde' WHERE id='g'")
+                self.assertIn("market",preflight(db,"session-a","fixture-signing-key",external_worker=True)["blockers"])
+                db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g'")
+                db.execute("UPDATE guilds SET approved=0 WHERE id='g'")
+                self.assertIn("site",preflight(db,"session-a","fixture-signing-key",external_worker=True)["blockers"])
+                db.execute("UPDATE guilds SET approved=1 WHERE id='g'")
+                db.execute("INSERT INTO disabled_modules VALUES ('g','auctionhouse')")
+                self.assertIn("module",preflight(db,"session-a","fixture-signing-key",external_worker=True)["blockers"])
+                db.execute("DELETE FROM disabled_modules WHERE guild_id='g'")
+                self.assertFalse(review["activation_authorized"])
+                self.assertNotIn("fixture-value",repr(review))
+                self.assertIsNone(db.execute("SELECT value FROM portal_config WHERE name=%s",(RECEIPT,)).fetchone())
+                approved=dict(form,preflight_token=review["token"],confirm_activation="auctionhouse")
+                for bad,session,clock in ((form,"session-a",1000),(approved,"session-b",1000),
+                                          (approved,"session-a",1601),(dict(approved,poll_minutes="30"),"session-a",1000),
+                                          (dict(approved,provider="openai",model="model",ai_key="fixture"),"session-a",1000),
+                                          (dict(approved,news_enabled="1"),"session-a",1000)):
+                    with self.assertRaises(Conflict):
+                        save(db,bad,sid=session,secret="fixture-signing-key",external_worker=True,now=clock)
+                with self.assertRaises(Conflict):
+                    save(db,approved,sid="session-a",secret="fixture-signing-key",external_worker=False,now=1000)
+                db.execute("UPDATE portal_config SET value=%s WHERE name='blizzard_settings'",
+                           ('{"client":"new-id","secret":"new-value","origin":"https://example.invalid"}',))
+                with self.assertRaises(Conflict):
+                    save(db,approved,sid="session-a",secret="fixture-signing-key",external_worker=True,now=1000)
+                db.execute("UPDATE portal_config SET value=%s WHERE name='blizzard_settings'",
+                           ('{"client":"fixture-id","secret":"fixture-value","origin":"https://example.invalid"}',))
+                save(db,approved,sid="session-a",secret="fixture-signing-key",external_worker=True,now=1000)
+                with self.assertRaises(Conflict):
+                    save(db,approved,sid="session-a",secret="fixture-signing-key",external_worker=True,now=1000)
             cfg=runtime(self.backend.connect)
             self.assertEqual(cfg.settings.market,"eu:2:111")
             self.assertEqual(cfg.settings.blizzard_id,"fixture-id")
             self.assertEqual(cfg.settings.blizzard_secret,"fixture-value")
             with self.backend.connect() as db:
                 db.execute("INSERT INTO disabled_modules VALUES ('g','auctionhouse')")
+            self.assertIsNone(runtime(self.backend.connect))
+            with self.backend.connect() as db:
+                db.execute("DELETE FROM disabled_modules WHERE guild_id='g'")
+                save(db,dict(form,revision="3",enabled="0"))
+                self.assertIsNone(db.execute("SELECT value FROM portal_config WHERE name=%s",(RECEIPT,)).fetchone())
             self.assertIsNone(runtime(self.backend.connect))
         self.assertIsNone(runtime(self.backend.connect))
         with patch("auctionhouse.scheduler._minute",return_value=123),ThreadPoolExecutor(max_workers=4) as threads:

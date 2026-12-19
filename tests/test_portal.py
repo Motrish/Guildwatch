@@ -46,7 +46,7 @@ class PortalTest(unittest.TestCase):
             import hashlib
             for key,kind in (("upload-key","upload"),("read-key","calendar")):
                 db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1',%s,%s,%s,0)",(hashlib.sha256(key.encode()).hexdigest(),kind,kind))
-            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs','auctionhouse_settings')")
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs','auctionhouse_settings','auctionhouse_activation_receipt')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
     def test_fingerprinted_assets_are_public_without_database_access(self):
@@ -1097,11 +1097,13 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(response.status_code,200)
         self.assertIn("eu:2:111",response.text)
         self.assertIn("AH-Aktivierung bis zur technischen Abnahme gesperrt.",response.text)
+        self.assertIn("Preflight (nur lesend)",response.text)
+        self.assertNotIn('name="preflight_token"',response.text)
         with self.c.session_transaction() as session: token=session["csrf"]
         values=dict(csrf=token,revision="0",provider="openai",model="model",ai_key="fixture-ah-private-marker",
                     poll_minutes="15",ai_minutes="30",news_minutes="15",ai_daily_limit="120")
         self.assertEqual(self.c.post(path,data=dict(values,csrf="invalid")).status_code,400)
-        self.assertEqual(self.c.post(path,data=dict(values,enabled="1")).status_code,409)
+        self.assertEqual(self.c.post(path,data=dict(values,enabled="1",confirm_activation="auctionhouse",preflight_token="forged")).status_code,409)
         self.assertEqual(self.c.post(path,data=values).status_code,303)
         self.assertEqual(self.c.post(path,data=values).status_code,409)
         for endpoint in (path,"/settings/admin/diagnostics"):
@@ -1115,6 +1117,44 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post(path,data=dict(values,revision="1")).status_code,403)
         self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
 
+    def test_ah_reviewed_basis_activation_and_disable_in_isolated_fixture(self):
+        from auctionhouse import settings as ah
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s)",
+                       (json.dumps(dict(client="fixture-id",secret="fixture-secret",origin=ORIGIN)),))
+        self.login()
+        path="/settings/admin/auctionhouse"
+        with self.c.session_transaction() as state: csrf=state["csrf"]
+        values=dict(csrf=csrf,revision="0",provider="none",model="",ai_key="",
+                    poll_minutes="15",ai_minutes="30",news_minutes="15",ai_daily_limit="120")
+        with patch.object(ah,"RUNTIME_READY",True),patch("portal.worker_mode",return_value="external"), \
+             patch("auctionhouse.blizzard.Blizzard.get",side_effect=AssertionError("network")), \
+             patch("auctionhouse.ai.json_request",side_effect=AssertionError("paid API")):
+            response=self.c.get(path)
+            self.assertEqual(response.status_code,200)
+            review=re.search(r'name="preflight_token" value="([^"]+)"',response.text).group(1)
+            self.assertNotIn("fixture-secret",response.text)
+            with connect() as db:
+                self.assertEqual(ah.load(db)["revision"],0)
+                self.assertIsNone(db.execute("SELECT value FROM portal_config WHERE name=%s",(ah.RECEIPT,)).fetchone())
+            form=dict(values,enabled="1",preflight_token=review,confirm_activation="auctionhouse")
+            self.assertEqual(self.c.post(path,data=dict(form,csrf="invalid")).status_code,400)
+            self.assertEqual(self.c.post(path,data=dict(form,preflight_token="forged")).status_code,409)
+            self.assertEqual(self.c.post(path,data=dict(form,confirm_activation="")).status_code,409)
+            self.assertEqual(self.c.post(path,data=dict(form,poll_minutes="30")).status_code,409)
+            self.assertEqual(self.c.post(path,data=form).status_code,303)
+            self.assertEqual(self.c.get("/ah").status_code,200)
+            self.assertIn("AH aktiv",self.c.get(path).text)
+            self.assertEqual(self.c.post(path,data=form).status_code,409)
+            self.assertEqual(self.c.post(path,data=dict(values,revision="1")).status_code,303)
+            self.assertEqual(self.c.get("/ah").status_code,404)
+            with connect() as db:
+                self.assertFalse(ah.load(db)["enabled"])
+                self.assertIsNone(db.execute("SELECT value FROM portal_config WHERE name=%s",(ah.RECEIPT,)).fetchone())
+        self.assertEqual(self.c.get("/ah").status_code,404)
+
     def test_native_ah_ui_and_market_scoped_history(self):
         from auctionhouse import settings as ah
         from psycopg.types.json import Jsonb
@@ -1126,6 +1166,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
             db.execute("INSERT INTO portal_config VALUES ('auctionhouse_settings',%s)",(json.dumps(value),))
+            db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s)",(json.dumps(dict(client="fixture-id",secret="fixture-secret",origin=ORIGIN)),))
             sid=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES (%s,%s,%s,'fixture') RETURNING id",(market,now,now)).fetchone()[0]
             other=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:999',%s,%s,'other') RETURNING id",(now,now)).fetchone()[0]
             for snapshot,price in ((sid,10000),(other,999999)):
@@ -1141,6 +1182,13 @@ class PortalTest(unittest.TestCase):
         for path in paths:self.assertEqual(self.c.get(path).status_code,404,path)
         self.assertNotIn('data-dashboard-widget="ah_prices"',self.c.get("/dashboard").text)
         with patch.object(ah,"RUNTIME_READY",True),patch("auctionhouse.ai.json_request",side_effect=AssertionError("paid API call")),patch("auctionhouse.blizzard.Blizzard.get",side_effect=AssertionError("Blizzard AH API call")):
+            # A stored flag alone is insufficient even in a hypothetically unlocked build.
+            self.assertEqual(self.c.get("/ah").status_code,404)
+            with connect() as db:
+                context,blocker=ah.activation_context(db)
+                self.assertIsNone(blocker)
+                # Synthetic feature-parity fixture, never a production activation.
+                db.execute("INSERT INTO portal_config VALUES (%s,%s)",(ah.RECEIPT,ah.receipt(value,context)))
             guest=app.test_client()
             for path in paths:
                 self.assertEqual(guest.get(path).status_code,404,path)

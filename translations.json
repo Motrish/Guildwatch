@@ -1184,5 +1184,20 @@
   "Freitag": "Friday",
   "Samstag": "Saturday",
   "Sonntag": "Sunday",
-  "Itemanalyse angefordert oder bereits vorhanden.": "Item analysis queued or already present."
+  "Itemanalyse angefordert oder bereits vorhanden.": "Item analysis queued or already present.",
+  "AH aktiv. Vor Änderungen zuerst deaktivieren.": "AH active. Disable before making changes.",
+  "AH deaktiviert. Einstellungen speichern und Preflight erneut laden.": "AH disabled. Save settings and reload preflight.",
+  "Preflight (nur lesend)": "Preflight (read-only)",
+  "Aktivierung gesperrt": "Activation locked",
+  "Keine genehmigte Site-Gilde": "No approved site guild",
+  "Markt nicht unterstützt": "Market unsupported",
+  "Auktionshaus-Modul deaktiviert": "Auction house module disabled",
+  "Blizzard-Zugangsdaten fehlen oder sind ungültig": "Blizzard credentials missing or invalid",
+  "Externer Worker erforderlich": "External worker required",
+  "Gespeicherte Aktivierung zuerst deaktivieren": "Disable stored activation first",
+  "KI und Blueposts müssen für die Basisfreigabe deaktiviert sein": "AI and blueposts must be disabled for the base activation",
+  "Gespeicherte Einstellungen zur Basisaktivierung geprüft.": "Saved settings reviewed for base activation.",
+  "Geprüfte AH-Basisaktivierung ausdrücklich bestätigen": "Explicitly confirm reviewed base AH activation",
+  "AH aktiv": "AH active",
+  "AH deaktiviert oder Preflight ungültig": "AH disabled or preflight invalid"
 }

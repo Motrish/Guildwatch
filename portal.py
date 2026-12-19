@@ -325,7 +325,9 @@ def install(app, connect):
             if section=="auctionhouse":
                 realm=db.execute("SELECT realm FROM guilds WHERE id=%s AND approved=1",(g.site_id,)).fetchone()
                 if not realm:abort(404)
-                try:ah_admin=ah_settings.public(ah_settings.load(db),realm[0],bool(cfg["client"] and cfg["secret"]))
+                try:
+                    ah_admin=ah_settings.public(ah_settings.load(db),realm[0],bool(cfg["client"] and cfg["secret"]))
+                    ah_admin["preflight"]=ah_settings.preflight(db,session.get("sid"),app.secret_key,external_worker=worker_mode()=="external")
                 except (ValueError,TypeError,KeyError):abort(503)
         return render_template("portal.html",view="control",admin_section=section,admin_title=admin_sections[section],ah_admin=ah_admin,nickname_config=nickname_config,rank_sync=rank_sync,dm_config=dm_config,landing=landing,wcl_admin=wcl,discord_admin=discord_oauth.public_config(dc),discord_invite=discord_oauth.bot_invite(dc),bnet_client=cfg["client"],bnet_origin=cfg["origin"] or app.config["BNET_ORIGIN"] or request.host_url.rstrip("/"),bnet_ready=bool(cfg["client"] and cfg["secret"]))
 
@@ -336,7 +338,7 @@ def install(app, connect):
             obj=write_owner(db,g.site_id,"site.auctionhouse-settings",admin_only=True)
             site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
             if not site or site[0]!=g.site_id or not obj["approved"]:abort(404)
-            try:ah_settings.save(db,request.form)
+            try:ah_settings.save(db,request.form,sid=session.get("sid"),secret=app.secret_key,external_worker=worker_mode()=="external")
             except ah_settings.Conflict:abort(409)
             except (ValueError,TypeError,KeyError):abort(400)
         return redirect(url_for("portal.admin_section",section="auctionhouse",saved=1),code=303)

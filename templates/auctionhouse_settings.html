@@ -1,10 +1,17 @@
 <section class="panel stack" id="auctionhouse-settings">
 <h2>{{"Auktionshaus"|ui}}</h2>
-<p class="notice">{{"AH-Aktivierung bis zur technischen Abnahme gesperrt."|ui}}</p>
+{% set preflight=ah_admin.preflight %}
+{% if not ah_admin.runtime_ready %}<p class="notice">{{"AH-Aktivierung bis zur technischen Abnahme gesperrt."|ui}}</p>
+{% elif preflight.active %}<p class="notice">{{"AH aktiv. Vor Änderungen zuerst deaktivieren."|ui}}</p>
+{% else %}<p class="notice">{{"AH deaktiviert. Einstellungen speichern und Preflight erneut laden."|ui}}</p>{% endif %}
+<p>{{"Preflight (nur lesend)"|ui}} · {{"Revision"|ui}} {{preflight.revision}}</p>
+{% set labels={'locked':'Aktivierung gesperrt','site':'Keine genehmigte Site-Gilde','market':'Markt nicht unterstützt','module':'Auktionshaus-Modul deaktiviert','blizzard':'Blizzard-Zugangsdaten fehlen oder sind ungültig','worker':'Externer Worker erforderlich','enabled':'Gespeicherte Aktivierung zuerst deaktivieren','options':'KI und Blueposts müssen für die Basisfreigabe deaktiviert sein'} %}
+{% for blocker in preflight.blockers %}<p class="muted">{{labels[blocker]|ui}}</p>{% endfor %}
+{% if preflight.token %}<p>{{"Gespeicherte Einstellungen zur Basisaktivierung geprüft."|ui}}</p>{% endif %}
 <p>{{"Markt"|ui}}: {{ah_admin.market or ("Noch nicht unterstützt"|ui)}} · {{"Blizzard-Zugangsdaten vorhanden"|ui}}: {{("Ja" if ah_admin.blizzard_ready else "Nein")|ui}}</p>
 <form class="stack" method="post" action="{{url_for('portal.save_auctionhouse_settings')}}">{{hidden_csrf()}}
 <input type="hidden" name="revision" value="{{ah_admin.revision}}">
-<label><input name="enabled" value="1" type="checkbox" {% if ah_admin.enabled and ah_admin.runtime_ready %}checked{% endif %} {% if not ah_admin.runtime_ready %}disabled{% endif %}> {{"Auktionshaus"|ui}} {{"Aktiviert"|ui}}</label>
+<label><input name="enabled" value="1" type="checkbox" {% if preflight.active %}checked{% endif %} {% if not preflight.active and not preflight.token %}disabled{% endif %}> {{"Auktionshaus"|ui}} {{"Aktiviert"|ui}}</label>
 <label>{{"Auktionshaus-Abrufintervall (Minuten)"|ui}}<input type="number" name="poll_minutes" min="5" max="1440" required value="{{ah_admin.poll_minutes}}"></label>
 <h3>{{"KI-Marktanalyse"|ui}}</h3>
 <label>{{"KI-Anbieter"|ui}}<select name="provider">{% for key,name in [('none','Deaktiviert'),('nvidia','NVIDIA'),('google','Google Gemini'),('openai','OpenAI')] %}<option value="{{key}}" {% if ah_admin.provider==key %}selected{% endif %}>{{name|ui}}</option>{% endfor %}</select></label>
@@ -17,5 +24,6 @@
 <h3>Blueposts</h3>
 <label><input type="checkbox" name="news_enabled" value="1" {% if ah_admin.news_enabled %}checked{% endif %}> {{"Bluepost-Abruf nach Freigabe"|ui}}</label>
 <label>{{"Bluepost-Abrufintervall (Minuten)"|ui}}<input type="number" name="news_minutes" min="10" max="1440" required value="{{ah_admin.news_minutes}}"></label>
+{% if preflight.token %}<input type="hidden" name="preflight_token" value="{{preflight.token}}"><label><input type="checkbox" name="confirm_activation" value="auctionhouse"> {{"Geprüfte AH-Basisaktivierung ausdrücklich bestätigen"|ui}}</label>{% endif %}
 <button type="submit">{{"Änderungen speichern"|ui}}</button></form>
 </section>
