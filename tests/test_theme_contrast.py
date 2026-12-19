@@ -1,6 +1,7 @@
 import unittest
 from theme_config import PALETTES,SURFACES,contrast,accessible_class_color,palette,validate_accent
 from app import CLASS_COLORS
+from wow_assets import QUALITY
 
 class ThemeContrastTests(unittest.TestCase):
     def test_all_text_roles_on_all_surfaces(self):
@@ -10,6 +11,8 @@ class ThemeContrastTests(unittest.TestCase):
                     self.assertGreaterEqual(contrast(p[key],p[surface]),4.5,(theme,surface,key))
                 for token,color in CLASS_COLORS.items():
                     self.assertGreaterEqual(contrast(accessible_class_color(theme,color),p[surface]),4.5,(theme,token,surface))
+                for quality,color in QUALITY.items():
+                    self.assertGreaterEqual(contrast(accessible_class_color(theme,color),p[surface]),4.5,(theme,quality,surface))
             for bg in ("accent-start","accent-end"):
                 self.assertGreaterEqual(contrast(p["accent-ink"],p[bg]),4.5,(theme,bg))
         self.assertNotEqual(accessible_class_color("light","#FFFFFF"),"#FFFFFF")
@@ -20,3 +23,12 @@ class ThemeContrastTests(unittest.TestCase):
         for key in ("green","red","warning","tank-color","damage-color"):
             self.assertEqual(custom[key],PALETTES["light"][key])
         self.assertEqual(palette("classic","#000000;--red:red"),PALETTES["classic"])
+
+    def test_quality_filter_uses_request_palette(self):
+        from app import app
+        from flask import g
+        for theme in PALETTES:
+            with app.test_request_context():
+                g.preferences={"theme":theme}
+                for quality,color in QUALITY.items():
+                    self.assertEqual(app.jinja_env.filters["quality_color"](quality),accessible_class_color(theme,color))

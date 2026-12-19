@@ -45,7 +45,8 @@ class FeatureTests(unittest.TestCase):
                                   mainContext=dict(name="VisibleMain",classToken="PALADIN"))])
         c=dict(guild_id="g1",timezone="Europe/Berlin",participant_names=1)
         result=raid_embed(e,c,{})
-        self.assertIn("VisibleMain",str(result.to_dict()))
+        self.assertNotIn("VisibleMain",str(result.to_dict()))
+        self.assertIn("(Alt)",str(result.to_dict()))
         self.assertIn("SignedAlt",str(result.to_dict()))
         self.assertIn("**1**",result.description)
         self.assertTrue(any("Ranged (1)" in f.name or "Ranged" in f.name and "(1)" in f.name for f in result.fields))
@@ -54,6 +55,7 @@ class FeatureTests(unittest.TestCase):
         self.assertNotIn("SignedAlt",str(raid_embed(e,c,{}).to_dict()))
         c["participant_names"]=1
         c["signup_disabled"]=1
+        self.assertNotIn("(Alt)",str(raid_embed(e,c,{}).to_dict()))
         self.assertNotIn("VisibleMain",str(raid_embed(e,c,{}).to_dict()))
         self.assertIn("SignedAlt",str(raid_embed(e,c,{}).to_dict()))
 
@@ -121,14 +123,37 @@ class FeatureTests(unittest.TestCase):
 
 
     def test_database_health_failure(self):
-        import sqlite3
+        import psycopg
         from unittest.mock import patch
         from app import app
         self.assertEqual(app.test_client().get("/health").status_code,200)
-        with patch("app.connect",side_effect=sqlite3.OperationalError("database unavailable")):
+        with patch("app.connect",side_effect=psycopg.OperationalError("database unavailable")):
             response=app.test_client().get("/health")
             self.assertEqual(response.status_code,503)
             self.assertEqual(response.json,{"status":"unavailable"})
+
+    def test_database_health_with_real_connection_factory_failure(self):
+        import psycopg
+        from unittest.mock import patch
+        from app import app
+        client=app.test_client()
+        with client.session_transaction() as session:
+            session["sid"]="fixture-session"
+        # Patch the shared backend, not just app.connect: the portal captures
+        # the original connect function at installation.
+        from psycopg_pool import PoolTimeout
+        errors = [psycopg.OperationalError("fixture connection lost"), PoolTimeout("fixture pool exhausted")]
+        for error in errors:
+            with self.subTest(error=type(error).__name__), patch("app._backend.connect",side_effect=error) as connection:
+                response=client.get("/health")
+                self.assertEqual(response.status_code,503)
+                self.assertEqual(response.json,{"status":"unavailable"})
+                self.assertEqual(connection.call_count,1)
+                self.assertIn("no-store",response.headers["Cache-Control"])
+                response=client.get("/")
+                self.assertEqual(response.status_code,503)
+                self.assertEqual(response.json,{"status":"unavailable"})
+        self.assertEqual(client.get("/health").status_code,200)
 
 class DiscordBoardTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_unchanged_raid_post_recreated(self):
@@ -144,10 +169,29 @@ class DiscordBoardTests(unittest.IsolatedAsyncioTestCase):
         bot=SimpleNamespace(channel=AsyncMock(return_value=channel),board_verified={},class_icons={},user=SimpleNamespace(id=99))
         def one(sql,args=()):
             return old if "discord_raid_posts" in sql else None
-        with patch("discord_bot.rows",return_value=[old]),patch("discord_bot.one",side_effect=one),patch("discord_bot.current_config",return_value=c),patch("discord_bot.write") as write:
+        with patch("discord_bot.rows",return_value=[old]),patch("discord_bot.one",side_effect=one),patch("discord_bot.current_config",return_value=c),patch("discord_bot.publication_allowed",return_value=True),patch("discord_bot.publication_target",return_value=True),patch("discord_bot.write") as write:
             await GuildsyncBot.sync_board(bot,c,[event])
             channel.send.assert_awaited_once()
             self.assertEqual(write.call_args.args[1][4],"2")
+
+    async def test_board_revocation_after_fetch_prevents_edit_or_send(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock,patch
+        from discord_bot import GuildsyncBot
+        c=dict(guild_id="g1",approved=1,enabled=1,server_id="123",raid_channel="456",participant_names=0,timezone="Europe/Berlin")
+        event=dict(id="web-test",source="web",revision=1,title="Raid",startTime="2099-12-11T20:00:00",participantsComplete=True,participants=[])
+        old=dict(guild_id="g1",event_id=event["id"],server_id="123",channel_id="456",message_id="1",fingerprint="stale")
+        existing=SimpleNamespace(author=SimpleNamespace(id=99),reactions=[],clear_reactions=AsyncMock(),edit=AsyncMock())
+        channel=SimpleNamespace(id=456,fetch_message=AsyncMock(return_value=existing),send=AsyncMock())
+        bot=SimpleNamespace(channel=AsyncMock(return_value=channel),board_verified={},class_icons={},role_icons={},spec_icons={},user=SimpleNamespace(id=99))
+        def one(sql,args=()):
+            return old if "discord_raid_posts" in sql else None
+        with patch("discord_bot.rows",return_value=[old]),patch("discord_bot.one",side_effect=one),patch("discord_bot.current_config",return_value=c),patch("discord_bot.publication_allowed",return_value=True),patch("discord_bot.publication_target",return_value=False),patch("discord_bot.write") as write:
+            await GuildsyncBot.sync_board(bot,c,[event])
+        channel.fetch_message.assert_awaited_once()
+        existing.edit.assert_not_awaited()
+        channel.send.assert_not_awaited()
+        write.assert_not_called()
 
     async def test_role_emoji_provision_reuses_application_assets(self):
         from discord_visuals import ROLE_EMOJI_IDS, provision_role_icons
@@ -187,14 +231,14 @@ class DiscordBoardTests(unittest.IsolatedAsyncioTestCase):
         bot=SimpleNamespace(channel=AsyncMock(return_value=channel),board_verified={},class_icons={},role_icons={},spec_icons={},user=SimpleNamespace(id=99))
         def one(sql,args=()):
             return old if "discord_raid_posts" in sql else None
-        with patch("discord_bot.rows",return_value=[old]),patch("discord_bot.one",side_effect=one),patch("discord_bot.current_config",return_value=c),patch("discord_bot.write"):
+        with patch("discord_bot.rows",return_value=[old]),patch("discord_bot.one",side_effect=one),patch("discord_bot.current_config",return_value=c),patch("discord_bot.publication_allowed",return_value=True),patch("discord_bot.publication_target",return_value=True),patch("discord_bot.write"):
             await GuildsyncBot.sync_board(bot,c,[event])
         existing.clear_reactions.assert_awaited_once()
         existing.edit.assert_not_awaited()
         existing.add_reaction.assert_not_awaited()
         channel.send.assert_not_awaited()
         # A new raid post has its existing signup buttons, but no seeded reactions.
-        with patch("discord_bot.rows",return_value=[]),patch("discord_bot.one",return_value=None),patch("discord_bot.current_config",return_value=c),patch("discord_bot.write"):
+        with patch("discord_bot.rows",return_value=[]),patch("discord_bot.one",return_value=None),patch("discord_bot.current_config",return_value=c),patch("discord_bot.publication_allowed",return_value=True),patch("discord_bot.publication_target",return_value=True),patch("discord_bot.write"):
             await GuildsyncBot.sync_board(bot,c,[event])
         channel.send.assert_awaited_once()
         self.assertIsInstance(channel.send.call_args.kwargs["view"],SignupBoard)

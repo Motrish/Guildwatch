@@ -1,9 +1,9 @@
 import argparse
 import email.message
 import json
-import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -127,27 +127,10 @@ class LiveQATests(unittest.TestCase):
         qa.calendar(report,qa.Reply(200,h,body.replace(b"UID:a",b"X:a"),1))
         self.assertEqual(report.summary()["FAIL"],1)
 
-    def test_closed_copy_only(self):
-        with tempfile.TemporaryDirectory() as temp:
-            path=Path(temp)/"copy.db"
-            with sqlite3.connect(path) as db:
-                for name in ("snapshots","guilds","guild_keys","discord_config","portal_config"):
-                    db.execute("CREATE TABLE "+name+" (id INTEGER PRIMARY KEY)")
-            before=path.read_bytes()
-            args=argparse.Namespace(backup_copy=str(path),benchmark=False,compose_check=False)
-            report=self.report()
-            qa.local_checks(args,report)
-            self.assertEqual(report.summary()["PASS"],1)
-            self.assertEqual(path.read_bytes(),before)
-            Path(str(path)+"-wal").touch()
-            report=self.report()
-            qa.local_checks(args,report)
-            self.assertEqual(report.summary()["FAIL"],1)
-
     def test_private_expectations_and_defaults(self):
         args=qa.parse_args(["--url","https://example.org"])
         self.assertEqual(args.role,"anonymous")
-        self.assertFalse(args.browser or args.guild_pages or args.benchmark or args.compose_check)
+        self.assertFalse(args.browser or args.guild_pages or args.compose_check)
         with patch("sys.stderr"):
             with self.assertRaises(SystemExit):
                 qa.parse_args(["--url","https://example.org","--expect-private"])
@@ -155,3 +138,111 @@ class LiveQATests(unittest.TestCase):
                 qa.parse_args(["--url","https://example.org","--guild-id","g1","--expect-private","--guild-pages"])
             with self.assertRaises(SystemExit):
                 qa.parse_args(["--url",self.base,"--allow-loopback-http","--role","member"])
+
+    def test_pacing_excluded_from_all_redirect_hops(self):
+        client=qa.Client(self.base,delay=.25)
+        client.get(("/health",))
+        started=time.monotonic()
+        result=client.get(("/alias","/health"))
+        wall=(time.monotonic()-started)*1000
+        self.assertEqual(result.status,200)
+        self.assertGreaterEqual(wall-result.elapsed_ms,450)
+        self.assertGreater(result.elapsed_ms,0)
+
+    def test_single_guild_pages_without_id(self):
+        args=qa.parse_args(["--url","https://example.org","--guild-pages"])
+        self.assertIsNone(args.guild_id)
+        calls=[]
+        def checked(report, client, issues, name, paths, *a, **kw):
+            calls.append((name,paths))
+            return None
+        with patch.object(qa,"check",side_effect=checked):
+            qa.run_http(args,args.url,self.report(),"")
+        self.assertIn(("Guild overview",("/guild/overview","/guild/overview")),calls)
+        self.assertIn(("Roster",("/guild/roster","/guild/roster")),calls)
+        self.assertIn(("Recipes",("/guild/recipes","/guild/recipes")),calls)
+
+    def test_response_bound_is_reported_without_body(self):
+        report=self.report()
+        qa.check(report,qa.Client(self.base,delay=0),[38],"Recipes",("/large",))
+        finding=report.data["results"][0]
+        self.assertEqual(finding["status"],"FAIL")
+        self.assertEqual(finding["limit_bytes"],qa.LIMIT)
+        self.assertIn("inspection limit",finding["detail"])
+
+    def test_named_user_hardening_and_negative_cases(self):
+        from subprocess import CompletedProcess
+        for uid,readonly,caps,security,expected in [
+            ("10001",True,["ALL"],["no-new-privileges:true"],"PASS"),
+            ("0",True,["ALL"],["no-new-privileges:true"],"FAIL"),
+            ("10001",False,["ALL"],["no-new-privileges:true"],"FAIL"),
+            ("10001",True,[],["no-new-privileges:true"],"FAIL"),
+            ("10001",True,["ALL"],[],"FAIL"),
+        ]:
+            with self.subTest(uid=uid,readonly=readonly,caps=caps,security=security):
+                report=self.report()
+                outputs=["","a"*64,"\n".join(json.dumps(x) for x in [True,readonly,caps,security,"guildsync"]),uid]
+                with patch.object(qa.subprocess,"run",side_effect=[CompletedProcess([],0,stdout=o) for o in outputs]) as runner:
+                    qa.local_checks(argparse.Namespace(compose_check=True),report)
+                    self.assertEqual(runner.call_args.args[0],("docker","exec","a"*64,"id","-u"))
+                self.assertEqual(report.data["results"][0]["status"],expected)
+
+    def test_single_guild_raid_series_uses_canonical_route(self):
+        for extra in ([],["--guild-id","g1"]):
+            args=qa.parse_args(["--url","https://example.org","--guild-pages","--role","admin",*extra])
+            calls=[]
+            def checked(report, client, issues, name, paths, *a, **kw):
+                calls.append((name,paths))
+                if name=="Existing authenticated session":
+                    return qa.Reply(200,email.message.Message(),b"",1)
+                return None
+            with patch.object(qa,"check",side_effect=checked):
+                qa.run_http(args,args.url,self.report(),"TEST_SESSION")
+            expected=("/guild/events/series","/guild/g1/series") if extra else ("/guild/events/series",)
+            self.assertIn(("Raid series",expected),calls)
+
+    def test_service_checks_report_restarts_and_database_exposure(self):
+        from subprocess import CompletedProcess
+        for db_ports, bot_state, expected in [
+            ({}, "running", ("PASS","PASS","PASS","PASS")),
+            ({"5432/tcp":[{"HostIp":"0.0.0.0","HostPort":"5432"}]}, "restarting",
+             ("FAIL","PASS","PASS","FAIL")),
+        ]:
+            with self.subTest(db_ports=db_ports, bot_state=bot_state):
+                report=self.report()
+                outputs=[]
+                for idx,fields in enumerate([
+                    ["running","healthy",0,0,db_ports],
+                    ["running",None,0,0,{}],
+                    ["running",None,0,0,{}],
+                    [bot_state,None,1 if bot_state=="restarting" else 0,7,{}],
+                ]):
+                    outputs.extend([str(idx+1)*64,"\n".join(json.dumps(x) for x in fields)])
+                with patch.object(qa.subprocess,"run",side_effect=[
+                    CompletedProcess([],0,stdout=o) for o in outputs
+                ]) as runner:
+                    qa.service_checks(argparse.Namespace(service_check=True,expect_discord=True),report)
+                self.assertEqual(tuple(x["status"] for x in report.data["results"]),expected)
+                self.assertEqual(report.data["results"][3]["restart_count"],7)
+                self.assertEqual(report.data["results"][0]["published_ports"],bool(db_ports))
+                self.assertNotIn("HostIp",json.dumps(report.data))
+                self.assertNotIn("HostPort",json.dumps(report.data))
+                for call in runner.call_args_list:
+                    self.assertIn(call.args[0][1],("compose","inspect"))
+
+    def test_service_checks_required_optional_and_duplicate_containers(self):
+        from subprocess import CompletedProcess
+        for required,expected in [(False,"SKIP"),(True,"FAIL")]:
+            report=self.report()
+            with patch.object(qa.subprocess,"run",side_effect=[
+                CompletedProcess([],0,stdout=o) for o in ["","a"*64+"\n"+"b"*64,"",""]
+            ]):
+                qa.service_checks(argparse.Namespace(service_check=True,expect_discord=required),report)
+            self.assertEqual([x["status"] for x in report.data["results"]],["FAIL","FAIL","FAIL",expected])
+        report=self.report()
+        with patch.object(qa.subprocess,"run") as runner:
+            qa.service_checks(argparse.Namespace(service_check=False,expect_discord=False),report)
+        runner.assert_not_called()
+        self.assertEqual(report.data["results"],[])
+        with patch("sys.stderr"), self.assertRaises(SystemExit):
+            qa.parse_args(["--url","https://example.org","--expect-discord"])

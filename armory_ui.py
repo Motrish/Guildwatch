@@ -1,15 +1,13 @@
+from database import execute_many, begin_raid_write
 """Presentation helpers and bounded, public game-data caches for the character view."""
 import json, time, re, hmac, hashlib
 from urllib.parse import urlsplit
 from urllib.request import Request
 from flask import abort, jsonify, url_for
-from local_assets import local_asset_url, serve_image
+from local_assets import local_asset_url, serve_candidates, named_icon_sources, FOREVER_STAFF_ART, FOREVER_HOPE_ART, FOREVER_HEXXED_ART, FOREVER_COMMUNE_ART
 from armory import _opener, log
 from armory_v2 import obj, arr, label, number, static_data, identity, STAT_LABELS
 
-SCHEMA="""
-CREATE TABLE IF NOT EXISTS armory_quest_catalog(id INTEGER PRIMARY KEY,name TEXT NOT NULL,zone TEXT NOT NULL,level INTEGER,details TEXT NOT NULL);
-"""
 BASIC=("health","power","power_type","stamina","armor")
 MELEE=("attack_power","melee_crit","melee_haste","melee_hit","expertise","armor_penetration","main_hand_dps","off_hand_dps")
 CASTER=("spell_power","spell_crit","spell_haste","spell_hit","spell_penetration")
@@ -128,10 +126,10 @@ def refresh_quest_catalog(connect,testing):
     if testing:return
     now=int(time.time())
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
+        begin_raid_write(db)
         row=db.execute("SELECT value FROM portal_config WHERE name='quest_catalog_attempt'").fetchone()
         if row and now-int(row[0])<86400:return
-        db.execute("INSERT INTO portal_config VALUES ('quest_catalog_attempt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(now),))
+        db.execute("INSERT INTO portal_config VALUES ('quest_catalog_attempt',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(now),))
     try:
         with _opener.open(Request(QUEST_SOURCE,headers={"Accept":"application/json","User-Agent":"Guildwatch"}),timeout=5) as response:
             raw=response.read(12*1024*1024+1)
@@ -154,16 +152,18 @@ def refresh_quest_catalog(connect,testing):
         if not rows:raise ValueError("Empty catalog")
         with connect() as db:
             db.execute("DELETE FROM armory_quest_catalog")
-            db.executemany("INSERT OR REPLACE INTO armory_quest_catalog VALUES (?,?,?,?,?)",rows)
+            execute_many(db,"INSERT INTO armory_quest_catalog VALUES (%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET name=excluded.name,zone=excluded.zone,level=excluded.level,details=excluded.details",rows)
     except (OSError,ValueError,TypeError,KeyError,OverflowError) as exc:log.warning("Quest catalog unavailable (%s)",type(exc).__name__)
 def grouped_quests(connect,records,testing):
-    refresh_quest_catalog(connect,testing)
+    from worker_service import worker_mode
+    if worker_mode() == "embedded":
+        refresh_quest_catalog(connect,testing)
     result={}
     with connect() as db:
         for record in records or []:
             if not isinstance(record,dict):continue
             q=dict(record);qid=q.get("id")
-            row=db.execute("SELECT name,zone,level,details FROM armory_quest_catalog WHERE id=?",(qid,)).fetchone()
+            row=db.execute("SELECT name,zone,level,details FROM armory_quest_catalog WHERE id=%s",(qid,)).fetchone()
             if row:
                 if q["name"].startswith("#"):q["name"]=row[0]
                 q["zone"]=q.get("zone") or row[1]
@@ -180,10 +180,20 @@ def icon_url(raw):
     if p.scheme!="https" or p.netloc!="render.worldofwarcraft.com" or p.query or p.fragment:return ""
     if not re.fullmatch(r"/(?:forever(?:-(?:eu|us))?|eu|us)/icons/(?:18|36|56|64|128)/[a-zA-Z0-9_-]{1,120}\.(?:jpg|jpeg|png|webp)",p.path):return ""
     return raw
+# Exact texture names from Forever spell records (not illustrative icons).
+SPELL_ICON_NAMES={1279507:"ability_druid_focusedgrowth",1282595:"trade_engineering",1296149:"spell_frost_wisp"}
+STAFF_ITEM_IDS=frozenset((266151,266152,266153))
+
+def real_icon_url(value):
+    url=icon_url(value)
+    if not url:return ""
+    stem=urlsplit(url).path.rsplit("/",1)[-1].rsplit(".",1)[0].lower()
+    return "" if stem in ("inv_misc_questionmark","questionmark") else url
+
 def clean_icon(data):
     for asset in arr(data.get("assets"),10):
         if obj(asset).get("key") in ("icon","icon-56","icon-raw"):
-            value=icon_url(asset.get("value"))
+            value=real_icon_url(asset.get("value"))
             if value:return {"url":value}
     raise ValueError("No valid media URL")
 def clean_quest_detail(data):
@@ -240,14 +250,42 @@ def install_ui_assets(app,connect):
     def armory_ui_context():return dict(armory_asset_url=asset_url)
     @app.get("/assets/armory/<region>/<kind>/<int:id>/<sig>")
     def armory_ui_asset(region,kind,id,sig):
-        if region not in ("eu","us") or kind not in ("item","spell","quest") or not 0<id<=2147483647 or not hmac.compare_digest(sig,signature(region,kind,id)):abort(404)
+        if region not in ("eu","us") or kind not in ("item","spell","quest") or not 0<id<=2147483647 or len(sig)!=64 or not sig.isascii() or not hmac.compare_digest(sig,signature(region,kind,id)):abort(404)
         key=f"ui-{kind}-{id}"
         parser=clean_quest_detail if kind=="quest" else clean_icon
         path=f"/data/wow/quest/{id}" if kind=="quest" else f"/data/wow/media/{kind}/{id}"
         data=static_data(connect,region,key,path,parser,app.testing,budget_prefix="armory-ui-budget",maximum=60)
         if kind=="quest":return jsonify(data or dict(name="",lines=[],zone=""))
-        if data and icon_url(data.get("url")):return serve_image(app,data["url"])
+        candidates=[]
+        primary=real_icon_url(data.get("url")) if isinstance(data,dict) else ""
+        if primary:candidates.append(primary)
         if kind=="item":
-            with connect() as db:row=db.execute("SELECT icon FROM item_catalog WHERE id=?",(id,)).fetchone()
-            if row and re.fullmatch(r"[a-z0-9_]{1,100}",row[0]) and row[0]!="inv_misc_questionmark":return serve_image(app,"https://wow.zamimg.com/images/wow/icons/large/"+row[0]+".jpg")
-        return app.send_static_file("icon-fallback.svg")
+            # Never mistake a generic question-mark catalog entry for original art.
+            if id in STAFF_ITEM_IDS:candidates.append(FOREVER_STAFF_ART)
+            if id==271789:candidates.append(FOREVER_HOPE_ART)
+            if id==266143:candidates.append(FOREVER_HEXXED_ART)
+            # Known tracker quest items need not occur in the auction catalog.
+            # Prioritize the audited exact item mapping before unrelated stale
+            # or malformed metadata can exhaust the four-source budget.
+            from quest_tracker import TRACKER_ITEM_ICON_NAMES
+            candidates.extend(named_icon_sources(TRACKER_ITEM_ICON_NAMES.get(id)))
+            with connect() as db:
+                row=db.execute("SELECT icon FROM item_catalog WHERE id=%s",(id,)).fetchone()
+                names=[row[0]] if row else []
+                for table in ("item_tooltips","item_tooltips_en"):
+                    cached=db.execute("SELECT payload FROM "+table+" WHERE id=%s",(id,)).fetchone()
+                    if cached:
+                        try:
+                            value=json.loads(cached[0])
+                            if isinstance(value,dict) and value.get("id")==id:names.append(value.get("icon"))
+                        except (ValueError,TypeError):pass
+            for name in names:candidates.extend(named_icon_sources(name))
+        elif id in SPELL_ICON_NAMES:
+            if id==1279507:candidates.append(FOREVER_COMMUNE_ART)
+            candidates.extend(named_icon_sources(SPELL_ICON_NAMES[id]))
+        if primary:
+            # Try the exact filename on the existing alternate CDN for named
+            # textures only, not a guessed mapping for numeric file IDs.
+            name=urlsplit(primary).path.rsplit("/",1)[-1].rsplit(".",1)[0].lower()
+            if not name.isdecimal():candidates.extend(named_icon_sources(name))
+        return serve_candidates(app,candidates)

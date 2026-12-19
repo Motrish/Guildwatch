@@ -7,8 +7,32 @@ if [[ -n "${GUILDWATCH_UPDATE_STATE_DIR:-}" && -n "${GUILDSYNC_UPDATE_STATE_DIR:
   echo "Conflicting updater state variables; using GUILDWATCH_UPDATE_STATE_DIR" >&2
 fi
 state="${GUILDWATCH_UPDATE_STATE_DIR:-${GUILDSYNC_UPDATE_STATE_DIR:-/var/lib/guildsync-auto-update}}"
-mkdir -p "$state/backups"
-exec 9>"$state/lock"
+# Refuse unsafe existing state before opening the lock or trusting a key.
+/usr/bin/python3 - "$state" <<'PY'
+import os, stat, sys
+from pathlib import Path
+p=Path(sys.argv[1])
+if not p.is_absolute() or p.resolve()!=p:
+    raise SystemExit("Unsafe updater state path")
+for parent in p.parents:
+    info=parent.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0,os.geteuid())
+            or (info.st_mode & 0o022 and not (info.st_uid==0 and info.st_mode & stat.S_ISVTX))):
+        raise SystemExit("Unsafe updater state ancestor")
+p.mkdir(mode=0o700,exist_ok=True)
+info=p.lstat()
+if not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid() or info.st_mode&0o077:
+    raise SystemExit("Unsafe updater state directory")
+for name in ("lock","failed","update-public.pem"):
+    try:
+        info=(p/name).lstat()
+    except FileNotFoundError:
+        continue
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_nlink!=1
+            or info.st_mode&0o022 or (name!="update-public.pem" and info.st_mode&0o077)):
+        raise SystemExit("Unsafe updater state file")
+PY
+exec 9>>"$state/lock"
 flock -n 9 || exit 0
 log(){ printf '%s %s\n' "$(date -Is)" "$*"; }
 die(){ log "$*"; exit 1; }
@@ -64,8 +88,13 @@ fi
 if ! openssl dgst -sha256 -verify "$key" -signature "$signature_dir/server.sig" "$signature_dir/manifest" >/dev/null; then
   die "Invalid release approval signature."
 fi
+# Deployment must not silently target another Docker daemon.
+if [[ -n "${DOCKER_HOST:-}" || ( -n "${DOCKER_CONTEXT:-}" && "$DOCKER_CONTEXT" != default ) || "$(docker context show 2>/dev/null)" != default ]]; then
+    echo 'Nonlocal Docker context refused' >&2
+    exit 1
+fi
 compose=(docker compose --profile discord)
-services=(guildwatch)
+services=(guildwatch worker)
 [[ -n "$("${compose[@]}" ps --status running -q guildwatch)" ]] || die "Web service not running; initial deployment must be manual."
 if [[ -n "$("${compose[@]}" ps --status running -q discord-bot)" ]]; then services+=(discord-bot); fi
 
@@ -79,30 +108,6 @@ for service in "${services[@]}"; do
   docker image tag "$iid" "guildsync-rollback-$service:previous"
   old_images+=("$iid"); old_tags+=("$tag")
 done
-
-# SQLite online backup is consistent even when web/bot are writing.
-backup=$(mktemp "$state/backups/.calendar-XXXXXXXX")
-if ! "${compose[@]}" exec -T guildwatch python -c '
-import sqlite3,tempfile,os,sys,shutil
-path=os.environ.get("GUILDWATCH_DB") or os.environ.get("GUILDSYNC_DB") or "/data/calendar.db"
-with tempfile.TemporaryDirectory() as d:
-    name=os.path.join(d,"calendar.db")
-    src=sqlite3.connect(path)
-    dst=sqlite3.connect(name)
-    src.backup(dst)
-    result=dst.execute("PRAGMA quick_check").fetchone()[0]
-    dst.close()
-    src.close()
-    if result!="ok": raise RuntimeError(result)
-    with open(name,"rb") as f: shutil.copyfileobj(f,sys.stdout.buffer)
-' > "$backup"; then
-  rm -f "$backup"
-  die "Database backup failed; update cancelled."
-fi
-[[ -s "$backup" ]] || { rm -f "$backup"; die "Empty database backup."; }
-backup_final="$state/backups/calendar-$(date -u +%Y%m%dT%H%M%SZ)-${old:0:12}.db"
-mv -- "$backup" "$backup_final"
-log "Database backup: $backup_final"
 
 healthy(){
   local attempt service cid
@@ -123,22 +128,20 @@ rollback(){
   log "Deployment failed; restoring previous checkout and container images."
   printf '%s\n' "$candidate" > "$state/failed"
   # Do not silently restore the database: that would discard writes made during deployment.
-  # A destructive future migration needs manual recovery from the backup.
+  # Database/schema changes require a separate forward repair plan.
   if ! git reset --keep "$old"; then log "Checkout rollback failed; manual intervention required."; return 1; fi
   local i
   for i in "${!old_images[@]}"; do
     docker image tag "${old_images[i]}" "${old_tags[i]}" || return 1
   done
-  "${compose[@]}" up -d --no-build --force-recreate "${services[@]}" || return 1
-  healthy || { log "Rollback health check failed. Backup: $backup_final"; return 1; }
-  log "Previous version restored; database backup retained."
+  "${compose[@]}" up -d --no-build --no-deps --force-recreate "${services[@]}" || return 1
+  healthy || { log "Rollback health check failed; manual intervention required."; return 1; }
+  log "Previous version restored; database data unchanged by rollback."
 }
 log "Deploying $candidate after successful CI."
 if ! git -c core.hooksPath=/dev/null -c merge.autoStash=false merge --ff-only "$candidate"; then die "Fast-forward failed."; fi
-if "${compose[@]}" build "${services[@]}" && "${compose[@]}" up -d --no-build --force-recreate "${services[@]}" && healthy; then
+if "${compose[@]}" build "${services[@]}" && "${compose[@]}" up -d --no-build --no-deps --force-recreate "${services[@]}" && healthy; then
   rm -f "$state/failed"
-  # Retain recent consistent backups; never touch .env or Docker volumes.
-  find "$state/backups" -maxdepth 1 -type f -name 'calendar-*.db' -mtime +14 -delete
   log "Deployment successful: $candidate"
 else
   rollback || true

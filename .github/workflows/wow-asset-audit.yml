@@ -1,0 +1,45 @@
+name: WoW public asset audit
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/audit-wow-assets.py
+      - .github/workflows/wow-asset-audit.yml
+      - local_assets.py
+      - armory_ui.py
+      - quest_tracker.py
+      - wow_assets.py
+      - characters.py
+      - recipe_assets.py
+  push:
+    branches: [main]
+    paths:
+      - scripts/audit-wow-assets.py
+      - .github/workflows/wow-asset-audit.yml
+      - local_assets.py
+      - armory_ui.py
+      - quest_tracker.py
+      - wow_assets.py
+      - characters.py
+      - recipe_assets.py
+permissions:
+  contents: read
+jobs:
+  public-source-report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - run: pip install -r requirements.txt -r requirements-cache.txt
+      - run: python scripts/audit-wow-assets.py > wow-asset-audit.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: wow-public-asset-audit
+          path: wow-asset-audit.json
+          retention-days: 7

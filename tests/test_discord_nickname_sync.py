@@ -17,14 +17,14 @@ class NicknameSyncTests(unittest.IsolatedAsyncioTestCase):
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
             db.execute("INSERT INTO users VALUES (2,'nickname-member','',0)")
             db.execute("INSERT INTO bnet_identity VALUES ('fixture-nickname-member',2)")
-            db.execute("INSERT INTO discord_account_links VALUES ('fixture-nickname-member',?,'member',0)",(DID,))
-            db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',?,1)",(SERVER,))
-            db.execute("INSERT INTO bnet_characters VALUES (2,'eu',42,'member','Member',?)",(now,))
-            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,?,?)",(now,now,json.dumps([dict(id=42,slug="member",name="Member",rank=2,classToken="MAGE")])))
+            db.execute("INSERT INTO discord_account_links VALUES ('fixture-nickname-member',%s,'member',0)",(DID,))
+            db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',%s,1)",(SERVER,))
+            db.execute("INSERT INTO bnet_characters VALUES (2,'eu',42,'member','Member',%s)",(now,))
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now,now,json.dumps([dict(id=42,slug="member",name="Member",rank=2,classToken="MAGE")])))
             db.execute("INSERT INTO character_claims VALUES ('g1','member',2,'Member')")
             db.execute("INSERT INTO bnet_claims VALUES ('g1','member',2,'eu',42)")
             db.execute("INSERT INTO bnet_main VALUES ('g1',2,'member')")
-            db.execute("INSERT INTO discord_nickname_config VALUES ('g1',?,1,0)",(SERVER,))
+            db.execute("INSERT INTO discord_nickname_config VALUES ('g1',%s,1,0)",(SERVER,))
         with self.c.session_transaction() as s:s["sid"]=fixture.fixture_session("nickname-member")
         self.c.get("/account")
     def test_opt_in_and_unicode(self):
@@ -43,7 +43,7 @@ class NicknameSyncTests(unittest.IsolatedAsyncioTestCase):
         with connect() as db:self.assertIsNone(desired(db,"g1",2,DID,SERVER))
     async def test_manual_override_pauses_and_unlink_cascades(self):
         with connect() as db:
-            db.execute("INSERT INTO discord_nickname_preferences(guild_id,user_id,subject,server_id,enabled) VALUES ('g1',2,'fixture-nickname-member',?,1)",(SERVER,))
+            db.execute("INSERT INTO discord_nickname_preferences(guild_id,user_id,subject,server_id,enabled) VALUES ('g1',2,'fixture-nickname-member',%s,1)",(SERVER,))
         me=SimpleNamespace(id=99,guild_permissions=SimpleNamespace(manage_nicknames=True),top_role=SimpleNamespace(position=10))
         member=SimpleNamespace(id=int(DID),bot=False,nick="old",guild_permissions=SimpleNamespace(administrator=False),top_role=SimpleNamespace(position=1),edit=AsyncMock())
         guild=SimpleNamespace(owner_id=88,fetch_member=AsyncMock(side_effect=lambda uid:me if uid==99 else member))

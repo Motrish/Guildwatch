@@ -1,7 +1,8 @@
 {% from "action_icons.html" import action_icon %}
 {% from 'portal_components.html' import character_ref with context %}
-<section class="panel stack"><p class="eyebrow">{{guild.name}}</p><h1>{{"Raidaufstellung planen"|ui}} · {{event.title}}</h1>
-<p>{{"Die Aufstellung ist ein separater Vorschlag. Spielerantworten und gewählte Spezialisierungen bleiben unverändert."|ui}}</p>
+<header class="guild-heading compact-page-heading"><div><p class="eyebrow">{{guild.name}}</p><h1>{{"Raidaufstellung planen"|ui}} · {{event.title}}</h1></div></header>
+<section class="panel stack">
+<details class="context-help"><summary>{{'Hinweise'|ui}}</summary><p>{{"Die Aufstellung ist ein separater Vorschlag. Spielerantworten und gewählte Spezialisierungen bleiben unverändert."|ui}}</p></details>
 <p>{{"Plätze 1–40, 0 = Ersatzbank. Leeres Feld = nicht eingeplant."|ui}}</p>
 {% if plan_stale %}<p class="notice">{{"Veröffentlichte Aufstellung ist veraltet und wird nicht angezeigt. Bitte erneut prüfen und veröffentlichen."|ui}}</p>{% endif %}
 {% if plan_head.published_at and not plan_stale %}<p>{{"Veröffentlicht"|ui}} · {{plan_head.published_at|stamp}}</p>{% endif %}
@@ -18,7 +19,7 @@
 <section class="raid-plan-pool" data-plan-drop=""><h2>{{"Nicht eingeplant"|ui}}</h2><div class="raid-plan-cards" data-plan-content>
 {% for s in plan_answers if s.eligible %}
 <article class="raid-plan-card" data-plan-card="{{s.user_id}}">
-<div class="raid-plan-card-heading"><span class="raid-plan-handle" data-plan-drag title="{{'Charakter verschieben'|ui}}" aria-hidden="true">⠿</span><div>{{character_ref(s)}} <span class="muted">{{s.status|invite_label|ui}}</span></div></div>
+<div class="raid-plan-card-heading"><span class="raid-plan-handle" data-plan-drag title="{{'Charakter verschieben'|ui}}" aria-hidden="true">⠿</span><div>{% if s.guest %}<span>{{s.name}} ({{'Discord-Gast'|ui}})</span>{% else %}{{character_ref(s)}}{% endif %} <span class="muted">{{s.status|invite_label|ui}}</span></div></div>
 <div class="raid-plan-role"><span data-plan-role="{{s.role}}">{{raid_roles.get(s.role,s.role)|ui}}</span>{% if s.spec in raid_specs %}<img class="wow-icon" src="{{url_for('wow_icon',name=raid_specs[s.spec].icon)}}" width="20" height="20" alt="{{raid_specs[s.spec].label}}">{% endif %}</div>
 <label>{{"Geplanter Platz"|ui}}<select name="position_{{s.user_id}}" data-plan-position aria-label="{{'Geplanter Platz'|ui}} · {{s.name}}"><option value="" {% if not s.planned %}selected{% endif %}>{{"Nicht eingeplant"|ui}}</option><option value="0" {% if s.planned and s.planned.position==0 %}selected{% endif %}>{{"Ersatzbank"|ui}}</option>
 {% if s.planned and s.planned.position>plan_capacity %}<option value="{{s.planned.position}}" selected>{{"Ungültiger bisheriger Platz"|ui}} {{s.planned.position}}</option>{% endif %}

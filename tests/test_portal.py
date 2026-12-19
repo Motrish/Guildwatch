@@ -1,8 +1,7 @@
+from database import execute_many, begin_raid_write, table_exists
 import json
 import os, tempfile, time, unittest, re
 from pathlib import Path
-tmp = tempfile.TemporaryDirectory()
-os.environ["GUILDSYNC_DB"] = str(Path(tmp.name)/"test.db")
 from app import app, connect
 from werkzeug.security import generate_password_hash
 from unittest.mock import patch
@@ -16,27 +15,60 @@ ORIGIN='https://guildsync.motrish.de'
 def fixture_session(username='leader'):
     sid=token_urlsafe(32)
     with connect() as db:
-        uid=db.execute('SELECT id FROM users WHERE username=?',(username,)).fetchone()[0]
+        uid=db.execute('SELECT id FROM users WHERE username=%s',(username,)).fetchone()[0]
         subject='fixture-'+username
-        db.execute('INSERT OR IGNORE INTO bnet_identity VALUES (?,?)',(subject,uid))
-        db.execute('INSERT INTO web_sessions VALUES (?,?,?,?,?)',(sha256(sid.encode()).hexdigest(),uid,int(time.time())+3600,1,sha256(subject.encode()).hexdigest()))
+        db.execute('INSERT INTO bnet_identity VALUES (%s,%s) ON CONFLICT DO NOTHING',(subject,uid))
+        db.execute('INSERT INTO web_sessions VALUES (%s,%s,%s,%s,%s)',(sha256(sid.encode()).hexdigest(),uid,int(time.time())+3600,1,sha256(subject.encode()).hexdigest()))
     return sid
+
+def reset_postgres_fixture(db):
+    from psycopg import sql
+    if not re.fullmatch("gw_app_[0-9a-f]{32}", db.execute("SELECT current_schema()").fetchone()[0]):
+        raise RuntimeError("Run tests via tests/postgres_application.py in an isolated schema")
+    tables = [name for name, in db.execute("""
+        SELECT tablename FROM pg_tables WHERE schemaname=current_schema()
+        AND tablename NOT IN ('portal_config','guildwatch_schema_versions','ah_schema_versions')
+    """)]
+    db.execute(sql.SQL("TRUNCATE {} RESTART IDENTITY").format(sql.SQL(", ").join(map(sql.Identifier, tables))))
+    # Most fixtures insert explicit IDs in the range 1–3. Reserve that range.
+    for table in ('users', 'guild_keys'):
+        db.execute(sql.SQL("ALTER TABLE {} ALTER COLUMN id RESTART WITH 100").format(sql.Identifier(table)))
+
 
 class PortalTest(unittest.TestCase):
     def setUp(self):
         app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,BNET_ORIGIN=ORIGIN,GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
         with connect() as db:
-            for table in ("bnet_character_specs","recipe_game_catalog","recipe_product_attempt","user_languages","item_tooltips_en","disabled_modules","guild_roles","dashboard_layout","dashboard_calendar","event_signups","armory_quest_catalog","bnet_auth_flow","bnet_recovery","bnet_access","bnet_main","discord_oauth_flows","discord_oauth_profiles","discord_link_codes","discord_account_links","bnet_identity","bnet_claims","bnet_character_classes","bnet_characters","bnet_state","bnet_rosters","armory_visibility","armory_stat_samples","armory_stat_history","armory_history","armory_gear_samples","armory_static","armory_sections","armory_section_attempt","account_calendars","character_claims","armory_attempt","armory_cache","web_sessions","security_audit","discord_raid_posts","discord_baseline","discord_seen","discord_config","raid_role_visibility","guild_view_data","guild_view_visibility","item_tooltips","item_catalog","recipe_visibility","roster_visibility","personal_feeds","hidden_events","members","guild_keys","guilds","users","attempts","snapshots"):
-                db.execute("DELETE FROM "+table)
-            db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader',?,1)",(generate_password_hash("test-password-123"),))
+            reset_postgres_fixture(db)
+            db.execute("INSERT INTO users(id,username,password,admin) VALUES (1,'leader',%s,1)",(generate_password_hash("test-password-123"),))
             db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar,names,statuses) VALUES ('g1','Forever','Guild A',1,1,'public',1,1,1)")
             db.execute("INSERT INTO guilds(id,realm,name,owner,approved,visibility,calendar) VALUES ('g2','Forever','Guild B',1,1,'private',1)")
             import hashlib
             for key,kind in (("upload-key","upload"),("read-key","calendar")):
-                db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1',?,?,?,0)",(hashlib.sha256(key.encode()).hexdigest(),kind,kind))
-            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs')")
+                db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1',%s,%s,%s,0)",(hashlib.sha256(key.encode()).hexdigest(),kind,kind))
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs','auctionhouse_settings','auctionhouse_activation_receipt')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_fingerprinted_assets_are_public_without_database_access(self):
+        from app import _backend
+        version = app.config["STATIC_ASSET_VERSIONS"]["portal.css"]
+        with patch.object(_backend, "connect", side_effect=AssertionError("Static assets accessed the database")):
+            fresh = self.c.get("/static/portal.css?v=" + version)
+            self.addCleanup(fresh.close)
+            self.assertEqual(fresh.status_code, 200)
+            self.assertEqual(fresh.headers["Cache-Control"], "public, max-age=31536000, immutable")
+            self.assertNotIn("Set-Cookie", fresh.headers)
+            cached = self.c.get("/static/portal.css?v=" + version, headers={"If-None-Match":fresh.headers["ETag"]})
+            self.assertEqual(cached.status_code, 304)
+            self.assertEqual(cached.headers["Cache-Control"], fresh.headers["Cache-Control"])
+            old = self.c.get("/static/portal.css?v=old")
+            self.addCleanup(old.close)
+            self.assertEqual(old.headers["Cache-Control"], "private, no-store")
+        login = self.c.get("/login")
+        self.assertEqual(login.headers["Cache-Control"], "private, no-store")
+        self.assertNotIn("recipe-search.js", login.text)
+        self.assertNotIn("raid-signup.js", login.text)
+
     def test_single_guild_navigation_and_settings_aliases(self):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
@@ -48,24 +80,54 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(guest.get("/settings/roles").status_code,404)
         self.assertEqual(guest.get("/guild/overview").status_code,200)
         self.login()
-        for path in ("/settings/account","/settings/admin","/settings/my-characters",
+        for path in ("/settings/account","/settings/admin/appearance","/settings/my-characters",
                      "/settings/guild","/settings/roles","/guild","/guild/overview"):
             response=self.c.get(path)
             self.assertEqual(response.status_code,200,path)
             self.assertIn('href="/settings/account"',response.text,path) if path.startswith("/settings/") else None
         html=self.c.get("/settings/account").text
-        for path in ("/settings/admin","/settings/my-characters","/settings/guild","/settings/roles","/guild/overview"):
+        for path in ("/settings/admin/appearance","/settings/my-characters","/settings/guild","/settings/roles","/guild/overview"):
             self.assertIn('href="'+path+'"',html)
         self.assertNotIn('class="navlinks desktop-nav"',html)
         self.assertEqual(self.c.get("/guild/g1/overview",follow_redirects=True).status_code,200)
         self.assertEqual(self.c.get("/account",follow_redirects=True).status_code,200)
         self.assertEqual(self.c.post("/settings/guild",data={}).status_code,400)
 
+    def test_compact_interface_keeps_actions_and_safety_information(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.seed_events()
+        self.login()
+        calendar=self.c.get("/guild").text
+        self.assertIn('compact-page-heading',calendar)
+        self.assertNotIn('class="hero guild-hero"',calendar)
+        self.assertNotIn("Plane eure Raids und Gildenveranstaltungen",calendar)
+        self.assertIn('class="compact-facts calendar-facts"',calendar)
+        self.assertIn('datetime="2099-12-11T20:00:00"',calendar)
+        self.assertNotIn("📅 <strong>11.12.2099",calendar)
+        self.assertIn("Kalender-Abonnement: Kopiere",calendar)
+        self.assertIn('class="context-help calendar-help"',calendar)
+        self.assertIn('href="/guild/month"',calendar)
+        roster=self.c.get("/guild/roster").text
+        self.assertNotIn('class="hero guild-hero"',roster)
+        self.assertNotIn("Zum Raidkalender",roster)
+        dashboard=self.c.get("/dashboard").text
+        self.assertIn("dashboard-heading",dashboard)
+        self.assertNotIn('class="dashboard-hero"',dashboard)
+        account=self.c.get("/settings/account").text
+        self.assertIn("Anmeldung über Battle.net. Kontosicherheit",account)
+        self.assertIn("Kontolöschung",account)
+        self.assertIn('name="field" value="ui_language"',account)
+        self.assertIn('name="field" value="wow_language"',account)
+        recipes=self.c.get("/guild/recipes").text
+        self.assertNotIn("Wer kann es herstellen?",recipes)
+        self.assertIn('data-recipe-search',recipes)
+
     def test_action_icons_preserve_labels_and_semantics(self):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
         self.login()
-        for path in ("/settings/account","/settings/admin","/settings/my-characters",
+        for path in ("/settings/account","/settings/admin/appearance","/settings/my-characters",
                      "/settings/guild","/guild/recipes","/guild/events/edit","/dashboard"):
             page=self.c.get(path)
             self.assertEqual(page.status_code,200,path)
@@ -76,7 +138,7 @@ class PortalTest(unittest.TestCase):
                 self.assertIn('focusable="false"',svg)
                 self.assertIn('stroke="currentColor"',svg)
                 self.assertNotIn('href=',svg)
-        html=self.c.get("/settings/admin").text
+        html=self.c.get("/settings/admin/appearance").text
         self.assertIn('data-action-icon="save"',html)
         self.assertIn('class="action-label">Änderungen speichern</span>',html)
         self.assertEqual(self.c.post("/settings/admin",data={}).status_code,400)
@@ -87,7 +149,7 @@ class PortalTest(unittest.TestCase):
         self.login()
         html=self.c.get("/settings/account").text
         for key in ("dashboard","overview","guild","loot","roster","recipes","preferences",
-                    "account","my-characters","settings","roles","control"):
+                    "account","my-characters","settings","roles","admin-appearance"):
             self.assertGreaterEqual(html.count('data-nav-icon="'+key+'"'),2,key)
         icons=re.findall(r'<svg class="nav-icon"[^>]*>.*?</svg>',html,re.S)
         self.assertTrue(icons)
@@ -102,12 +164,12 @@ class PortalTest(unittest.TestCase):
         import dashboard_layout
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
-            db.execute("INSERT OR REPLACE INTO dashboard_layout VALUES (1,1,?)",
+            db.execute("INSERT INTO dashboard_layout VALUES (1,1,%s) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,payload=excluded.payload",
                        (json.dumps({"order":["shortcuts","characters","calendar"],"hidden":["shortcuts","gear"]}),))
             self.assertEqual(dashboard_layout.load(db,1)["order"][:2],["characters","calendar"])
             self.assertEqual(dashboard_layout.load(db,1)["hidden"],["gear"])
         self.login()
-        for old,new in (("/account","/settings/account"),("/admin","/settings/admin"),
+        for old,new in (("/account","/settings/account"),("/admin","/settings/admin/appearance"),
                         ("/my-characters","/settings/my-characters"),("/guild/g1","/guild"),
                         ("/guild/g1/overview","/guild/overview"),("/guild/g1/settings","/settings/guild"),
                         ("/guild/g1/roles?q=abc","/settings/roles?q=abc"),
@@ -181,7 +243,7 @@ class PortalTest(unittest.TestCase):
             events=[dict(id="web-open",source="web",revision=1,title="VisibleRaidTitle",startTime="2099-12-11T20:00:00",description="PrivateRaidNotes",raidLead="PrivateLeader",participantsComplete=True,participants=[dict(name="PrivateParticipant",status=6)]),
                     dict(id="web-hidden",source="web",revision=1,title="HiddenRaidTitle",startTime="2099-12-12T20:00:00"),
                     dict(id="web-old",source="web",revision=1,title="PastRaidTitle",startTime="2000-12-12T20:00:00")]
-            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,?)",(json.dumps(dict(events=events,exportedAt=1)),))
+            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,%s)",(json.dumps(dict(events=events,exportedAt=1)),))
             db.execute("INSERT INTO hidden_events VALUES ('g1','web-hidden')")
         html=guest.get("/?lang=en").text
         self.assertIn("VisibleRaidTitle",html)
@@ -214,10 +276,10 @@ class PortalTest(unittest.TestCase):
         now=int(time.time())
         realm="Forever:EU:PvE:Alliance"
         with connect() as db:
-            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','reputations',?,?)",(now,json.dumps({"reputations":[{"name":"Deutsch"}]})))
-            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','reputations:en_US',?,?)",(now,json.dumps({"reputations":[{"name":"English"}]})))
-            db.execute("INSERT INTO armory_cache VALUES ('eu','test-mage',?,?)",(now,json.dumps([{"id":42,"name":"Deutsch","tooltip":[]}])) )
-            db.execute("INSERT INTO armory_cache VALUES ('eu','test-mage:en_US',?,?)",(now,json.dumps([{"id":42,"name":"English","tooltip":[]}])) )
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','reputations',%s,%s)",(now,json.dumps({"reputations":[{"name":"Deutsch"}]})))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','reputations:en_US',%s,%s)",(now,json.dumps({"reputations":[{"name":"English"}]})))
+            db.execute("INSERT INTO armory_cache VALUES ('eu','test-mage',%s,%s)",(now,json.dumps([{"id":42,"name":"Deutsch","tooltip":[]}])) )
+            db.execute("INSERT INTO armory_cache VALUES ('eu','test-mage:en_US',%s,%s)",(now,json.dumps([{"id":42,"name":"English","tooltip":[]}])) )
         with app.test_request_context():
             g.ui_language="en";g.wow_language="de"
             self.assertEqual(format_number(1234.5),"1,234.5")
@@ -251,6 +313,20 @@ class PortalTest(unittest.TestCase):
         html=other.get("/dashboard").text
         self.assertNotIn('data-dashboard-widget="professions"',html)
         self.assertNotIn('data-dashboard-widget="guild_activity"',html)
+
+    def test_legendary_dashboard_media_with_legacy_and_forever_realm(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        response=self.c.get("/dashboard")
+        self.assertEqual(response.status_code,200)
+        self.assertIn('data-dashboard-widget="legendary"',response.text)
+        self.assertIn('src="/static/icon-fallback.svg"',response.text)
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+        response=self.c.get("/dashboard")
+        self.assertEqual(response.status_code,200)
+        self.assertIn('/assets/armory/eu/item/266153/',response.text)
 
     def test_dashboard_widget_order(self):
         with connect() as db:db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
@@ -304,7 +380,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="wrong")).status_code,400)
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,order=["calendar","unknown","calendar"],hidden=["shortcuts","unknown"],visibility="1",user_id=2)).status_code,303)
         with connect() as db:
-            self.assertEqual(layout.load(db,1),{"order":["calendar","characters","gear","professions","raid_activity","guild_activity"],"hidden":[]})
+            self.assertEqual(layout.load(db,1),{"order":list(layout.WIDGETS),"hidden":[]})
             self.assertEqual(layout.load(db,2),layout.normalize({}))
             layout.migrate(db)
             self.assertEqual(layout.load(db,1)["hidden"],[])
@@ -370,6 +446,169 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(failed.mimetype,"image/svg+xml")
             failed.close()
 
+    def test_asset_original_fallback_chain(self):
+        import io
+        from PIL import Image
+        from local_assets import FOREVER_STAFF_ART,FOREVER_HOPE_ART,FOREVER_COMMUNE_ART,allowed_source,named_icon_sources
+        from armory_ui import clean_icon
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        cache=Path(directory.name)/"web-assets"
+        stream=io.BytesIO()
+        Image.new("RGB",(4,4),(22,55,77)).save(stream,format="PNG")
+        raw=stream.getvalue()
+        primary="https://render.worldofwarcraft.com/forever/icons/56/inv_staff_13.jpg"
+        question="https://render.worldofwarcraft.com/forever/icons/56/inv_misc_questionmark.jpg"
+        with self.assertRaises(ValueError):
+            clean_icon(dict(assets=[dict(key="icon",value=question)]))
+        self.assertEqual(clean_icon(dict(assets=[dict(key="icon",value=question),dict(key="icon-56",value=primary)])),dict(url=primary))
+        self.assertTrue(allowed_source(FOREVER_STAFF_ART))
+        self.assertTrue(allowed_source(FOREVER_HOPE_ART))
+        for bad in (FOREVER_STAFF_ART+"?x=1",FOREVER_STAFF_ART.replace("7957679","1"),FOREVER_STAFF_ART.replace("assets.wow-forever.gg","assets.wow-forever.gg.evil.invalid")):
+            self.assertFalse(allowed_source(bad))
+        with app.test_request_context('/'):
+            app.preprocess_request()
+            context={}
+            app.update_template_context(context)
+            url=lambda kind,id:context["armory_asset_url"]("Forever:EU:PvE:Alliance",kind,id)
+            staff,spell,item,hope=url("item",266153),url("spell",1279507),url("item",2840),url("item",271789)
+        with connect() as db:
+            db.execute("INSERT INTO item_catalog VALUES (2840,'Kupferbarren','Copper Bar','inv_ingot_02',1)")
+        # Primary metadata may resolve while the original raster is unavailable.
+        # Test the route end-to-end including signed URL and real image response.
+        def image_fetch(source):
+            if source==primary:raise OSError("fixture CDN unavailable")
+            return raw
+        with patch("local_assets.cache_dir",return_value=cache),patch("local_assets._failed",{}),patch("armory_ui.static_data",return_value=dict(url=primary)),patch("local_assets.fetch_image",side_effect=image_fetch) as fetch,patch.dict(app.config,TESTING=False):
+            response=self.c.get(staff)
+            self.assertEqual(response.mimetype,"image/png")
+            self.assertEqual(response.data,raw)
+            response.close()
+            self.assertEqual([x.args[0] for x in fetch.call_args_list],[primary,FOREVER_STAFF_ART])
+            fetch.reset_mock()
+            response=self.c.get(staff)
+            self.assertEqual(response.data,raw)
+            response.close()
+            fetch.assert_not_called()
+            for path,expected in ((spell,FOREVER_COMMUNE_ART),(item,named_icon_sources("inv_ingot_02")[0]),(hope,FOREVER_HOPE_ART)):
+                fetch.reset_mock()
+                response=self.c.get(path)
+                self.assertEqual(response.mimetype,"image/png")
+                response.close()
+                fetch.assert_called_once_with(expected)
+
+    def test_tracker_originals_without_blizzard_or_catalog_metadata(self):
+        import io
+        from PIL import Image
+        from quest_tracker import (TALDRAMIR_MEDIA,VESSELS,LATER_STAGES,
+                                   TRACKER_ITEM_ICON_NAMES)
+        from armory_ui import SPELL_ICON_NAMES,STAFF_ITEM_IDS
+        from local_assets import (FOREVER_STAFF_ART,FOREVER_HOPE_ART,
+                                  FOREVER_HEXXED_ART,FOREVER_COMMUNE_ART,
+                                  allowed_source,named_icon_sources)
+        media=set(TALDRAMIR_MEDIA.values())|{("item",266153),("item",266436)}
+        media.update((kind,id) for _,kind,id in LATER_STAGES)
+        for _,id,_,_,letter,materials in VESSELS:
+            media.update((("item",id),("item",letter)))
+            media.update(("item",mid) for mid,_,_ in materials)
+        fixed={**{("item",id):FOREVER_STAFF_ART for id in STAFF_ITEM_IDS},
+               ("item",271789):FOREVER_HOPE_ART,("item",266143):FOREVER_HEXXED_ART,
+               ("spell",1279507):FOREVER_COMMUNE_ART}
+        sources={}
+        for kind,id in media:
+            names=TRACKER_ITEM_ICON_NAMES if kind=="item" else SPELL_ICON_NAMES
+            candidates=named_icon_sources(names.get(id))
+            self.assertTrue((kind,id) in fixed or candidates,(kind,id))
+            sources[kind,id]=fixed.get((kind,id)) or candidates[0]
+            self.assertTrue(allowed_source(sources[kind,id]))
+        self.assertEqual(len(media),42)
+        self.assertFalse(allowed_source(FOREVER_HEXXED_ART.replace("5931420","5931421")))
+        self.assertFalse(allowed_source(FOREVER_COMMUNE_ART+"?arbitrary=1"))
+        with app.test_request_context("/"):
+            app.preprocess_request()
+            context={}
+            app.update_template_context(context)
+            urls={key:context["armory_asset_url"]("Forever:EU:PvE:Alliance",*key)
+                  for key in media}
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        cache=Path(directory.name)/"web-assets"
+        stream=io.BytesIO()
+        Image.new("RGB",(4,4),(22,55,77)).save(stream,format="PNG")
+        raw=stream.getvalue()
+        with patch("local_assets.cache_dir",return_value=cache),patch("local_assets._failed",{}),patch("armory_ui.static_data",return_value=None),patch("local_assets.fetch_image",return_value=raw) as fetch,patch.dict(app.config,TESTING=False):
+            for key,source in sorted(sources.items()):
+                with self.subTest(media=key):
+                    response=self.c.get(urls[key])
+                    self.assertEqual(response.status_code,200)
+                    self.assertEqual(response.mimetype,"image/png")
+                    self.assertEqual(response.data,raw)
+                    self.assertNotEqual(response.headers.get("X-Guildwatch-Asset"),"fallback")
+                    response.close()
+            self.assertEqual({call.args[0] for call in fetch.call_args_list},set(sources.values()))
+            fetch.reset_mock()
+            for url in urls.values():
+                response=self.c.get(url)
+                self.assertEqual(response.data,raw)
+                response.close()
+            fetch.assert_not_called()
+
+    def test_all_known_named_asset_routes_deliver_raster(self):
+        import io
+        from PIL import Image
+        from wow_assets import CLASS_ICONS,PROF_ICONS,ICON_ROOT
+        from characters import SPEC_ICONS
+        from quest_tracker import TRACKER_ICONS
+        from local_assets import named_icon_sources
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        cache=Path(directory.name)/"web-assets"
+        cache.mkdir()
+        stream=io.BytesIO()
+        Image.new("RGB",(4,4),(1,2,3)).save(stream,format="PNG")
+        raw=stream.getvalue()
+        names=set(CLASS_ICONS.values())|set(PROF_ICONS.values())|set(SPEC_ICONS.values())|set(TRACKER_ICONS)
+        names.discard("inv_misc_questionmark")
+        for name in names:
+            (cache/(sha256((ICON_ROOT+name+".jpg").encode()).hexdigest()+".png")).write_bytes(raw)
+        with patch("local_assets.cache_dir",return_value=cache),patch("local_assets.fetch_image",side_effect=AssertionError("Fixture should use cache")):
+            for name in sorted(names):
+                with self.subTest(icon=name):
+                    response=self.c.get("/assets/wow/"+name+".jpg")
+                    self.assertEqual(response.status_code,200)
+                    self.assertEqual(response.mimetype,"image/png")
+                    self.assertEqual(response.data,raw)
+                    self.assertNotIn("X-Guildwatch-Asset",response.headers)
+                    response.close()
+        for filename in ("quest-tracker.css","rank-permissions.js","bnet-continue.js","discord-continue.js","icon-fallback.svg","guildwatch-emblem.svg"):
+            version=app.config["STATIC_ASSET_VERSIONS"][filename]
+            self.assertRegex(version,r"^[0-9a-f]{12}$")
+            response=self.c.get("/static/"+filename+"?v="+version)
+            self.assertEqual(response.status_code,200)
+            self.assertIn("immutable",response.headers["Cache-Control"])
+            response.close()
+
+    def test_linked_discord_avatar_asset_and_revocation(self):
+        from local_assets import local_asset_url
+        did="123456789012345678"
+        avatar="b"*32
+        with app.test_request_context():
+            path=local_asset_url("https://cdn.discordapp.com/avatars/"+did+"/"+avatar+".png?size=64")
+        self.assertEqual(self.c.get(path).status_code,404)
+        fixture_session("leader")
+        with connect() as db:
+            db.execute("INSERT INTO discord_account_links VALUES (%s,%s,%s,1)",("fixture-leader",did,"Fixture Discord"))
+            db.execute("INSERT INTO discord_oauth_profiles VALUES (%s,%s,%s,1)",(did,avatar,did))
+        with patch("local_assets.serve_image",return_value=app.response_class(b"fixture",mimetype="image/png")) as serve:
+            response=self.c.get(path)
+            self.assertEqual(response.status_code,200)
+            self.assertIn("no-store",response.headers["Cache-Control"])
+            serve.assert_called_once()
+            with connect() as db:
+                db.execute("DELETE FROM discord_oauth_profiles WHERE discord_id=%s",(did,))
+            self.assertEqual(self.c.get(path).status_code,404)
+            serve.assert_called_once()
+
     def test_local_armory_art_and_render_urls(self):
         from armory_ui import talent_art
         from local_assets import local_asset_url
@@ -381,6 +620,13 @@ class PortalTest(unittest.TestCase):
         result=self.c.get(render)
         self.assertEqual(result.status_code,404)
         self.assertNotIn("Location",result.headers)
+        # A missing full-size background must not render the icon placeholder.
+        with tempfile.TemporaryDirectory() as directory,patch("local_assets.cache_dir",return_value=Path(directory)):
+            missing=self.c.get(art["background"])
+            self.assertEqual(missing.status_code,404)
+            self.assertEqual(missing.headers.get("X-Guildwatch-Asset"),"fallback")
+            self.assertNotEqual(missing.mimetype,"image/svg+xml")
+            missing.close()
 
     def test_independent_language_preferences(self):
         self.login()
@@ -434,7 +680,7 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM guild_keys")
             db.execute("DELETE FROM guilds")
             db.execute("DELETE FROM users")
-            db.execute("INSERT INTO portal_config VALUES ('setup_token',?)",(sha256(b"setup").hexdigest(),))
+            db.execute("INSERT INTO portal_config VALUES ('setup_token',%s)",(sha256(b"setup").hexdigest(),))
         self.addCleanup(self.clear_setup_config)
         with patch("bnet_portal.credentials") as credentials:
             for origin,token,expected in (("http://guildsync.motrish.de","setup",400),
@@ -454,7 +700,7 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM guild_keys")
             db.execute("DELETE FROM guilds")
             db.execute("DELETE FROM users")
-            db.execute("INSERT INTO portal_config VALUES ('setup_token',?)",(sha256(b"setup").hexdigest(),))
+            db.execute("INSERT INTO portal_config VALUES ('setup_token',%s)",(sha256(b"setup").hexdigest(),))
         self.addCleanup(self.clear_setup_config)
         page=self.c.get("/setup",base_url=ORIGIN)
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
@@ -486,7 +732,7 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM guild_keys")
             db.execute("DELETE FROM guilds")
             db.execute("DELETE FROM users")
-            db.execute("INSERT OR REPLACE INTO portal_config VALUES ('setup_token',?)",
+            db.execute("INSERT INTO portal_config VALUES ('setup_token',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
                        (hashlib.sha256(b"setup").hexdigest(),))
         self.addCleanup(self.clear_setup_config)
         def csrf(path):
@@ -510,16 +756,119 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/api/v1/sync/ginvite").status_code,410)
         self.assertEqual(self.c.get("/api/v1/sync/status").status_code,410)
 
+    def test_modern_invitation_lifecycle(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with connect() as db:
+            db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
+            db.execute("INSERT INTO users(id,username,password) VALUES (2,'invite-a','unused'),(3,'invite-b','unused')")
+        self.login()
+        self.c.get("/guild/g1/settings/access")
+        with self.c.session_transaction() as session:csrf=session["csrf"]
+        def create(**fields):
+            response=self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="viewer",**fields))
+            self.assertEqual(response.status_code,200)
+            return re.search(r"/invite/(gsv_[A-Za-z0-9_-]+)",response.text).group(1)
+        token=create(label="One member",expires_days="7",max_uses="1")
+        clients=[]
+        for name in ("invite-a","invite-b"):
+            client=app.test_client()
+            with client.session_transaction() as session:session["sid"]=fixture_session(name)
+            page=client.get("/invite/"+token,follow_redirects=True)
+            self.assertEqual(page.status_code,200)
+            with client.session_transaction() as session:nonce=session["csrf"]
+            clients.append((client,nonce))
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM members").fetchone()[0],0)
+        def redeem(pair):
+            client,nonce=pair
+            return client.post("/join",data=dict(csrf=nonce,invite="1",invite_digest=sha256(token.encode()).hexdigest())).status_code
+        client,nonce=clients[0]
+        self.assertEqual(client.post("/join",data=dict(csrf=nonce,invite="1",invite_digest="0"*64)).status_code,403)
+        self.assertEqual(client.post("/join",data=dict(csrf=nonce,invite="1",invite_digest="ä"*64)).status_code,403)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes=list(pool.map(redeem,clients))
+        self.assertEqual(sorted(outcomes),[303,403])
+        winner=clients[outcomes.index(303)][0]
+        with connect() as db:
+            kid,count=db.execute("SELECT id,use_count FROM guild_keys WHERE label='One member'").fetchone()
+            self.assertEqual(count,1)
+            db.execute("UPDATE guild_keys SET expires=%s WHERE id=%s",(int(time.time())-1,kid))
+        self.assertEqual(winner.get("/guild/g1",follow_redirects=True).status_code,200)
+        self.assertEqual(app.test_client().get("/invite/"+token).status_code,404)
+        self.assertEqual(self.c.post(f"/guild/g1/keys/{kid}/close",data=dict(csrf=csrf)).status_code,302)
+        self.assertEqual(winner.get("/guild/g1",follow_redirects=True).status_code,200)
+        self.assertEqual(self.c.post(f"/guild/g1/keys/{kid}/revoke",data=dict(csrf=csrf)).status_code,302)
+        self.assertEqual(winner.get("/guild/g1",follow_redirects=True).status_code,404)
+        self.assertEqual(self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="viewer",expires_days="-1")).status_code,400)
+        self.assertEqual(self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="viewer",max_uses="-1")).status_code,400)
+
+    def test_invite_battlenet_login_continuation(self):
+        with connect() as db:
+            db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
+        self.login()
+        with self.c.session_transaction() as session:csrf=session["csrf"]
+        created=self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="viewer",max_uses="5"))
+        self.assertEqual(created.status_code,200)
+        token=re.search(r"/invite/(gsv_[A-Za-z0-9_-]+)",created.text).group(1)
+        guest=app.test_client()
+        self.assertEqual(guest.get("/invite/"+token,base_url=ORIGIN,follow_redirects=True).status_code,200)
+        callback=self.oauth(guest,subject="fixture-invited-new",expected=303)
+        self.assertEqual(urlsplit(callback.location).path,"/invite")
+        preview=guest.get("/invite",base_url=ORIGIN)
+        self.assertIn("Guild A",preview.text)
+        self.assertEqual(guest.get("/guild/g1",base_url=ORIGIN,follow_redirects=True).status_code,404)
+        nonce=re.search(r'name="csrf" value="([^"]+)"',preview.text).group(1)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM members").fetchone()[0],0)
+        self.assertEqual(guest.post("/join",base_url=ORIGIN,data=dict(csrf=nonce,invite="1",invite_digest=sha256(token.encode()).hexdigest())).status_code,303)
+        self.assertEqual(guest.get("/guild/g1",base_url=ORIGIN,follow_redirects=True).status_code,200)
+        self.assertEqual(guest.get("/guild/g2",base_url=ORIGIN,follow_redirects=True).status_code,404)
+        self.assertEqual(guest.post("/guild/g1/keys",base_url=ORIGIN,data=dict(csrf=nonce,kind="calendar")).status_code,404)
+
+    def test_modern_calendar_link_rotation(self):
+        self.seed_events()
+        self.login()
+        page=self.c.get("/guild/g1/settings/calendar-access")
+        self.assertEqual(page.status_code,200)
+        with self.c.session_transaction() as session:csrf=session["csrf"]
+        created=self.c.post("/guild/g1/keys",data=dict(csrf=csrf,kind="calendar",label="Outlook",expires_days="30"))
+        self.assertEqual(created.status_code,200)
+        token=re.search(r"/calendar/(gsc_[A-Za-z0-9_-]+)\.ics",created.text).group(1)
+        visitor=app.test_client()
+        feed=visitor.get("/calendar/"+token+".ics")
+        self.assertEqual(feed.status_code,200)
+        self.assertIn("Test raid",feed.text)
+        self.assertEqual(feed.headers["Cache-Control"],"private, no-store")
+        with connect() as db:
+            kid,used,count=db.execute("SELECT id,used,use_count FROM guild_keys WHERE label='Outlook'").fetchone()
+            self.assertIsNotNone(used)
+            self.assertEqual(count,1)
+        with connect() as db:
+            db.execute("INSERT INTO hidden_events VALUES ('g1','1') ON CONFLICT DO NOTHING")
+        self.assertNotIn("Test raid",visitor.get("/calendar/"+token+".ics").text)
+        with connect() as db:
+            db.execute("DELETE FROM hidden_events WHERE guild_id='g1'")
+        rotated=self.c.post(f"/guild/g1/keys/{kid}/rotate",data=dict(csrf=csrf,expires_days="7"))
+        self.assertEqual(rotated.status_code,200)
+        new=re.search(r"/calendar/(gsc_[A-Za-z0-9_-]+)\.ics",rotated.text).group(1)
+        self.assertNotEqual(token,new)
+        self.assertEqual(visitor.get("/calendar/"+token+".ics").status_code,404)
+        self.assertEqual(visitor.get("/calendar/"+new+".ics").status_code,200)
+        with connect() as db:
+            db.execute("UPDATE guild_keys SET expires=%s WHERE digest=%s",(int(time.time())-1,sha256(new.encode()).hexdigest()))
+        self.assertEqual(visitor.get("/calendar/"+new+".ics").status_code,404)
+        self.assertEqual(self.c.post(f"/guild/g1/keys/{kid}/rotate",data=dict(csrf=csrf)).status_code,404)
+
     def test_guild_roles(self):
         self.addCleanup(self.clear_setup_config)
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("UPDATE users SET admin=0 WHERE id=1")
             db.execute("UPDATE guilds SET visibility='private' WHERE id='g1'")
-            db.execute("INSERT INTO users VALUES (2,'helper',?,0)",(generate_password_hash("test-password-123"),))
+            db.execute("INSERT INTO users VALUES (2,'helper',%s,0)",(generate_password_hash("test-password-123"),))
             db.execute("INSERT INTO users VALUES (3,'outsider','unused',0)")
-            key = db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','member-key','viewer','helper',0)").lastrowid
-            db.execute("INSERT INTO members VALUES ('g1',2,?)",(key,))
+            key = db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','member-key','viewer','helper',0) RETURNING id").fetchone()[0]
+            db.execute("INSERT INTO members VALUES ('g1',2,%s)",(key,))
         self.login()
         member = app.test_client()
         visitor = app.test_client()
@@ -576,10 +925,10 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO guild_view_data VALUES ('g1','loot',1,'[]')")
             db.execute("INSERT INTO discord_config(guild_id,server_id,loot_news) VALUES ('g1','123456789012345678',1)")
         self.login()
-        page=self.c.get("/admin",follow_redirects=True).text
+        page=self.c.get("/settings/admin/modules").text
         csrf=re.search(r'name="csrf" value="([^"]+)"',page).group(1)
         keys=re.findall(r'name="enabled" value="([^"]+)"',page)
-        self.assertEqual(set(keys),{"signups","dashboard","discord","loot","wishlist"})
+        self.assertEqual(set(keys),{"signups","dashboard","discord","loot","wishlist","auctionhouse"})
         def save(enabled, previous=""):
             return self.c.post("/admin/modules",data=dict(csrf=csrf,enabled=enabled,confirm="modules",previous=previous)).status_code
         self.assertEqual(save(["unknown"]),400)
@@ -625,19 +974,19 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO character_claims VALUES ('g1','memberchar',2,'Memberchar')")
             db.execute("INSERT INTO event_signups VALUES ('g1','web-privacy',2,'memberchar','Memberchar','T',6,'')")
             db.execute("INSERT INTO event_signups VALUES ('g1','web-privacy',3,'otherchar','Otherchar','H',6,'')")
-            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,?)",(json.dumps(dict(events=[event],exportedAt=1)),))
-            db.execute("INSERT INTO personal_feeds VALUES (?,'g1',2,'Memberchar',1)",(sha256(personal_token.encode()).hexdigest(),))
-            db.execute("INSERT INTO account_calendars VALUES (?,2,'all',1)",(sha256(calendar_token.encode()).hexdigest(),))
+            db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,%s)",(json.dumps(dict(events=[event],exportedAt=1)),))
+            db.execute("INSERT INTO personal_feeds VALUES (%s,'g1',2,'Memberchar',1)",(sha256(personal_token.encode()).hexdigest(),))
+            db.execute("INSERT INTO account_calendars VALUES (%s,2,'all',1)",(sha256(calendar_token.encode()).hexdigest(),))
             db.execute("INSERT INTO user_languages VALUES (2,'en','de')")
-            db.execute("INSERT INTO bnet_recovery VALUES (2,'fixture-recovery-secret',?)",(int(time.time())+600,))
-            db.execute("INSERT INTO security_audit(stamp,actor,action,guild_id) VALUES (?,2,'fixture.action','g1')",(int(time.time()),))
+            db.execute("INSERT INTO bnet_recovery VALUES (2,'fixture-recovery-secret',%s)",(int(time.time())+600,))
+            db.execute("INSERT INTO security_audit(stamp,actor,action,guild_id) VALUES (%s,2,'fixture.action','g1')",(int(time.time()),))
         sid=fixture_session("privacy-member")
         other_sid=fixture_session("privacy-member")
         with connect() as db:
-            db.execute("INSERT INTO discord_account_links VALUES ('fixture-privacy-member',?,'member-discord',1)",(did,))
-            db.execute("INSERT INTO discord_oauth_profiles VALUES (?,?,?,1)",(did,avatar,did))
-            db.execute("INSERT INTO discord_oauth_flows VALUES ('flow','sid','fixture-privacy-member','verifier','fingerprint',?)",(int(time.time())+600,))
-            db.execute("INSERT INTO bnet_auth_flow VALUES ('refresh-flow','state',?,?)",
+            db.execute("INSERT INTO discord_account_links VALUES ('fixture-privacy-member',%s,'member-discord',1)",(did,))
+            db.execute("INSERT INTO discord_oauth_profiles VALUES (%s,%s,%s,1)",(did,avatar,did))
+            db.execute("INSERT INTO discord_oauth_flows VALUES ('flow','sid','fixture-privacy-member','verifier','fingerprint',%s)",(int(time.time())+600,))
+            db.execute("INSERT INTO bnet_auth_flow VALUES ('refresh-flow','state',%s,%s)",
                        (json.dumps(dict(mode="refresh",session=sha256(other_sid.encode()).hexdigest())),int(time.time())+600))
         with member.session_transaction(base_url=ORIGIN) as sess:sess["sid"]=sid
         page=member.get("/account",follow_redirects=True,base_url=ORIGIN)
@@ -693,7 +1042,6 @@ class PortalTest(unittest.TestCase):
             self.assertNotIn("creatorName",data["events"][0])
             self.assertEqual(data["events"][0]["raidLead"],"")
             self.assertEqual(data["events"][0]["revision"],2)
-            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(),[])
         copied=app.test_client()
         with copied.session_transaction(base_url=ORIGIN) as sess:sess["sid"]=other_sid
         self.assertEqual(copied.get("/dashboard",base_url=ORIGIN).status_code,403)
@@ -706,7 +1054,7 @@ class PortalTest(unittest.TestCase):
         self.c.get("/account",follow_redirects=True)
         with self.c.session_transaction() as sess:csrf=sess["csrf"]
         for admin in (1,0):
-            with connect() as db:db.execute("UPDATE users SET admin=? WHERE id=1",(admin,))
+            with connect() as db:db.execute("UPDATE users SET admin=%s WHERE id=1",(admin,))
             self.assertEqual(self.c.post("/account/privacy/delete",data=dict(csrf=csrf,confirm="DELETE")).status_code,409)
         with connect() as db:self.assertIsNotNone(db.execute("SELECT 1 FROM users WHERE id=1").fetchone())
 
@@ -724,7 +1072,7 @@ class PortalTest(unittest.TestCase):
         with patch("warcraft_logs.Client.verify_forever",return_value=True) as verify:
             self.assertEqual(self.c.post(path,data=data).status_code,302)
             verify.assert_called_once_with("A"*16)
-        page=self.c.get("/admin",follow_redirects=True).text
+        page=self.c.get("/settings/admin/warcraft-logs").text
         self.assertIn("warcraft-logs",page)
         self.assertNotIn("fixture-value",page)
         with patch("warcraft_logs.Client.verify_forever",side_effect=__import__("warcraft_logs").WarcraftLogsError("graphql")):
@@ -737,6 +1085,207 @@ class PortalTest(unittest.TestCase):
         with connect() as db:
             self.assertFalse(__import__("warcraft_logs").config(db)["enabled"])
             db.execute("DELETE FROM portal_config WHERE name='warcraft_logs'")
+
+    def test_native_ah_admin_configuration_and_diagnostics(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+        path="/settings/admin/auctionhouse"
+        self.assertEqual(self.c.get(path).status_code,403)
+        self.login()
+        response=self.c.get(path)
+        self.assertEqual(response.status_code,200)
+        self.assertIn("eu:2:111",response.text)
+        self.assertIn("AH-Aktivierung bis zur technischen Abnahme gesperrt.",response.text)
+        self.assertIn("Preflight (nur lesend)",response.text)
+        self.assertNotIn('name="preflight_token"',response.text)
+        with self.c.session_transaction() as session: token=session["csrf"]
+        values=dict(csrf=token,revision="0",provider="openai",model="model",ai_key="fixture-ah-private-marker",
+                    poll_minutes="15",ai_minutes="30",news_minutes="15",ai_daily_limit="120")
+        self.assertEqual(self.c.post(path,data=dict(values,csrf="invalid")).status_code,400)
+        self.assertEqual(self.c.post(path,data=dict(values,enabled="1",confirm_activation="auctionhouse",preflight_token="forged")).status_code,409)
+        self.assertEqual(self.c.post(path,data=values).status_code,303)
+        self.assertEqual(self.c.post(path,data=values).status_code,409)
+        for endpoint in (path,"/settings/admin/diagnostics"):
+            page=self.c.get(endpoint)
+            self.assertEqual(page.status_code,200)
+            self.assertNotIn("fixture-ah-private-marker",page.text)
+            self.assertIn("eu:2:111",page.text)
+        with connect() as db:
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+        self.assertEqual(self.c.get(path).status_code,403)
+        self.assertEqual(self.c.post(path,data=dict(values,revision="1")).status_code,403)
+        self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
+
+    def test_ah_reviewed_basis_activation_and_disable_in_isolated_fixture(self):
+        from auctionhouse import settings as ah
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s)",
+                       (json.dumps(dict(client="fixture-id",secret="fixture-secret",origin=ORIGIN)),))
+        self.login()
+        path="/settings/admin/auctionhouse"
+        with self.c.session_transaction() as state: csrf=state["csrf"]
+        values=dict(csrf=csrf,revision="0",provider="none",model="",ai_key="",
+                    poll_minutes="15",ai_minutes="30",news_minutes="15",ai_daily_limit="120")
+        with patch.object(ah,"RUNTIME_READY",True),patch("portal.worker_mode",return_value="external"), \
+             patch("auctionhouse.blizzard.Blizzard.get",side_effect=AssertionError("network")), \
+             patch("auctionhouse.ai.json_request",side_effect=AssertionError("paid API")):
+            response=self.c.get(path)
+            self.assertEqual(response.status_code,200)
+            review=re.search(r'name="preflight_token" value="([^"]+)"',response.text).group(1)
+            self.assertNotIn("fixture-secret",response.text)
+            with connect() as db:
+                self.assertEqual(ah.load(db)["revision"],0)
+                self.assertIsNone(db.execute("SELECT value FROM portal_config WHERE name=%s",(ah.RECEIPT,)).fetchone())
+            form=dict(values,enabled="1",preflight_token=review,confirm_activation="auctionhouse")
+            self.assertEqual(self.c.post(path,data=dict(form,csrf="invalid")).status_code,400)
+            self.assertEqual(self.c.post(path,data=dict(form,preflight_token="forged")).status_code,409)
+            self.assertEqual(self.c.post(path,data=dict(form,confirm_activation="")).status_code,409)
+            self.assertEqual(self.c.post(path,data=dict(form,poll_minutes="30")).status_code,409)
+            self.assertEqual(self.c.post(path,data=form).status_code,303)
+            self.assertEqual(self.c.get("/ah").status_code,200)
+            self.assertIn("AH aktiv",self.c.get(path).text)
+            self.assertEqual(self.c.post(path,data=form).status_code,409)
+            self.assertEqual(self.c.post(path,data=dict(values,revision="1")).status_code,303)
+            self.assertEqual(self.c.get("/ah").status_code,404)
+            with connect() as db:
+                self.assertFalse(ah.load(db)["enabled"])
+                self.assertIsNone(db.execute("SELECT value FROM portal_config WHERE name=%s",(ah.RECEIPT,)).fetchone())
+        self.assertEqual(self.c.get("/ah").status_code,404)
+
+    def test_native_ah_ui_and_market_scoped_history(self):
+        from auctionhouse import settings as ah
+        from psycopg.types.json import Jsonb
+        from datetime import datetime, timezone, timedelta
+        value=dict(ah.DEFAULT,revision=1,enabled=True,news_enabled=True,provider="openai",model="model",ai_key="fixture-ah-secret-marker")
+        market="eu:2:111"
+        now=datetime.now(timezone.utc)
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO portal_config VALUES ('auctionhouse_settings',%s)",(json.dumps(value),))
+            db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s)",(json.dumps(dict(client="fixture-id",secret="fixture-secret",origin=ORIGIN)),))
+            sid=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES (%s,%s,%s,'fixture') RETURNING id",(market,now,now)).fetchone()[0]
+            other=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:999',%s,%s,'other') RETURNING id",(now,now)).fetchone()[0]
+            for snapshot,price in ((sid,10000),(other,999999)):
+                db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,%s,%s,%s,1)",(snapshot,price,price,price))
+            db.execute("INSERT INTO ah_news(source_key,revision,topic,title,url,published_at,observed_at,body) VALUES ('forum:1','r','forum:1','Fixture Bluepost','https://us.forums.blizzard.com/en/wow/t/1/1',%s,%s,'body')",(now,now))
+            pred=Jsonb(dict(summary="Fixture AH prediction",items=[dict(item_id=13444,direction="up",percent=5,reason="fixture")],evidence="body",similar_events=0))
+            event=db.execute("INSERT INTO ah_events(market,source_key,revision,topic,event_type,announced_at,prediction,provider,model) VALUES (%s,'forum:1','r','forum:1','raid',%s,%s,'openai','model') RETURNING id",(market,now,pred)).fetchone()[0]
+            other_event=db.execute("INSERT INTO ah_events(market,source_key,revision,topic,event_type,announced_at,prediction,provider,model) VALUES ('eu:2:999','forum:1','r','forum:1','raid',%s,%s,'openai','model') RETURNING id",(now,pred)).fetchone()[0]
+            db.execute("INSERT INTO ah_analyses(market,kind,target,snapshot_id,provider,model,payload) VALUES (%s,'market','all',%s,'openai','model',%s)",(market,sid,Jsonb(dict(summary="Fixture AI report",items=[]))))
+        self.login()
+        paths=("/ah","/ah/items","/ah/items/13444","/ah/news",f"/ah/events/{event}","/api/ah/items/13444/history")
+        # No path or widget can bypass the production activation lock, even with a manipulated DB flag.
+        for path in paths:self.assertEqual(self.c.get(path).status_code,404,path)
+        self.assertNotIn('data-dashboard-widget="ah_prices"',self.c.get("/dashboard").text)
+        with patch.object(ah,"RUNTIME_READY",True),patch("auctionhouse.ai.json_request",side_effect=AssertionError("paid API call")),patch("auctionhouse.blizzard.Blizzard.get",side_effect=AssertionError("Blizzard AH API call")):
+            # A stored flag alone is insufficient even in a hypothetically unlocked build.
+            self.assertEqual(self.c.get("/ah").status_code,404)
+            with connect() as db:
+                context,blocker=ah.activation_context(db)
+                self.assertIsNone(blocker)
+                # Synthetic feature-parity fixture, never a production activation.
+                db.execute("INSERT INTO portal_config VALUES (%s,%s)",(ah.RECEIPT,ah.receipt(value,context)))
+            guest=app.test_client()
+            for path in paths:
+                self.assertEqual(guest.get(path).status_code,404,path)
+                result=self.c.get(path)
+                self.assertEqual(result.status_code,200,path)
+                self.assertNotIn("fixture-ah-secret-marker",result.text,path)
+                self.assertIn("no-store",result.headers["Cache-Control"])
+            dashboard=self.c.get("/dashboard").text
+            for key in ("ah_prices","ah_intelligence","ah_report","ah_events","blueposts"):
+                self.assertIn('data-dashboard-widget="'+key+'"',dashboard)
+            self.assertIn("Fixture AI report",dashboard)
+            html=self.c.get("/ah").text
+            for label in ("Überwachte Items","Günstigste Angebote","Ausreißer-Signale","Marktereignisse (zuletzt)"):
+                self.assertNotIn(label,html)
+            self.assertIn("Schnäppchenradar",html)
+            history=self.c.get("/api/ah/items/13444/history?days=7").json["points"]
+            self.assertEqual(len(history),1)
+            self.assertEqual(history[0]["market"],10000)
+            self.assertEqual(self.c.get("/api/ah/items/13444/history?days=999").status_code,400)
+            self.assertEqual(self.c.get("/api/ah/items/999999/history").status_code,404)
+            self.assertEqual(self.c.get(f"/ah/events/{other_event}").status_code,404)
+            with self.c.session_transaction() as session: token=session["csrf"]
+            self.assertEqual(self.c.post("/ah/items/13444/analysis",data={}).status_code,400)
+            for _ in range(2):
+                self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,303)
+            with connect() as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM ah_item_jobs").fetchone()[0],1)
+                db.execute("UPDATE ah_snapshots SET source_at=NULL WHERE id=%s",(sid,))
+            self.assertIn("nicht verifiziert",self.c.get("/ah").text)
+            self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,409)
+            with connect() as db:
+                db.execute("UPDATE ah_snapshots SET observed_at=%s,source_at=%s WHERE id=%s",(now-timedelta(hours=3),now-timedelta(hours=3),sid))
+            self.assertIn("Marktdaten sind veraltet",self.c.get("/ah").text)
+            self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,409)
+            with connect() as db:
+                db.execute("INSERT INTO users(id,username,password) VALUES (2,'newowner','unused')")
+                db.execute("UPDATE users SET admin=0 WHERE id=1")
+                db.execute("UPDATE guilds SET owner=2 WHERE id='g1'")
+            for path in paths:self.assertEqual(self.c.get(path).status_code,404,path)
+            self.assertNotIn('data-dashboard-widget="ah_prices"',self.c.get("/dashboard").text)
+            self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,404)
+            with connect() as db:
+                key=db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','fixture-ah-viewer','viewer','AH test',0) RETURNING id").fetchone()[0]
+                db.execute("INSERT INTO members VALUES ('g1',1,%s)",(key,))
+            self.assertEqual(self.c.get("/ah").status_code,200)
+            with connect() as db:
+                db.execute("INSERT INTO disabled_modules VALUES ('g1','auctionhouse')")
+            self.assertEqual(self.c.get("/ah").status_code,404)
+            with connect() as db:
+                db.execute("DELETE FROM disabled_modules WHERE guild_id='g1' AND module='auctionhouse'")
+                db.execute("UPDATE guild_keys SET revoked=1 WHERE id=%s",(key,))
+            self.assertEqual(self.c.get("/ah").status_code,404)
+
+    def test_admin_sections_permissions_and_isolation(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES (\'site_guild\',\'g1\')")
+        self.login()
+        sections={"appearance":"logo","blizzard":"bnet_client","warcraft-logs":"wcl_client","discord":"client_id","landing":"landing_enabled","modules":"confirm"}
+        for section in sections:
+            path="/settings/admin/"+section
+            page=self.c.get(path)
+            self.assertEqual(page.status_code,200,path)
+            self.assertIn("admin-setting",page.text)
+            self.assertNotIn("<h1>Control Center</h1>",page.text)
+            self.assertEqual(app.test_client().get(path).status_code,403)
+            if section!="appearance": self.assertNotIn('name="logo"',page.text)
+            if section!="warcraft-logs": self.assertNotIn('name="wcl_client"',page.text)
+        self.assertEqual(self.c.get("/settings/admin/unknown").status_code,404)
+        with connect() as db:
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+        for section in sections:
+            self.assertEqual(self.c.get("/settings/admin/"+section).status_code,403)
+        self.assertNotIn('href="/settings/admin/appearance"',self.c.get("/settings/account").text)
+
+    def test_guild_settings_sections(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+        self.login()
+        markers={"access":'name="kind"',"members":'name="slug"',"professions":'name="visible"',"discord":'id="discord"',"loot":'name="loot"',"events":"Einzelne Events"}
+        for section,marker in markers.items():
+            path="/settings/guild/"+section
+            page=self.c.get(path)
+            self.assertEqual(page.status_code,200,path)
+            self.assertIn(marker,page.text)
+            self.assertNotIn('name="timezone"',page.text)
+            self.assertEqual(app.test_client().get(path).status_code,404)
+        self.assertEqual(self.c.get("/settings/guild/unknown").status_code,404)
+        general=self.c.get("/settings/guild").text
+        self.assertIn('name="timezone"',general)
+        self.assertNotIn('name="slug"',general)
+        self.assertNotIn('name="kind"',general)
+        with connect() as db:
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+            db.execute("INSERT INTO users(id,username,password) VALUES (2,'newowner','unused')")
+            db.execute("UPDATE guilds SET owner=2 WHERE id='g1'")
+        for section in markers:
+            self.assertEqual(self.c.get("/settings/guild/"+section).status_code,404)
 
     def test_control_center(self):
         import io
@@ -781,16 +1330,16 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
             db.execute("INSERT INTO bnet_main VALUES ('g1',1,'main')")
-            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'main','Main',?)",(int(time.time()),))
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'main','Main',%s)",(int(time.time()),))
             db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',100,'SHAMAN')")
             db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
-            db.execute("INSERT INTO discord_config(guild_id,server_id,raid_channel,enabled) VALUES ('g1',?,?,1)",(server,channel))
-            db.execute("INSERT INTO discord_account_links VALUES ('fixture-leader',?,'example',0)",(did,))
+            db.execute("INSERT INTO discord_config(guild_id,server_id,raid_channel,enabled) VALUES ('g1',%s,%s,1)",(server,channel))
+            db.execute("INSERT INTO discord_account_links VALUES ('fixture-leader',%s,'example',0)",(did,))
         page=self.c.get("/guild/g1",follow_redirects=True)
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
         self.assertEqual(self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00",capacity="1")).status_code,302)
         event=self.c.get("/api/v1/guilds/g1/events").json["events"][0];eid=event["id"]
-        with connect() as db:db.execute("INSERT INTO discord_raid_posts VALUES (?,?,?,?,?,?)",("g1",eid,server,channel,message,"1:fixture"))
+        with connect() as db:db.execute("INSERT INTO discord_raid_posts VALUES (%s,%s,%s,%s,%s,%s)",("g1",eid,server,channel,message,"1:fixture"))
         self.assertEqual(discord_respond(connect,server,channel,message,did,"6",class_token="SHAMAN",spec="shaman_restoration"),"6")
         with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("H","shaman_restoration"))
         with self.assertRaises(HTTPException):discord_respond(connect,server,channel,message,did,"6","D",class_token="MAGE")
@@ -800,7 +1349,7 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO users VALUES (2,'second','',1)")
             db.execute("INSERT INTO bnet_identity VALUES ('second-subject',2)")
             db.execute("INSERT INTO character_claims VALUES ('g1','second',2,'Second')")
-            db.execute("INSERT INTO discord_account_links VALUES ('second-subject',?,'second',0)",(other,))
+            db.execute("INSERT INTO discord_account_links VALUES ('second-subject',%s,'second',0)",(other,))
         self.assertEqual(discord_respond(connect,server,channel,message,other,"6","T"),"5")
         self.assertEqual(discord_respond(connect,server,channel,message,other,"remove"),"remove")
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(csrf=csrf,event=eid,character="main",role="T",status="8",revision="1")).status_code,302)
@@ -855,7 +1404,7 @@ class PortalTest(unittest.TestCase):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
-            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'main','Main',?)",(int(time.time()),))
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',100,'main','Main',%s)",(int(time.time()),))
             db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',100,'DRUID')")
             db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
         csrf=re.search(r'name="csrf" value="([^"]+)"',self.c.get("/guild/g1",follow_redirects=True).text).group(1)
@@ -874,6 +1423,15 @@ class PortalTest(unittest.TestCase):
         with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec FROM event_signups").fetchone()),("M","druid_feral_m"))
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="")).status_code,409)
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,spec="druid_feral")).status_code,400)
+        change=dict(args,action="spec",expected_spec="druid_feral_m",expected_status="6",spec="druid_restoration")
+        change.pop("status",None)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=change).status_code,302)
+        with connect() as db:self.assertEqual(tuple(db.execute("SELECT role,spec,status FROM event_signups").fetchone()),("H","druid_restoration",6))
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=change).status_code,409)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(change,expected_spec="druid_restoration",spec="mage_fire")).status_code,400)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=dict(args,status="remove")).status_code,302)
+        self.assertEqual(self.c.post("/guild/g1/events/respond",data=change).status_code,409)
+        with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM event_signups").fetchone()[0],0)
 
     def test_raidlead_defaults_to_creator_and_preserves_override(self):
         self.addCleanup(self.clear_setup_config)
@@ -905,7 +1463,7 @@ class PortalTest(unittest.TestCase):
         self.addCleanup(self.clear_setup_config)
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
-            db.executemany("INSERT INTO character_claims VALUES ('g1',?,1,?)",[("main","Main"),("alt","Alt")])
+            execute_many(db, "INSERT INTO character_claims VALUES ('g1',%s,1,%s)",[("main","Main"),("alt","Alt")])
         self.login()
         csrf=re.search(r'name="csrf" value="([^"]+)"',self.c.get("/guild/g1",follow_redirects=True).text).group(1)
         self.c.post("/guild/g1/events/edit",data=dict(csrf=csrf,action="save",title="Raid",event_type="raid",start="2099-12-11T20:00"))
@@ -944,8 +1502,8 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO raid_role_visibility VALUES ('g1',1)")
         self.assertEqual(reply(),403)
         with connect() as db:
-            key=db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','test','viewer','test',0)").lastrowid
-            db.execute("INSERT INTO members VALUES ('g1',1,?)",(key,))
+            key=db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','test','viewer','test',0) RETURNING id").fetchone()[0]
+            db.execute("INSERT INTO members VALUES ('g1',1,%s)",(key,))
         self.assertEqual(reply(character="alt",role="T",status="8"),302)
         self.assertEqual(event()["participants"],[dict(name="Alt",role="T",status=8)])
         self.assertEqual(event()["signedCount"],0)
@@ -953,10 +1511,10 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(reply(status="remove"),302)
         self.assertEqual(event()["participants"],[])
         with connect() as db:
-            db.execute("INSERT INTO hidden_events VALUES ('g1',?)",(eid,))
+            db.execute("INSERT INTO hidden_events VALUES ('g1',%s)",(eid,))
         self.assertEqual(reply(),404)
         with connect() as db:
-            db.execute("UPDATE guild_keys SET revoked=1 WHERE id=?",(key,))
+            db.execute("UPDATE guild_keys SET revoked=1 WHERE id=%s",(key,))
         self.assertEqual(reply(),403)
 
     def test_native_calendar_crud(self):
@@ -990,12 +1548,13 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post(path,data={**delete,"confirm":"1"}).status_code,302)
         self.assertEqual(self.c.get("/api/v1/guilds/g1/events").json["events"],[])
         with connect() as db:
-            self.assertIsNone(db.execute("SELECT 1 FROM hidden_events WHERE event_id=?",(event["id"],)).fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM hidden_events WHERE event_id=%s",(event["id"],)).fetchone())
         self.assertEqual(self.upload().status_code,410)
 
     def clear_setup_config(self):
         with connect() as db:
             db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences')")
+            db.execute("DELETE FROM site_binary_config")
 
     def upload(self,key="upload-key",payload=None):
         return self.c.post("/api/v1/sync/calendar",json=payload or self.payload,headers={"Authorization":"Bearer "+key})
@@ -1003,7 +1562,7 @@ class PortalTest(unittest.TestCase):
         data = payload or self.payload
         with connect() as db:
             realm = db.execute("SELECT realm FROM guilds WHERE id='g1'").fetchone()[0]
-            db.execute("INSERT OR REPLACE INTO snapshots VALUES (?,?,?,?)",(realm,data["guild"],data["exportedAt"],json.dumps(data)))
+            db.execute("INSERT INTO snapshots VALUES (%s,%s,%s,%s) ON CONFLICT(realm,guild) DO UPDATE SET exported=excluded.exported,payload=excluded.payload",(realm,data["guild"],data["exportedAt"],json.dumps(data)))
 
     def login(self):
         with self.c.session_transaction() as s:s["sid"]=fixture_session()
@@ -1061,8 +1620,8 @@ class PortalTest(unittest.TestCase):
         legendary = dict(id=14,name="Legendärer Ring",quality=5,slot="Ring 1",slotType="FINGER_1")
         rare = dict(id=13,name="Seltener Stab",quality=3,slot="Waffe",slotType="MAIN_HAND")
         with connect() as db:
-            db.execute("UPDATE guilds SET realm=? WHERE id='g1'",(realm,))
-            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,0,?)",(now,json.dumps(roster)))
+            db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(now,json.dumps(roster)))
             record_equipment(db,"eu","test-mage",now-50,[baseline])
             record_equipment(db,"eu","test-mage",now-40,[epic,dict(baseline,slot="Ring 2",slotType="FINGER_2"),rare])
             record_equipment(db,"eu","test-mage",now-30,[legendary])
@@ -1074,6 +1633,20 @@ class PortalTest(unittest.TestCase):
         self.login()
         html = self.c.get(path).text
         self.assertIn("Zuvor ausgerüstet · Alter Ring",html)
+        # Unknown new Forever items must use the signed media endpoint rather
+        # than permanently rendering the legacy icon catalog's question mark.
+        match=re.search(r'data-wow-item="12"[^>]*>\s*<img[^>]+src="(/assets/armory/eu/item/12/[a-f0-9]{64})"',html)
+        self.assertIsNotNone(match)
+        url=match.group(1)
+        with patch("armory_ui.static_data",return_value=None) as media:
+            response=self.c.get(url)
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.mimetype,"image/svg+xml")
+            self.assertEqual(media.call_args.args[3],"/data/wow/media/item/12")
+        with patch("armory_ui.static_data",return_value={"url":"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg"}),patch("armory_ui.serve_candidates",return_value="fixture-media") as serve:
+            self.assertEqual(self.c.get(url).text,"fixture-media")
+            self.assertEqual(serve.call_args.args[1][0],"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg")
+        self.assertEqual(self.c.get(url[:-1]+("0" if url[-1]!="0" else "1")).status_code,404)
         self.assertIn("Legendärer Ring",html)
         self.assertEqual(html.count("Armory · Ausrüstungswechsel"),2)
         self.assertNotIn("Seltener Stab",html)
@@ -1092,8 +1665,8 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
             player = dict(id=101,name="Test Mage",slug="test-mage",classToken="MAGE")
-            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,0,?)",(now,json.dumps([player])))
-            db.executemany("INSERT INTO bnet_characters VALUES (1,'eu',?,?,?,?)",[
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(now,json.dumps([player])))
+            execute_many(db, "INSERT INTO bnet_characters VALUES (1,'eu',%s,%s,%s,%s)",[
                 (101,"test-mage","Test Mage",now),(102,"other-mage","Other Mage",now)])
             db.execute("INSERT INTO character_claims VALUES ('g1','test mage',1,'Test Mage')")
             db.execute("INSERT INTO bnet_claims VALUES ('g1','test mage',1,'eu',101)")
@@ -1113,6 +1686,42 @@ class PortalTest(unittest.TestCase):
         with connect() as db:db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=1")
         self.assertNotIn("Test Mage",self.c.get("/dashboard").text)
 
+    def test_guild_recipe_pagination_bounds_large_crafter_lists(self):
+        self.addCleanup(self.clear_setup_config)
+        self.login()
+        now=int(time.time())
+        realm="Forever:EU:PvE:Alliance"
+        suffixes=[chr(97+i//26)+chr(97+i%26) for i in range(100)]
+        roster=[dict(id=1000+i,name="Fixture Crafter "+suffix.title(),slug="fixture-crafter-"+suffix,classToken="MAGE",level=60) for i,suffix in enumerate(suffixes)]
+        cache=dict(professions=[dict(id=171,name="Alchemie",skill=300,maximum=300,recipes=["Fixture Recipe %03d"%i for i in range(35)])])
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now,now,json.dumps(roster)))
+            execute_many(db,"INSERT INTO armory_sections VALUES ('eu',%s,'professions',%s,%s)",
+                         [(p["slug"],now,json.dumps(cache)) for p in roster])
+        path="/guild/recipes"
+        query=dict(profession="171",q="Fixture Recipe")
+        for page,count in ((1,15),(2,15),(3,5),(999,5),(-1,15)):
+            params=dict(query,page=page)
+            full=self.c.get(path,query_string=params)
+            self.assertEqual(full.status_code,200)
+            self.assertLess(len(full.data),2*1024*1024)
+            self.assertEqual(full.text.count('class="module-row profession-recipe"'),count)
+            fragment=self.c.get(path,query_string=dict(params,recipe_results="1"))
+            self.assertEqual(fragment.status_code,200)
+            self.assertIn(fragment.text.strip(),full.text)
+            self.assertIn("Fixture Crafter Dv",fragment.text)
+        first=self.c.get(path,query_string=query).text
+        second=self.c.get(path,query_string=dict(query,page=2)).text
+        self.assertIn('data-recipe-page="next"',first)
+        self.assertIn('data-recipe-page="previous"',second)
+        self.assertIn("Fixture Recipe 000",first)
+        self.assertNotIn("Fixture Recipe 000",second)
+        self.assertIn("Fixture Recipe 015",second)
+        self.assertIn("Fixture Recipe 034",self.c.get(path,query_string=dict(q="Fixture Recipe 034")).text)
+        self.assertEqual(app.test_client().get(path,query_string=dict(page=2,recipe_results="1")).status_code,404)
+
     def test_native_recipe_page_and_discord_use_blizzard_cache(self):
         from discord_bot import lookup
         self.addCleanup(self.clear_setup_config)
@@ -1123,10 +1732,10 @@ class PortalTest(unittest.TestCase):
                   dict(id=102,name="Other Mage",slug="other-mage",classToken="MAGE",level=60)]
         cache = dict(professions=[dict(id=171,name="Alchemie",skill=300,maximum=300,recipes=["Arkanitbarren"])])
         with connect() as db:
-            db.execute("UPDATE guilds SET realm=? WHERE id='g1'",(realm,))
+            db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
-            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,?,?)",(now,now,json.dumps(roster)))
-            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',?,?)",(now,json.dumps(cache)))
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now,now,json.dumps(roster)))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',%s,%s)",(now,json.dumps(cache)))
         path = "/guild/recipes"
         result = self.c.get(path,query_string=dict(profession="171")).text
         self.assertIn("Berufsdaten von 1 / 2",result)
@@ -1151,6 +1760,27 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(anon.get(path,query_string=dict(recipe_results="1")).status_code,404)
         self.assertEqual(lookup(dict(guild_id="g1",realm=realm),"Arkanitbarren")[0]["crafters"][0]["name"],"Test Mage")
 
+    def test_external_worker_roster_reads_do_not_refresh_upstream(self):
+        self.addCleanup(self.clear_setup_config)
+        self.login()
+        now=int(time.time())
+        realm="Forever:EU:PvE:Alliance"
+        roster=[dict(id=101,name="Test Mage",slug="test-mage",classToken="MAGE",level=60)]
+        cache=dict(professions=[dict(id=171,name="Alchemie",skill=300,maximum=300,recipes=["Arkanitbarren"])])
+        with connect() as db:
+            db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(now-7*3600,json.dumps(roster)))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',%s,%s)",(now,json.dumps(cache)))
+        with patch("portal.worker_mode",return_value="external"), patch("battlenet.refresh_roster",side_effect=AssertionError("Page attempted upstream roster refresh")):
+            for path,expected in (("/guild/overview","Guild A"),("/guild/roster","Test Mage"),("/guild/recipes","Arkanitbarren")):
+                page=self.c.get(path)
+                self.assertEqual(page.status_code,200,path)
+                self.assertIn(expected,page.text,path)
+        with patch("portal.worker_mode",return_value="embedded"), patch("battlenet.refresh_roster",return_value="fresh") as refresh:
+            self.assertEqual(self.c.get("/guild/roster").status_code,200)
+            refresh.assert_called()
+
     def test_recipe_product_metadata_and_language(self):
         from recipe_assets import parse_catalog, load_resolver
         from armory_v2 import clean
@@ -1164,11 +1794,11 @@ class PortalTest(unittest.TestCase):
         cache=clean("professions",raw,"test-mage","eu")
         self.assertEqual(cache["professions"][0]["recipe_ids"],{"Transmute: Arcanite":12345})
         with connect() as db:
-            db.execute("UPDATE guilds SET realm=? WHERE id='g1'",(realm,))
+            db.execute("UPDATE guilds SET realm=%s WHERE id='g1'",(realm,))
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
-            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,?,?)",(now,now,json.dumps(roster)))
-            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',?,?)",(now,json.dumps(cache)))
-            db.executemany("INSERT INTO recipe_game_catalog VALUES (?,?,?,?,?,?)",parse_catalog({"recipes":[
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now,now,json.dumps(roster)))
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',%s,%s)",(now,json.dumps(cache)))
+            execute_many(db, "INSERT INTO recipe_game_catalog VALUES (%s,%s,%s,%s,%s,%s)",parse_catalog({"recipes":[
                 dict(recipe=12345,spell=17187,product=12360,profession="alchemy",name="Transmutieren: Arkanit",name_en="Transmute: Arcanite")]}))
             db.execute("INSERT INTO item_catalog VALUES (12360,'Arkanitbarren','Arcanite Bar','inv_misc_stonetablet_05',2)")
         page=self.c.get("/guild/g1/recipes",follow_redirects=True).text
@@ -1230,8 +1860,8 @@ class SecurityRegressionTests(PortalTest):
         from discord_support import discord_event_user,account_link
         server="123456789012345678";discord_id="223456789012345678"
         with connect() as db:
-            db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',?,1)",(server,))
-            db.execute("INSERT INTO portal_config VALUES ('discord_oauth',?)",(json.dumps(dict(client=server,secret="fixture",token="fixture",enabled=True,membership=True)),))
+            db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',%s,1)",(server,))
+            db.execute("INSERT INTO portal_config VALUES ('discord_oauth',%s)",(json.dumps(dict(client=server,secret="fixture",token="fixture",enabled=True,membership=True)),))
         with self.c.session_transaction(base_url=ORIGIN) as s:s["sid"]=fixture_session()
         self.assertIn("Mit Discord verbinden",self.c.get("/account",follow_redirects=True,base_url=ORIGIN).text)
         with self.c.session_transaction(base_url=ORIGIN) as s:csrf=s["csrf"]
@@ -1267,7 +1897,7 @@ class SecurityRegressionTests(PortalTest):
         server="123456789012345678";first="223456789012345678";second="323456789012345678"
         self.login()
         with connect() as db:
-            db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',?,1)",(server,))
+            db.execute("INSERT INTO discord_config(guild_id,server_id,enabled) VALUES ('g1',%s,1)",(server,))
             db.execute("INSERT INTO users VALUES (2,'second','',0)")
             db.execute("INSERT INTO bnet_identity VALUES ('second-subject',2)")
         _,expired=issue_link_code(connect,server,first,"first")
@@ -1276,12 +1906,12 @@ class SecurityRegressionTests(PortalTest):
             self.assertEqual(redeem_link(db,1,expired),"invalid")
         _,code=issue_link_code(connect,server,first,"first")
         with connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+            begin_raid_write(db)
             self.assertEqual(redeem_link(db,2,code),"unavailable")
             self.assertEqual(redeem_link(db,1,code),"linked")
         _,code2=issue_link_code(connect,server,second,"second")
         with connect() as db:
-            db.execute("BEGIN IMMEDIATE")
+            begin_raid_write(db)
             self.assertEqual(redeem_link(db,1,code2),"conflict")
             self.assertEqual(account_link(db,1)["discord_id"],first)
             db.execute("UPDATE discord_config SET enabled=0 WHERE guild_id='g1'")
@@ -1300,13 +1930,13 @@ class SecurityRegressionTests(PortalTest):
             self.assertEqual(self.security_post(path).status_code,404)
         with connect() as db:
             for table in ("passkeys","passkey_challenges","totp_enrollment","admin_mfa"):
-                self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name=?",(table,)).fetchone())
+                self.assertFalse(table_exists(db, table))
 
     def test_oauth_registration_closed_and_existing_login(self):
         import json
         with connect() as db:
             db.execute("INSERT INTO bnet_identity VALUES ('fixture-leader',1)")
-            db.execute("INSERT OR REPLACE INTO portal_config VALUES ('site_preferences',?)",(json.dumps(dict(registration="closed")),))
+            db.execute("INSERT INTO portal_config VALUES ('site_preferences',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(json.dumps(dict(registration="closed")),))
         self.oauth(self.c,subject="unknown",expected=403)
         self.oauth(app.test_client(),subject="fixture-leader",profile_error=True)
 
@@ -1329,9 +1959,9 @@ class SecurityRegressionTests(PortalTest):
         alt=dict(id=43,slug="test-alt",name="Test Alt",level=60,classToken="MAGE",rank=3)
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
-            db.execute("INSERT INTO portal_config VALUES ('site_preferences',?)",(json.dumps(dict(registration="guild",calendar_ranks=[1])),))
+            db.execute("INSERT INTO portal_config VALUES ('site_preferences',%s)",(json.dumps(dict(registration="guild",calendar_ranks=[1])),))
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance',visibility='private' WHERE id='g1'")
-            db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,int(time.time()),0,json.dumps([person,alt])))
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,%s,%s,%s,%s,%s)",("g1","guild-a",1,int(time.time()),0,json.dumps([person,alt])))
         self.oauth(app.test_client(),subject="outsider",expected=403)
         outsider=dict(id=44,slug="other-rogue",name="Other Rogue",classToken="ROGUE")
         self.oauth(self.c,subject="member",people=[person,alt,outsider])
@@ -1361,7 +1991,7 @@ class SecurityRegressionTests(PortalTest):
         self.assertEqual(self.security_post("/account/battlenet/main",guild="g1",character="test mage").status_code,302)
         with connect() as db:
             self.assertEqual(db.execute("SELECT character_key FROM bnet_main").fetchone()[0],"test mage")
-            db.execute("UPDATE bnet_rosters SET payload=? WHERE guild_id='g1'",(json.dumps([dict(person,rank=0),dict(alt,rank=None)]),))
+            db.execute("UPDATE bnet_rosters SET payload=%s WHERE guild_id='g1'",(json.dumps([dict(person,rank=0),dict(alt,rank=None)]),))
         page=self.c.get("/my-characters",follow_redirects=True).text
         self.assertIn('<span class="character-guild-name">Rang 0</span>',page)
         self.assertIn('<span class="character-guild-name">Rang unbekannt</span>',page)
@@ -1378,7 +2008,7 @@ class SecurityRegressionTests(PortalTest):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
-            db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,%s,%s,%s,%s,%s)",
                        ("g1","guild-a",1,now-120,now-120,json.dumps([main])))
         self.oauth(self.c,subject="member",people=[main,alt])
         self.assertIn("Nicht in der Gilde",self.c.get("/my-characters",follow_redirects=True).text)
@@ -1507,8 +2137,8 @@ class CharacterProfileTests(PortalTest):
         with connect() as db:
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
             db.execute("INSERT INTO roster_visibility VALUES ('g1',1)")
-            db.execute("INSERT INTO bnet_rosters VALUES (?,'guild-a',1,?,0,?)",("g1",stamp,json.dumps([dict(name="Test Mage",level=60,classToken="MAGE")])))
-            db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu","test-mage","statistics",stamp,json.dumps(dict(rows=[dict(name="Intelligenz",value="314")]))))
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,'guild-a',1,%s,0,%s)",("g1",stamp,json.dumps([dict(name="Test Mage",level=60,classToken="MAGE")])))
+            db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s)",("eu","test-mage","statistics",stamp,json.dumps(dict(rows=[dict(name="Intelligenz",value="314")]))))
         path="/guild/g1/character/Test%20Mage?tab=statistics"
         self.assertEqual(self.c.get(path).status_code,404)
         self.login()
@@ -1516,7 +2146,7 @@ class CharacterProfileTests(PortalTest):
         self.assertEqual(response.status_code,200)
         self.assertIn("314",response.get_data(as_text=True))
         self.assertEqual(self.c.get("/guild/g1/character/Test%20Mage?tab=unknown",follow_redirects=True).status_code,404)
-        with connect() as db:db.execute("INSERT INTO armory_visibility VALUES (?,?)",("g1",'["statistics"]'))
+        with connect() as db:db.execute("INSERT INTO armory_visibility VALUES (%s,%s)",("g1",'["statistics"]'))
         self.assertEqual(app.test_client().get(path).status_code,200)
         self.assertEqual(app.test_client().get("/guild/g1/character/Test%20Mage?tab=history",follow_redirects=True).status_code,404)
     def test_armory_v2_parsers(self):
@@ -1548,7 +2178,7 @@ class CharacterProfileTests(PortalTest):
         self.login()
         now=int(time.time())
         with connect() as db:
-            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',999,'test-mage','Test Mage',?)",(now,))
+            db.execute("INSERT INTO bnet_characters VALUES (1,'eu',999,'test-mage','Test Mage',%s)",(now,))
             db.execute("INSERT INTO bnet_character_classes VALUES (1,'eu',999,'MAGE')")
         with self.c.session_transaction() as s:csrf=s["csrf"]
         path="/my-characters/specializations"
@@ -1633,7 +2263,7 @@ class CharacterProfileTests(PortalTest):
         person=dict(id=42,slug="test-mage",name="Test Mage",level=60,classToken="MAGE")
         with connect() as db:
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
-            db.execute("INSERT INTO bnet_rosters VALUES (?,?,?,?,?,?)",("g1","guild-a",1,int(time.time()),0,json.dumps([person])))
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,%s,%s,%s,%s,%s)",("g1","guild-a",1,int(time.time()),0,json.dumps([person])))
             db.execute("INSERT INTO character_claims VALUES ('g1','manual',1,'Manual')")
         with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret"):
             start=client.post("/account/battlenet/start",data=dict(csrf=csrf,region="eu"),base_url=origin)
@@ -1681,7 +2311,7 @@ class CharacterProfileTests(PortalTest):
         from armory_ui import quest_records,grouped_quests,icon_url
         from armory_v2 import clean
         import json
-        with connect() as db:db.execute("INSERT INTO armory_quest_catalog VALUES (?,?,?,?,?)",(42,"Quest A","Westfall",10,json.dumps(["Objective"])))
+        with connect() as db:db.execute("INSERT INTO armory_quest_catalog VALUES (%s,%s,%s,%s,%s)",(42,"Quest A","Westfall",10,json.dumps(["Objective"])))
         qs=quest_records([dict(quest=dict(id=42,name="Quest A")),dict(id=43,name="Quest B")])
         self.assertEqual([x[0] for x in grouped_quests(connect,qs,True)],["Westfall","Zone unbekannt"])
         self.assertEqual(icon_url("https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg"),"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg")
@@ -1694,7 +2324,7 @@ class CharacterProfileTests(PortalTest):
         import json
         with connect() as db:
             db.execute("INSERT INTO roster_visibility VALUES ('g1',1)")
-            db.execute("INSERT INTO bnet_rosters VALUES (?,'guild-a',1,?,0,?)",("g1",int(time.time()),json.dumps([dict(name="Testmage",level=60,classToken="MAGE")])))
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,'guild-a',1,%s,0,%s)",("g1",int(time.time()),json.dumps([dict(name="Testmage",level=60,classToken="MAGE")])))
         self.seed_events()
         html=self.c.get("/guild/g1",follow_redirects=True).get_data(as_text=True)
         self.assertIn('href="/guild/g1/character/Testmage"',html)
@@ -1708,10 +2338,10 @@ class CharacterProfileTests(PortalTest):
         with connect() as db:
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
             db.execute("INSERT INTO roster_visibility VALUES ('g1',1)")
-            db.execute("INSERT INTO bnet_rosters VALUES (?,'guild-a',1,?,0,?)",("g1",stamp,json.dumps([dict(name="Test Mage",level=60,classToken="MAGE")])))
-            db.execute("INSERT INTO armory_visibility VALUES (?,?)",("g1",'["quests","achievements","collections/mounts"]'))
-            db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu","test-mage","quests",stamp,json.dumps(dict(active_count=1,active_records=[dict(id=42,name="Active Quest",zone="Westfall",level=10,status="")]))))
-            db.execute("INSERT INTO armory_sections VALUES (?,?,?,?,?)",("eu","test-mage","quests/completed",stamp,json.dumps(dict(total=1,records=[dict(id=43,name="Done Quest",zone="Westfall",level=10,status="")]))))
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,'guild-a',1,%s,0,%s)",("g1",stamp,json.dumps([dict(name="Test Mage",level=60,classToken="MAGE")])))
+            db.execute("INSERT INTO armory_visibility VALUES (%s,%s)",("g1",'["quests","achievements","collections/mounts"]'))
+            db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s)",("eu","test-mage","quests",stamp,json.dumps(dict(active_count=1,active_records=[dict(id=42,name="Active Quest",zone="Westfall",level=10,status="")]))))
+            db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s)",("eu","test-mage","quests/completed",stamp,json.dumps(dict(total=1,records=[dict(id=43,name="Done Quest",zone="Westfall",level=10,status="")]))))
         path="/guild/g1/character/Test%20Mage"
         html=self.c.get(path+"?tab=quests").get_data(as_text=True)
         self.assertIn("Active Quest",html)

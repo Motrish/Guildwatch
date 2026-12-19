@@ -23,17 +23,16 @@ exit 0
 """
 DOCKER=r"""#!/bin/bash
 echo "docker $*" >> "$MOCK_LOG"
-if [[ "$1" == inspect ]]; then
+if [[ "$1" == context && "$2" == show ]]; then
+  echo "${MOCK_CONTEXT:-default}"
+elif [[ "$1" == inspect ]]; then
   if [[ "$3" == '{{.Image}}' ]]; then echo "sha256:$4"; else echo "project-$4:latest"; fi
 elif [[ "$1" == image ]]; then exit 0
 elif [[ "$1" == compose ]]; then
   shift 3
   case "$1" in
-    ps) if [[ "${@: -1}" == guildwatch || "${BOT:-0}" == 1 ]]; then echo "${@: -1}"; fi;;
-    exec) if [[ "$*" == *sys.stdout.buffer* ]]; then
-      if [[ "${BACKUP_FAIL:-0}" == 1 ]]; then exit 1; fi
-      printf 'SQLite mock backup'
-    fi;;
+    ps) if [[ "${@: -1}" == guildwatch || "${@: -1}" == worker || "${BOT:-0}" == 1 ]]; then echo "${@: -1}"; fi;;
+    exec) if [[ "$*" == *pg_dump* || "$*" == *pg_restore* ]]; then exit 99; fi;;
     build) if [[ "${BUILD_FAIL:-0}" == 1 ]]; then exit 1; fi;;
     up) ;;
     *) exit 98;;
@@ -73,7 +72,7 @@ class HostUpdaterTests(unittest.TestCase):
         self.head=self.root/"head";self.head.write_text(OLD+"\n")
         for name,body in (("git",GIT),("docker",DOCKER),("python3",PYTHON),("curl",CURL)):
             p=self.bin/name;p.write_text(body);p.chmod(0o755)
-        self.state=self.root/"state";self.state.mkdir()
+        self.state=self.root/"state";self.state.mkdir(mode=0o700)
         (self.state/"update-public.pem").write_bytes(self.pub.read_bytes())
         self.env=dict(os.environ,PATH=str(self.bin)+":"+os.environ["PATH"],GUILDSYNC_UPDATE_STATE_DIR=str(self.state),MOCK_LOG=str(self.log),MOCK_HEAD=str(self.head),CANDIDATE=NEW,OLD_SHA=OLD,CI_OK="1",TEST_SIGNATURE=str(self.signature))
     def run_update(self,**flags):
@@ -91,28 +90,36 @@ class HostUpdaterTests(unittest.TestCase):
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertNotIn("docker ",self.log.read_text())
         self.assertEqual(self.head.read_text().strip(),OLD)
-    def test_success_and_backup(self):
+    def test_fresh_update_creates_no_archives(self):
         r=self.run_update(BOT="1")
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertEqual(self.head.read_text().strip(),NEW)
-        self.assertEqual(len(list((self.state/"backups").glob("calendar-*.db"))),1)
-        self.assertIn("build guildwatch discord-bot",self.log.read_text())
+        self.assertFalse((self.state/"backups").exists())
+        self.assertNotIn("pg_dump",self.log.read_text())
+        self.assertIn("build guildwatch worker discord-bot",self.log.read_text())
+    def test_upgrade_preserves_legacy_archives(self):
+        legacy=self.state/"backups"
+        legacy.mkdir()
+        archive=legacy/"guildwatch-20240101T000000Z-abcdefgh.dump"
+        archive.write_bytes(b"existing archive")
+        os.utime(archive,(1,1))
+        result=self.run_update()
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(archive.read_bytes(),b"existing archive")
+        self.assertEqual(archive.stat().st_mtime,1)
+        self.assertNotIn("pg_dump",self.log.read_text())
+        self.assertNotIn("pg_restore",self.log.read_text())
+
     def test_failed_build_restores_checkout(self):
         r=self.run_update(BUILD_FAIL="1")
         self.assertNotEqual(r.returncode,0)
         self.assertEqual(self.head.read_text().strip(),OLD)
         self.assertEqual((self.state/"failed").read_text().strip(),NEW)
-        self.assertIn("up -d --no-build --force-recreate guildwatch",self.log.read_text())
+        self.assertIn("up -d --no-build --no-deps --force-recreate guildwatch worker",self.log.read_text())
         self.log.write_text("")
         r=self.run_update()
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertNotIn("docker ",self.log.read_text())
-    def test_backup_failure_prevents_update(self):
-        r=self.run_update(BACKUP_FAIL="1")
-        self.assertNotEqual(r.returncode,0)
-        self.assertEqual(self.head.read_text().strip(),OLD)
-        self.assertNotIn(" build ",self.log.read_text())
-
     def test_missing_signature(self):
         r=self.run_update(SIGNATURE_MISSING="1")
         self.assertEqual(r.returncode,0,r.stderr)
@@ -128,3 +135,20 @@ class HostUpdaterTests(unittest.TestCase):
         r=self.run_update()
         self.assertNotEqual(r.returncode,0)
         self.assertEqual(self.head.read_text().strip(),OLD)
+
+
+    def test_updater_refuses_symlink_lock_before_truncating_target(self):
+        target=self.root/"unrelated"
+        target.write_text("preserve")
+        (self.state/"lock").symlink_to(target)
+        result=self.run_update()
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(target.read_text(),"preserve")
+        self.assertNotIn("docker ",self.log.read_text())
+
+
+    def test_nonlocal_docker_context_prevents_update(self):
+        r=self.run_update(MOCK_CONTEXT="remote")
+        self.assertNotEqual(r.returncode,0)
+        self.assertEqual(self.head.read_text().strip(),OLD)
+        self.assertNotIn("docker compose",self.log.read_text())

@@ -1,3 +1,4 @@
+from database import execute_many, begin_raid_write
 import json
 import re
 import time
@@ -8,7 +9,8 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from flask import abort, jsonify
 from localization import data_language, wow
-from local_assets import local_asset_url, serve_image
+from local_assets import local_asset_url, serve_image, serve_candidates, named_icon_sources
+from public_catalog_cache import advance_item_generation, from_environment, item_generation, lookup_item_metadata, read_item_metadata
 
 ITEMS_URL="https://umbralmarket.com/api/forever/v1/items?region=eu&set=B&faction=alliance&loc=de"
 ICON_ROOT="https://wow.zamimg.com/images/wow/icons/large/"
@@ -18,19 +20,13 @@ FALLBACK="inv_misc_questionmark"
 SAFE=re.compile(r"^[a-z0-9_]{1,100}$")
 QUALITY={0:"#9d9d9d",1:"#ffffff",2:"#1eff00",3:"#0070dd",4:"#a335ee",5:"#ff8000",6:"#e6cc80",7:"#00ccff"}
 
-def initialize(db):
-    from recipe_assets import SCHEMA as RECIPE_SCHEMA
-    db.executescript(RECIPE_SCHEMA)
-    db.execute("CREATE TABLE IF NOT EXISTS item_tooltips (id INTEGER PRIMARY KEY, fetched INTEGER NOT NULL, payload TEXT NOT NULL)")
-    db.execute("CREATE TABLE IF NOT EXISTS item_tooltips_en (id INTEGER PRIMARY KEY, fetched INTEGER NOT NULL, payload TEXT NOT NULL)")
-    db.execute("CREATE TABLE IF NOT EXISTS item_catalog (id INTEGER PRIMARY KEY,name TEXT NOT NULL,english TEXT NOT NULL,icon TEXT NOT NULL,quality INTEGER NOT NULL)")
 def refresh_items(connect):
     now=int(time.time())
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
+        begin_raid_write(db)
         row=db.execute("SELECT value FROM portal_config WHERE name='item_catalog_attempt'").fetchone()
         if row and now-int(row[0])<86400: return
-        db.execute("INSERT INTO portal_config VALUES ('item_catalog_attempt',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(now),))
+        db.execute("INSERT INTO portal_config VALUES ('item_catalog_attempt',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(str(now),))
     try:
         req=Request(ITEMS_URL,headers={"User-Agent":"Guildsync/0.4 item catalog","Accept":"application/json"})
         with urlopen(req,timeout=8) as response: raw=response.read(24*1024*1024+1)
@@ -48,7 +44,8 @@ def refresh_items(connect):
             values.setdefault(i,(i,n,english[:300],icon.lower(),q))
         if not values:return
         with connect() as db:
-            db.executemany("INSERT INTO item_catalog VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,english=excluded.english,icon=excluded.icon,quality=excluded.quality",values.values())
+            execute_many(db,"INSERT INTO item_catalog VALUES (%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET name=excluded.name,english=excluded.english,icon=CASE WHEN excluded.icon='inv_misc_questionmark' AND item_catalog.icon<>'inv_misc_questionmark' THEN item_catalog.icon ELSE excluded.icon END,quality=excluded.quality",values.values())
+            advance_item_generation(db)
     except (OSError,ValueError,TypeError,KeyError,IndexError):return
 
 def clean_tooltip(data,item_id):
@@ -78,20 +75,29 @@ def fetch_item_tooltip(item_id,language):
     return clean_tooltip(json.loads(raw),item_id)
 
 def install_assets(app,connect):
-    versions={}
-    for filename in ("portal.css","wow-tooltips.css","wow-tooltips.js","guild-views.js","recipe-search.js","profile-menu.js","passkeys.js"):
-        try:versions[filename]=hashlib.sha256((Path(app.static_folder)/filename).read_bytes()).hexdigest()[:12]
-        except OSError:versions[filename]="missing"
+    # Every shipped top-level web asset gets a content fingerprint, including
+    # tracker CSS, OAuth continuation scripts and local fallback artwork.
+    filenames = sorted(p.name for p in Path(app.static_folder).iterdir()
+                       if p.is_file() and p.suffix in (".css",".js",".svg"))
+    versions = {}
+    for filename in filenames:
+        path = Path(app.static_folder) / filename
+        if path.is_file():
+            versions[filename] = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+    app.config["STATIC_ASSET_VERSIONS"] = versions
     @app.context_processor
     def static_versions():
         return dict(asset_version=lambda filename:versions.get(filename,"1"))
+
+    public_cache = from_environment()
+    app.extensions["public_item_cache"] = public_cache
 
     # One upstream request at a time per worker, known catalog IDs only.
     fetch_lock=threading.Lock()
     def tooltip_response(data):
         result=dict(data)
         icon=result.get("icon","")
-        if isinstance(icon,str) and SAFE.fullmatch(icon):
+        if isinstance(icon,str) and SAFE.fullmatch(icon) and icon!=FALLBACK:
             result["iconUrl"]=local_asset_url(ICON_ROOT+icon+".jpg")
         return jsonify(result)
     @app.get("/assets/wow/item/<int:item_id>/tooltip")
@@ -99,11 +105,23 @@ def install_assets(app,connect):
         if not 0<item_id<=2147483647:abort(404)
         language=data_language()
         table="item_tooltips_en" if language=="en" else "item_tooltips"
+        def recipe_item(db):
+            name = "COALESCE(NULLIF(english,''),name)" if language == "en" else "name"
+            return db.execute(f"SELECT {name},1 FROM recipe_game_catalog WHERE item_id=%s LIMIT 1", (item_id,)).fetchone()
+
         with connect() as db:
-            item=db.execute("SELECT COALESCE(NULLIF(english,''),name),quality FROM item_catalog WHERE id=?" if language=="en" else "SELECT name,quality FROM item_catalog WHERE id=?",(item_id,)).fetchone()
-            if not item:
-                item=db.execute("SELECT COALESCE(NULLIF(english,''),name),1 FROM recipe_game_catalog WHERE item_id=? LIMIT 1" if language=="en" else "SELECT name,1 FROM recipe_game_catalog WHERE item_id=? LIMIT 1",(item_id,)).fetchone()
-            cached=db.execute("SELECT fetched,payload FROM "+table+" WHERE id=?",(item_id,)).fetchone()
+            generation = item_generation(db) if public_cache.client is not None else None
+            cached = db.execute("SELECT fetched,payload FROM "+table+" WHERE id=%s", (item_id,)).fetchone()
+            if not generation:
+                metadata = read_item_metadata(db, item_id, language)
+                item = (metadata["name"], metadata["quality"]) if metadata else recipe_item(db)
+        if generation:
+            metadata = lookup_item_metadata(connect, public_cache, item_id, language, generation)
+            if metadata:
+                item = (metadata["name"], metadata["quality"])
+            else:
+                with connect() as db:
+                    item = recipe_item(db)
         if not item:abort(404)
         now=int(time.time())
         previous=json.loads(cached[1]) if cached else None
@@ -119,20 +137,22 @@ def install_assets(app,connect):
             except (OSError,ValueError,TypeError,KeyError):
                 value=previous or fallback
             with connect() as db:
-                db.execute("INSERT INTO "+table+" VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(value,ensure_ascii=False)))
+                db.execute("INSERT INTO "+table+" VALUES (%s,%s,%s) ON CONFLICT(id) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(item_id,now,json.dumps(value,ensure_ascii=False)))
             return tooltip_response(value)
         finally:fetch_lock.release()
 
-    cache=Path(os.environ.get("GUILDSYNC_DB","/data/calendar.db")).parent/"wow-icons"
+    cache=Path(os.environ.get("GUILDWATCH_ASSET_DIR","/data"))/"wow-icons"
     @app.get("/assets/wow/<name>.jpg")
     def wow_icon(name):
         if not SAFE.fullmatch(name):abort(404)
         with connect() as db:
             from characters import SPEC_ICONS
-            known=name in set(CLASS_ICONS.values())|set(SPEC_ICONS.values())|set(PROF_ICONS.values())|{FALLBACK} or db.execute("SELECT 1 FROM item_catalog WHERE icon=? LIMIT 1",(name,)).fetchone()
+            from quest_tracker import TRACKER_ICONS
+            known=name in set(CLASS_ICONS.values())|set(SPEC_ICONS.values())|set(PROF_ICONS.values())|TRACKER_ICONS|{FALLBACK} or db.execute("SELECT 1 FROM item_catalog WHERE icon=%s LIMIT 1",(name,)).fetchone()
         if not known:abort(404)
         file=cache/(name+".jpg")
-        return serve_image(app,ICON_ROOT+name+".jpg",legacy=file)
+        if name==FALLBACK:return serve_image(app,ICON_ROOT+name+".jpg",legacy=file)
+        return serve_candidates(app,named_icon_sources(name),legacy=file)
     @app.template_filter("class_icon")
     def class_icon(value):
         return CLASS_ICONS.get(str(value).upper(),FALLBACK)
@@ -144,4 +164,9 @@ def install_assets(app,connect):
         return PROF_ICONS.get(value,FALLBACK)
     @app.template_filter("quality_color")
     def quality_color(value):
-        return QUALITY.get(value,QUALITY[1])
+        # Page text follows the selected palette; game-style tooltip artwork
+        # retains the original rarity colors on its fixed dark background.
+        from flask import g, has_request_context
+        from theme_config import accessible_class_color
+        theme=getattr(g,"preferences",{}).get("theme","classic") if has_request_context() else "classic"
+        return accessible_class_color(theme,QUALITY.get(value,QUALITY[1]))

@@ -54,9 +54,9 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 | [#43](https://github.com/Motrish/Guildwatch/issues/43) [0.8][P1][QA-10] Discord Klassen-, Rollen- und Spezialisierungsicons prüfen | undefined | Live-Nachweis offen | Klassen-/Rollen-/Spec-Icons vorhanden | Echte Embeds, Emoji-Fallback und Upload-Deduplizierung. |
 | [#44](https://github.com/Motrish/Guildwatch/issues/44) [0.8][P1][QA-11] Raid-Erinnerungen, Limits und Ersatzbank abnehmen | undefined | Live-Nachweis offen | PR #119–#121, #123, #130 | Limits, Ersatzbank, DM-Deduplizierung, Serien und Zeitzonen. |
 | [#45](https://github.com/Motrish/Guildwatch/issues/45) [0.8][P1][QA-12] Same-Origin-Assets produktiv prüfen | undefined | Live-Nachweis offen | Same-origin-Asset-Konzept und Browserregressionen | Netzwerkaufzeichnung aller Seiten, Proxy-Negativfälle, Cache-Ausfall. |
-| [#46](https://github.com/Motrish/Guildwatch/issues/46) [0.8][P1][QA-13] Mobile und responsive Darstellung aller Seiten abnehmen | undefined | Live-Nachweis offen | Responsive UI und Browserregressionen | 375/768/1280 px, reale Touchgeräte, Tastatur/Fokus. |
+| [#46](https://github.com/Motrish/Guildwatch/issues/46) [0.8][P1][QA-13] Mobile und responsive Darstellung aller Seiten abnehmen | undefined | Live-Nachweis offen | Responsive UI und Browserregressionen | 375/768/1280/1920/2560 px (1920 px Inhaltsmaximum), Full-HD-Layoutregressionen, reale Touchgeräte, Tastatur/Fokus. |
 | [#47](https://github.com/Motrish/Guildwatch/issues/47) [0.8][P1][QA-14] Signierte automatische Serverupdates live abnehmen | undefined | Live-Nachweis offen | PR #135–#138; RSA-Updater vorhanden | Isolierter Host: gültige/ungültige Signatur, CI-/Health-Fehler, Rollback. |
-| [#48](https://github.com/Motrish/Guildwatch/issues/48) [0.8][P1][QA-15] Backup und Wiederherstellung produktiv testen | undefined | Live-Nachweis offen | PR #115, #142 | Separater Restore-Host, DB/Config/Secrets, RPO/RTO messen. |
+| [#48](https://github.com/Motrish/Guildwatch/issues/48) Backup und Disaster Recovery | – | Entfällt (Funktionsumfang entfernt) | – | Bestehende Archive bleiben unangetastet. |
 | [#54](https://github.com/Motrish/Guildwatch/issues/54) [0.9][P1][WCL-01] Warcraft Logs API über Control Center konfigurieren | undefined | Teilimplementiert | PR #89: GUI, OAuth, Probe | Authentifizierten öffentlichen Forever-Testreport verifizieren; blockiert #55. |
 | [#55](https://github.com/Motrish/Guildwatch/issues/55) [0.9][P1][WCL-02] Warcraft Logs Reports automatisch Gilde und Charakteren zuordnen | undefined | Entwicklung offen | Kein abgenommener Import belegt | Nach #54: stabile IDs, budgetierter idempotenter Import, sichere Actor-Zuordnung. |
 | [#56](https://github.com/Motrish/Guildwatch/issues/56) [0.9][P1][WCL-03] Raidberichte und Bosskills anzeigen | undefined | Entwicklung offen | Abhängig von #55 | Reportliste, Encounter, Kill/Wipe, Rechte. |
@@ -83,8 +83,8 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 | [#77](https://github.com/Motrish/Guildwatch/issues/77) [0.8][P2][TECH-03] Veraltete Repositorynamen und Checkout-Pfade korrigieren | undefined | Implementiert, Abnahme offen | PR #137 | Canonical origin, Legacy-Aliase, Signaturkompatibilität und #47. |
 | [#78](https://github.com/Motrish/Guildwatch/issues/78) [0.8][P2][TECH-04] Alte Domain- und URL-Beispiele aktualisieren | undefined | Implementiert, Abnahme offen | PR #138 | HTTPS, DNS/OAuth/ICS-Kompatibilität; kein Live-Domainwechsel erfolgt. |
 | [#79](https://github.com/Motrish/Guildwatch/issues/79) [0.8][P2][TECH-05] Legacy-Viewer-Keys und Rechtepfade überprüfen | undefined | Teilimplementiert | PR #140: Inventar, Threat Model, Tests | Legacy-Zugriffspfade live prüfen; Entfernung nur nach #34/#37 und Freigabe. |
-| [#80](https://github.com/Motrish/Guildwatch/issues/80) [0.8][P2][TECH-06] Legacy-Kalenderdatenstrukturen auf native Struktur migrieren | undefined | Teilimplementiert | PR #141: Offline-Projektion auf Kopie | Vollständiges natives Schema, Integrationsmigration und ID-/ICS-Erhalt; #44/#48 und Freigabe. |
-| [#81](https://github.com/Motrish/Guildwatch/issues/81) [0.8][P2][TECH-07] SQLite-Skalierbarkeit und Backupkonzept überprüfen | undefined | Teilimplementiert | PR #142: Benchmark-Werkzeug | Repräsentative Messungen DELETE/WAL, Engpässe, RPO/RTO und DB-Entscheidung. |
+| [#80](https://github.com/Motrish/Guildwatch/issues/80) Kalenderdatenübernahme | – | Entfällt | Neuinstallation ohne Bestandsdaten | Keine Übernahme erforderlich |
+| [#81](https://github.com/Motrish/Guildwatch/issues/81) Datenbanklast und Persistenz | – | PostgreSQL | PR #184 | Persistenz auf dem Zielhost prüfen |
 | [#82](https://github.com/Motrish/Guildwatch/issues/82) [0.9.5][P1][REL-01] Versionierung und GitHub-Releaseprozess etablieren | undefined | Implementiert, Abnahme offen | PR #131 | Release-Candidate-Workflow real ausführen, Signatur und Artefakt prüfen. |
 | [#83](https://github.com/Motrish/Guildwatch/issues/83) [0.9.5][P1][DOC-01] Vollständige Installations- und Konfigurationsdokumentation schreiben | undefined | Implementiert, Abnahme offen | PR #132/#138 | Unabhängige Installation nach Anleitung und letzte Korrekturen. |
 | [#84](https://github.com/Motrish/Guildwatch/issues/84) [0.9.5][P1][REL-02] Installationsprozess für fremde Gilden vereinfachen | undefined | Implementiert, Abnahme offen | PR #133 | Fresh-host-Setup und Recovery anhand #33 abnehmen. |
@@ -104,3 +104,21 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 4. Commit/PR und Testergebnisse im Issue verlinken. Live-QA erfordert echte Testumgebung und anonymisierten Nachweis; Mock-CI ersetzt sie nicht.
 5. Issue erst bei erfüllten Kriterien schließen. Keine destruktive Migration, Produktionssignatur, Veröffentlichung oder Löschung ohne entsprechende Betreiberfreigabe.
 
+
+## PostgreSQL, Worker und optionaler Cache (15.12.2026)
+
+PR #184 bündelt die Arbeiten aus #170, #171 und #173–#176. Guildwatch startet mit einer leeren PostgreSQL-Datenbank. Die Datenübernahme aus #172 entfällt. PostgreSQL-Schemaänderungen bleiben versioniert, damit spätere Updates vorhandene Installationen aktualisieren können.
+
+- [Installation und Tests](docs/POSTGRESQL.md)
+- [Hintergrundprozesse](docs/DEDICATED_WORKER.md) und [optionaler Cache](docs/PUBLIC_CATALOG_CACHE.md)
+- [Lastmessungen](docs/POSTGRES_BENCHMARK.md) und [Wiederherstellung](docs/OPERATIONS.md)
+
+Die Abnahme der produktiven Betriebsumgebung und des signierten Updaters bleibt separat.
+
+### Technische Teilabnahme (15.12.2026)
+
+- #170, #171 und #173 abgeschlossen; #172 wegen PostgreSQL-Neuinstallation geschlossen (entfällt).
+- #174 abgeschlossen, Cache bleibt deaktiviert, da der gemessene Nutzen ausbleibt.
+- Main nach PR #184: [4775647 / Push-CI #697](https://github.com/Motrish/Guildwatch/actions/runs/49493753054), 283 Tests ohne Skip, alle fünf Jobs erfolgreich.
+- PR #187 behebt inkonsistente Rezept-Snapshots; [PR CI #706](https://github.com/Motrish/Guildwatch/actions/runs/49499408767) und [Push CI #705](https://github.com/Motrish/Guildwatch/actions/runs/49499399751) mit je 285 Tests ohne Skip erfolgreich. In main integriert als `db1315f`; dessen Push-CI separat prüfen.
+- #175/#176 bleiben offen bis zu den ergänzenden Performance-Nachweisen und der getrennten Zielhost-Abnahme. Kein produktiver Cutover oder signiertes Release.

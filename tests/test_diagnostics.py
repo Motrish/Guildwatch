@@ -16,10 +16,10 @@ class DiagnosticTests(unittest.TestCase):
         now=int(time.time())
         with connect() as db:
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
-            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,?,?,?)",(now-100,now-90,json.dumps([dict(name="Main")])))
-            db.execute("INSERT INTO armory_cache VALUES ('eu','main',?,'[]')",(now-100,))
-            db.execute("INSERT INTO armory_attempt VALUES ('eu','main',?)",(now-90,))
-            db.execute("INSERT INTO portal_config VALUES ('discord_oauth',?)",(json.dumps(dict(client="id",secret="private-oauth-secret",token="private-bot-token",enabled=True,membership=True)),))
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now-100,now-90,json.dumps([dict(name="Main")])))
+            db.execute("INSERT INTO armory_cache VALUES ('eu','main',%s,'[]')",(now-100,))
+            db.execute("INSERT INTO armory_attempt VALUES ('eu','main',%s)",(now-90,))
+            db.execute("INSERT INTO portal_config VALUES ('discord_oauth',%s)",(json.dumps(dict(client="id",secret="private-oauth-secret",token="private-bot-token",enabled=True,membership=True)),))
             record(db,"g1","discord_gateway","ok",now-10)
             record(db,"g1","discord_board","ok",now-30)
             record(db,"g1","discord_board","error",now-20)
@@ -42,3 +42,11 @@ class DiagnosticTests(unittest.TestCase):
         with connect() as db:db.execute("UPDATE users SET admin=0 WHERE id=1")
         self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
         self.assertEqual(self.c.post("/settings/admin/diagnostics",data=dict(csrf=csrf,action="roster")).status_code,403)
+
+    def test_retired_panels_absent(self):
+        page=self.c.get("/settings/admin/diagnostics")
+        self.assertEqual(page.status_code,200)
+        for panel in ("backup-diagnostics","backup-history","recovery-diagnostics",
+                      "external-backup-diagnostics","disaster-recovery-diagnostics"):
+            self.assertNotIn(f'id="{panel}"',page.text)
+        self.assertEqual(app.test_client().get("/settings/admin/diagnostics").status_code,403)

@@ -10,6 +10,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from flask import abort, flash, g, redirect, request, url_for
 
 from security import audit
+from database import begin_consistent_read
 
 TOKEN_URL = "https://www.warcraftlogs.com/oauth/token"
 API_URL = "https://www.warcraftlogs.com/api/v2/client"
@@ -57,7 +58,7 @@ def post_json(url, auth, body, content_type):
 
 
 def config(db):
-    row = db.execute("SELECT value FROM portal_config WHERE name=?", (CONFIG_KEY,)).fetchone()
+    row = db.execute("SELECT value FROM portal_config WHERE name=%s", (CONFIG_KEY,)).fetchone()
     return json.loads(row[0]) if row else dict(enabled=False, client="", secret="", verified_at=0)
 
 
@@ -148,7 +149,7 @@ class Client:
         return True
 
 
-def install(bp, connect, rate, write_user):
+def install(bp, connect, rate, write_user, session_record):
     @bp.post("/admin/warcraft-logs")
     @bp.post("/settings/admin/warcraft-logs")
     def warcraft_logs_settings():
@@ -156,6 +157,11 @@ def install(bp, connect, rate, write_user):
             abort(403)
         rate("warcraft-logs-admin", 6, 600)
         with connect() as db:
+            begin_consistent_read(db)
+            user=session_record(db)
+            if not user or not user["admin"]:abort(403)
+            site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+            if not site or site[0]!=g.site_id:abort(409)
             previous = config(db)
         client = request.form.get("wcl_client", "").strip()
         secret = request.form.get("wcl_secret", "") or (previous["secret"] if client == previous["client"] else "")
@@ -169,8 +175,13 @@ def install(bp, connect, rate, write_user):
             elif client or secret:
                 validate_credentials(client, secret)
         except WarcraftLogsError as exc:
-            from diagnostics import report
-            report(connect,"wcl_probe","error",g.site_id)
+            from diagnostics import record
+            with connect() as db:
+                user=write_user(db)
+                if not user["admin"]:abort(403)
+                site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+                if not site or site[0]!=g.site_id or config(db)!=previous:abort(409)
+                record(db,g.site_id,"wcl_probe","error")
             # The prior settings are preserved, including when a rotation fails.
             flash("Warcraft Logs: " + ("Test fehlgeschlagen: " if g.ui_language == "de" else "Test failed: ") + {
                 "credentials": "Client ID / Secret",
@@ -179,17 +190,18 @@ def install(bp, connect, rate, write_user):
                 "forever_onyxia_required": "Forever Onyxia report required",
                 "rate_limit": "API rate limit",
             }.get(str(exc), "API unavailable or credentials rejected"))
-            return redirect(url_for("portal.control_center", _anchor="warcraft-logs"))
+            return redirect(url_for("portal.admin_section", section="warcraft-logs", _anchor="warcraft-logs"))
         with connect() as db:
             user = write_user(db)
             if not user["admin"]:
                 abort(403)
-            if config(db) != previous:
+            site=db.execute("SELECT value FROM portal_config WHERE name='site_guild'").fetchone()
+            if not site or site[0]!=g.site_id or config(db) != previous:
                 abort(409)
-            db.execute("INSERT INTO portal_config VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+            db.execute("INSERT INTO portal_config VALUES (%s,%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
                        (CONFIG_KEY, json.dumps(candidate)))
             audit(db, user["id"], "warcraft_logs.settings", g.site_id)
             from diagnostics import record
             record(db,g.site_id,"wcl_probe","ok" if enabled else "disabled")
         flash("Warcraft Logs: " + ("Gespeichert." if g.ui_language == "de" else "Saved."))
-        return redirect(url_for("portal.control_center", _anchor="warcraft-logs"))
+        return redirect(url_for("portal.admin_section", section="warcraft-logs", _anchor="warcraft-logs"))

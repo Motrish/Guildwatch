@@ -1,5 +1,6 @@
 *
 !requirements.txt
+!requirements-cache.txt
 !*.py
 !translations.json
 !templates/
@@ -7,3 +8,12 @@
 !static/
 !static/**
 !VERSION
+!migrations/
+!migrations/postgresql/
+!migrations/postgresql/*.sql
+!auctionhouse/
+!auctionhouse/*.py
+!auctionhouse/data/
+!auctionhouse/data/*.json
+!auctionhouse/migrations/
+!auctionhouse/migrations/*.sql

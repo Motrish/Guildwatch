@@ -1,47 +1,51 @@
-# Operations, updates and recovery
+# Operations and updates
 
 ## Diagnostics
 
 Use /health for database readability and Control Center system diagnostics for local worker and integration observations. Check service status and sanitized logs:
 
     docker compose ps
-    docker compose logs --tail=100 guildwatch
+    docker compose logs --tail=100 guildwatch worker postgres
     docker compose logs --tail=100 discord-bot
 
 Check HTTPS origin, exact OAuth callback, proxy forwarding, allowed hosts and API credentials for failed login. Never post raw OAuth callback URLs, tokens, private ICS URLs or database files. A healthy web process does not prove Discord or Blizzard connectivity.
 
-## Backup
+## Transition from the retired backup integration
 
-Before upgrades, store a consistent SQLite online backup and separately protect .env, Compose project settings, reverse proxy and public verification key. The following command assumes the default DB path. Use a protected operator directory and umask 077:
+Guildwatch no longer creates database dumps, schedules backups, restores archives,
+uploads to restic or sends backup notifications. PostgreSQL data, assets and
+database secrets remain in their existing named volumes. A new installation
+needs only the base Compose configuration. Loss of those volumes can cause
+permanent loss of application-specific data, including raid signups and settings.
 
-    umask 077
-    mkdir -p backups
-    backup=$(mktemp backups/calendar-XXXXXXXX.db)
-    if docker compose exec -T guildwatch python -c '
-    import sqlite3, tempfile, shutil, sys
-    from pathlib import Path
-    with tempfile.TemporaryDirectory() as d:
-        path = Path(d) / "backup.db"
-        src = sqlite3.connect("file:/data/calendar.db?mode=ro", uri=True)
-        dst = sqlite3.connect(path)
-        src.backup(dst)
-        assert dst.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        dst.close()
-        src.close()
-        with path.open("rb") as f:
-            shutil.copyfileobj(f, sys.stdout.buffer)
-    ' > "$backup" && test -s "$backup"; then
-        printf 'Backup saved: %s\n' "$backup"
-    else
-        rm -f -- "$backup"
-        exit 1
-    fi
+For an existing installation with the optional legacy integration, plan a
+separate operator-approved maintenance window before deploying this revision:
 
-Adapt for a custom GUILDWATCH_DB (legacy GUILDSYNC_DB). Keep an encrypted off-host copy, document retention and test restoration separately. Never copy a live SQLite file alone while WAL writes may be pending.
-
-## Recovery
-
-Disable automatic updates first. Restore a copy to an isolated Compose project/volume on a separate host, with external integrations disabled or test-only credentials and a separate HTTPS origin. Stop all writers before replacing a database. Preserve current DB/WAL and configuration before any operator-approved recovery. Restore the backup with the container UID 10001 and private permissions, then validate integrity, application startup, guild/character counts, signups, permissions and privacy deletion obligations. Do not expose a restored production backup publicly. Measure RPO/RTO and document #48. Do not run docker compose down -v against production.
+1. Stop the signed updater timer and wait until any running deployment completes.
+2. Disable the installed legacy timers and wait for any active oneshot
+   services to finish. Check their status first; omit units that were never installed.
+   The exact retired unit stems are `guildwatch-backup`,
+   `guildwatch-backup-monitor`, `guildwatch-recovery`,
+   `guildwatch-recovery-monitor`, `guildwatch-offsite`,
+   `guildwatch-backup-alerts`, `guildwatch-dr` and `guildwatch-dr-monitor`.
+   Use `systemctl disable --now UNIT.timer` for each installed timer; verify
+   none remain scheduled. Do not start the retired services.
+3. Remove only the `deploy/compose.backup-status.yaml` entry from the
+   existing COMPOSE_FILE setting (in the environment or .env, preserving
+   all other files and the configured separator); also remove any equivalent
+   explicit -f argument. The retired override no longer exists in the checkout.
+   Remove the unused GUILDWATCH_BACKUP_STATUS_DIRECTORY setting if present.
+4. Manually deploy the reviewed, CI-green and independently signed revision
+   while the old updater is stopped (the old updater would still create a dump). Keep
+   the same Compose project name, custom overrides and persistent volumes.
+   Verify the web container no longer has the legacy status mount and
+   /health, worker and account/raid data remain available.
+5. The old host files under /usr/local/lib/guildwatch-backup and the disabled
+   systemd unit definitions are inert after retirement; do not invoke them.
+   Leave existing archives, private configuration, credentials, status files,
+   remote repositories and production data untouched. Do not run restic prune,
+   archive deletion, or `docker compose down -v`. Re-enable only the signed
+   updater if independently authorized.
 
 ## Signed updates
 
@@ -49,4 +53,4 @@ The legacy host updater must require successful main push CI and detached RSA ap
 
 ## Acceptance
 
-Test backup/restore, unsigned update refusal, wrong signature, failed health, rollback and supported upgrade paths on a disposable instance. Record commit, environment and sanitized evidence in #47/#48/#107. No live test is claimed by this document.
+Test persistent installation/upgrade, unsigned update refusal, wrong signature, failed health, rollback and supported upgrade paths on a disposable instance. Record commit, environment and sanitized evidence in #47/#107. No live test is claimed by this document.

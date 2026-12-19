@@ -5,6 +5,31 @@
   tip.className="wow-tooltip";tip.id="guildsync-wow-tooltip";tip.setAttribute("role","tooltip");tip.hidden=true;
   document.body.append(tip);
   const cache=new Map(), pending=new Map();
+  const CACHE_LIMIT=128, CACHE_TTL=5*60*1000, PENDING_LIMIT=8;
+  function cached(key){
+    const entry=cache.get(key);
+    if(!entry)return undefined;
+    cache.delete(key);
+    if(entry.expires<=Date.now())return undefined;
+    cache.set(key,entry);
+    return entry.data;
+  }
+  function remember(key,data){
+    cache.delete(key);
+    cache.set(key,{data,expires:Date.now()+CACHE_TTL});
+    while(cache.size>CACHE_LIMIT)cache.delete(cache.keys().next().value);
+  }
+  function request(key,url){
+    const hit=cached(key);
+    if(hit)return Promise.resolve(hit);
+    if(pending.has(key))return pending.get(key);
+    if(pending.size>=PENDING_LIMIT)return Promise.resolve(null);
+    const task=fetch(url,{credentials:"same-origin",headers:{Accept:"application/json"}})
+      .then(r=>r.ok?r.json():null).catch(()=>null)
+      .then(data=>{if(Array.isArray(data?.lines)&&data.lines.length)remember(key,data);return data;})
+      .finally(()=>pending.delete(key));
+    pending.set(key,task);return task;
+  }
   const quality=["#9d9d9d","#ffffff","#1eff00","#0070dd","#a335ee","#ff8000","#e6cc80","#00ccff"];
   const classes={WARRIOR:"#C79C6E",PALADIN:"#F58CBA",HUNTER:"#ABD473",ROGUE:"#FFF569",PRIEST:"#FFFFFF",SHAMAN:"#0070DE",MAGE:"#69CCF0",WARLOCK:"#9482C9",DRUID:"#FF7D0A"};
   let active=null, generation=0, pinned=false, lastPointer="mouse";
@@ -77,9 +102,7 @@
     render(null);
     const url=d.questUrl;
     if(!url||!url.startsWith("/assets/armory/"))return;
-    if(cache.has(url)){render(cache.get(url));return;}
-    if(!pending.has(url))pending.set(url,fetch(url,{credentials:"same-origin",headers:{Accept:"application/json"}}).then(r=>r.ok?r.json():null).catch(()=>null).then(data=>{pending.delete(url);if(data?.lines?.length)cache.set(url,data);return data;}));
-    pending.get(url).then(render);
+    request(url,url).then(render);
   }
   function spell(target){
     const d=target.dataset;
@@ -100,13 +123,7 @@
     tip.append(el("div","wow-tooltip-footer","Blizzard Armory"));position();
   }
   function load(id){
-    if(cache.has(id))return Promise.resolve(cache.get(id));
-    if(pending.has(id))return pending.get(id);
-    const task=fetch("/assets/wow/item/"+encodeURIComponent(id)+"/tooltip",{headers:{Accept:"application/json"},credentials:"same-origin"})
-      .then(r=>r.ok?r.json():{unavailable:true})
-      .catch(()=>({unavailable:true}))
-      .then(data=>{pending.delete(id);if(data.lines?.length)cache.set(id,data);return data;});
-    pending.set(id,task);return task;
+    return request(id,"/assets/wow/item/"+encodeURIComponent(id)+"/tooltip").then(data=>data||{unavailable:true});
   }
   function show(target,keep=false){
     if(active&&active!==target)active.removeAttribute("aria-describedby");
@@ -118,7 +135,7 @@
     if(target.dataset.wowTalent){talent(target);return;}
     if(target.dataset.wowSpell){spell(target);return;}
     const id=target.dataset.wowItem;
-    item(target,cache.get(id));
+    item(target,cached(id));
     if(!target.dataset.armoryLines&&/^[1-9]\d{0,9}$/.test(id))load(id).then(data=>{if(active===target&&generation===version)item(target,data);});
   }
   function hide(){if(active)active.removeAttribute("aria-describedby");active=null;pinned=false;generation++;tip.hidden=true;}

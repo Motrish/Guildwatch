@@ -1,9 +1,9 @@
 {% from "action_icons.html" import action_icon %}
 {% from 'portal_components.html' import character_ref,item_ref with context %}
-<section class="panel stack"><p class="eyebrow">{{guild.name}}</p><h1>{{"BiS & Wunschliste"|ui}} · {{character_ref(person)}}</h1>
-<p>{{"Private Liste. Prioritäten und Quellen werden von dir festgelegt; keine automatisch erzeugte BiS-Rangliste."|ui}}</p>
-<a href="{{url_for('portal.character_page',gid=guild.id,name=person.name)}}">{{"Zum Charakterprofil"|ui}}</a>
+<header class="guild-heading compact-page-heading"><div><p class="eyebrow">{{guild.name}}</p><h1>{{"BiS & Wunschliste"|ui}} · {{character_ref(person)}}</h1></div><a class="btn secondary" href="{{url_for('portal.character_page',gid=guild.id,name=person.name)}}">{{action_icon('back')}}<span class="action-label">{{"Zum Charakterprofil"|ui}}</span></a></header>
+<section class="panel stack"><p class="muted">{{"Private Liste. Prioritäten und Quellen werden von dir festgelegt; keine automatisch erzeugte BiS-Rangliste."|ui}}</p>
 <nav class="armory-tabs">{% for key,label in wish_options.items() %}<a class="{{'active' if wish_spec==key else ''}}" href="{{url_for('portal.wishlist_page',gid=guild.id,name=person.name,spec=key)}}">{{label}}{% if key==person.main_spec %} · Main{% endif %}{% if key==person.off_spec %} · Offspec{% endif %}</a>{% endfor %}</nav>
+<div class="gw-pair-grid gw-wishlist-grid"><div class="gw-wishlist-search">
 <form method="get" class="stack"><input type="hidden" name="spec" value="{{wish_spec}}"><label>{{"Itemname oder Item-ID"|ui}}<input name="q" maxlength="100" value="{{wish_q}}"></label><button>{{action_icon('search')}}<span class="action-label">{{"Suchen"|ui}}</span></button></form>
 {% macro wish_form(item,existing=false) %}<form method="post" class="stack">{{hidden_csrf()}}<input type="hidden" name="spec" value="{{wish_spec}}"><input type="hidden" name="item_id" value="{{item.item_id if existing else item.id}}">
 <div>{{item_ref(item.item_id if existing else item.id,item.name or ('#' ~ item.item_id),item.icon or 'inv_misc_questionmark',item.quality or 1)}}</div>
@@ -12,5 +12,5 @@
 <label>{{"Quelle / Empfehlung"|ui}}<input name="source" maxlength="250" value="{{item.source if existing else ''}}"></label><label>{{"Notiz"|ui}}<textarea name="note" maxlength="500">{{item.note if existing else ''}}</textarea></label>
 <div class="actions"><button name="action" value="save">{{action_icon('save' if existing else 'plus')}}<span class="action-label">{{("Speichern" if existing else "Hinzufügen")|ui}}</span></button>{% if existing %}<button name="action" value="delete" class="danger">{{action_icon('trash')}}<span class="action-label">{{"Entfernen"|ui}}</span></button>{% endif %}</div></form>{% endmacro %}
 {% if wish_q %}<h2>{{"Suchergebnisse"|ui}}</h2>{% for item in wish_hits %}<details class="panel"><summary>{{item.name}} · #{{item.id}}</summary>{{wish_form(item)}}</details>{% else %}<p>{{"Keine passenden Items im lokalen Katalog."|ui}}</p>{% endfor %}{% endif %}
-<h2>{{"Meine Wünsche"|ui}}</h2>{% for item in wish_rows %}<details class="panel"><summary>{{item.priority}} · {{item.name or ('#' ~ item.item_id)}} · {{wish_status[item.status]|ui}}</summary>{{wish_form(item,true)}}</details>{% else %}<p>{{"Noch keine Wünsche."|ui}}</p>{% endfor %}
+</div><div class="gw-wishlist-items"><h2>{{"Meine Wünsche"|ui}}</h2>{% for item in wish_rows %}<details class="panel"><summary>{{item.priority}} · {{item.name or ('#' ~ item.item_id)}} · {{wish_status[item.status]|ui}}</summary>{{wish_form(item,true)}}</details>{% else %}<p>{{"Noch keine Wünsche."|ui}}</p>{% endfor %}</div></div>
 </section>

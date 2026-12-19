@@ -1,0 +1,62 @@
+import os
+import unittest
+from unittest.mock import patch
+from pg_fixture import isolated_backend
+from database import PostgreSQLBackend, application_backend, apply_postgres_migrations
+
+
+class ConfigurationTests(unittest.TestCase):
+    def test_application_fails_closed(self):
+        for env in ({}, {"GUILDWATCH_DATABASE_URL": " "},
+                    {"GUILDWATCH_DATABASE_URL_FILE": "/does-not-exist"},
+                    {"GUILDWATCH_DATABASE_URL": "host=ignored", "GUILDWATCH_DATABASE_URL_FILE": "unused"}):
+            with patch.dict(os.environ, env, clear=True), self.assertRaises(RuntimeError):
+                application_backend()
+
+
+@unittest.skipUnless(os.environ.get("GUILDWATCH_TEST_POSTGRES_DSN"), "isolated PostgreSQL service required")
+class PostgreSQLBackendTests(unittest.TestCase):
+    def test_transactions_pool_and_migrations(self):
+        import psycopg
+        from psycopg_pool import PoolTimeout
+        with isolated_backend(migrate=False, max_size=1, timeout=2) as backend:
+            migrations = [(1, ("CREATE TABLE gw_adapter_test (id integer PRIMARY KEY)",))]
+            apply_postgres_migrations(backend, migrations)
+            apply_postgres_migrations(backend, migrations)
+            with backend.connect() as db:
+                db.execute("INSERT INTO gw_adapter_test VALUES (%s)", (1,))
+                with self.assertRaises(PoolTimeout):
+                    with backend.connect():
+                        pass
+            with self.assertRaises(psycopg.IntegrityError):
+                with backend.connect() as db:
+                    db.execute("INSERT INTO gw_adapter_test VALUES (2)")
+                    db.execute("INSERT INTO gw_adapter_test VALUES (1)")
+            with backend.connect() as db:
+                self.assertEqual(db.execute("SELECT id FROM gw_adapter_test").fetchall(), [(1,)])
+            with self.assertRaises(psycopg.Error):
+                apply_postgres_migrations(backend, migrations + [(2, ("CREATE TABLE gw_failed (id integer)", "SELECT invalid_column"))])
+            with backend.connect() as db:
+                self.assertIsNone(db.execute("SELECT to_regclass('gw_failed')").fetchone()[0])
+                self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions").fetchall(), [(1,)])
+
+
+@unittest.skipUnless(os.environ.get("GUILDWATCH_TEST_POSTGRES_DSN"), "isolated PostgreSQL service required")
+class PostgreSQLDashboardTests(unittest.TestCase):
+    def test_dashboard_repository_on_postgres(self):
+        import dashboard_layout
+        with PostgreSQLBackend(os.environ["GUILDWATCH_TEST_POSTGRES_DSN"]) as backend:
+            with backend.connect() as db:
+                db.execute("CREATE TEMP TABLE users (id bigint PRIMARY KEY) ON COMMIT DROP")
+                db.execute("CREATE TEMP TABLE dashboard_calendar (user_id bigint PRIMARY KEY, mode text NOT NULL) ON COMMIT DROP")
+                db.execute("CREATE TEMP TABLE dashboard_layout (user_id bigint PRIMARY KEY REFERENCES users(id), version integer NOT NULL, payload text NOT NULL) ON COMMIT DROP")
+                db.execute("INSERT INTO users VALUES (1),(2)")
+                db.execute("INSERT INTO dashboard_calendar VALUES (1,'off')")
+                first = dashboard_layout.save(db, 1, {"hidden": ["calendar"]})
+                self.assertEqual(dashboard_layout.load(db, 1), first)
+                second = dashboard_layout.save(db, 1, {"hidden": ["gear"]})
+                self.assertEqual(dashboard_layout.load(db, 1), second)
+                self.assertEqual(dashboard_layout.load(db, 2), dashboard_layout.normalize({}))
+                dashboard_layout.reset(db, 1)
+                self.assertEqual(dashboard_layout.load(db, 1), dashboard_layout.normalize({}))
+                self.assertEqual(db.execute("SELECT count(*) FROM dashboard_calendar").fetchone()[0], 0)

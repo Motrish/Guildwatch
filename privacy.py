@@ -1,4 +1,5 @@
 """Account-scoped export and deletion. Call deletion inside a verified write transaction."""
+from database import raid_write_lock, named_rows
 import json
 import time
 
@@ -33,9 +34,10 @@ EXPORT = {
 }
 
 def protected_account(db, user):
-    return bool(user["admin"] or db.execute("SELECT 1 FROM guilds WHERE owner=?", (user["id"],)).fetchone())
+    return bool(user["admin"] or db.execute("SELECT 1 FROM guilds WHERE owner=%s", (user["id"],)).fetchone())
 
 def export_account(db, user):
+    named_rows(db)
     uid = user["id"]
     result = {
         "schema_version": 1, "exported_at": int(time.time()),
@@ -44,18 +46,20 @@ def export_account(db, user):
     }
     for key, (table, columns) in EXPORT.items():
         result[key] = [dict(row) for row in db.execute(
-            f"SELECT {columns} FROM {table} WHERE user_id=?", (uid,))]
+            f"SELECT {columns} FROM {table} WHERE user_id=%s", (uid,))]
     result["owned_guilds"] = [dict(row) for row in db.execute(
-        "SELECT id,realm,name FROM guilds WHERE owner=?", (uid,))]
+        "SELECT id,realm,name FROM guilds WHERE owner=%s", (uid,))]
     result["discord"] = [dict(row) for row in db.execute(
         """SELECT l.discord_id,l.username,l.linked,p.avatar,p.server_id,p.verified
         FROM discord_account_links l LEFT JOIN discord_oauth_profiles p USING(discord_id)
-        WHERE l.subject=?""", (user["subject"],))]
+        WHERE l.subject=%s""", (user["subject"],))]
+    from raid_signup import guest_export
+    result["discord_guest_data"]=[guest_export(db,row["discord_id"]) for row in result["discord"]]
     result["sessions"] = [dict(row) for row in db.execute(
-        "SELECT expires,verified FROM web_sessions WHERE user_id=?", (uid,))]
+        "SELECT expires,verified FROM web_sessions WHERE user_id=%s", (uid,))]
     result["security_activity"] = [
         {"stamp": row["stamp"], "action": row["action"].rsplit(".", 1)[0] if row["action"].startswith("role.assign.") else row["action"], "guild_id": row["guild_id"]}
-        for row in db.execute("SELECT stamp,action,guild_id FROM security_audit WHERE actor=? ORDER BY stamp", (uid,))]
+        for row in db.execute("SELECT stamp,action,guild_id FROM security_audit WHERE actor=%s ORDER BY stamp", (uid,))]
     # Only structured creator provenance is attributable; no other people's roster
     # or unstructured guild descriptions are copied into an account export.
     result["created_events"] = []
@@ -68,11 +72,13 @@ def export_account(db, user):
 
 def remove_event_references(db, uid):
     """Remove only proven native signup rows and explicit creator provenance."""
+    raid_write_lock(db)
+    named_rows(db)
     signups = {}
-    for row in db.execute("SELECT guild_id,event_id,name FROM event_signups WHERE user_id=?", (uid,)):
+    for row in db.execute("SELECT guild_id,event_id,name FROM event_signups WHERE user_id=%s", (uid,)):
         signups.setdefault((row["guild_id"], row["event_id"]), set()).add(row["name"].casefold())
-    for row in db.execute("""SELECT s.realm,s.guild,s.payload,g.id AS gid FROM snapshots s
-            JOIN guilds g ON g.realm=s.realm COLLATE NOCASE AND g.name=s.guild COLLATE NOCASE""").fetchall():
+    match = "translate(g.realm,\'ABCDEFGHIJKLMNOPQRSTUVWXYZ\',\'abcdefghijklmnopqrstuvwxyz\')=translate(s.realm,\'ABCDEFGHIJKLMNOPQRSTUVWXYZ\',\'abcdefghijklmnopqrstuvwxyz\') AND translate(g.name,\'ABCDEFGHIJKLMNOPQRSTUVWXYZ\',\'abcdefghijklmnopqrstuvwxyz\')=translate(s.guild,\'ABCDEFGHIJKLMNOPQRSTUVWXYZ\',\'abcdefghijklmnopqrstuvwxyz\')"
+    for row in db.execute("SELECT s.realm,s.guild,s.payload,g.id AS gid FROM snapshots s JOIN guilds g ON "+match).fetchall():
         data = json.loads(row["payload"])
         changed = False
         for event in data.get("events", []):
@@ -96,27 +102,31 @@ def remove_event_references(db, uid):
                 changed = True
         if changed:
             data["exportedAt"] = int(time.time())
-            db.execute("UPDATE snapshots SET payload=?,exported=? WHERE realm=? AND guild=?",
+            db.execute("UPDATE snapshots SET payload=%s,exported=%s WHERE realm=%s AND guild=%s",
                        (json.dumps(data, ensure_ascii=False), data["exportedAt"], row["realm"], row["guild"]))
 
 def delete_account(db, user):
+    raid_write_lock(db)
+    named_rows(db)
     uid, subject = user["id"], user["subject"]
     if protected_account(db, user):
         abort(409, "Administrators and guild owners require an operator-managed transfer before deletion.")
     remove_event_references(db, uid)
-    sessions = {r[0] for r in db.execute("SELECT digest FROM web_sessions WHERE user_id=?", (uid,))}
-    recovery = {r[0] for r in db.execute("SELECT digest FROM bnet_recovery WHERE user_id=?", (uid,))}
+    sessions = {r[0] for r in db.execute("SELECT digest FROM web_sessions WHERE user_id=%s", (uid,))}
+    recovery = {r[0] for r in db.execute("SELECT digest FROM bnet_recovery WHERE user_id=%s", (uid,))}
     for row in db.execute("SELECT binding,payload FROM bnet_auth_flow").fetchall():
         payload = json.loads(row["payload"])
         if payload.get("session") in sessions or payload.get("token") in recovery:
-            db.execute("DELETE FROM bnet_auth_flow WHERE binding=?", (row["binding"],))
+            db.execute("DELETE FROM bnet_auth_flow WHERE binding=%s", (row["binding"],))
     link = db.execute("""SELECT l.discord_id,p.avatar FROM discord_account_links l
-        LEFT JOIN discord_oauth_profiles p USING(discord_id) WHERE l.subject=?""", (subject,)).fetchone()
+        LEFT JOIN discord_oauth_profiles p USING(discord_id) WHERE l.subject=%s""", (subject,)).fetchone()
     if link:
-        db.execute("DELETE FROM discord_link_codes WHERE discord_id=?", (link["discord_id"],))
-        db.execute("DELETE FROM discord_oauth_profiles WHERE discord_id=?", (link["discord_id"],))
-    db.execute("DELETE FROM discord_oauth_flows WHERE subject=?", (subject,))
-    db.execute("DELETE FROM discord_account_links WHERE subject=?", (subject,))
+        from raid_signup import guest_cleanup
+        guest_cleanup(db,link["discord_id"])
+        db.execute("DELETE FROM discord_link_codes WHERE discord_id=%s", (link["discord_id"],))
+        db.execute("DELETE FROM discord_oauth_profiles WHERE discord_id=%s", (link["discord_id"],))
+    db.execute("DELETE FROM discord_oauth_flows WHERE subject=%s", (subject,))
+    db.execute("DELETE FROM discord_account_links WHERE subject=%s", (subject,))
     # Delete both FK and legacy non-FK account rows, in dependency order.
     for table in ("raid_signup_notes", "event_signups", "members", "personal_feeds", "account_calendars",
                   "character_claims", "archived_character_links", "bnet_claims",
@@ -124,14 +134,14 @@ def delete_account(db, user):
                   "bnet_state", "bnet_main", "bnet_access", "guild_roles",
                   "dashboard_layout", "dashboard_calendar", "user_languages",
                   "bnet_recovery", "web_sessions", "bnet_identity"):
-        db.execute(f"DELETE FROM {table} WHERE user_id=?", (uid,))
+        db.execute(f"DELETE FROM {table} WHERE user_id=%s", (uid,))
     for prefix in ("guild", "join", "personal", "discord-admin", "discord-oauth", "blizzard-config"):
-        db.execute("DELETE FROM attempts WHERE bucket=?", (f"{prefix}:{uid}",))
+        db.execute("DELETE FROM attempts WHERE bucket=%s", (f"{prefix}:{uid}",))
     # Keep a non-identifying security event, not an orphan numeric account ID.
-    db.execute("UPDATE security_audit SET actor=NULL WHERE actor=?", (uid,))
+    db.execute("UPDATE security_audit SET actor=NULL WHERE actor=%s", (uid,))
     for role in ("member", "officer", "raid_leader"):
-        db.execute("UPDATE security_audit SET action=? WHERE action=?",
+        db.execute("UPDATE security_audit SET action=%s WHERE action=%s",
                    ("role.assign."+role, f"role.assign.{role}.{uid}"))
-    db.execute("DELETE FROM users WHERE id=?", (uid,))
+    db.execute("DELETE FROM users WHERE id=%s", (uid,))
     audit(db, None, "account.delete")
     return (link["discord_id"], link["avatar"]) if link and link["avatar"] else None
