@@ -639,14 +639,23 @@ try:
         from datetime import datetime, timezone
         from psycopg.types.json import Jsonb
         with connect() as db:
-            db.execute("INSERT INTO portal_config VALUES ('auctionhouse_settings',%s)",
-                       (json.dumps(dict(ah_settings.DEFAULT,revision=1,enabled=True,news_enabled=True)),))
+            value=dict(ah_settings.DEFAULT,revision=1,enabled=True,news_enabled=True)
+            db.execute("INSERT INTO portal_config VALUES ('auctionhouse_settings',%s)",(json.dumps(value),))
+            previous_blizzard=db.execute("SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
+            db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                       (json.dumps(dict(client="fixture-id",secret="fixture-secret",origin="https://example.invalid")),))
             now=datetime.now(timezone.utc)
             snapshot=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:111',%s,%s,'browser-fixture') RETURNING id",(now,now)).fetchone()[0]
             db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,10000,12000,15000,1)",(snapshot,))
             db.execute("INSERT INTO ah_news(source_key,revision,topic,title,url,published_at,observed_at,body) VALUES ('forum:1','r','forum:1','Browser Bluepost','https://us.forums.blizzard.com/en/wow/t/1/1',%s,%s,'body')",(now,now))
         assert page.goto(origin+"/ah").status==404
         with ah_patch.object(ah_settings,"RUNTIME_READY",True):
+            assert page.goto(origin+"/ah").status==404
+            with connect() as db:
+                ah_context,blocker=ah_settings.activation_context(db)
+                assert blocker is None
+                # Synthetic feature-parity fixture, not a production approval.
+                db.execute("INSERT INTO portal_config VALUES (%s,%s)",(ah_settings.RECEIPT,ah_settings.receipt(value,ah_context)))
             for width in (390,1280,1920):
                 page.set_viewport_size({"width":width,"height":900})
                 for path,compact in (("/dashboard",True),("/ah",False),("/ah/items",False),("/ah/items/13444",False),("/ah/news",False)):
@@ -689,7 +698,9 @@ try:
             page.locator(".dashboard-editor summary").click()
             page.locator('.dashboard-editor button[value=reset]').click()
         with connect() as db:
-            db.execute("DELETE FROM portal_config WHERE name='auctionhouse_settings'")
+            db.execute("DELETE FROM portal_config WHERE name IN ('auctionhouse_settings','auctionhouse_activation_receipt','blizzard_settings')")
+            if previous_blizzard:
+                db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s)",(previous_blizzard[0],))
         assert page.goto(origin+"/ah").status==404
         # Exercise the actual persisted lineup form, drag/swap and mobile select fallback.
         with connect() as db:

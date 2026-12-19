@@ -112,3 +112,31 @@ Antwortdaten und Zugangsdaten werden weiterhin nicht ausgegeben.
 Wiederhole nach technischer Integration die isolierte Blizzard-Probe am
 neuen geprüften Commit. Kein Unlock bei fehlender/verweigerter Media-Antwort;
 CDN-Erreichbarkeit und visuelle Darstellung in isoliertem Staging prüfen.
+
+### Controlled activation preflight (locked)
+
+The admin AH settings display a read-only review of the **saved** configuration,
+current approved site guild, supported market, module switch, Blizzard credential
+syntax/presence and external-worker mode. No provider, database mutation or
+authorization is performed by this review. `RUNTIME_READY=False` remains unchanged;
+no token is issued while locked, and even a crafted activation POST returns 409.
+Core worker health, actual target deployment and fresh market data still require
+operator verification; this preflight is not a live health/market probe.
+
+A separately authorized future release must keep the default disabled and require
+an explicit platform-admin confirmation. The prepared server path binds the
+review to the exact saved revision, guild, realm/market, credential configuration,
+session and a ten-minute expiry. Save any changes while disabled and reload
+before review; activation cannot be combined with settings changes. Initial
+activation requires provider none, empty model/key and news disabled. Optional
+KI/News need a separate release. The receipt is written atomically with the new
+revision, and both worker and cached HTTP scope reject a legacy enabled flag
+without a matching receipt. A receipt detects stale or inconsistent configuration,
+not an attacker with arbitrary DB write access. Deactivation deletes the receipt;
+no history is deleted. After switching credentials or target, disable, save and
+review again. A guild module switch blocks access/jobs while off.
+
+The settings/diagnostic notices reflect actual runtime and receipt state.
+The locked production code path remains unchanged; only synthetic tests patch
+readiness and create fixture receipts when testing feature parity. No real
+activation, deployment, external API or paid calls in this change.

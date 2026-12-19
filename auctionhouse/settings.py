@@ -1,11 +1,16 @@
 """Administrative AH settings; no network on reads/saves, no activation yet."""
 import json
+import hashlib
+import hmac
+import time
 from .config import Settings
 
 # Only the source project's documented market is currently supported. Never infer
 # another house ID from the faction or region. Live index verification follows.
 MARKETS = {"Forever:EU:PvE:Alliance": ("eu", 2, 111, "alliance")}
 NAME = "auctionhouse_settings"
+RECEIPT = "auctionhouse_activation_receipt"
+PREFLIGHT_TTL = 600
 DEFAULT = dict(revision=0, enabled=False, provider="none", model="", ai_key="", poll_minutes=15,
                ai_minutes=30, news_minutes=15, ai_daily_limit=120, news_enabled=False)
 RUNTIME_READY = False
@@ -44,14 +49,14 @@ def public(value,realm,blizzard_ready):
             "supported":bool(market), "runtime_ready":RUNTIME_READY}
 
 
-def update(previous,submitted):
+def update(previous,submitted,*,reviewed=False):
     """Prepare a validated write; blank key retains only the same provider's key."""
     if submitted.get("revision")!=str(previous["revision"]):
         raise Conflict("AH configuration changed")
     enabled=submitted.get("enabled","0")
     if enabled not in ("0","","1"):
         raise ValueError("Invalid activation flag")
-    if enabled=="1" and not RUNTIME_READY:
+    if enabled=="1" and (not RUNTIME_READY or not reviewed):
         raise Conflict("AH activation is locked")
     provider=submitted.get("provider","")
     clear=submitted.get("clear_key")=="1"
@@ -79,10 +84,121 @@ class Conflict(ValueError):
     pass
 
 
-def save(db,submitted):
+def _digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
+def activation_context(db):
+    """Same approved site, exact market and valid credential syntax; no network."""
+    from blizzard_config import settings as blizzard_settings
+    row=db.execute("""SELECT g.id,g.realm FROM guilds g
+        JOIN portal_config p ON p.name='site_guild' AND p.value=g.id
+        WHERE g.approved=1""").fetchone()
+    if not row:
+        return None,"site"
+    guild,realm=row
+    if realm not in MARKETS:
+        return None,"market"
+    if db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='auctionhouse'",(guild,)).fetchone():
+        return None,"module"
+    try:
+        cfg=blizzard_settings(db)
+        client,secret=cfg["client"],cfg["secret"]
+        if (not isinstance(client,str) or not 1<=len(client)<=256 or ":" in client
+                or not isinstance(secret,str) or not 1<=len(secret)<=512
+                or any(not 33<=ord(c)<=126 for c in client+secret)):
+            return None,"blizzard"
+    except (ValueError,TypeError,KeyError):
+        return None,"blizzard"
+    # Never project this context or its credential binding to a client.
+    return dict(guild=guild,realm=realm,market=list(MARKETS[realm]),
+                credentials=_digest([client,secret])),None
+
+
+def receipt(value,context):
+    """Persist only a digest of the exact authorized revision and target."""
+    return _digest({"version":1,"value":value,"context":context})
+
+
+def active_config(db):
+    """Fail closed on legacy enabled flags, invalid settings or changed context."""
+    if not RUNTIME_READY:
+        return None
+    try:
+        value=load(db)
+        if not value["enabled"]:
+            return None
+        context,blocker=activation_context(db)
+        if blocker:
+            return None
+        row=db.execute("SELECT value FROM portal_config WHERE name=%s",(RECEIPT,)).fetchone()
+        if not row or not isinstance(row[0],str) or not hmac.compare_digest(row[0],receipt(value,context)):
+            return None
+        return value,context
+    except (ValueError,TypeError,KeyError):
+        return None
+
+
+def _basis(value):
+    return value["provider"]=="none" and not value["ai_key"] and not value["model"] and not value["news_enabled"]
+
+
+def _review_token(value,context,sid,secret,stamp):
+    key=secret.encode() if isinstance(secret,str) else secret
+    payload=json.dumps(["ah-preflight-v1",sid,stamp,receipt(value,context)],separators=(",",":")).encode()
+    return str(stamp)+"."+hmac.new(key,payload,hashlib.sha256).hexdigest()
+
+
+def preflight(db,sid,secret,*,external_worker,now=None):
+    """Read-only review of the saved settings and current target, not authorization."""
+    value=load(db)
+    context,blocker=activation_context(db)
+    blockers=[]
+    if not RUNTIME_READY: blockers.append("locked")
+    if blocker: blockers.append(blocker)
+    if not external_worker: blockers.append("worker")
+    if value["enabled"]: blockers.append("enabled")
+    if not _basis(value): blockers.append("options")
+    token=""
+    if not blockers and sid and secret:
+        token=_review_token(value,context,sid,secret,int(time.time() if now is None else now))
+    return dict(revision=value["revision"],blockers=blockers,token=token,
+                active=bool(active_config(db)),activation_authorized=False)
+
+
+def _verify_review(value,context,token,sid,secret,now):
+    if not token or not sid or not secret or len(token)>100:
+        return False
+    try:
+        stamp=int(token.split(".",1)[0])
+        return (0<=now-stamp<=PREFLIGHT_TTL and
+                hmac.compare_digest(token,_review_token(value,context,sid,secret,stamp)))
+    except (ValueError,TypeError):
+        return False
+
+
+def save(db,submitted,*,sid=None,secret=None,external_worker=False,now=None):
     # Caller holds Guildwatch's transactional write lock and has revalidated
-    # platform-admin authorization. No standalone credential files or DB access.
-    value=update(load(db),submitted)
+    # platform-admin authorization. Read-only preflight never writes a receipt.
+    previous=load(db)
+    enabling=submitted.get("enabled")=="1"
+    if enabling and not RUNTIME_READY:
+        raise Conflict("AH activation is locked")
+    value=update(previous,submitted,reviewed=enabling)
+    if enabling:
+        context,blocker=activation_context(db)
+        # Review only saved settings. A changed form must first be saved disabled,
+        # then freshly reviewed. Optional services require a separate release.
+        if (previous["enabled"] or blocker or not external_worker or not _basis(value)
+                or any(value[k]!=previous[k] for k in DEFAULT if k not in {"revision","enabled"})
+                or submitted.get("confirm_activation")!="auctionhouse"
+                or not _verify_review(previous,context,submitted.get("preflight_token"),sid,secret,
+                                      int(time.time() if now is None else now))):
+            raise Conflict("AH preflight missing, stale or not eligible")
+        db.execute("INSERT INTO portal_config(name,value) VALUES (%s,%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                   (RECEIPT,receipt(value,context)))
+    else:
+        db.execute("DELETE FROM portal_config WHERE name=%s",(RECEIPT,))
     db.execute("INSERT INTO portal_config(name,value) VALUES (%s,%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
                (NAME,json.dumps(value,separators=(",",":"))))
     return value["revision"]
@@ -92,6 +208,7 @@ def diagnostics(db,realm,blizzard_ready):
     """Safe projection; report actual cached values, never credentials."""
     value=load(db)
     result=public(value,realm,blizzard_ready)
+    result["active"]=bool(active_config(db))
     market=result["market"]
     result.update(snapshot_count=0,last_snapshot=0,source_at=0,blueposts=0,events=0,pending=0,ai_used=0,tasks=[],worker_jobs=[])
     if market:

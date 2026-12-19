@@ -31,9 +31,10 @@ def rows(conn):
 def config(conn, realm, locale):
     if not settings.RUNTIME_READY or realm not in settings.MARKETS:
         return None
-    value = settings.load(conn)
-    if not value["enabled"]:
+    active = settings.active_config(conn)
+    if active is None or active[1]["realm"] != realm:
         return None
+    value, _ = active
     return Settings(lambda: None, *settings.MARKETS[realm], item_locale=locale,
                     **{k: value[k] for k in settings.DEFAULT if k not in {"revision", "enabled"}})
 
