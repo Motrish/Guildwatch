@@ -1,0 +1,67 @@
+name: AH isolated staging QA (229)
+on:
+  push:
+    branches: ['qa/229-ah-staging-e521be9']
+permissions:
+  contents: read
+jobs:
+  staging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: guildwatch_test
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: guildwatch_test
+        ports: ["5432/tcp"]
+        options: >-
+          --health-cmd "pg_isready -U guildwatch_test -d guildwatch_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Verify unchanged application and install fixture dependencies
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD^)" = e521be99434616475a969120892fb874b654172f
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/ah-staging-229.yml
+          pip install -r requirements.txt -r requirements-cache.txt playwright
+          python -m playwright install --with-deps chromium
+      - name: Stage real public catalogue icons and run isolated browser fixture
+        env:
+          GUILDWATCH_TEST_POSTGRES_DSN: postgresql://guildwatch_test:fixture-only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/guildwatch_test
+          GUILDWATCH_VISUAL_ARTIFACTS: ${{ runner.temp }}/guildwatch-ah-staging
+        run: |
+          set -eu
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("tests/browser_mobile.py")
+          s=p.read_text()
+          def insert_before(anchor,addition):
+              global s
+              assert s.count(anchor)==1, anchor
+              s=s.replace(anchor,addition+anchor)
+          insert_before("        with ah_patch.object(ah_settings,\"RUNTIME_READY\",True):\n","        # Ephemeral test-only extension; never deployed or merged.\n        assert app.testing and not ah_settings.RUNTIME_READY and not ah_settings.DEFAULT[\"enabled\"]\n        from local_assets import fetch_image\n        from io import BytesIO\n        stage_dir=Path(visual_dir)\n        real_assets={}\n        sources={}\n        for ident in load_catalog():\n            url=forever_icon_url(ident)\n            if url:\n                sources.setdefault(url,[]).append(ident)\n        assert len(sources)<=100\n        records=[]\n        # No credentials, one request per pinned public texture, no retry.\n        sample=forever_icon_url(13444)\n        consecutive=0\n        for url,ids in sorted(sources.items(),key=lambda entry: (entry[0]!=sample,entry[0])):\n            dest=cache_dir()/(hashlib.sha256(url.encode()).hexdigest()+\".png\")\n            dest.unlink(missing_ok=True)\n            entry={\"item_ids\":ids}\n            if consecutive>=3:\n                entry[\"status\"]=\"not_attempted_after_three_consecutive_errors\"\n            else:\n                try:\n                    raw=fetch_image(url)\n                    with Image.open(BytesIO(raw)) as raster:\n                        entry[\"dimensions\"]=list(raster.size)\n                    entry.update(status=\"raster\",sha256=hashlib.sha256(raw).hexdigest())\n                    dest.write_bytes(raw)\n                    real_assets[url]=raw\n                    consecutive=0\n                except (OSError,ValueError) as exc:\n                    entry.update(status=\"unavailable\",http_status=getattr(exc,\"code\",None),error_type=type(exc).__name__)\n                    consecutive+=1\n                time.sleep(0.25)\n            records.append(entry)\n        report={\"base_commit\":\"e521be99434616475a969120892fb874b654172f\",\"activation_authorized\":False,\"catalogue_count\":len(sources),\"raster_count\":len(real_assets),\"entries\":records}\n        (stage_dir/\"ah-media.json\").write_text(json.dumps(report,indent=2))\n        print(\"AH_REAL_RASTERS\",len(real_assets),\"OF\",len(sources),flush=True)\n        assert sample in real_assets, \"Sample real CDN raster unavailable\"\n        with connect() as db:\n            for locale in (\"de_DE\",\"en_GB\"):\n                db.execute(\"INSERT INTO ah_item_visual_metadata(region,locale,item_id,icon_url,tooltip,last_attempt) VALUES ('eu',%s,13444,NULL,%s,now())\",(locale,Jsonb({\"quality\":\"Fixture\",\"lines\":[\"AH staging tooltip fixture\"]})))\n")
+          insert_before("                    if path in (\"/dashboard\",\"/ah\",\"/ah/items/13444\"):\n","                    if path in (\"/dashboard\",\"/ah\",\"/ah/items\",\"/ah/items/13444\"):\n                        icon=page.locator('a.ah-item[data-wow-item=\"13444\"] img:visible').first\n                        icon.scroll_into_view_if_needed()\n                        icon.wait_for(state=\"visible\")\n                        page.wait_for_function(\"(e)=>e.complete && e.naturalWidth>0\",arg=icon.element_handle())\n                        source=icon.get_attribute(\"src\")\n                        assert source.startswith(\"/assets/local/\"),source\n                        response=page.request.get(origin+source)\n                        assert response.ok and response.headers.get(\"x-guildwatch-asset\")!=\"fallback\"\n                        assert response.body()==real_assets[sample],path\n                        assert page.evaluate(\"performance.getEntriesByType('resource').every(r=>!/^https?:/.test(r.name)||r.name.startsWith(location.origin+'/'))\"),path\n                    if path==\"/ah/items/13444\":\n                        assert \"AH staging tooltip fixture\" in page.locator(\"body\").inner_text()\n                    if visual_dir and path in (\"/ah/items\",\"/ah/news\"):\n                        page.screenshot(path=str(stage_dir/f\"ah-{path.replace('/','-')}-{width}.png\"),full_page=True,animations=\"disabled\")\n")
+          insert_before("            page.goto(origin+\"/dashboard\")\n            page.locator(\".dashboard-editor summary\").click()\n            page.locator('[data-widget-id=\"ah_prices\"] input[name=visible]').uncheck()\n","            sample_file=cache_dir()/(hashlib.sha256(sample.encode()).hexdigest()+\".png\")\n            sample_file.unlink()\n            from local_assets import named_icon_sources\n            named_alt=named_icon_sources(sample.rsplit(\"/\",1)[1][:-4])[-1]\n            (cache_dir()/(hashlib.sha256(named_alt.encode()).hexdigest()+\".png\")).unlink(missing_ok=True)\n            # Browser cache must not mask outage; use a new context.\n            outage=browser.new_context(viewport={\"width\":390,\"height\":900})\n            browser_login(outage)\n            outage_page=outage.new_page()\n            try:\n                assert outage_page.goto(origin+\"/ah/items/13444\").ok\n                icon=outage_page.locator('a.ah-item[data-wow-item=\"13444\"] img:visible').first\n                icon.scroll_into_view_if_needed()\n                response=outage_page.request.get(origin+icon.get_attribute(\"src\"))\n                assert response.ok and response.headers.get(\"x-guildwatch-asset\")==\"fallback\"\n                outage_page.screenshot(path=str(stage_dir/\"ah-fallback-390.png\"),full_page=True,animations=\"disabled\")\n            finally:\n                outage.close()\n                sample_file.write_bytes(real_assets[sample])\n            with connect() as db:\n                db.execute(\"UPDATE ah_snapshots SET source_at=now()-interval '3 hours' WHERE id=%s\",(snapshot,))\n            assert page.goto(origin+\"/ah\").ok\n            assert page.locator(\".notice\").filter(has_text=__import__(\"re\").compile(r\"Keine aktuellen Kaufsignale|No current buy signals\",__import__(\"re\").I)).count()>=1\n            assert page.locator('[data-signal=\"buy\"]').count()==0\n            page.screenshot(path=str(stage_dir/\"ah-stale-1920.png\"),full_page=True,animations=\"disabled\")\n            with connect() as db:\n                db.execute(\"DELETE FROM ah_snapshots WHERE id=%s\",(snapshot,))\n            assert page.goto(origin+\"/ah\").ok\n            assert page.locator(\".ah-freshness\").filter(has_text=__import__(\"re\").compile(r\"Noch keine AH-Daten|No AH data\",__import__(\"re\").I)).count()==1\n            page.screenshot(path=str(stage_dir/\"ah-empty-1920.png\"),full_page=True,animations=\"disabled\")\n            print(\"AH_ISOLATED_STAGE_BROWSER_MATRIX_AND_OUTAGE_PASS\",flush=True)\n")
+          compile(s,str(p),"exec")
+          p.write_text(s)
+          PY
+          python tests/postgres_application.py --browser
+      - name: Upload AH staging evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ah-staging-229
+          path: |
+            ${{ runner.temp }}/guildwatch-ah-staging/ah-*.png
+            ${{ runner.temp }}/guildwatch-ah-staging/ah-media.json
+          retention-days: 7
+          if-no-files-found: warn
