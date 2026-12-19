@@ -1,0 +1,685 @@
+{
+  "version": "2026-12-18.3",
+  "items": [
+    {
+      "id": 8846,
+      "name": "Gromsblood",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Gromsblut"
+    },
+    {
+      "id": 13422,
+      "name": "Stonescale Eel",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Steinschuppenaal"
+    },
+    {
+      "id": 13423,
+      "name": "Stonescale Oil",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Steinschuppenöl"
+    },
+    {
+      "id": 13468,
+      "name": "Black Lotus",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Schwarzer Lotus"
+    },
+    {
+      "id": 13463,
+      "name": "Dreamfoil",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Traumblatt"
+    },
+    {
+      "id": 13467,
+      "name": "Icecap",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Eiskappe"
+    },
+    {
+      "id": 13465,
+      "name": "Mountain Silversage",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Bergsilbersalbei"
+    },
+    {
+      "id": 8839,
+      "name": "Blindweed",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Blindkraut"
+    },
+    {
+      "id": 8836,
+      "name": "Arthas' Tears",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Arthas' Tränen"
+    },
+    {
+      "id": 13464,
+      "name": "Golden Sansam",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Goldener Sansam"
+    },
+    {
+      "id": 8838,
+      "name": "Sungrass",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Sonnengras"
+    },
+    {
+      "id": 8845,
+      "name": "Ghost Mushroom",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Geisterpilz"
+    },
+    {
+      "id": 8831,
+      "name": "Purple Lotus",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Lila Lotus"
+    },
+    {
+      "id": 3819,
+      "name": "Wintersbite",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Winterbiss"
+    },
+    {
+      "id": 13466,
+      "name": "Plaguebloom",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Pestblüte"
+    },
+    {
+      "id": 8925,
+      "name": "Crystal Vial",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Kristallphiole"
+    },
+    {
+      "id": 3372,
+      "name": "Leaded Vial",
+      "category": "Materials",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "community ingredient name; ID bootstrap, live API validation pending",
+      "name_de": "Verbleite Phiole"
+    },
+    {
+      "id": 13510,
+      "name": "Flask of the Titans",
+      "category": "Flasks",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Fläschchen der Titanen"
+    },
+    {
+      "id": 13511,
+      "name": "Flask of Distilled Wisdom",
+      "category": "Flasks",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Fläschchen mit destillierter Weisheit"
+    },
+    {
+      "id": 13512,
+      "name": "Flask of Supreme Power",
+      "category": "Flasks",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Fläschchen der obersten Macht"
+    },
+    {
+      "id": 13513,
+      "name": "Flask of Chromatic Resistance",
+      "category": "Flasks",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Fläschchen mit chromatischem Widerstand"
+    },
+    {
+      "id": 250341,
+      "name": "Greater Mageblood Elixir",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Großes Magierblutelixier"
+    },
+    {
+      "id": 250329,
+      "name": "Elixir of the Phalanx",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Elixier der Phalanx"
+    },
+    {
+      "id": 250350,
+      "name": "Elixir of Ferocity",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Elixier der Wildheit"
+    },
+    {
+      "id": 250328,
+      "name": "Elixir of Cunning",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Elixier der Verschlagenheit"
+    },
+    {
+      "id": 250351,
+      "name": "Elixir of the Grizzly",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Elixier des Grizzlys"
+    },
+    {
+      "id": 250348,
+      "name": "Elixir of the Whale",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Elixier des Wals"
+    },
+    {
+      "id": 250338,
+      "name": "Elixir of Sages",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Elixier der Weisen"
+    },
+    {
+      "id": 250337,
+      "name": "Elixir of the Owl",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Elixier der Eule"
+    },
+    {
+      "id": 9264,
+      "name": "Elixir of Shadow Power",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Elixier der Schattenmacht"
+    },
+    {
+      "id": 13454,
+      "name": "Greater Arcane Elixir",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Großes Arkanelixier"
+    },
+    {
+      "id": 250343,
+      "name": "Elixir of Nature Power",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Elixier der Naturmacht"
+    },
+    {
+      "id": 250336,
+      "name": "Elixir of Wicked Regeneration",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Elixier der unheilvollen Regeneration"
+    },
+    {
+      "id": 250347,
+      "name": "Elixir of Greater Spirit",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Elixier der erhöhten Willenskraft"
+    },
+    {
+      "id": 250333,
+      "name": "Greater Cleric's Elixir",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Großes Klerikerelixier"
+    },
+    {
+      "id": 250335,
+      "name": "Elixir of Greater Fortitude",
+      "category": "Elixirs",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Elixier der erhöhten Seelenstärke"
+    },
+    {
+      "id": 246948,
+      "name": "Distilled Firewater",
+      "category": "Potions",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Destilliertes Feuerwasser"
+    },
+    {
+      "id": 13444,
+      "name": "Major Mana Potion",
+      "category": "Potions",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Erheblicher Manatrank"
+    },
+    {
+      "id": 13443,
+      "name": "Superior Mana Potion",
+      "category": "Potions",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Überragender Manatrank"
+    },
+    {
+      "id": 13442,
+      "name": "Mighty Rage Potion",
+      "category": "Potions",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Mächtiger Wuttrank"
+    },
+    {
+      "id": 250949,
+      "name": "Major Mender's Potion",
+      "category": "Potions",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Erheblicher Heilkundetrank"
+    },
+    {
+      "id": 250943,
+      "name": "Major Frenzy Potion",
+      "category": "Potions",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Erheblicher Rasereitrank"
+    },
+    {
+      "id": 250937,
+      "name": "Major Spellblasting Potion",
+      "category": "Potions",
+      "source": "https://wowfwiki.com/wiki/Raid_consumables",
+      "verification": "Forever community recipe record, 2026-12-11 hotfix; live validation pending",
+      "name_de": "Erheblicher Zaubermachttrank"
+    },
+    {
+      "id": 13446,
+      "name": "Major Healing Potion",
+      "category": "Potions",
+      "source": "https://www.wowhead.com/forever/item=13446",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Erheblicher Heiltrank"
+    },
+    {
+      "id": 13457,
+      "name": "Greater Fire Protection Potion",
+      "category": "Potions",
+      "source": "https://www.wowhead.com/forever/item=13457",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Großer Feuerschutztrank"
+    },
+    {
+      "id": 13458,
+      "name": "Greater Nature Protection Potion",
+      "category": "Potions",
+      "source": "https://www.wowhead.com/forever/item=13458",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Großer Naturschutztrank"
+    },
+    {
+      "id": 13459,
+      "name": "Greater Shadow Protection Potion",
+      "category": "Potions",
+      "source": "https://www.wowhead.com/forever/item=13459",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Großer Schattenschutztrank"
+    },
+    {
+      "id": 13456,
+      "name": "Greater Frost Protection Potion",
+      "category": "Potions",
+      "source": "https://www.wowhead.com/forever/item=13456",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Großer Frostschutztrank"
+    },
+    {
+      "id": 13461,
+      "name": "Greater Arcane Protection Potion",
+      "category": "Potions",
+      "source": "https://www.wowhead.com/forever/item=13461",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Großer Arkanschutztrank"
+    },
+    {
+      "id": 12404,
+      "name": "Dense Sharpening Stone",
+      "category": "Weapon buffs",
+      "source": "https://www.wowhead.com/forever/item=12404",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Verdichteter Wetzstein"
+    },
+    {
+      "id": 20749,
+      "name": "Brilliant Wizard Oil",
+      "category": "Weapon buffs",
+      "source": "https://www.wowhead.com/forever/item=20749",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Hervorragendes Zauberöl"
+    },
+    {
+      "id": 20748,
+      "name": "Brilliant Mana Oil",
+      "category": "Weapon buffs",
+      "source": "https://www.wowhead.com/forever/item=20748",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Hervorragendes Manaöl"
+    },
+    {
+      "id": 20520,
+      "name": "Dark Rune",
+      "category": "Other",
+      "source": "https://www.wowhead.com/forever/item=20520",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Dunkelrune"
+    },
+    {
+      "id": 12820,
+      "name": "Winterfall Firewater",
+      "category": "Other",
+      "source": "https://www.wowhead.com/forever/item=12820",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Feuerwasser der Winterfelle"
+    },
+    {
+      "id": 13928,
+      "name": "Grilled Squid",
+      "category": "Food",
+      "source": "https://www.wowhead.com/forever/item=13928",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Gegrillter Kalmar"
+    },
+    {
+      "id": 13931,
+      "name": "Nightfin Soup",
+      "category": "Food",
+      "source": "https://www.wowhead.com/forever/item=13931",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Nachtflossensuppe"
+    },
+    {
+      "id": 18254,
+      "name": "Runn Tum Tuber Surprise",
+      "category": "Food",
+      "source": "https://www.wowhead.com/forever/item=18254",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Runn Tum Knolle Überraschung"
+    },
+    {
+      "id": 12460,
+      "name": "Juju Might",
+      "category": "Other",
+      "source": "https://www.wowhead.com/forever/item=12460",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Juju-Macht"
+    },
+    {
+      "id": 12451,
+      "name": "Juju Power",
+      "category": "Other",
+      "source": "https://www.wowhead.com/forever/item=12451",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Juju-Kraft"
+    },
+    {
+      "id": 14344,
+      "name": "Large Brilliant Shard",
+      "category": "Enchanting",
+      "source": "https://www.wowhead.com/forever/item=14344",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Großer glänzender Splitter"
+    },
+    {
+      "id": 16203,
+      "name": "Greater Eternal Essence",
+      "category": "Enchanting",
+      "source": "https://www.wowhead.com/forever/item=16203",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Große ewige Essenz"
+    },
+    {
+      "id": 16204,
+      "name": "Illusion Dust",
+      "category": "Enchanting",
+      "source": "https://www.wowhead.com/forever/item=16204",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Illusionsstaub"
+    },
+    {
+      "id": 12808,
+      "name": "Essence of Undeath",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=12808",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Essenz des Untodes"
+    },
+    {
+      "id": 7078,
+      "name": "Essence of Fire",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=7078",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Essenz des Feuers"
+    },
+    {
+      "id": 7080,
+      "name": "Essence of Water",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=7080",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Essenz des Wassers"
+    },
+    {
+      "id": 7082,
+      "name": "Essence of Air",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=7082",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Essenz der Luft"
+    },
+    {
+      "id": 7068,
+      "name": "Elemental Fire",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=7068",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Elementarfeuer"
+    },
+    {
+      "id": 7067,
+      "name": "Elemental Earth",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=7067",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Elementarerde"
+    },
+    {
+      "id": 7069,
+      "name": "Elemental Air",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=7069",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Elementarluft"
+    },
+    {
+      "id": 7070,
+      "name": "Elemental Water",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=7070",
+      "verification": "provisional classic ID; verify against live Forever data",
+      "name_de": "Elementarwasser"
+    },
+    {
+      "id": 159,
+      "name": "Refreshing Spring Water",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=159",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Erfrischendes Quellwasser"
+    },
+    {
+      "id": 3369,
+      "name": "Grave Moss",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=3369",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Grabmoos"
+    },
+    {
+      "id": 3713,
+      "name": "Soothing Spices",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=3713",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Feine Gewürze"
+    },
+    {
+      "id": 3818,
+      "name": "Fadeleaf",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=3818",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Blassblatt"
+    },
+    {
+      "id": 3824,
+      "name": "Shadow Oil",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=3824",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Schattenöl"
+    },
+    {
+      "id": 4625,
+      "name": "Firebloom",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=4625",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Feuerblüte"
+    },
+    {
+      "id": 7076,
+      "name": "Essence of Earth",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=7076",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Essenz der Erde"
+    },
+    {
+      "id": 7077,
+      "name": "Heart of Fire",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=7077",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Herz des Feuers"
+    },
+    {
+      "id": 11176,
+      "name": "Dream Dust",
+      "category": "Enchanting",
+      "source": "https://www.wowhead.com/forever/item=11176",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Traumstaub"
+    },
+    {
+      "id": 12365,
+      "name": "Dense Stone",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=12365",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Verdichteter Stein"
+    },
+    {
+      "id": 12803,
+      "name": "Living Essence",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=12803",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Essenz des Lebens"
+    },
+    {
+      "id": 13755,
+      "name": "Raw Winter Squid",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=13755",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Roher Winterkalmar"
+    },
+    {
+      "id": 13759,
+      "name": "Raw Nightfin Snapper",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=13759",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Roher Nachtflossenschnapper"
+    },
+    {
+      "id": 18255,
+      "name": "Runn Tum Tuber",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=18255",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Runn Tum Knolle"
+    },
+    {
+      "id": 18256,
+      "name": "Imbued Vial",
+      "category": "Materials",
+      "source": "https://www.wowhead.com/forever/item=18256",
+      "verification": "Forever tooltip dataEnv=16; direct recipe reagent",
+      "name_de": "Magieerfüllte Phiole"
+    }
+  ]
+}

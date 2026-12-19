@@ -32,13 +32,7 @@ elif [[ "$1" == compose ]]; then
   shift 3
   case "$1" in
     ps) if [[ "${@: -1}" == guildwatch || "${@: -1}" == worker || "${BOT:-0}" == 1 ]]; then echo "${@: -1}"; fi;;
-    exec) if [[ "$*" == *pg_dump* ]]; then
-      if [[ "${BACKUP_FAIL:-0}" == 1 ]]; then exit 1; fi
-      printf 'PGDMP fixture'
-    elif [[ "$*" == *pg_restore* ]]; then
-      cat >/dev/null
-      if [[ "${RESTORE_FAIL:-0}" == 1 ]]; then exit 1; fi
-    fi;;
+    exec) if [[ "$*" == *pg_dump* || "$*" == *pg_restore* ]]; then exit 99; fi;;
     build) if [[ "${BUILD_FAIL:-0}" == 1 ]]; then exit 1; fi;;
     up) ;;
     *) exit 98;;
@@ -96,12 +90,26 @@ class HostUpdaterTests(unittest.TestCase):
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertNotIn("docker ",self.log.read_text())
         self.assertEqual(self.head.read_text().strip(),OLD)
-    def test_success_and_backup(self):
+    def test_fresh_update_creates_no_archives(self):
         r=self.run_update(BOT="1")
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertEqual(self.head.read_text().strip(),NEW)
-        self.assertEqual(len(list((self.state/"backups").glob("guildwatch-*.dump"))),1)
+        self.assertFalse((self.state/"backups").exists())
+        self.assertNotIn("pg_dump",self.log.read_text())
         self.assertIn("build guildwatch worker discord-bot",self.log.read_text())
+    def test_upgrade_preserves_legacy_archives(self):
+        legacy=self.state/"backups"
+        legacy.mkdir()
+        archive=legacy/"guildwatch-20240101T000000Z-abcdefgh.dump"
+        archive.write_bytes(b"existing archive")
+        os.utime(archive,(1,1))
+        result=self.run_update()
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(archive.read_bytes(),b"existing archive")
+        self.assertEqual(archive.stat().st_mtime,1)
+        self.assertNotIn("pg_dump",self.log.read_text())
+        self.assertNotIn("pg_restore",self.log.read_text())
+
     def test_failed_build_restores_checkout(self):
         r=self.run_update(BUILD_FAIL="1")
         self.assertNotEqual(r.returncode,0)
@@ -112,19 +120,6 @@ class HostUpdaterTests(unittest.TestCase):
         r=self.run_update()
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertNotIn("docker ",self.log.read_text())
-    def test_backup_failure_prevents_update(self):
-        r=self.run_update(BACKUP_FAIL="1")
-        self.assertNotEqual(r.returncode,0)
-        self.assertEqual(self.head.read_text().strip(),OLD)
-        self.assertNotIn(" build ",self.log.read_text())
-
-    def test_unreadable_dump_prevents_update(self):
-        result = self.run_update(RESTORE_FAIL="1")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.head.read_text().strip(), OLD)
-        self.assertFalse(list((self.state / "backups").iterdir()))
-        self.assertNotIn(" build ", self.log.read_text())
-
     def test_missing_signature(self):
         r=self.run_update(SIGNATURE_MISSING="1")
         self.assertEqual(r.returncode,0,r.stderr)

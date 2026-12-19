@@ -3,6 +3,7 @@ import secrets
 from database import table_exists
 
 JOBS = frozenset(("armory", "raid-series", "items", "recipes", "quests"))
+AH_JOBS = frozenset(("ah-capture", "ah-market", "ah-news", "ah-classify", "ah-checks", "ah-item", "ah-localize", "ah-visuals"))
 
 
 def clock(db, now=None):
@@ -11,8 +12,9 @@ def clock(db, now=None):
     return db.execute("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint").fetchone()[0]
 
 
-def check(name, seconds):
-    if name not in JOBS or type(seconds) is not int or not 1 <= seconds <= 3600:
+def check(name, seconds, *, interval=False):
+    maximum = 86400 if interval and name in AH_JOBS else 3600
+    if name not in JOBS | AH_JOBS or type(seconds) is not int or not 1 <= seconds <= maximum:
         raise ValueError("Invalid worker job or interval")
 
 
@@ -43,7 +45,7 @@ def renew(db, name, token, ttl=90, now=None):
 
 
 def finish(db, name, token, success, interval=20, now=None):
-    check(name, interval)
+    check(name, interval, interval=True)
     if not token:
         return False
     stamp = clock(db, now)

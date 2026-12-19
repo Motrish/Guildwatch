@@ -55,3 +55,46 @@ controlled instance. No credentials or private character identifiers are used.
 The local review environment could not resolve the public hosts; this is not
 evidence of upstream downtime. Keep #215 open until real-provider and application
 delivery evidence is complete. No security allowlist expansion.
+
+## External HTTP audit — 2026-12-16
+Read-only GitHub Actions job 153591639635, run 49845889286, audit branch
+`audit/live-wow-assets-20261216`; production source commit 34a9e14.
+249 requests: Wowhead 121/121 JPEG (93 named textures, 27 talent backgrounds,
+1 questionmark control); Blizzard /forever/icons/56 0/93 (HTTP 403 on this
+runner); Forever fixed PNG 2/2; Discord role PNG 4/4; Umbral Market 28/28
+JSON (including the 32,474-row auction item catalog, 26 tooltip calls and
+recipe catalog); quest catalog JSON 1/1. All 93 named images decoded and
+none matched the exact RGB questionmark control. This is a reachability and
+raster test, not a byte-for-byte comparison against the live game client.
+38 of 39 tracker items had a publicly available raster; Hexxed Cloth
+(266143) had malformed icon metadata. Verified its actual linked PNG
+https://assets.wow-forever.gg/icons/5931420.png via
+https://wow-forever.gg/db/items/266143-hexxed-cloth/.
+Commune (1279507) has the exact linked PNG
+https://assets.wow-forever.gg/icons/1408837.png from
+https://wow-forever.gg/db/spells/1279507-commune/.
+The two new fixed URLs are explicit, not a domain-wide allowlist. The
+audited 35 valid tracker item names now provide cold-cache fallback even
+when quest items are absent from the auction catalog. Regression checks
+all 42 distinct signed tracker item/spell routes with no Blizzard media
+or cached catalog data. No production host access, authenticated
+Blizzard credentials, or live character/account image verification.
+
+## Follow-up evidence review — 2026-12-16
+Audit #3 (run 49880004045, head dd2fe05) was downloaded and parsed: 123
+raster responses and 93 HTTP 403 responses; 40 metadata responses (catalog
+plus 39 tracker items). All 35 nonempty tooltip icon names match the exact
+curated item mapping; four blank names require fixed references. Only the
+questionmark control matched its decoded pixel hash. This does not establish
+byte-for-byte or semantic identity against the game client. Incendius' Fury
+266139 was independently cross-checked against the item page's linked
+https://assets.wow-forever.gg/icons/132093.png and Wowhead's named texture
+ability_creature_cursed_01.jpg; the images show the same artwork. Hexxed
+Cloth and Commune fixed references were also visually checked via their
+linked public item/spell pages. The public report now covers the exact 42
+tracker media references, reports metadata drift, rejects a questionmark
+match as availability evidence, probes the public recipe and quest catalogs,
+Discord role icons at both configured sizes, and samples regional Blizzard
+icon paths. The report remains non-gating for provider availability and
+never claims semantic identity. Authenticated Blizzard and live application
+QA remain separate. Both rank activation locks are outside this change.

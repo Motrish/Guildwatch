@@ -4,7 +4,7 @@ import json, time, re, hmac, hashlib
 from urllib.parse import urlsplit
 from urllib.request import Request
 from flask import abort, jsonify, url_for
-from local_assets import local_asset_url, serve_candidates, named_icon_sources, FOREVER_STAFF_ART, FOREVER_HOPE_ART
+from local_assets import local_asset_url, serve_candidates, named_icon_sources, FOREVER_STAFF_ART, FOREVER_HOPE_ART, FOREVER_HEXXED_ART, FOREVER_COMMUNE_ART
 from armory import _opener, log
 from armory_v2 import obj, arr, label, number, static_data, identity, STAT_LABELS
 
@@ -263,6 +263,12 @@ def install_ui_assets(app,connect):
             # Never mistake a generic question-mark catalog entry for original art.
             if id in STAFF_ITEM_IDS:candidates.append(FOREVER_STAFF_ART)
             if id==271789:candidates.append(FOREVER_HOPE_ART)
+            if id==266143:candidates.append(FOREVER_HEXXED_ART)
+            # Known tracker quest items need not occur in the auction catalog.
+            # Prioritize the audited exact item mapping before unrelated stale
+            # or malformed metadata can exhaust the four-source budget.
+            from quest_tracker import TRACKER_ITEM_ICON_NAMES
+            candidates.extend(named_icon_sources(TRACKER_ITEM_ICON_NAMES.get(id)))
             with connect() as db:
                 row=db.execute("SELECT icon FROM item_catalog WHERE id=%s",(id,)).fetchone()
                 names=[row[0]] if row else []
@@ -275,6 +281,7 @@ def install_ui_assets(app,connect):
                         except (ValueError,TypeError):pass
             for name in names:candidates.extend(named_icon_sources(name))
         elif id in SPELL_ICON_NAMES:
+            if id==1279507:candidates.append(FOREVER_COMMUNE_ART)
             candidates.extend(named_icon_sources(SPELL_ICON_NAMES[id]))
         if primary:
             # Try the exact filename on the existing alternate CDN for named

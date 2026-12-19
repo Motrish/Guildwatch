@@ -96,6 +96,14 @@ for source in (render,avatar,"https://render.worldofwarcraft.com/forever/icons/5
     Image.new("RGBA",(32,32),(30,40,50,255)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
 for source in backgrounds:
     Image.new("RGB",(256,384),(36,39,58)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
+# The AH catalog uses the same signed local icon transport. Keep the fixture
+# self-contained; no real Blizzard, Wowhead or AI request.
+from auctionhouse.catalog import load_catalog
+from auctionhouse.item_visuals import forever_icon_url
+for ident in load_catalog():
+    source=forever_icon_url(ident)
+    if source:
+        Image.new("RGB",(32,32),(30+ident%180,40+ident%120,70+ident%150)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
 spell_art="https://render.worldofwarcraft.com/forever/icons/56/gw_fixture_spell_2840.jpg"
 with connect() as db:
     db.execute("INSERT INTO armory_static VALUES (%s,%s,%s,%s) ON CONFLICT(region,key) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",("eu","ui-spell-2840",stamp,json.dumps(dict(url=spell_art))))
@@ -673,6 +681,75 @@ try:
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.locator(".dashboard-editor summary").click()
             page.locator('.dashboard-editor button[value=reset]').click()
+        # AH is locked by default. Unlock ONLY in this isolated browser fixture.
+        from unittest.mock import patch as ah_patch
+        from auctionhouse import settings as ah_settings
+        from datetime import datetime, timezone
+        from psycopg.types.json import Jsonb
+        with connect() as db:
+            value=dict(ah_settings.DEFAULT,revision=1,enabled=True,news_enabled=True)
+            db.execute("INSERT INTO portal_config VALUES ('auctionhouse_settings',%s)",(json.dumps(value),))
+            previous_blizzard=db.execute("SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
+            db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
+                       (json.dumps(dict(client="fixture-id",secret="fixture-secret",origin="https://example.invalid")),))
+            now=datetime.now(timezone.utc)
+            snapshot=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:111',%s,%s,'browser-fixture') RETURNING id",(now,now)).fetchone()[0]
+            db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,10000,12000,15000,1)",(snapshot,))
+            db.execute("INSERT INTO ah_news(source_key,revision,topic,title,url,published_at,observed_at,body) VALUES ('forum:1','r','forum:1','Browser Bluepost','https://us.forums.blizzard.com/en/wow/t/1/1',%s,%s,'body')",(now,now))
+        assert page.goto(origin+"/ah").status==404
+        with ah_patch.object(ah_settings,"RUNTIME_READY",True):
+            assert page.goto(origin+"/ah").status==404
+            with connect() as db:
+                ah_context,blocker=ah_settings.activation_context(db)
+                assert blocker is None
+                # Synthetic feature-parity fixture, not a production approval.
+                db.execute("INSERT INTO portal_config VALUES (%s,%s)",(ah_settings.RECEIPT,ah_settings.receipt(value,ah_context)))
+            for width in (390,1280,1920):
+                page.set_viewport_size({"width":width,"height":900})
+                for path,compact in (("/dashboard",True),("/ah",False),("/ah/items",False),("/ah/items/13444",False),("/ah/news",False)):
+                    assert page.goto(origin+path).ok,path
+                    audit_page(page,"ah-"+path.replace("/","-"),width,compact=compact,capture=False)
+                    if width==390 and path in ("/ah","/ah/items","/ah/items/13444"):
+                        assert page.locator(".table-wrap").first.evaluate("""e=>e.scrollWidth>e.clientWidth &&
+                           getComputedStyle(e).overflowX==='auto' && e.getBoundingClientRect().right<=window.innerWidth"""),path
+                    if width==390 and path in ("/ah/items","/ah/items/13444"):
+                        # The scrollable market table must not compress ordinary
+                        # item names into fragments of individual words.
+                        sample=page.locator('.ah-table tbody a[data-wow-item="13444"] strong').first
+                        assert sample.evaluate(r"""e=>{
+                            const cell=e.closest('td');
+                            if(!cell || cell.getBoundingClientRect().width<192) return false;
+                            const node=e.firstChild;
+                            if(!node || node.nodeType!==Node.TEXT_NODE) return false;
+                            return [...node.textContent.matchAll(/\S+/g)].every(word=>{
+                                const range=document.createRange();
+                                range.setStart(node,word.index);
+                                range.setEnd(node,word.index+word[0].length);
+                                return range.getClientRects().length===1;
+                            });
+                        }"""),path
+                    if path=="/dashboard":
+                        for key in ("ah_prices","ah_intelligence","ah_report","ah_events","blueposts"):
+                            assert page.locator('[data-dashboard-widget="'+key+'"]').count()==1
+                    if path in ("/dashboard","/ah","/ah/items/13444"):
+                        chart=page.locator("[data-ah-chart]").first
+                        chart.locator("[data-ah-status]").wait_for()
+                        page.wait_for_function("() => document.querySelector('[data-ah-status]').textContent.includes('UTC')")
+                        chart.locator("[data-ah-period]").select_option("30")
+                        page.wait_for_function("() => document.querySelector('[data-ah-status]').textContent.includes('UTC')")
+                        if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"ah-{path.replace('/','-')}-{width}.png"),full_page=True,animations="disabled")
+            page.goto(origin+"/dashboard")
+            page.locator(".dashboard-editor summary").click()
+            page.locator('[data-widget-id="ah_prices"] input[name=visible]').uncheck()
+            page.locator('.dashboard-editor button[value=save]').click()
+            assert page.locator('[data-dashboard-widget="ah_prices"]').count()==0
+            page.locator(".dashboard-editor summary").click()
+            page.locator('.dashboard-editor button[value=reset]').click()
+        with connect() as db:
+            db.execute("DELETE FROM portal_config WHERE name IN ('auctionhouse_settings','auctionhouse_activation_receipt','blizzard_settings')")
+            if previous_blizzard:
+                db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s)",(previous_blizzard[0],))
+        assert page.goto(origin+"/ah").status==404
         # Exercise the actual persisted lineup form, drag/swap and mobile select fallback.
         with connect() as db:
             db.execute("INSERT INTO users VALUES (2,'plan-fixture-member','',0)")

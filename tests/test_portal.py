@@ -27,7 +27,7 @@ def reset_postgres_fixture(db):
         raise RuntimeError("Run tests via tests/postgres_application.py in an isolated schema")
     tables = [name for name, in db.execute("""
         SELECT tablename FROM pg_tables WHERE schemaname=current_schema()
-        AND tablename NOT IN ('portal_config','guildwatch_schema_versions')
+        AND tablename NOT IN ('portal_config','guildwatch_schema_versions','ah_schema_versions')
     """)]
     db.execute(sql.SQL("TRUNCATE {} RESTART IDENTITY").format(sql.SQL(", ").join(map(sql.Identifier, tables))))
     # Most fixtures insert explicit IDs in the range 1–3. Reserve that range.
@@ -46,7 +46,7 @@ class PortalTest(unittest.TestCase):
             import hashlib
             for key,kind in (("upload-key","upload"),("read-key","calendar")):
                 db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1',%s,%s,%s,0)",(hashlib.sha256(key.encode()).hexdigest(),kind,kind))
-            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs')")
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs','auctionhouse_settings','auctionhouse_activation_receipt')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
     def test_fingerprinted_assets_are_public_without_database_access(self):
@@ -424,7 +424,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,action="wrong")).status_code,400)
         self.assertEqual(self.c.post("/dashboard/layout",data=dict(csrf=csrf,order=["calendar","unknown","calendar"],hidden=["shortcuts","unknown"],visibility="1",user_id=2)).status_code,303)
         with connect() as db:
-            self.assertEqual(layout.load(db,1),{"order":["calendar","characters","gear","professions","new_recipes","raid_activity","guild_activity","legendary"],"hidden":[]})
+            self.assertEqual(layout.load(db,1),{"order":list(layout.WIDGETS),"hidden":[]})
             self.assertEqual(layout.load(db,2),layout.normalize({}))
             layout.migrate(db)
             self.assertEqual(layout.load(db,1)["hidden"],[])
@@ -493,7 +493,7 @@ class PortalTest(unittest.TestCase):
     def test_asset_original_fallback_chain(self):
         import io
         from PIL import Image
-        from local_assets import FOREVER_STAFF_ART,FOREVER_HOPE_ART,allowed_source,named_icon_sources
+        from local_assets import FOREVER_STAFF_ART,FOREVER_HOPE_ART,FOREVER_COMMUNE_ART,allowed_source,named_icon_sources
         from armory_ui import clean_icon
         directory=tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -534,12 +534,68 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(response.data,raw)
             response.close()
             fetch.assert_not_called()
-            for path,expected in ((spell,named_icon_sources("ability_druid_focusedgrowth")[0]),(item,named_icon_sources("inv_ingot_02")[0]),(hope,FOREVER_HOPE_ART)):
+            for path,expected in ((spell,FOREVER_COMMUNE_ART),(item,named_icon_sources("inv_ingot_02")[0]),(hope,FOREVER_HOPE_ART)):
                 fetch.reset_mock()
                 response=self.c.get(path)
                 self.assertEqual(response.mimetype,"image/png")
                 response.close()
                 fetch.assert_called_once_with(expected)
+
+    def test_tracker_originals_without_blizzard_or_catalog_metadata(self):
+        import io
+        from PIL import Image
+        from quest_tracker import (TALDRAMIR_MEDIA,VESSELS,LATER_STAGES,
+                                   TRACKER_ITEM_ICON_NAMES)
+        from armory_ui import SPELL_ICON_NAMES,STAFF_ITEM_IDS
+        from local_assets import (FOREVER_STAFF_ART,FOREVER_HOPE_ART,
+                                  FOREVER_HEXXED_ART,FOREVER_COMMUNE_ART,
+                                  allowed_source,named_icon_sources)
+        media=set(TALDRAMIR_MEDIA.values())|{("item",266153),("item",266436)}
+        media.update((kind,id) for _,kind,id in LATER_STAGES)
+        for _,id,_,_,letter,materials in VESSELS:
+            media.update((("item",id),("item",letter)))
+            media.update(("item",mid) for mid,_,_ in materials)
+        fixed={**{("item",id):FOREVER_STAFF_ART for id in STAFF_ITEM_IDS},
+               ("item",271789):FOREVER_HOPE_ART,("item",266143):FOREVER_HEXXED_ART,
+               ("spell",1279507):FOREVER_COMMUNE_ART}
+        sources={}
+        for kind,id in media:
+            names=TRACKER_ITEM_ICON_NAMES if kind=="item" else SPELL_ICON_NAMES
+            candidates=named_icon_sources(names.get(id))
+            self.assertTrue((kind,id) in fixed or candidates,(kind,id))
+            sources[kind,id]=fixed.get((kind,id)) or candidates[0]
+            self.assertTrue(allowed_source(sources[kind,id]))
+        self.assertEqual(len(media),42)
+        self.assertFalse(allowed_source(FOREVER_HEXXED_ART.replace("5931420","5931421")))
+        self.assertFalse(allowed_source(FOREVER_COMMUNE_ART+"?arbitrary=1"))
+        with app.test_request_context("/"):
+            app.preprocess_request()
+            context={}
+            app.update_template_context(context)
+            urls={key:context["armory_asset_url"]("Forever:EU:PvE:Alliance",*key)
+                  for key in media}
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        cache=Path(directory.name)/"web-assets"
+        stream=io.BytesIO()
+        Image.new("RGB",(4,4),(22,55,77)).save(stream,format="PNG")
+        raw=stream.getvalue()
+        with patch("local_assets.cache_dir",return_value=cache),patch("local_assets._failed",{}),patch("armory_ui.static_data",return_value=None),patch("local_assets.fetch_image",return_value=raw) as fetch,patch.dict(app.config,TESTING=False):
+            for key,source in sorted(sources.items()):
+                with self.subTest(media=key):
+                    response=self.c.get(urls[key])
+                    self.assertEqual(response.status_code,200)
+                    self.assertEqual(response.mimetype,"image/png")
+                    self.assertEqual(response.data,raw)
+                    self.assertNotEqual(response.headers.get("X-Guildwatch-Asset"),"fallback")
+                    response.close()
+            self.assertEqual({call.args[0] for call in fetch.call_args_list},set(sources.values()))
+            fetch.reset_mock()
+            for url in urls.values():
+                response=self.c.get(url)
+                self.assertEqual(response.data,raw)
+                response.close()
+            fetch.assert_not_called()
 
     def test_all_known_named_asset_routes_deliver_raster(self):
         import io
@@ -916,7 +972,7 @@ class PortalTest(unittest.TestCase):
         page=self.c.get("/settings/admin/modules").text
         csrf=re.search(r'name="csrf" value="([^"]+)"',page).group(1)
         keys=re.findall(r'name="enabled" value="([^"]+)"',page)
-        self.assertEqual(set(keys),{"signups","dashboard","discord","loot","wishlist"})
+        self.assertEqual(set(keys),{"signups","dashboard","discord","loot","wishlist","auctionhouse"})
         def save(enabled, previous=""):
             return self.c.post("/admin/modules",data=dict(csrf=csrf,enabled=enabled,confirm="modules",previous=previous)).status_code
         self.assertEqual(save(["unknown"]),400)
@@ -1073,6 +1129,162 @@ class PortalTest(unittest.TestCase):
         with connect() as db:
             self.assertFalse(__import__("warcraft_logs").config(db)["enabled"])
             db.execute("DELETE FROM portal_config WHERE name='warcraft_logs'")
+
+    def test_native_ah_admin_configuration_and_diagnostics(self):
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+        path="/settings/admin/auctionhouse"
+        self.assertEqual(self.c.get(path).status_code,403)
+        self.login()
+        response=self.c.get(path)
+        self.assertEqual(response.status_code,200)
+        self.assertIn("eu:2:111",response.text)
+        self.assertIn("AH-Aktivierung bis zur technischen Abnahme gesperrt.",response.text)
+        self.assertIn("Preflight (nur lesend)",response.text)
+        self.assertNotIn('name="preflight_token"',response.text)
+        with self.c.session_transaction() as session: token=session["csrf"]
+        values=dict(csrf=token,revision="0",provider="openai",model="model",ai_key="fixture-ah-private-marker",
+                    poll_minutes="15",ai_minutes="30",news_minutes="15",ai_daily_limit="120")
+        self.assertEqual(self.c.post(path,data=dict(values,csrf="invalid")).status_code,400)
+        self.assertEqual(self.c.post(path,data=dict(values,enabled="1",confirm_activation="auctionhouse",preflight_token="forged")).status_code,409)
+        self.assertEqual(self.c.post(path,data=values).status_code,303)
+        self.assertEqual(self.c.post(path,data=values).status_code,409)
+        for endpoint in (path,"/settings/admin/diagnostics"):
+            page=self.c.get(endpoint)
+            self.assertEqual(page.status_code,200)
+            self.assertNotIn("fixture-ah-private-marker",page.text)
+            self.assertIn("eu:2:111",page.text)
+        with connect() as db:
+            db.execute("UPDATE users SET admin=0 WHERE id=1")
+        self.assertEqual(self.c.get(path).status_code,403)
+        self.assertEqual(self.c.post(path,data=dict(values,revision="1")).status_code,403)
+        self.assertEqual(self.c.get("/settings/admin/diagnostics").status_code,403)
+
+    def test_ah_reviewed_basis_activation_and_disable_in_isolated_fixture(self):
+        from auctionhouse import settings as ah
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s)",
+                       (json.dumps(dict(client="fixture-id",secret="fixture-secret",origin=ORIGIN)),))
+        self.login()
+        path="/settings/admin/auctionhouse"
+        with self.c.session_transaction() as state: csrf=state["csrf"]
+        values=dict(csrf=csrf,revision="0",provider="none",model="",ai_key="",
+                    poll_minutes="15",ai_minutes="30",news_minutes="15",ai_daily_limit="120")
+        with patch.object(ah,"RUNTIME_READY",True),patch("portal.worker_mode",return_value="external"), \
+             patch("auctionhouse.blizzard.Blizzard.get",side_effect=AssertionError("network")), \
+             patch("auctionhouse.ai.json_request",side_effect=AssertionError("paid API")):
+            response=self.c.get(path)
+            self.assertEqual(response.status_code,200)
+            review=re.search(r'name="preflight_token" value="([^"]+)"',response.text).group(1)
+            self.assertNotIn("fixture-secret",response.text)
+            with connect() as db:
+                self.assertEqual(ah.load(db)["revision"],0)
+                self.assertIsNone(db.execute("SELECT value FROM portal_config WHERE name=%s",(ah.RECEIPT,)).fetchone())
+            form=dict(values,enabled="1",preflight_token=review,confirm_activation="auctionhouse")
+            self.assertEqual(self.c.post(path,data=dict(form,csrf="invalid")).status_code,400)
+            self.assertEqual(self.c.post(path,data=dict(form,preflight_token="forged")).status_code,409)
+            self.assertEqual(self.c.post(path,data=dict(form,confirm_activation="")).status_code,409)
+            self.assertEqual(self.c.post(path,data=dict(form,poll_minutes="30")).status_code,409)
+            self.assertEqual(self.c.post(path,data=form).status_code,303)
+            self.assertEqual(self.c.get("/ah").status_code,200)
+            self.assertIn("AH aktiv",self.c.get(path).text)
+            self.assertEqual(self.c.post(path,data=form).status_code,409)
+            self.assertEqual(self.c.post(path,data=dict(values,revision="1")).status_code,303)
+            self.assertEqual(self.c.get("/ah").status_code,404)
+            with connect() as db:
+                self.assertFalse(ah.load(db)["enabled"])
+                self.assertIsNone(db.execute("SELECT value FROM portal_config WHERE name=%s",(ah.RECEIPT,)).fetchone())
+        self.assertEqual(self.c.get("/ah").status_code,404)
+
+    def test_native_ah_ui_and_market_scoped_history(self):
+        from auctionhouse import settings as ah
+        from psycopg.types.json import Jsonb
+        from datetime import datetime, timezone, timedelta
+        value=dict(ah.DEFAULT,revision=1,enabled=True,news_enabled=True,provider="openai",model="model",ai_key="fixture-ah-secret-marker")
+        market="eu:2:111"
+        now=datetime.now(timezone.utc)
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
+            db.execute("INSERT INTO portal_config VALUES ('auctionhouse_settings',%s)",(json.dumps(value),))
+            db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s)",(json.dumps(dict(client="fixture-id",secret="fixture-secret",origin=ORIGIN)),))
+            sid=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES (%s,%s,%s,'fixture') RETURNING id",(market,now,now)).fetchone()[0]
+            other=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:999',%s,%s,'other') RETURNING id",(now,now)).fetchone()[0]
+            for snapshot,price in ((sid,10000),(other,999999)):
+                db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,%s,%s,%s,1)",(snapshot,price,price,price))
+            db.execute("INSERT INTO ah_news(source_key,revision,topic,title,url,published_at,observed_at,body) VALUES ('forum:1','r','forum:1','Fixture Bluepost','https://us.forums.blizzard.com/en/wow/t/1/1',%s,%s,'body')",(now,now))
+            pred=Jsonb(dict(summary="Fixture AH prediction",items=[dict(item_id=13444,direction="up",percent=5,reason="fixture")],evidence="body",similar_events=0))
+            event=db.execute("INSERT INTO ah_events(market,source_key,revision,topic,event_type,announced_at,prediction,provider,model) VALUES (%s,'forum:1','r','forum:1','raid',%s,%s,'openai','model') RETURNING id",(market,now,pred)).fetchone()[0]
+            other_event=db.execute("INSERT INTO ah_events(market,source_key,revision,topic,event_type,announced_at,prediction,provider,model) VALUES ('eu:2:999','forum:1','r','forum:1','raid',%s,%s,'openai','model') RETURNING id",(now,pred)).fetchone()[0]
+            db.execute("INSERT INTO ah_analyses(market,kind,target,snapshot_id,provider,model,payload) VALUES (%s,'market','all',%s,'openai','model',%s)",(market,sid,Jsonb(dict(summary="Fixture AI report",items=[]))))
+        self.login()
+        paths=("/ah","/ah/items","/ah/items/13444","/ah/news",f"/ah/events/{event}","/api/ah/items/13444/history")
+        # No path or widget can bypass the production activation lock, even with a manipulated DB flag.
+        for path in paths:self.assertEqual(self.c.get(path).status_code,404,path)
+        self.assertNotIn('data-dashboard-widget="ah_prices"',self.c.get("/dashboard").text)
+        with patch.object(ah,"RUNTIME_READY",True),patch("auctionhouse.ai.json_request",side_effect=AssertionError("paid API call")),patch("auctionhouse.blizzard.Blizzard.get",side_effect=AssertionError("Blizzard AH API call")):
+            # A stored flag alone is insufficient even in a hypothetically unlocked build.
+            self.assertEqual(self.c.get("/ah").status_code,404)
+            with connect() as db:
+                context,blocker=ah.activation_context(db)
+                self.assertIsNone(blocker)
+                # Synthetic feature-parity fixture, never a production activation.
+                db.execute("INSERT INTO portal_config VALUES (%s,%s)",(ah.RECEIPT,ah.receipt(value,context)))
+            guest=app.test_client()
+            for path in paths:
+                self.assertEqual(guest.get(path).status_code,404,path)
+                result=self.c.get(path)
+                self.assertEqual(result.status_code,200,path)
+                self.assertNotIn("fixture-ah-secret-marker",result.text,path)
+                self.assertIn("no-store",result.headers["Cache-Control"])
+            dashboard=self.c.get("/dashboard").text
+            for key in ("ah_prices","ah_intelligence","ah_report","ah_events","blueposts"):
+                self.assertIn('data-dashboard-widget="'+key+'"',dashboard)
+            self.assertIn("Fixture AI report",dashboard)
+            html=self.c.get("/ah").text
+            for label in ("Überwachte Items","Günstigste Angebote","Ausreißer-Signale","Marktereignisse (zuletzt)"):
+                self.assertNotIn(label,html)
+            self.assertIn("Schnäppchenradar",html)
+            history=self.c.get("/api/ah/items/13444/history?days=7").json["points"]
+            self.assertEqual(len(history),1)
+            self.assertEqual(history[0]["market"],10000)
+            self.assertEqual(self.c.get("/api/ah/items/13444/history?days=999").status_code,400)
+            self.assertEqual(self.c.get("/api/ah/items/999999/history").status_code,404)
+            self.assertEqual(self.c.get(f"/ah/events/{other_event}").status_code,404)
+            with self.c.session_transaction() as session: token=session["csrf"]
+            self.assertEqual(self.c.post("/ah/items/13444/analysis",data={}).status_code,400)
+            for _ in range(2):
+                self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,303)
+            with connect() as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM ah_item_jobs").fetchone()[0],1)
+                db.execute("UPDATE ah_snapshots SET source_at=NULL WHERE id=%s",(sid,))
+            self.assertIn("nicht verifiziert",self.c.get("/ah").text)
+            self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,409)
+            with connect() as db:
+                db.execute("UPDATE ah_snapshots SET observed_at=%s,source_at=%s WHERE id=%s",(now-timedelta(hours=3),now-timedelta(hours=3),sid))
+            self.assertIn("Marktdaten sind veraltet",self.c.get("/ah").text)
+            self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,409)
+            with connect() as db:
+                db.execute("INSERT INTO users(id,username,password) VALUES (2,'newowner','unused')")
+                db.execute("UPDATE users SET admin=0 WHERE id=1")
+                db.execute("UPDATE guilds SET owner=2 WHERE id='g1'")
+            for path in paths:self.assertEqual(self.c.get(path).status_code,404,path)
+            self.assertNotIn('data-dashboard-widget="ah_prices"',self.c.get("/dashboard").text)
+            self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,404)
+            with connect() as db:
+                key=db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','fixture-ah-viewer','viewer','AH test',0) RETURNING id").fetchone()[0]
+                db.execute("INSERT INTO members VALUES ('g1',1,%s)",(key,))
+            self.assertEqual(self.c.get("/ah").status_code,200)
+            with connect() as db:
+                db.execute("INSERT INTO disabled_modules VALUES ('g1','auctionhouse')")
+            self.assertEqual(self.c.get("/ah").status_code,404)
+            with connect() as db:
+                db.execute("DELETE FROM disabled_modules WHERE guild_id='g1' AND module='auctionhouse'")
+                db.execute("UPDATE guild_keys SET revoked=1 WHERE id=%s",(key,))
+            self.assertEqual(self.c.get("/ah").status_code,404)
 
     def test_admin_sections_permissions_and_isolation(self):
         with connect() as db:
