@@ -655,6 +655,22 @@ try:
                     if width==390 and path in ("/ah","/ah/items","/ah/items/13444"):
                         assert page.locator(".table-wrap").first.evaluate("""e=>e.scrollWidth>e.clientWidth &&
                            getComputedStyle(e).overflowX==='auto' && e.getBoundingClientRect().right<=window.innerWidth"""),path
+                    if width==390 and path in ("/ah/items","/ah/items/13444"):
+                        # The scrollable market table must not compress ordinary
+                        # item names into fragments of individual words.
+                        sample=page.locator('.ah-table tbody a[data-wow-item="13444"] strong').first
+                        assert sample.evaluate(r"""e=>{
+                            const cell=e.closest('td');
+                            if(!cell || cell.getBoundingClientRect().width<192) return false;
+                            const node=e.firstChild;
+                            if(!node || node.nodeType!==Node.TEXT_NODE) return false;
+                            return [...node.textContent.matchAll(/\S+/g)].every(word=>{
+                                const range=document.createRange();
+                                range.setStart(node,word.index);
+                                range.setEnd(node,word.index+word[0].length);
+                                return range.getClientRects().length===1;
+                            });
+                        }"""),path
                     if path=="/dashboard":
                         for key in ("ah_prices","ah_intelligence","ah_report","ah_events","blueposts"):
                             assert page.locator('[data-dashboard-widget="'+key+'"]').count()==1

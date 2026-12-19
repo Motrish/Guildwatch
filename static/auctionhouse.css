@@ -38,3 +38,9 @@ main[data-view="auctionhouse"] .table-wrap {
 }
 main[data-view="auctionhouse"] .panel {min-width:0;max-width:100%}
 .ah-navigation {flex-wrap:wrap}
+
+/* Keep item names readable when the wide AH table scrolls on small screens. */
+@media(max-width:600px){
+    .ah-table :is(th,td):first-child {min-width:13rem}
+    .ah-table .ah-item strong {overflow-wrap:break-word;word-break:normal}
+}
