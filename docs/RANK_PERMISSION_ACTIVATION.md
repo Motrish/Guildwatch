@@ -82,9 +82,9 @@ grants. Existing events, raid signups and other business data are not deleted.
   for verified account and rank authorization. /rezept remains ephemeral for
   linked, permitted accounts; personal DM reminders require events_read and
   discord_reminders plus consent and current signup. Rank/nickname sync are
-  separately configured. If Discord raid boards are operationally essential,
-  this is a release blocker until an approved compatible design is implemented
-  and tested, or the loss is explicitly accepted.
+  separately configured. If an unattended public event board is operationally essential,
+  its loss must be explicitly accepted or an additional audience design reviewed.
+  The private interactive replacement below does not publish to shared channels.
 
 ## 3. Software gates BEFORE unlocking
 
@@ -113,6 +113,15 @@ Implemented preparation:
   revision to zero or restores anonymous publication. Existing events, signups,
   keys and roles are left intact. Both operations are tested only against
   isolated PostgreSQL schemas.
+- If the roster is missing, disabled, stale, future-dated or malformed, a
+  reviewed rollback instead produces an all-zero matrix for every stored
+  and known rank. This is emergency containment, not restoration of the
+  previous grants. The actor/session, platform-admin prerequisite, exact
+  revision, signed confirmation, context recheck and single-use prior
+  snapshot still apply. The proof becomes stale if the roster recovers.
+  After containment a refreshed roster does not restore access; a new
+  reviewed matrix is necessary. A missing snapshot remains a blocker.
+  The preview explicitly labels currently provable rights only.
 - Keep both unconditional HTTP 409 locks and disabled confirmation controls.
   Separate explicit authorization, reviewed PR, current main and full green
   CI are required before unlocking. Actual activation also requires the
@@ -120,27 +129,14 @@ Implemented preparation:
   separately approved signed deployment. An activated policy is a runtime
   change, not the same as making the code available.
 
-## 4. Backup, rehearsal and rollout
+## 4. Rehearsal and rollout
 
-Follow [OPERATIONS](OPERATIONS.md) and [POSTGRESQL](POSTGRESQL.md). Verify
-target-host backup/recovery status and actual restoration on an isolated
-environment. Repository fixture CI is not evidence that a specific host's
-backup is restorable. Before the approved cutover quiesce all writes and
-coordinate the signed updater; make a fresh verified pre-activation archive
-and protect the matching secrets, .env, assets, Compose and proxy config.
-For the database-only rehearsal, the documented commands are:
-
-```bash
-install -d -m 0700 /var/backups/guildwatch
-archive=$(bash scripts/backup-postgres.sh /var/backups/guildwatch) || exit 1
-bash scripts/rehearse-postgres-restore.sh "$archive" || exit 1
-```
-
-Run only on the correct host/project, with sufficient disk space and approved
-operational window. The rehearsal restores into a disposable isolated container;
-it does not restore production. Rehearse the full application with matching
-configuration and isolated credentials/network, not a clone connected to
-production Discord or OAuth endpoints. Keep encrypted off-host copies.
+Guildwatch's integrated backup/DR system has been retired. This does not
+authorize rank activation or weaken its gates. A separately reviewed
+operator recovery/forward-repair plan, target-host evidence and an isolated
+rehearsal of the exact matrix and rollback remain prerequisites. If that
+evidence is unavailable, activation remains NO-GO. Never use live credentials
+or production data for unapproved testing.
 
 At the later authorized cutover, use the reviewed matrix and confirmation in
 the actual GUI, not direct SQL or ad hoc database calls. Verify representative
@@ -168,15 +164,12 @@ For the first activation the rollback is a deny-all rank policy, not a return
 to legacy; for later edits it restores the prior rank policy with new ranks
 denied. It consumes the single previous-policy snapshot and advances the
 revision. Both mutation routes remain locked pending a separately authorized
-release and target-host rehearsal. If emergency recovery is necessary before the rollback route is separately authorized, stop affected
-external publishing, isolate affected access, preserve a current forensic/repair
-backup and follow an explicitly approved restore plan. Restore the verified
-pre-activation archive into a NEW isolated project first with matching version,
-secrets and config; validate before switching. Full database restoration may
-lose every write since the backup, including revocations and security changes.
-Reconcile those changes and invalidate/revoke affected sessions, links and
-delegations before exposing a restored instance. Never restore blindly over the
-live volume. Historical Discord messages and external caches cannot be undone.
+release and target-host rehearsal. If emergency recovery is necessary before the rollback route is separately
+authorized, stop affected external publishing, isolate affected access and
+preserve evidence. Use an explicitly approved scoped forward repair plan;
+do not reset revisions, delete data or re-enable legacy grants. Reconcile
+sessions, links and delegations before reopening access. Historical Discord
+messages and external caches cannot be undone.
 
 **GO/NO-GO:** NO-GO until software gates, exact-matrix review, target-host
 preflight, recovery rehearsal, external-publication decision and explicit
@@ -198,11 +191,31 @@ activation is performed by this preparation.
   the configured server and current linked Guildwatch account. It checks
   membership and current raid-read permission, excludes hidden events, and
   returns up to eight upcoming titles and dates plus the authenticated website
-  link. It does not publish participant details, replace the public board with
-  another unbound channel, or bypass the web signup checks. Direct signup
-  through this private agenda is not implemented; use the website.
+  link. With active policy, effective events_read and events_signup=W,
+  current character proofs and an enabled signup module, its private event
+  picker opens the existing character/spec/status dialog for eligible native
+  events. A separate single-use 180-second ticket binds the actor, server,
+  guild, event revision and policy revision. Submission rechecks linkage,
+  membership, proof, visibility, deadline, character ownership, spec and
+  capacity under the shared write lock. Existing responses can be withdrawn
+  privately. Imported events are read-only. Guests and unbound audiences
+  receive no private signup permission. Existing guest reservations can only
+  be adopted on account linking when current rank read/write grants and
+  verified character ownership allow the signup; otherwise they are withdrawn. No participant list is disclosed.
+  The previous public board remains disabled with active policy.
 - Public Discord posts and shared/public ICS remain fail-closed under active
   rank policy. Public news and unattended board publication are not restored.
   The operator must explicitly accept these differences or review an additional
   audience authorization design before activation. Neither deployment lock is
   removed by these compatibility alternatives.
+
+## Follow-up verification scope
+
+All ICS responses now use private, no-store, including public/shared legacy
+feeds and account all/accepted feeds, to discourage intermediaries from
+retaining policy-sensitive content. Clients may retain historical copies.
+Regression coverage checks all/accepted, account-bound guild, character,
+shared and public modes, hidden events, stale roster, calendar disablement,
+rank revocation and individual token revocation. Live Discord interaction,
+client cache behavior and target-host rehearsal still require authorized
+operator evidence. Both HTTP 409 locks and disabled GUI actions remain.

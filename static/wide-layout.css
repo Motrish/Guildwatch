@@ -75,7 +75,6 @@
  .member-filters{grid-template-columns:minmax(240px,2fr) repeat(2,minmax(150px,1fr)) minmax(100px,.7fr);max-width:1200px}
  .my-character-table .character-spec-form{max-width:850px}
  .gw-diagnostic-summary{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
- .gw-diagnostics-grid>#backup-history,.gw-diagnostics-grid>#recovery-diagnostics{grid-column:1/-1}
  .gw-diagnostic-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr))}
  .tracker-page .tracker-vessel-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr))}
 }
