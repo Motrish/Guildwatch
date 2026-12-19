@@ -36,6 +36,16 @@ class QuestTrackerTests(unittest.TestCase):
         t=qt.legendary(sample([]),dict(data=dict(active_records=[dict(id=94915)])))
         self.assertEqual(t["steps"][-1]["state"],"active")
 
+    def test_forever_horde_intro_is_tracked_but_does_not_finish_attunement(self):
+        horde="Forever:EU:PvE:Horde"
+        active=dict(data=dict(active_records=[dict(id=98325)]))
+        tracker=qt.attunement(horde,active=active)
+        self.assertEqual((tracker["steps"][0]["id"],tracker["steps"][0]["state"]),(98325,"active"))
+        tracker=qt.attunement(horde,sample([98325]))
+        self.assertEqual((tracker["done"],tracker["total"],tracker["finished"]),(1,15,False))
+        self.assertEqual(tracker["steps"][1]["id"],4903)
+        self.assertEqual(qt.attunement("Forever:EU:PvE:Alliance",sample([98325]))["done"],0)
+
     def test_selection_bounds_and_layout(self):
         self.assertEqual(qt.selected_names(["Hero","HERO",None]),["hero"])
         self.assertEqual(len(qt.selected_names([str(i) for i in range(100)])),20)
