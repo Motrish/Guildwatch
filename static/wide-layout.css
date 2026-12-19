@@ -112,3 +112,25 @@
  .talent-builds .talent-tree-body{padding-inline:6px}
  .talent-builds .talent-spec:only-of-type{grid-column:1/-1}
 }
+
+/* Imported calendar rosters only. Keep status groups and source/focus order;
+   compact event cards and native role boards retain their existing layouts. */
+.imported-roster-players{display:grid;grid-template-columns:minmax(0,1fr);column-gap:var(--gw-space-4);min-width:0}
+.imported-roster-players>.raid-player{min-width:0;flex-wrap:wrap;overflow-wrap:anywhere}
+.imported-roster-players .character-link strong{min-width:0;overflow-wrap:anywhere}
+.imported-roster-players .raid-player>*{max-width:100%}
+@media(min-width:701px){
+ .web-raid-card:not([data-compact-raid]) .imported-roster-players{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(min-width:1024px){
+ .web-raid-card:not([data-compact-raid]) .imported-roster-players{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(min-width:1440px){
+ .web-raid-card:not([data-compact-raid]) .imported-roster-players{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+
+/* Keep the calendar heading intact when tablet toolbar actions need more room. */
+@media(min-width:701px) and (max-width:1023px){
+ .calendar-toolbar{flex-wrap:wrap}
+ .calendar-toolbar>h2{flex:0 0 100%}
+}
