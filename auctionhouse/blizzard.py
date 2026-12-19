@@ -1,6 +1,6 @@
 """Forever community-documented endpoint adapter; verify house identity before capture."""
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlencode
 import time
@@ -99,7 +99,14 @@ class Blizzard:
         dates=[]
         for headers in (h1,h2):
             try:
-                dates.append(parsedate_to_datetime(headers["Last-Modified"]).astimezone(timezone.utc))
+                stamp=parsedate_to_datetime(headers["Last-Modified"])
+                if stamp.tzinfo is None:
+                    dates.append(None)
+                else:
+                    stamp=stamp.astimezone(timezone.utc)
+                    if stamp>datetime.now(timezone.utc)+timedelta(minutes=5):
+                        raise TransportError("Invalid future source timestamp")
+                    dates.append(stamp)
             except (TypeError,ValueError,KeyError,AttributeError):
                 dates.append(None)
         # Only claim upstream freshness when both resources publish dates.

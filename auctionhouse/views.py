@@ -4,7 +4,6 @@ Caller establishes a consistent authorized transaction; no vendor calls here.
 No credential projections are returned to templates or JSON clients.
 """
 from contextlib import contextmanager
-from datetime import timedelta
 from urllib.parse import urlsplit
 from psycopg.rows import dict_row
 from . import db, settings
@@ -40,9 +39,7 @@ def config(conn, realm, locale):
 
 
 def fresh(shot):
-    threshold = db.now() - timedelta(hours=2)
-    return bool(shot and shot["observed_at"] >= threshold and
-                (shot["source_at"] is None or shot["source_at"] >= threshold))
+    return db.snapshot_fresh(shot)
 
 
 def official_url(value):

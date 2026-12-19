@@ -114,7 +114,7 @@ def window(c,s,item_id,anchor,before=False,not_before=None):
         round(avg(p.units))::bigint AS units
         FROM ah_prices p JOIN ah_snapshots h ON h.id=p.snapshot_id WHERE h.market=%s AND p.item_id=%s
         AND h.observed_at >= GREATEST(%s-(%s*interval '1 hour'),COALESCE(%s::timestamptz,'-infinity'::timestamptz)) AND h.observed_at<%s
-        AND (h.source_at IS NULL OR h.source_at>=h.observed_at-interval '2 hours')""",
+        AND h.source_at BETWEEN h.observed_at-interval '2 hours' AND h.observed_at+interval '5 minutes'""",
         (s.market,item_id,anchor,hours,not_before,anchor)).fetchone()
 
 def compute_check(c,s,event):

@@ -12,6 +12,20 @@ UTC=timezone.utc
 def now():
     return datetime.now(UTC)
 
+
+def verified_at_observation(observed_at,source_at):
+    return bool(observed_at is not None and source_at is not None and
+                observed_at-timedelta(hours=2)<=source_at<=observed_at+timedelta(minutes=5))
+
+
+def snapshot_fresh(shot,current=None):
+    """Unknown/stale/future source times cannot authorize current recommendations."""
+    current=current or now()
+    if not shot or not verified_at_observation(shot["observed_at"],shot["source_at"]):
+        return False
+    return all(current-timedelta(hours=2)<=value<=current+timedelta(minutes=5)
+               for value in (shot["observed_at"],shot["source_at"]))
+
 @contextmanager
 def connect(s):
     """Reuse the Guildwatch pool, without leaking a dict row factory to other modules."""
@@ -28,19 +42,25 @@ def latest(c,market):
 
 def save_snapshot(s,offers,catalog,source_at,observed_at=None):
     observed_at=observed_at or now()
+    if source_at and source_at>observed_at+timedelta(minutes=5):
+        raise ValueError("Invalid future source timestamp")
     digest=fingerprint(offers)
     with connect(s) as c:
         c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))",("guildwatch:ah:capture:"+s.market,))
         previous=latest(c,s.market)
         if previous and previous["source_at"] is not None and source_at is not None and source_at<previous["source_at"]:
             return None
-        if previous and previous["fingerprint"]==digest:
+        # Identical content is normally deduplicated. A verified newer export may
+        # recover a previously unverified/stale observation without waiting for
+        # prices to change; the source clock must actually advance.
+        recovered=bool(previous and verified_at_observation(observed_at,source_at) and
+                       not snapshot_fresh(previous,observed_at) and
+                       (previous["source_at"] is None or source_at>previous["source_at"]))
+        if previous and previous["fingerprint"]==digest and not recovered:
             saved={r["item_id"] for r in c.execute("SELECT item_id FROM ah_prices WHERE snapshot_id=%s",(previous["id"],))}
             signatures={r["item_id"]:r["recipe_signature"] for r in c.execute("SELECT item_id,recipe_signature FROM ah_recipe_quotes WHERE snapshot_id=%s",(previous["id"],))}
             if set(catalog)<=saved and all(signatures.get(i)==recipe_signature(entry) for i,entry in catalog.items() if entry.get("recipes")):
                 return None
-        if source_at and source_at>observed_at+timedelta(minutes=5):
-            raise ValueError("Invalid future source timestamp")
         sid=c.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES(%s,%s,%s,%s) RETURNING id",
                       (s.market,observed_at,source_at,digest)).fetchone()["id"]
         rows=aggregate(offers,catalog)
@@ -81,13 +101,14 @@ def overview(c,s,catalog):
           FROM ah_prices q JOIN ah_snapshots h ON h.id=q.snapshot_id
           WHERE q.item_id=p.item_id AND q.market IS NOT NULL AND h.market=%s
             AND h.observed_at >= %s - interval '7 days' AND h.id<>%s AND h.observed_at<=%s
+            AND h.source_at BETWEEN h.observed_at-interval '2 hours' AND h.observed_at+interval '5 minutes'
         ) hist ON true WHERE p.snapshot_id=%s""",(s.market,shot["observed_at"],shot["id"],shot["observed_at"],shot["id"])).fetchall()
     stored_quotes={r["item_id"]:r for r in c.execute("SELECT item_id,recipe_signature,variants FROM ah_recipe_quotes WHERE snapshot_id=%s",(shot["id"],))}
     result=[]
     saved={r["item_id"]:r for r in rows}
     for i,entry in catalog.items():
         row={**entry,**saved.get(i,{"item_id":i,"market":None,"minimum":None,"units":0,"samples":0})}
-        row["signal"]=signal(row)
+        row["signal"]=signal(row) if snapshot_fresh(shot) else "insufficient"
         row["delta"]=change(row["market"],row.get("reference"))
         quote=stored_quotes.get(i)
         variants=quote["variants"] if quote and quote["recipe_signature"]==recipe_signature(entry) else None
@@ -164,7 +185,7 @@ def timing_profile(c,s,item_id):
       FROM ah_prices p JOIN ah_snapshots h ON h.id=p.snapshot_id
       WHERE h.market=%s AND p.item_id=%s AND p.market IS NOT NULL AND p.units>=10
         AND h.observed_at>=now()-interval '8 weeks'
-        AND (h.source_at IS NULL OR h.source_at>=h.observed_at-interval '2 hours')
+        AND h.source_at BETWEEN h.observed_at-interval '2 hours' AND h.observed_at+interval '5 minutes'
     ) SELECT extract(isodow FROM local_time)::int AS weekday,
       (extract(hour FROM local_time)::int/4)*4 AS hour_from,
       percentile_disc(.5) WITHIN GROUP (ORDER BY market) AS median_price,

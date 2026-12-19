@@ -1,7 +1,7 @@
 """Bounded market job bodies; only Guildwatch may schedule them."""
 import time
 from datetime import timedelta
-from .db import (connect,save_snapshot,overview,analysis_exists,store_analysis,now,timing_profile)
+from .db import (connect,save_snapshot,overview,analysis_exists,store_analysis,now,timing_profile,snapshot_fresh)
 from .ai import market_report
 from .news import forum_posts,hotfix_post,reconcile_news
 from .http import TransportError
@@ -25,7 +25,7 @@ def report(s,catalog):
         shot,rows=overview(c,s,catalog)
         if not shot:
             return "Waiting for market data"
-        if shot["observed_at"]<now()-timedelta(hours=2) or (shot["source_at"] and shot["source_at"]<now()-timedelta(hours=2)):
+        if not snapshot_fresh(shot):
             return "Market data stale; no new recommendations"
         if analysis_exists(c,s,"market","all",shot["id"]):
             return "Current snapshot already interpreted"
@@ -46,7 +46,7 @@ def item_jobs(s,catalog):
         c.execute("""UPDATE ah_item_jobs SET state='expired' WHERE market=%s AND state='pending'
           AND (snapshot_id<>%s OR provider<>%s OR model<>%s OR created_at<now()-interval '2 hours')""",
           (s.market,shot["id"],s.provider,s.model))
-        if shot["observed_at"]<now()-timedelta(hours=2) or (shot["source_at"] and shot["source_at"]<now()-timedelta(hours=2)):
+        if not snapshot_fresh(shot):
             return "Market data stale"
         jobs=c.execute("""SELECT * FROM ah_item_jobs WHERE market=%s AND snapshot_id=%s AND provider=%s AND model=%s
              AND state='pending' AND next_attempt<=now() ORDER BY created_at LIMIT 3""",(s.market,shot["id"],s.provider,s.model)).fetchall()

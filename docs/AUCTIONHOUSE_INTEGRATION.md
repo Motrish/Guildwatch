@@ -44,3 +44,8 @@ Item history also marks linked market-event announcement times; event detail inc
 Repository rule audit (read-only): active BranchProtect ruleset targets main, empty bypass list, PR required, deletion/force-push blocked, strict up-to-date status checks and conversation resolution required. All five named checks exist. Only test is source-pinned to GitHub Actions; codeql, dependency-audit, guildwatch-merge-gate and secret-scan are set to Any source. That differs from docs/MERGE_POLICY.md; no merge or rule modification as part of this feature until the discrepancy is resolved and verified.
 
 CI #1167 exposed a real mobile overflow in the native AH table at 390 px (document scroll width 707 px). The AH-only table wrapper now owns horizontal scrolling with a strict panel-width bound; page-level horizontal overflow remains forbidden, and the browser regression verifies containment. The browser fixture also seeds the pinned catalog's icon transport cache with synthetic test images instead of relying on external assets.
+
+## Isolated live acceptance preparation (#229)
+PR #230 was merged only after the five GitHub Actions source pins were verified, with successful push CI #1172. The earlier rule audit above records the historical discrepancy, not the current configuration.
+
+The [isolated live acceptance runbook](AUCTIONHOUSE_LIVE_ACCEPTANCE.md) and opt-in `python -m scripts.ah_live_acceptance` prepare dedicated operator tests without a database, production deployment, or activation. Source-time validation and bounded AI requests are staged for review; real provider credentials, market identity evidence, isolated staging acceptance, and explicit release approval remain outstanding.
