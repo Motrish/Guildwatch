@@ -31,9 +31,23 @@ class NativeSchemaTests(unittest.TestCase):
                     with backend.connect() as db:
                         db.execute("INSERT INTO guilds(id,realm,name) VALUES ('upgrade-g','realm','Upgrade fixture')")
                         db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created,expires,max_uses,use_count,closed) VALUES ('upgrade-g','upgrade-digest','viewer','Existing invite',1,9999999999,5,2,1)")
+                    # Upgrade an already-deployed raid-notes v7 schema to recipe activity v8.
+                    apply_postgres_migrations(backend, migration_steps()[:7])
+                    with backend.connect() as db:
+                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,), (7,)])
+                        self.assertIsNone(db.execute("SELECT to_regclass('recipe_activity_baseline')").fetchone()[0])
+                        note_uid = db.execute("INSERT INTO users(username,password) VALUES ('UpgradeNotes','') RETURNING id").fetchone()[0]
+                        db.execute("INSERT INTO event_signups(guild_id,event_id,user_id,character_key,name,role,status) VALUES ('upgrade-g','event',%s,'key','Character','R',8)", (note_uid,))
+                        db.execute("INSERT INTO raid_signup_notes(guild_id,event_id,user_id,note) VALUES ('upgrade-g','event',%s,'Private upgrade fixture')", (note_uid,))
                     initialize(backend)
                     initialize(backend)
                     with backend.connect() as db:
+                        self.assertEqual(db.execute("SELECT note FROM raid_signup_notes WHERE user_id=%s", (note_uid,)).fetchone(), ("Private upgrade fixture",))
+                        self.assertEqual(db.execute("SELECT count(*) FROM recipe_activity_baseline").fetchone()[0], 0)
+                        self.assertEqual(db.execute("SELECT count(*) FROM recipe_activity_events").fetchone()[0], 0)
+                        db.execute("DELETE FROM event_signups WHERE user_id=%s", (note_uid,))
+                        self.assertEqual(db.execute("SELECT count(*) FROM raid_signup_notes WHERE user_id=%s", (note_uid,)).fetchone()[0], 0)
+                        db.execute("DELETE FROM users WHERE id=%s", (note_uid,))
                         self.assertEqual(db.execute("SELECT expires,max_uses,use_count,closed FROM guild_keys WHERE guild_id='upgrade-g'").fetchone(),(9999999999,5,2,1))
                         self.assertEqual(db.execute("SELECT count(*) FROM rank_permission_revisions").fetchone()[0],0)
                         db.execute("DELETE FROM guild_keys WHERE guild_id='upgrade-g'")
@@ -50,7 +64,7 @@ class NativeSchemaTests(unittest.TestCase):
                                      "ah_item_visual_metadata", "ah_recipe_quotes", "ah_news_deltas",
                                      "ah_schema_versions"}
                         self.assertEqual({name for name in tables if name.startswith("ah_")}, ah_tables)
-                        self.assertEqual(len(tables - ah_tables), 86)
+                        self.assertEqual(len(tables - ah_tables), 87)
                         self.assertEqual(db.execute("SELECT version FROM ah_schema_versions").fetchall(), [(1,)])
                         self.assertEqual(db.execute("""SELECT data_type FROM information_schema.columns
                             WHERE table_schema=current_schema() AND table_name='site_binary_config'
@@ -75,7 +89,7 @@ class NativeSchemaTests(unittest.TestCase):
                         db.execute("INSERT INTO user_languages(user_id) VALUES (%s)", (uid,))
                         db.execute("DELETE FROM users WHERE id=%s", (uid,))
                         self.assertEqual(db.execute("SELECT count(*) FROM user_languages").fetchone()[0], 0)
-                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,), (7,)])
+                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,)])
                     from raid_signup import issue_dialog, consume_dialog
                     from security import quota, audit
                     from werkzeug.exceptions import Conflict, RequestEntityTooLarge
