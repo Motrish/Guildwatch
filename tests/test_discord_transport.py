@@ -50,3 +50,20 @@ class DiscordTransportTests(unittest.TestCase):
         with patch.object(_opener, "open", return_value=response):
             self.assertEqual(api("/oauth2/token/revoke", data={"token": "fixture"}), {})
             response.read.assert_not_called()
+
+class PublicTransportTests(unittest.TestCase):
+    def test_public_provider_requests_refuse_redirects(self):
+        from security import NoExternalRedirect, _public_opener, public_urlopen
+        from wow_assets import urlopen as item_open
+        from recipe_assets import urlopen as recipe_open
+        from discord_visuals import urlopen as icon_open
+        self.assertIs(item_open, public_urlopen)
+        self.assertIs(recipe_open, public_urlopen)
+        self.assertIs(icon_open, public_urlopen)
+        handler = next(h for h in _public_opener.handlers if isinstance(h, NoExternalRedirect))
+        req = Request("https://example.invalid/items")
+        self.assertIsNone(handler.redirect_request(req, None, 302, "redirect", {}, "http://127.0.0.1/"))
+        with patch.object(_public_opener, "open", side_effect=HTTPError(req.full_url, 302, "redirect", None, None)) as opened:
+            with self.assertRaises(HTTPError):
+                public_urlopen(req, timeout=4)
+            opened.assert_called_once_with(req, timeout=4)

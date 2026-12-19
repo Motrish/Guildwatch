@@ -3,7 +3,8 @@ from database import execute_many, begin_raid_write, begin_consistent_read, tabl
 import json
 import time
 from collections import defaultdict
-from urllib.request import Request, urlopen
+from urllib.request import Request
+from security import public_urlopen as urlopen
 from localization import data_language
 
 CATALOG_URL="https://umbralmarket.com/api/forever/v1/recipes?loc=de"
