@@ -965,15 +965,16 @@ class PortalTest(unittest.TestCase):
         event=dict(id="web-privacy",source="web",revision=1,title="Privacy raid",
                    startTime="2099-12-11T20:00:00",creatorName="Memberchar",creatorUserId=2,
                    raidLead="Memberchar",participantsComplete=True,
-                   participants=[dict(name="Memberchar",status=6,role="T"),
-                                 dict(name="Otherchar",status=6,role="H")])
+                   participants=[dict(name="Memberchar",status=8,role="T"),
+                                 dict(name="Otherchar",status=8,role="H")])
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("INSERT INTO users VALUES (2,'privacy-member','excluded-credential',0)")
             db.execute("INSERT INTO users VALUES (3,'other-private-user','other-secret',0)")
             db.execute("INSERT INTO character_claims VALUES ('g1','memberchar',2,'Memberchar')")
-            db.execute("INSERT INTO event_signups VALUES ('g1','web-privacy',2,'memberchar','Memberchar','T',6,'')")
-            db.execute("INSERT INTO event_signups VALUES ('g1','web-privacy',3,'otherchar','Otherchar','H',6,'')")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-privacy',2,'memberchar','Memberchar','T',8,'')")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-privacy',3,'otherchar','Otherchar','H',8,'')")
+            db.execute("INSERT INTO raid_signup_notes VALUES ('g1','web-privacy',2,'own-private-note'),('g1','web-privacy',3,'foreign-private-note')")
             db.execute("INSERT INTO snapshots VALUES ('Forever','Guild A',1,%s)",(json.dumps(dict(events=[event],exportedAt=1)),))
             db.execute("INSERT INTO personal_feeds VALUES (%s,'g1',2,'Memberchar',1)",(sha256(personal_token.encode()).hexdigest(),))
             db.execute("INSERT INTO account_calendars VALUES (%s,2,'all',1)",(sha256(calendar_token.encode()).hexdigest(),))
@@ -1003,6 +1004,8 @@ class PortalTest(unittest.TestCase):
         self.assertIn("attachment",export.headers["Content-Disposition"])
         self.assertEqual(export.json["account"]["id"],2)
         self.assertEqual(export.json["raid_signups"][0]["name"],"Memberchar")
+        self.assertEqual(export.json["raid_signup_notes"],[dict(guild_id="g1",event_id="web-privacy",note="own-private-note")])
+        self.assertNotIn("foreign-private-note",export.text)
         self.assertEqual(export.json["discord"][0]["discord_id"],did)
         self.assertEqual(export.json["created_events"][0]["id"],"web-privacy")
         for secret in ("other-private-user","Otherchar","excluded-credential","other-secret","fixture-recovery-secret",
@@ -1030,14 +1033,15 @@ class PortalTest(unittest.TestCase):
         with connect() as db:
             self.assertIsNone(db.execute("SELECT 1 FROM users WHERE id=2").fetchone())
             self.assertIsNotNone(db.execute("SELECT 1 FROM users WHERE id=3").fetchone())
-            for table in ("event_signups","character_claims","personal_feeds","account_calendars","user_languages","web_sessions","bnet_recovery"):
+            self.assertEqual(db.execute("SELECT note FROM raid_signup_notes WHERE user_id=3").fetchone()[0],"foreign-private-note")
+            for table in ("raid_signup_notes","event_signups","character_claims","personal_feeds","account_calendars","user_languages","web_sessions","bnet_recovery"):
                 self.assertIsNone(db.execute("SELECT 1 FROM "+table+" WHERE user_id=2").fetchone(),table)
             for table in ("discord_account_links","discord_oauth_profiles","discord_oauth_flows","bnet_auth_flow"):
                 self.assertEqual(db.execute("SELECT count(*) FROM "+table).fetchone()[0],0,table)
             self.assertIsNone(db.execute("SELECT 1 FROM security_audit WHERE actor=2").fetchone())
             self.assertIsNotNone(db.execute("SELECT 1 FROM security_audit WHERE action='account.delete' AND actor IS NULL").fetchone())
             data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
-            self.assertEqual(data["events"][0]["participants"],[dict(name="Otherchar",status=6,role="H")])
+            self.assertEqual(data["events"][0]["participants"],[dict(name="Otherchar",status=8,role="H")])
             self.assertNotIn("creatorUserId",data["events"][0])
             self.assertNotIn("creatorName",data["events"][0])
             self.assertEqual(data["events"][0]["raidLead"],"")
