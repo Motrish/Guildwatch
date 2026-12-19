@@ -12,6 +12,7 @@ ENDPOINTS={
 def ask(s,task,payload):
     if not s.ai_enabled:
         raise TransportError("AI disabled or model/key missing")
+    s.require_active()
     if not spend(s):
         raise TransportError("Daily AI call budget reached")
     system=("You analyze World of Warcraft Forever virtual auction prices. Answer ONLY with a JSON object. "
@@ -20,6 +21,7 @@ def ask(s,task,payload):
       "State insufficient evidence when appropriate. "+task)
     body={"model":s.model,"messages":[{"role":"system","content":system},
           {"role":"user","content":json.dumps(payload,default=str,ensure_ascii=False)}]}
+    s.require_active()
     doc,_=json_request(ENDPOINTS[s.provider],headers={"Authorization":"Bearer "+s.ai_key,"Content-Type":"application/json"},
                        data=json.dumps(body).encode(),limit=1024*1024,timeout=60)
     try:

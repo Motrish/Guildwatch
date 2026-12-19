@@ -115,6 +115,32 @@ class NativePostgresTests(unittest.TestCase):
             self.assertTrue(result["key_present"])
             self.assertFalse(result["runtime_ready"])
 
+    def test_shared_blizzard_budget_and_runtime_gate(self):
+        from auctionhouse.scheduler import reserve_blizzard,runtime
+        from auctionhouse.settings import save
+        from unittest.mock import patch
+        with self.backend.connect() as db:
+            db.execute("CREATE TABLE portal_config(name text PRIMARY KEY,value text NOT NULL)")
+            db.execute("CREATE TABLE guilds(id text PRIMARY KEY,realm text,approved int)")
+            db.execute("INSERT INTO guilds VALUES ('g','Forever:EU:PvE:Alliance',1)")
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g')")
+            db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s)",
+                       ('{"client":"fixture-id","secret":"fixture-value","origin":"https://example.invalid"}',))
+            form=dict(revision="0",provider="none",model="",ai_key="",enabled="1",
+                      poll_minutes="15",ai_minutes="30",news_minutes="15",ai_daily_limit="120")
+        self.assertIsNone(runtime(self.backend.connect))
+        with patch("auctionhouse.settings.RUNTIME_READY",True):
+            self.assertIsNone(runtime(self.backend.connect))
+            with self.backend.connect() as db:
+                save(db,form)
+            cfg=runtime(self.backend.connect)
+            self.assertEqual(cfg.settings.market,"eu:2:111")
+            self.assertEqual(cfg.settings.blizzard_id,"fixture-id")
+            self.assertEqual(cfg.settings.blizzard_secret,"fixture-value")
+        self.assertIsNone(runtime(self.backend.connect))
+        with patch("auctionhouse.scheduler._minute",return_value=123),ThreadPoolExecutor(max_workers=4) as threads:
+            self.assertEqual(sum(threads.map(lambda _:reserve_blizzard(self.backend.connect),range(12))),8)
+
     def test_daily_budget_atomic(self):
         cfg = replace(self.s, ai_daily_limit=3)
         with ThreadPoolExecutor(max_workers=4) as threads:

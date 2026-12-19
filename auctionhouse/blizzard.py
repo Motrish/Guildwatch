@@ -16,6 +16,7 @@ class Blizzard:
         self.validated=False
 
     def authenticate(self):
+        self.s.require_active()
         if not self.s.blizzard_id or not self.s.blizzard_secret:
             raise TransportError("Blizzard credentials not configured")
         if self.token and time.monotonic()<self.expires:
@@ -31,6 +32,7 @@ class Blizzard:
         self.authenticate()
         query=urlencode({"namespace":f"{namespace}-forever-{self.s.region}","locale":locale or ("en_GB" if self.s.region=="eu" else "en_US")})
         try:
+            self.s.require_active()
             return json_request(f"https://{self.s.region}.api.blizzard.com{path}?{query}",headers={"Authorization":"Bearer "+self.token})
         except TransportError as exc:
             if str(exc)=="Upstream HTTP 401":

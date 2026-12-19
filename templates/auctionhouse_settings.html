@@ -4,6 +4,7 @@
 <p>{{"Markt"|ui}}: {{ah_admin.market or ("Noch nicht unterstützt"|ui)}} · {{"Blizzard-Zugangsdaten vorhanden"|ui}}: {{("Ja" if ah_admin.blizzard_ready else "Nein")|ui}}</p>
 <form class="stack" method="post" action="{{url_for('portal.save_auctionhouse_settings')}}">{{hidden_csrf()}}
 <input type="hidden" name="revision" value="{{ah_admin.revision}}">
+<label><input name="enabled" value="1" type="checkbox" {% if ah_admin.enabled and ah_admin.runtime_ready %}checked{% endif %} {% if not ah_admin.runtime_ready %}disabled{% endif %}> {{"Auktionshaus"|ui}} {{"Aktiviert"|ui}}</label>
 <label>{{"Auktionshaus-Abrufintervall (Minuten)"|ui}}<input type="number" name="poll_minutes" min="5" max="1440" required value="{{ah_admin.poll_minutes}}"></label>
 <h3>{{"KI-Marktanalyse"|ui}}</h3>
 <label>{{"KI-Anbieter"|ui}}<select name="provider">{% for key,name in [('none','Deaktiviert'),('nvidia','NVIDIA'),('google','Google Gemini'),('openai','OpenAI')] %}<option value="{{key}}" {% if ah_admin.provider==key %}selected{% endif %}>{{name|ui}}</option>{% endfor %}</select></label>

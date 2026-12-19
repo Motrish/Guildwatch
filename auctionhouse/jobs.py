@@ -135,7 +135,7 @@ def collect_news(s):
     fields=("source_key","revision","topic","title","url","published_at","body")
     for source_name,fn in (("forum_posts",forum_posts),("hotfix_post",hotfix_post)):
         try:
-            records=fn()
+            records=fn(s.require_active)
             if not isinstance(records,list) or any(
                 not isinstance(n,dict) or any(k not in n for k in fields) for n in records
             ):

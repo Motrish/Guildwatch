@@ -67,7 +67,8 @@ def extract_posts(topic,posts):
            published_at=published,body=body))
     return result
 
-def forum_posts():
+def forum_posts(guard=lambda:None):
+    guard()
     index,_=json_request(CATEGORY,limit=4*1024*1024)
     topics=index["topic_list"]["topics"]
     if not isinstance(topics,list):
@@ -79,6 +80,7 @@ def forum_posts():
         if type(ident) is not int:
             continue
         # The Discourse API includes staff in the topic stream metadata; only retain authenticated staff flags.
+        guard()
         topic,_=json_request(f"{FORUM}/t/{ident}.json",limit=4*1024*1024)
         stream=topic["post_stream"]
         posts=stream["posts"]
@@ -86,11 +88,13 @@ def forum_posts():
         loaded={p.get("id") for p in posts}
         tail=[i for i in stream.get("stream",[])[-20:] if type(i) is int and i not in loaded]
         if tail:
+            guard()
             extra,_=json_request(f"{FORUM}/t/{ident}/posts.json?"+urlencode({"post_ids[]":tail},doseq=True),limit=4*1024*1024)
             result.extend(extract_posts(topic,extra["post_stream"]["posts"]))
     return result
 
-def hotfix_post():
+def hotfix_post(guard=lambda:None):
+    guard()
     payload,headers=request(HOTFIX,limit=4*1024*1024)
     text=plain(payload.decode("utf-8","replace"))
     # Limit to the article's hotfix content rather than navigation/footer.

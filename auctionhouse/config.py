@@ -25,8 +25,11 @@ class Settings:
     ai_daily_limit: int = 120
     news_enabled: bool = False
     item_locale: str = "de_DE"
+    activation_check: Callable | None = field(default=None,repr=False,compare=False)
 
     def __post_init__(self):
+        if self.activation_check is not None and not callable(self.activation_check):
+            raise ValueError("Invalid activation guard")
         if not callable(self.connect_factory):
             raise ValueError("Explicit Guildwatch connection factory required")
         if self.region not in {"eu", "us", "kr", "tw"}:
@@ -50,6 +53,10 @@ class Settings:
                                (self.ai_key, 4096), (self.model, 256)):
             if not isinstance(value, str) or len(value) > maximum or any(ord(char) < 32 or ord(char) == 127 for char in value):
                 raise ValueError("Invalid AH credential or model")
+
+    def require_active(self):
+        if self.activation_check is not None:
+            self.activation_check()
 
     @property
     def market(self):

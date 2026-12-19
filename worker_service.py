@@ -95,6 +95,15 @@ def main():
     stop = Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
+    # AH runs on its own bounded scheduling thread, using the same worker
+    # process, pool, lease implementation and shutdown event. It can never delay
+    # the existing raid and Armory scheduling loop with network/AI latency.
+    from auctionhouse import settings as ah_settings
+    from auctionhouse.scheduler import loop as ah_loop
+    ah_thread = None
+    if ah_settings.RUNTIME_READY:
+        ah_thread = Thread(target=ah_loop,args=(connect,stop,run_job),name="guildwatch-ah",daemon=True)
+        ah_thread.start()
     while not stop.is_set():
         for name, callback, interval in jobs:
             if stop.is_set():
@@ -104,6 +113,8 @@ def main():
             except Exception as exc:
                 log.warning("Worker database operation failed for %s (%s)", name, type(exc).__name__)
         stop.wait(2)
+    if ah_thread is not None:
+        ah_thread.join(timeout=5)
 
 
 if __name__ == "__main__":
