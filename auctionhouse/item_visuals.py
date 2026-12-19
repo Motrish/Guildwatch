@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-MEDIA_HOSTS=("render.worldofwarcraft.com","render-eu.worldofwarcraft.com","render-us.worldofwarcraft.com","render-kr.worldofwarcraft.com","render-tw.worldofwarcraft.com")
+MEDIA_HOSTS=("render.worldofwarcraft.com",)  # Keep the existing server-side CDN allowlist.
 CATEGORY_REPRESENTATIVES={"Flasks":13510,"Elixirs":13454,"Potions":13444,"Weapon buffs":12404,"Food":18254,"Materials":13468,"Enchanting":14344,"Other":20520}
 WOWHEAD_ICON_HOST="wow.zamimg.com"
 # Source: official Forever (dataEnv=16) tooltip responses, by exact item ID.
@@ -19,12 +19,18 @@ def forever_icon_url(item_id):
     return f"https://{WOWHEAD_ICON_HOST}/images/wow/icons/large/{filename}.jpg"
 
 
+# Shared with the signed local asset proxy: never accept a URL the renderer
+# cannot serve. Forever uses its own path prefix on the existing render CDN.
+BLIZZARD_ICON_PATH = r"/(?:(?:forever(?:-(?:eu|us))?|eu|us)/)?icons/(?:18|36|56|64|128)/[a-zA-Z0-9_-]{1,120}\.(?:jpg|jpeg|png|webp)"
+
+
 def safe_icon_url(value):
-    if not isinstance(value,str) or len(value)>512:
+    if (not isinstance(value,str) or not 1<=len(value)<=512
+            or any(not 33<=ord(c)<=126 for c in value) or "?" in value or "#" in value):
         return None
     try:
         url=urlsplit(value)
-        if url.scheme=="https" and url.netloc in MEDIA_HOSTS and not url.query and not url.fragment and re.fullmatch(r"/(?:[a-z]{2}/)?icons/(?:18|36|56|64|128)/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp)",url.path):
+        if url.scheme=="https" and url.netloc in MEDIA_HOSTS and re.fullmatch(BLIZZARD_ICON_PATH,url.path):
             return value
     except ValueError:
         pass

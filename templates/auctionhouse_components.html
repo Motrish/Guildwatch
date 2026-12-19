@@ -1,5 +1,5 @@
 {% macro item(row) -%}
-<a class="wow-ref ah-item" href="{{url_for('portal.ah_item',item_id=row.item_id)}}" data-wow-item="{{row.item_id}}" data-wow-name="{{row.name}}" data-wow-quality="1"><img class="wow-icon" src="{{row.icon_url|local_asset if row.icon_url else url_for('wow_icon',name='inv_misc_questionmark')}}" alt="" width="24" height="24" loading="lazy" data-icon-fallback="{{url_for('wow_icon',name='inv_misc_questionmark')}}"><strong>{{row.name}}</strong></a>
+<a class="wow-ref ah-item" href="{{url_for('portal.ah_item',item_id=row.item_id)}}" data-wow-item="{{row.item_id}}" data-wow-name="{{row.name}}" data-wow-quality="1"><img class="wow-icon" src="{{(row.icon_url|local_asset(row.icon_fallback_url|default(none))) or url_for('wow_icon',name='inv_misc_questionmark')}}" alt="" width="24" height="24" loading="lazy" data-icon-fallback="{{url_for('wow_icon',name='inv_misc_questionmark')}}"><strong>{{row.name}}</strong></a>
 {%- endmacro %}
 {% macro freshness(ah) %}
 <p class="muted ah-freshness">{% if ah.shot %}{{'Letzter Snapshot'|ui}}: {{ah.shot.observed_at|ah_utc}} · {{'API-Datenstand'|ui}}: {{ah.shot.source_at|ah_utc}}{% else %}{{'Noch keine AH-Daten vorhanden.'|ui}}{% endif %}</p>

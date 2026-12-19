@@ -87,3 +87,28 @@ Vor späterem Unlock eine separate Freigabe-PR mit Review der harten Sperre; kei
 
 - [Community-Marktzuordnung](https://us.forums.blizzard.com/en/blizzard/t/wow-forever-auction-api-what-do-the-5-sets-of-auction-house/60822), [Community-API-Routen und Limitierungen](https://blizzard.pinta.land/forever/auctions/), am 19.12.2026 geprüft, keine offizielle Marktgarantie.
 - [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create), [Google Gemini OpenAI-Kompatibilität](https://ai.google.dev/gemini-api/docs/openai), [NVIDIA NIM LLM-APIs](https://docs.api.nvidia.com/nim/reference/llm-apis). Modellparameter müssen mit dem konkret gewählten Testmodell geprüft werden.
+
+### Follow-up: Medien-URL und Icon-Fallback
+
+Der Live-Bericht vom 19.12.2026 bestätigte DE/EN-Namen und Tooltip für Item
+13444, aber keine validierte Blizzard-Medien-URL. Die ursprüngliche Ausgabe
+unterscheidet 404, fehlendes Icon und abgelehnte URL nicht; die konkrete
+Upstream-Ursache ist daher noch nicht nachgewiesen.
+
+Der AH-Parser und der signierte lokale Bildproxy verwenden nun dieselbe
+strikte Icon-Validierung, einschließlich der bereits vom Proxy unterstützten
+Forever-Pfade auf dem bestehenden Render-CDN. Keine zusätzlichen CDN-Hosts,
+Redirects, Query-Parameter oder beliebigen Dateipfade zulassen. Der
+ID-verifizierte Katalog-Icon bleibt primär; der signierte Bildproxy versucht
+bei Bedarf die validierte Blizzard-Alternative und die bereits vorhandenen
+Namens-CDN-Alternativen, bevor ein lokales Ersatzsymbol erscheint.
+Keine zusätzlichen Provider-Requests beim Live-Transporttest.
+
+Der redigierte Blizzard-Bericht enthält zusätzlich `media_status`:
+`validated`, `item_not_found`, `media_not_found`, `icon_missing` oder
+`icon_rejected`; `pinned_icon_available` bestätigt nur die vorhandene
+Katalogzuordnung (nicht die tatsächliche CDN-Erreichbarkeit). Roh-URLs,
+Antwortdaten und Zugangsdaten werden weiterhin nicht ausgegeben.
+Wiederhole nach technischer Integration die isolierte Blizzard-Probe am
+neuen geprüften Commit. Kein Unlock bei fehlender/verweigerter Media-Antwort;
+CDN-Erreichbarkeit und visuelle Darstellung in isoliertem Staging prüfen.
