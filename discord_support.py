@@ -164,12 +164,8 @@ def recipe_actor_allowed(db, gid, server_id, channel_id, discord_id):
             and rank_permissions.allows(db,gid,row[0],"recipes_read") is True)
 
 
-def private_raid_events(db,server_id,discord_id,now,limit=8):
-    """Private minimal raid agenda for an authenticated Discord interaction.
-
-    Caller owns a consistent read. Return None on denial, [] if no events.
-    No unbound/public message, participant data, or guest authorization.
-    """
+def private_raid_board(db,server_id,discord_id,now,limit=8):
+    """Account-bound projection. No participant data or public channel audience."""
     import datetime as dt
     from zoneinfo import ZoneInfo
     from database import snapshot_payload
@@ -180,17 +176,35 @@ def private_raid_events(db,server_id,discord_id,now,limit=8):
     row=db.execute("""SELECT b.user_id FROM discord_account_links l
         JOIN bnet_identity b ON b.subject=l.subject WHERE l.discord_id=%s""",(discord_id,)).fetchone()
     if not row or not link_member(db,gid,row[0]):return None
-    if rank_permissions.allows(db,gid,row[0],"events_read") is False:return None
+    uid=row[0]
+    if rank_permissions.allows(db,gid,uid,"events_read") is False:return None
     guild=db.execute("SELECT realm,name,timezone FROM guilds WHERE id=%s AND approved=1",(gid,)).fetchone()
     if not guild:return None
     snapshot=snapshot_payload(db,guild[0],guild[1])
-    if not snapshot:return []
+    if not snapshot:return gid,[]
+    can_signup=(rank_permissions.allows(db,gid,uid,"events_signup",2) is True
+                and discord_event_user(db,server_id,discord_id,gid)==uid
+                and bool(rank_permissions.verified_candidates(db,gid,uid)))
     hidden={r[0] for r in db.execute("SELECT event_id FROM hidden_events WHERE guild_id=%s",(gid,))}
     zone=ZoneInfo(guild[2])
     events=[]
     for event in json.loads(snapshot[0]).get("events",[]):
-        if event.get("id") in hidden:continue
-        try:start=int(dt.datetime.fromisoformat(event["startTime"]).replace(tzinfo=zone).timestamp())
+        eid=event.get("id")
+        if not isinstance(eid,str) or eid in hidden:continue
+        try:
+            date=dt.datetime.fromisoformat(event["startTime"]).replace(tzinfo=zone)
+            start=int(date.timestamp())
+            deadline=int((date-dt.timedelta(minutes=event.get("signupDeadline",0))).timestamp())
         except (ValueError,TypeError,KeyError,OverflowError):continue
-        if start>=now:events.append((start,str(event.get("title",""))[:160]))
-    return sorted(events)[:min(8,max(0,limit))]
+        rev=event.get("revision")
+        eligible=(can_signup and eid.startswith("web-") and event.get("source")=="web"
+                  and type(rev) is int and rev>=0 and now<deadline)
+        if start>=now:events.append(dict(start=start,title=str(event.get("title",""))[:160],
+                                          id=eid,revision=rev,can_signup=eligible))
+    return gid,sorted(events,key=lambda e:(e["start"],e["title"],e["id"]))[:min(8,max(0,limit))]
+
+
+def private_raid_events(db,server_id,discord_id,now,limit=8):
+    """Backward-compatible minimal private read projection."""
+    board=private_raid_board(db,server_id,discord_id,now,limit)
+    return None if board is None else [(e["start"],e["title"]) for e in board[1]]

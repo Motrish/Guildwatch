@@ -790,3 +790,221 @@ class RankPostgresSecurityTests(unittest.TestCase):
         self.assertEqual(response.json["events"][0]["title"],"Secret raid")
         self.assertEqual(c.get(path).status_code,404)
         self.assertFalse(any(s["guildId"]=="g1" for s in c.get("/api/v1/events").json["snapshots"]))
+
+    def test_emergency_rollback_during_roster_outage_is_deny_only(self):
+        import rank_activation as activation
+        sid=fixture_session("leader")
+        def review(expected,values,mode="apply"):
+            with connect() as db:
+                begin_consistent_read(db)
+                return activation.reviewed(db,"g1",sid,app.secret_key,expected,values,mode)
+        def commit(expected,values,token,mode="apply"):
+            with connect() as db:
+                return activation.commit_review(db,"g1",sid,app.secret_key,expected,values,token,["1"],mode)
+        self.assertEqual(commit(0,self.values(2),review(0,self.values(2))[1]),1)
+        self.assertEqual(commit(1,self.values(1),review(1,self.values(1))[1]),2)
+        healthy,old_token=review(2,{},"rollback")
+        self.assertEqual(healthy["rollback_kind"],"previous_rank_policy")
+        self.assertTrue(old_token)
+        for enabled,fetched,payload in (
+                (1,0,json.dumps(self.people)),
+                (1,self.now+3600,json.dumps(self.people)),
+                (1,self.now,"{}"),
+                (1,self.now,"{"),
+                (0,self.now,json.dumps(self.people))):
+            with self.subTest(enabled=enabled,fetched=fetched,payload=payload):
+                with connect() as db:
+                    db.execute("UPDATE bnet_rosters SET enabled=%s,fetched=%s,payload=%s WHERE guild_id='g1'",
+                               (enabled,fetched,payload))
+                result,token=review(2,{},"rollback")
+                self.assertEqual(result["rollback_kind"],"emergency_deny_all")
+                self.assertTrue(result["roster_unavailable"])
+                self.assertTrue(token)
+                self.assertTrue(result["matrix"])
+                self.assertTrue(all(v==0 for _,_,v in result["matrix"]))
+                self.assertFalse(review(2,self.values(2))[1])
+        with connect() as db:
+            db.execute("DELETE FROM bnet_rosters WHERE guild_id='g1'")
+            db.execute("INSERT INTO event_signups VALUES ('g1','web-emergency',2,'main','Main','T',6,'')")
+        result,token=review(2,{},"rollback")
+        self.assertTrue(token)
+        self.assertEqual(result["rollback_kind"],"emergency_deny_all")
+        with self.assertRaises(RuntimeError):commit(2,{},old_token,"rollback")
+        c=app.test_client()
+        with c.session_transaction() as session:session["sid"]=sid
+        c.get("/settings/roles")
+        path="/settings/roles/permissions"
+        self.assertEqual(self.post(c,path+"/preview",revision="2",mode="rollback").status_code,200)
+        self.assertEqual(self.post(c,path+"/rollback",revision="2",review_token=token,confirm_migration="1").status_code,409)
+        # Re-review after the host roster changes; the previous emergency proof
+        # must not silently restore the old write grants after recovery.
+        with connect() as db:
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,0,%s)",(self.now,json.dumps(self.people)))
+        with self.assertRaises(RuntimeError):commit(2,{},token,"rollback")
+        with connect() as db:
+            db.execute("UPDATE bnet_rosters SET fetched=0 WHERE guild_id='g1'")
+        _,token=review(2,{},"rollback")
+        self.assertEqual(commit(2,{},token,"rollback"),3)
+        with self.assertRaises(RuntimeError):commit(2,{},token,"rollback")
+        with connect() as db:
+            db.execute("UPDATE bnet_rosters SET fetched=%s WHERE guild_id='g1'",(self.now,))
+            self.assertEqual(rank_permissions.matrix(db,"g1"),self.values(0))
+            self.assertFalse(rank_permissions.allows(db,"g1",2,"events_read"))
+            self.assertTrue(rank_permissions.allows(db,"g1",1,"events_read"))
+            self.assertFalse(rank_permissions.publication_allowed(db,"g1","events_read"))
+            self.assertEqual(db.execute("SELECT status FROM event_signups WHERE event_id='web-emergency'").fetchone()[0],6)
+            self.assertEqual(db.execute("SELECT count(*) FROM rank_policy_rollback").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM security_audit WHERE action='rank.permissions.emergency_containment'").fetchone()[0],1)
+
+    def test_private_discord_board_signup_requires_current_account_event_and_policy(self):
+        from discord_support import private_raid_board
+        from raid_signup import private_discord_choices as choose, private_discord_respond as respond
+        from werkzeug.exceptions import HTTPException
+        eid="web-private"
+        context=(SERVER,ACTOR,"g1",eid)
+        self.activate(2)
+        with connect() as db:
+            db.execute("INSERT INTO bnet_character_classes VALUES (2,'eu',42,'SHAMAN')")
+            data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
+            data["events"].append(dict(id=eid,source="web",revision=1,title="Private native raid",
+                startTime="2099-12-12T20:00:00",eventType="raid",participantsComplete=True,
+                participants=[dict(name="Foreign participant",status=6)],capacity=1))
+            db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(json.dumps(data),))
+        with connect() as db:
+            begin_consistent_read(db)
+            gid,board=private_raid_board(db,SERVER,ACTOR,self.now)
+            self.assertEqual(gid,"g1")
+            eligible=[e for e in board if e["can_signup"]]
+            self.assertEqual([e["id"] for e in eligible],[eid])
+            self.assertNotIn("Foreign participant",json.dumps(board))
+            self.assertIsNone(private_raid_board(db,SERVER,"423456789012345678",self.now))
+            self.assertFalse(rank_permissions.publication_allowed(db,"g1","events_read"))
+        people,old,ticket=choose(connect,*context,1)
+        self.assertEqual({p["character_key"] for p in people},{"main","alt"})
+        self.assertIsNone(old)
+        def submit(proof,ctx=context,revision=1,status="6",key="main"):
+            return respond(connect,*ctx,status,key=key,revision=revision,spec="shaman_restoration",ticket=proof)
+        for proof,ctx,revision,key in (
+                (None,context,1,"main"),
+                (ticket,(SERVER,"423456789012345678","g1",eid),1,"main"),
+                (ticket,(SERVER,ACTOR,"g2",eid),1,"main"),
+                (ticket,("423456789012345678",ACTOR,"g1",eid),1,"main"),
+                (ticket,context,2,"main"),
+                (ticket,context,1,"foreign")):
+            with self.assertRaises(HTTPException):submit(proof,ctx,revision,key=key)
+        self.assertEqual(submit(ticket),"6")
+        with self.assertRaises(HTTPException):submit(ticket)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT user_id,character_key,role,status,spec FROM event_signups WHERE event_id=%s",(eid,)).fetchone(),
+                             (2,"main","H",6,"shaman_restoration"))
+            self.assertEqual(db.execute("SELECT count(*) FROM discord_raid_posts").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups").fetchone()[0],0)
+        _,old,ticket=choose(connect,*context,1)
+        self.assertEqual(old["status"],6)
+        with connect() as db:rank_permissions.save(db,"g1",1,self.values(2))
+        with self.assertRaises(HTTPException):submit(ticket)
+        _,_,ticket=choose(connect,*context,1)
+        with connect() as db:db.execute("INSERT INTO hidden_events VALUES ('g1',%s)",(eid,))
+        with self.assertRaises(HTTPException):submit(ticket)
+        with connect() as db:db.execute("DELETE FROM hidden_events WHERE guild_id='g1'")
+        _,_,ticket=choose(connect,*context,1)
+        with connect() as db:db.execute("INSERT INTO disabled_modules VALUES ('g1','signups')")
+        with self.assertRaises(HTTPException):submit(ticket)
+        with connect() as db:db.execute("DELETE FROM disabled_modules WHERE guild_id='g1' AND module='signups'")
+        _,_,ticket=choose(connect,*context,1)
+        self.assertEqual(respond(connect,*context,"remove",revision=1,ticket=ticket),"remove")
+        _,_,ticket=choose(connect,*context,1)
+        with connect() as db:db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=2")
+        with self.assertRaises(HTTPException):submit(ticket)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM event_signups WHERE event_id=%s",(eid,)).fetchone()[0],0)
+            self.assertIsNone(private_raid_board(db,SERVER,ACTOR,self.now))
+
+    def test_all_ics_modes_rank_revocation_and_cache_policy(self):
+        member=self.member_client()
+        visitor=app.test_client()
+        public="/guild/g1/calendar.ics"
+        self.assertIn("no-store",visitor.get(public).headers["Cache-Control"])
+        tokens={mode:"fixture-ics-"+mode for mode in ("all","accepted","guild","personal","shared")}
+        paths={mode:"/my-calendar/"+tokens[mode]+".ics" for mode in ("all","accepted","guild")}
+        paths.update(personal="/personal-calendar/"+tokens["personal"]+".ics",
+                     shared="/calendar/"+tokens["shared"]+".ics")
+        with connect() as db:
+            data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
+            data["events"].append(dict(id="declined",title="Declined raid",startTime="2099-12-12T20:00:00",
+                eventType="raid",participantsComplete=True,participants=[dict(name="Main",status=2),dict(name="Other",status=6)]))
+            db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(json.dumps(data),))
+            for mode in ("all","accepted","guild"):
+                db.execute("INSERT INTO account_calendars VALUES (%s,2,%s,%s)",
+                    (sha256(tokens[mode].encode()).hexdigest(),"guild:g1" if mode=="guild" else mode,self.now))
+            db.execute("INSERT INTO personal_feeds VALUES (%s,'g1',2,'Main',%s)",
+                (sha256(tokens["personal"].encode()).hexdigest(),self.now))
+            db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1',%s,'calendar','fixture',%s)",
+                (sha256(tokens["shared"].encode()).hexdigest(),self.now))
+        self.assertEqual(visitor.get(paths["guild"]).status_code,404)
+        self.assertIn("no-store",visitor.get(paths["shared"]).headers["Cache-Control"])
+        self.activate(2)
+        for mode in ("all","accepted","guild","personal"):
+            response=visitor.get(paths[mode])
+            self.assertEqual(response.status_code,200)
+            self.assertIn("Secret raid",response.text)
+            self.assertIn("no-store",response.headers["Cache-Control"])
+            self.assertNotIn("Other",response.text)
+            if mode in ("all","guild"):self.assertIn("Declined raid",response.text)
+            else:self.assertNotIn("Declined raid",response.text)
+        self.assertEqual(visitor.get(public).status_code,404)
+        self.assertEqual(visitor.get(paths["shared"]).status_code,404)
+        with connect() as db:db.execute("INSERT INTO hidden_events VALUES ('g1','1')")
+        for mode in ("all","accepted","guild","personal"):
+            self.assertNotIn("Secret raid",visitor.get(paths[mode]).text)
+        with connect() as db:
+            db.execute("DELETE FROM hidden_events WHERE guild_id='g1'")
+            db.execute("UPDATE bnet_rosters SET fetched=0 WHERE guild_id='g1'")
+        for mode in ("guild","personal"):self.assertEqual(visitor.get(paths[mode]).status_code,404)
+        for mode in ("all","accepted"):self.assertNotIn("Secret raid",visitor.get(paths[mode]).text)
+        with connect() as db:db.execute("UPDATE bnet_rosters SET fetched=%s WHERE guild_id='g1'",(self.now,))
+        self.assertIn("Secret raid",visitor.get(paths["guild"]).text)
+        with connect() as db:db.execute("UPDATE guilds SET calendar=0 WHERE id='g1'")
+        for mode in ("guild","personal"):self.assertEqual(visitor.get(paths[mode]).status_code,404)
+        for mode in ("all","accepted"):self.assertNotIn("Secret raid",visitor.get(paths[mode]).text)
+        with connect() as db:
+            db.execute("UPDATE guilds SET calendar=1 WHERE id='g1'")
+            rank_permissions.save(db,"g1",1,self.values(0))
+        for mode in ("guild","personal"):self.assertEqual(visitor.get(paths[mode]).status_code,404)
+        for mode in ("all","accepted"):self.assertNotIn("Secret raid",visitor.get(paths[mode]).text)
+        with connect() as db:rank_permissions.save(db,"g1",2,self.values(2))
+        for mode in ("all","accepted","guild"):
+            self.assertEqual(self.post(member,"/settings/my-characters/calendar/revoke",
+                id=sha256(tokens[mode].encode()).hexdigest()).status_code,302)
+            self.assertEqual(visitor.get(paths[mode]).status_code,404)
+        self.assertEqual(self.post(member,"/settings/account/revoke-calendar",
+            id=sha256(tokens["personal"].encode()).hexdigest()).status_code,302)
+        self.assertEqual(visitor.get(paths["personal"]).status_code,404)
+
+    def test_guest_adoption_respects_active_rank_and_current_character_proof(self):
+        from raid_signup import guest_cleanup
+        eid="web-guest-adoption"
+        self.activate(0)
+        with connect() as db:
+            db.execute("INSERT INTO bnet_character_classes VALUES (2,'eu',42,'SHAMAN')")
+            data=json.loads(db.execute("SELECT payload FROM snapshots WHERE guild='Guild A'").fetchone()[0])
+            data["events"].append(dict(id=eid,source="web",revision=1,title="Existing guest raid",
+                startTime="2099-12-12T20:00:00",eventType="raid",participantsComplete=True,
+                participants=[]))
+            db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(json.dumps(data),))
+        for index,(level,verified,expected) in enumerate((
+                (0,self.now,False),(1,self.now,False),(2,0,False),(2,self.now,True))):
+            with self.subTest(level=level,verified=verified):
+                with connect() as db:
+                    begin_raid_write(db)
+                    rank_permissions.save(db,"g1",index+1,self.values(level))
+                    db.execute("UPDATE bnet_characters SET verified=%s WHERE user_id=2",(verified,))
+                    # Existing guest reservation from before account linking/activation.
+                    db.execute("INSERT INTO discord_raid_guests VALUES ('g1',%s,%s,'main','Main','SHAMAN','shaman_restoration','Guest',%s)",
+                               (SERVER,ACTOR,self.now))
+                    db.execute("INSERT INTO discord_guest_signups VALUES ('g1',%s,%s,%s,'main','Main','SHAMAN','shaman_restoration','H',6,'Guest')",
+                               (eid,SERVER,ACTOR))
+                    result=guest_cleanup(db,ACTOR,uid=2)
+                    self.assertEqual(result,dict(adopted=int(expected),withdrawn=int(not expected)))
+                    self.assertEqual(db.execute("SELECT count(*) FROM discord_guest_signups WHERE event_id=%s",(eid,)).fetchone()[0],0)
+                    self.assertEqual(db.execute("SELECT count(*) FROM event_signups WHERE event_id=%s AND user_id=2",(eid,)).fetchone()[0],int(expected))

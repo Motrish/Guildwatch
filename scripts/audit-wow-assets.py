@@ -13,9 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PIL import Image, UnidentifiedImageError
 from local_assets import MAX_DOWNLOAD, _opener, allowed_source, named_icon_sources, VERIFIED_FOREVER_ART
 from wow_assets import CLASS_ICONS, PROF_ICONS, ICON_ROOT, ITEMS_URL, clean_tooltip
-from characters import SPEC_ICONS
-from armory_ui import SPEC_ART, TALENT_BACKGROUNDS, SPELL_ICON_NAMES
-from quest_tracker import TRACKER_ICONS, TALDRAMIR_MEDIA, VESSELS, LATER_STAGES
+from characters import SPEC_ICONS, ROLE_EMOJI_IDS
+from armory_ui import SPEC_ART, TALENT_BACKGROUNDS, SPELL_ICON_NAMES, STAFF_ITEM_IDS, QUEST_SOURCE
+from recipe_assets import CATALOG_URL, parse_catalog
+from quest_tracker import TRACKER_ICONS, TALDRAMIR_MEDIA, VESSELS, LATER_STAGES, TRACKER_ITEM_ICON_NAMES
+from local_assets import FOREVER_STAFF_ART, FOREVER_HOPE_ART, FOREVER_HEXXED_ART, FOREVER_COMMUNE_ART
 
 
 def manifest():
@@ -28,6 +30,12 @@ def manifest():
     urls = {u for name in names for u in named_icon_sources(name)}
     urls.update("https://wow.zamimg.com/images/wow/talents/backgrounds/classic/%d.jpg" % art for art in backgrounds)
     urls.update(VERIFIED_FOREVER_ART)
+    urls.update(f"https://cdn.discordapp.com/emojis/{i}.png?size=64" for i in ROLE_EMOJI_IDS.values())
+    urls.update(f"https://cdn.discordapp.com/emojis/{i}.png?size=128" for i in ROLE_EMOJI_IDS.values())
+    urls.update(u for name in TRACKER_ITEM_ICON_NAMES.values() for u in named_icon_sources(name))
+    # Sample the regional alternatives already permitted by the runtime allowlist.
+    urls.update(f"https://render.worldofwarcraft.com/{region}/icons/56/inv_staff_13.jpg"
+                for region in ("forever-eu", "forever-us", "eu", "us"))
     urls.add(ICON_ROOT + "inv_misc_questionmark.jpg")
     return sorted(urls)
 
@@ -76,6 +84,8 @@ def probe_image(url):
 def probe_metadata(item_id=None):
     url = ITEMS_URL if item_id is None else f"https://umbralmarket.com/api/forever/v1/item/{item_id}/tooltip?loc=en"
     result = {"url": url, "kind": "catalog" if item_id is None else "tooltip", "checked_at": datetime.now(timezone.utc).isoformat()}
+    if item_id is not None:
+        result["item_id"] = item_id
     try:
         raw, code, mime = read_public(url, 24*1024*1024 if item_id is None else 256*1024, "application/json")
         result.update(http_status=code, content_type=mime)
@@ -94,9 +104,71 @@ def probe_metadata(item_id=None):
     return result
 
 
+def probe_aux_catalog(kind):
+    # Fixed public URLs only; the report never follows provider redirects.
+    url = {"recipes": CATALOG_URL, "quests": QUEST_SOURCE}[kind]
+    result = {"url": url, "kind": kind, "checked_at": datetime.now(timezone.utc).isoformat()}
+    try:
+        raw, code, mime = read_public(url, 12*1024*1024, "application/json")
+        result.update(http_status=code, content_type=mime)
+        data = json.loads(raw)
+        if kind == "recipes":
+            count = len(parse_catalog(data))
+        else:
+            if not isinstance(data, list) or not 0 < len(data) <= 20000:
+                raise ValueError("quest catalog shape")
+            count = sum(isinstance(row, dict) and type(row.get("id")) is int
+                        and row["id"] > 0 and bool(row.get("name") or row.get("title")) for row in data)
+            if not count:
+                raise ValueError("no named quests")
+        result.update(status="metadata", rows=count)
+    except HTTPError as exc:
+        result.update(status="http_error", http_status=exc.code)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        result.update(status="error", error=type(exc).__name__)
+    return result
+
+
+def tracker_media_evidence(metadata, images):
+    """Report exact configured references, not guesses about image identity."""
+    tooltips = {r["item_id"]: r for r in metadata if "item_id" in r}
+    raster = {r["url"]: r for r in images}
+    fixed = {("item", i): FOREVER_STAFF_ART for i in STAFF_ITEM_IDS}
+    fixed.update({("item", 271789): FOREVER_HOPE_ART,
+                  ("item", 266143): FOREVER_HEXXED_ART,
+                  ("spell", 1279507): FOREVER_COMMUNE_ART})
+    media = {("item", i) for i in tracker_items()} | {("spell", i) for i in SPELL_ICON_NAMES}
+    result = []
+    for kind, i in sorted(media):
+        expected = (TRACKER_ITEM_ICON_NAMES if kind == "item" else SPELL_ICON_NAMES).get(i)
+        observed = tooltips.get(i, {}) if kind == "item" else {}
+        linked = fixed.get((kind, i))
+        candidates = ([linked] if linked else []) + list(named_icon_sources(expected))
+        # A question-mark control or unprobed source does not establish availability.
+        available = [u for u in candidates if raster.get(u, {}).get("status") == "raster"
+                     and raster[u].get("identity") != "matches_questionmark_reference"]
+        if kind == "spell":
+            evidence = "documented_spell_reference"
+        elif observed.get("status") != "metadata":
+            evidence = "metadata_unavailable"
+        elif expected and expected == observed.get("icon"):
+            evidence = "metadata_match"
+        elif expected and observed.get("icon"):
+            evidence = "metadata_mismatch"
+        elif linked:
+            evidence = "fixed_reference_metadata_missing"
+        else:
+            evidence = "metadata_unavailable"
+        result.append(dict(kind=kind, id=i, expected_icon=expected, observed_icon=observed.get("icon"),
+                           fixed_reference=linked, evidence=evidence, sources=candidates,
+                           available_sources=available, semantic_identity="unverified"))
+    return result
+
+
 def main():
     with ThreadPoolExecutor(max_workers=4) as pool:
         metadata = list(pool.map(probe_metadata, [None, *tracker_items()]))
+        metadata.extend(pool.map(probe_aux_catalog, ("recipes", "quests")))
         urls = set(manifest())
         urls.update(u for row in metadata for u in named_icon_sources(row.get("icon")))
         images = list(pool.map(probe_image, sorted(urls)))
@@ -105,7 +177,8 @@ def main():
         if row.get("pixel_sha256") and row["pixel_sha256"] == placeholder.get("pixel_sha256"):
             row["identity"] = "matches_questionmark_reference"
     print(json.dumps({"scope": "public sources only; authenticated and visual verification pending",
-                      "metadata": metadata, "images": images}, indent=2, ensure_ascii=False))
+                      "metadata": metadata, "images": images,
+                      "tracker_media": tracker_media_evidence(metadata, images)}, indent=2, ensure_ascii=False))
     return 0
 
 

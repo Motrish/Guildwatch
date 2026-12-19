@@ -10,7 +10,7 @@ cd "$repo"
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "Commit or resolve tracked local changes first."; exit 1; }
 docker compose version >/dev/null
 [[ -n "$(docker compose ps --status running -q guildwatch)" ]] || { echo "Deploy and start Guildwatch manually first."; exit 1; }
-install -d -m 0700 /var/lib/guildsync-auto-update/backups
+install -d -m 0700 /var/lib/guildsync-auto-update
 cat > /etc/systemd/system/guildsync-auto-update.service <<EOF
 [Unit]
 Description=Guildsync CI-gated automatic deployment

@@ -14,6 +14,8 @@ def migration_steps():
 
 def initialize(backend):
     apply_postgres_migrations(backend, migration_steps())
+    from auctionhouse.schema import initialize as initialize_auctionhouse
+    initialize_auctionhouse(backend)
 
 
 def bootstrap_portal(db):

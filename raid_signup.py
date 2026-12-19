@@ -78,7 +78,14 @@ def load_event(db,gid,eid,uid,revision,manager=False,guest=False):
 
 def roster_classes(db,gid):
     row=db.execute("SELECT payload FROM bnet_rosters WHERE guild_id=%s AND enabled=1 AND fetched>%s",(gid,int(time.time())-7*86400)).fetchone()
-    return {p["name"].casefold():p.get("classToken","") for p in json.loads(row[0]) if p.get("name")} if row else {}
+    try:
+        people=json.loads(row[0]) if row else []
+    except (ValueError,TypeError):
+        return {}
+    if not isinstance(people,list):return {}
+    return {p["name"].casefold():p.get("classToken","") for p in people
+            if isinstance(p,dict) and isinstance(p.get("name"),str) and p["name"]
+            and isinstance(p.get("classToken",""),str)}
 
 def choices(db,gid,uid):
     named_rows(db)
@@ -227,6 +234,42 @@ def discord_respond(connect,server,channel,message,discord_id,status,role=None,k
             # No default DPS: the shared service derives the role from the chosen spec.
         return respond(db,gid,eid,uid,rev,key,role,status,limit,source="discord",spec=spec)
 
+def private_discord_context(db,server,discord_id,gid,eid,revision):
+    """Authorize a private dialog independently of any shared Discord post."""
+    if not snowflake(discord_id,False) or link_guild(db,server)!=gid:abort(404)
+    policy_revision=rank_permissions.revision(db,gid)
+    uid=discord_event_user(db,server,discord_id,gid)
+    if not policy_revision or uid is None:abort(403)
+    if (rank_permissions.allows(db,gid,uid,"events_read") is not True
+            or rank_permissions.allows(db,gid,uid,"events_signup",2) is not True
+            or not rank_permissions.verified_candidates(db,gid,uid)):abort(403)
+    load_event(db,gid,eid,uid,revision)
+    return uid,policy_revision
+
+
+def private_discord_choices(connect,server,discord_id,gid,eid,revision):
+    with connect() as db:
+        begin_raid_write(db)
+        uid,policy_revision=private_discord_context(db,server,discord_id,gid,eid,revision)
+        people=[p for p in choices(db,gid,uid)
+                if rank_permissions.verified_character(db,gid,uid,p["character_key"])]
+        if not people:abort(403)
+        # Separate ticket namespace from public message interactions. Bind to
+        # policy revision as well as actor, server, guild, event and event rev.
+        ticket=issue_dialog(db,gid,eid,server,"private:"+str(policy_revision),"private",discord_id,uid,revision)
+        return people,previous(db,gid,eid,uid),ticket
+
+
+def private_discord_respond(connect,server,discord_id,gid,eid,status,role=None,key=None,
+                            revision=None,limit=16*1024*1024,spec=None,ticket=None):
+    with connect() as db:
+        begin_raid_write(db)
+        uid,policy_revision=private_discord_context(db,server,discord_id,gid,eid,revision)
+        consume_dialog(db,gid,eid,server,"private:"+str(policy_revision),"private",discord_id,uid,revision,ticket)
+        if status!="remove" and not rank_permissions.verified_character(db,gid,uid,key):abort(403)
+        return respond(db,gid,eid,uid,revision,key,role,status,limit,source="discord",spec=spec)
+
+
 def guest_context(connect,server,channel,message,discord_id,with_ticket=False):
     """Read-only modal preparation; authenticated interaction identity, not user input."""
     with connect() as db:
@@ -313,7 +356,13 @@ def guest_cleanup(db,discord_id,server=None,uid=None,limit=16*1024*1024):
         proof=db.execute("""SELECT c.name FROM character_claims c JOIN bnet_claims b USING(guild_id,user_id,character_key)
             WHERE c.guild_id=%s AND c.user_id=%s AND c.character_key=%s""",(gid,uid,s["character_key"])).fetchone() if uid is not None else None
         existing=db.execute("SELECT 1 FROM event_signups WHERE guild_id=%s AND event_id=%s AND (user_id=%s OR character_key=%s)",(gid,eid,uid,s["character_key"])).fetchone()
-        person=next((p for p in choices(db,gid,uid) if p["character_key"]==s["character_key"]),None) if proof else None
+        # Guest adoption is a signup mutation too: legacy reservations cannot
+        # bypass active rank read/write gates or current character proof.
+        permitted=bool(proof and (not rank_permissions.revision(db,gid) or (
+            rank_permissions.allows(db,gid,uid,"events_read") is True
+            and rank_permissions.allows(db,gid,uid,"events_signup",2) is True
+            and rank_permissions.verified_character(db,gid,uid,s["character_key"]))))
+        person=next((p for p in choices(db,gid,uid) if p["character_key"]==s["character_key"]),None) if permitted else None
         selected=SELECTABLE_SPECS.get(s["spec"])
         if (event and proof and person and selected and selected["class_token"]==person["class_token"] and selected["roles"]==s["role"]
                 and not existing and link_member(db,gid,uid) and link_guild(db,s["server_id"])==gid
