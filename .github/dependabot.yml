@@ -4,10 +4,19 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
   - package-ecosystem: pip
     directory: "/"
     schedule:
       interval: weekly
+    groups:
+      psycopg:
+        patterns:
+          - "psycopg"
+          - "psycopg-pool"
   - package-ecosystem: docker
     directory: "/"
     schedule:
