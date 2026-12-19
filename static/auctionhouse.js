@@ -8,6 +8,8 @@ document.querySelectorAll("[data-ah-chart]").forEach(root => {
     const status = root.querySelector("[data-ah-status]");
     if (!item || !canvas || !period) return;
     let points = [], sequence = 0, pending;
+    let eventTimes=[];
+    try {eventTimes=JSON.parse(root.dataset.events||"[]").map(Date.parse).filter(Number.isFinite);} catch {}
     const number = new Intl.NumberFormat(root.dataset.locale === "en" ? "en-GB" : "de-DE", {maximumFractionDigits:2});
     const date = new Intl.DateTimeFormat(root.dataset.locale === "en" ? "en-GB" : "de-DE", {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"UTC"});
     function draw() {
@@ -35,6 +37,12 @@ document.querySelectorAll("[data-ah-chart]").forEach(root => {
         }
         c.fillText(date.format(first),left, h-5);
         if(first!==last){const label=date.format(last); c.fillText(label,Math.max(left,right-c.measureText(label).width),h-5);}
+        c.setLineDash([4,4]); c.strokeStyle=getComputedStyle(root).color; c.globalAlpha=.6;
+        for(const t of eventTimes){
+            if(t<first||t>last)continue;
+            c.beginPath();c.moveTo(x(t),up);c.lineTo(x(t),down);c.stroke();
+        }
+        c.setLineDash([]);c.globalAlpha=1;
         const gap = (Number(period.value)<=7?15:Number(period.value)<=90?60:1440)*60000*1.5;
         [["market","#d6ad61"],["minimum","#62b7d7"]].forEach(([key,color])=>{
             c.strokeStyle=color; c.fillStyle=color; c.lineWidth=1.8;

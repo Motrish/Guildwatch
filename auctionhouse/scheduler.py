@@ -145,6 +145,7 @@ def run_once(connect,run_job,stop=None):
                 detail=callback(cfg) or "Completed"
                 active()
             except Exception as exc:
+                require_lease() # A superseded worker must not overwrite live diagnostics.
                 with ah_connect(cfg) as db:
                     record_task(db,cfg,task,"error",type(exc).__name__)
                 raise

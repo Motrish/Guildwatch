@@ -897,6 +897,7 @@ def install(app, connect):
                 (key,now,now-900,now-900,now-900)).fetchone()
             if token is None:abort(429)
             if not ah_views.queue(db,scope,item_id):abort(409)
+        flash("Itemanalyse angefordert oder bereits vorhanden.")
         return redirect(url_for("portal.ah_item",item_id=item_id),code=303)
 
     @bp.get("/ah/news")

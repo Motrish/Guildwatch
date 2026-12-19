@@ -1183,5 +1183,6 @@
   "Donnerstag": "Thursday",
   "Freitag": "Friday",
   "Samstag": "Saturday",
-  "Sonntag": "Sunday"
+  "Sonntag": "Sunday",
+  "Itemanalyse angefordert oder bereits vorhanden.": "Item analysis queued or already present."
 }

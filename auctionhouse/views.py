@@ -147,9 +147,10 @@ def event_detail(conn,s,event_id):
         if event is None:
             return None
         checks=conn.execute("SELECT * FROM ah_event_checks WHERE event_id=%s ORDER BY due_at",(event_id,)).fetchall()
-        lookup={i:{**entry,"item_id":i} for i,entry in db.localized_catalog(conn,s,load_catalog()).items()}
+        shot,items=db.overview(conn,s,load_catalog())
+        lookup={r["item_id"]:r for r in items}
         related=related_news(conn,[(event["source_key"],event["revision"])]).get((event["source_key"],event["revision"]),[])
-    return dict(event=event,checks=checks,lookup=lookup,related=related,news_enabled=True)
+    return dict(event=event,checks=checks,lookup=lookup,related=related,news_enabled=True,shot=shot,fresh=fresh(shot))
 
 
 def history(conn,s,item_id,days):

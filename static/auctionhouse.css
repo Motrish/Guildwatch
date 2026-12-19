@@ -24,3 +24,6 @@
 .ah-widget [hidden],.ah-chart [hidden] {display:none!important}
 .ah-freshness {font-size:.85rem}
 @media(max-width:600px){.ah-canvas {height:175px}.ah-controls label{flex:1 1 100%}}
+
+.ah-chart .module-row,.ah-widget .module-row,.ah-page-grid .module-row {flex-wrap:wrap}
+.ah-legend span:nth-child(3):before {height:0;background:none;border-top:2px dashed currentColor}

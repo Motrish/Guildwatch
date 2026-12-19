@@ -1178,6 +1178,17 @@ class PortalTest(unittest.TestCase):
             for path in paths:self.assertEqual(self.c.get(path).status_code,404,path)
             self.assertNotIn('data-dashboard-widget="ah_prices"',self.c.get("/dashboard").text)
             self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,404)
+            with connect() as db:
+                key=db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','fixture-ah-viewer','viewer','AH test',0) RETURNING id").fetchone()[0]
+                db.execute("INSERT INTO members VALUES ('g1',1,%s)",(key,))
+            self.assertEqual(self.c.get("/ah").status_code,200)
+            with connect() as db:
+                db.execute("INSERT INTO disabled_modules VALUES ('g1','auctionhouse')")
+            self.assertEqual(self.c.get("/ah").status_code,404)
+            with connect() as db:
+                db.execute("DELETE FROM disabled_modules WHERE guild_id='g1' AND module='auctionhouse'")
+                db.execute("UPDATE guild_keys SET revoked=1 WHERE id=%s",(key,))
+            self.assertEqual(self.c.get("/ah").status_code,404)
 
     def test_admin_sections_permissions_and_isolation(self):
         with connect() as db:

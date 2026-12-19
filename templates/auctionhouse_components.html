@@ -10,7 +10,7 @@
 {% elif row.craft_status=='missing' %}{{'Materialpreis oder Menge fehlt'|ui}}{% elif row.craft_status=='pending' %}{{'Warte auf neuen AH-Snapshot'|ui}}{% else %}—{% endif %}
 {% endmacro %}
 {% macro chart(ah) %}
-<div class="ah-chart" data-ah-chart data-market-label="{{'Marktpreis'|ui}}" data-minimum-label="{{'Niedrigstes Angebot'|ui}}" data-empty="{{'Keine Preishistorie für diesen Zeitraum.'|ui}}" data-error="{{'Preishistorie konnte nicht geladen werden.'|ui}}" data-loading="{{'Lade Preishistorie…'|ui}}" data-locale="{{ui_language}}">
+<div class="ah-chart" data-ah-chart data-market-label="{{'Marktpreis'|ui}}" data-minimum-label="{{'Niedrigstes Angebot'|ui}}" data-empty="{{'Keine Preishistorie für diesen Zeitraum.'|ui}}" data-error="{{'Preishistorie konnte nicht geladen werden.'|ui}}" data-loading="{{'Lade Preishistorie…'|ui}}" data-locale="{{ui_language}}" data-events="{{(ah.linked|default([])|map(attribute='announced_at')|list)|tojson|forceescape}}">
 {% if ah.rows %}
 {% set initial=ah.lookup.get(13444,ah.rows[0]) if ah.rows|length>1 else ah.rows[0] %}
 <div class="ah-controls">
@@ -24,7 +24,7 @@
 </div>{% endfor %}
 <canvas class="ah-canvas" role="img" aria-label="{{'Historische Angebots- und Marktpreise (Gold)'|ui}}"></canvas>
 <p class="muted" data-ah-status aria-live="polite"></p>
-<div class="ah-legend"><span>{{'Marktpreis'|ui}}</span><span>{{'Niedrigstes Angebot'|ui}}</span></div>
+<div class="ah-legend"><span>{{'Marktpreis'|ui}}</span><span>{{'Niedrigstes Angebot'|ui}}</span>{% if ah.linked %}<span>{{'Marktereignisse'|ui}}</span>{% endif %}</div>
 {% else %}<p class="muted">{{'Noch keine AH-Daten vorhanden.'|ui}}</p>{% endif %}
 </div>
 {% endmacro %}

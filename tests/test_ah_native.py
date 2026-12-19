@@ -164,6 +164,11 @@ class NativePostgresTests(unittest.TestCase):
             source.execute(migration_steps()[0][1].replace("ah_",""))
             source.execute("INSERT INTO snapshots(id,market,observed_at,source_at,fingerprint) VALUES (10,%s,now(),now(),'imported'),(11,'eu:2:999',now(),now(),'other')",(self.s.market,))
             source.execute("INSERT INTO prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (10,13444,20,2,10000,12000,15000,1),(11,13444,20,2,99999,99999,99999,1)")
+            from psycopg.types.json import Jsonb
+            source.execute("INSERT INTO analyses(market,kind,target,snapshot_id,provider,model,payload) VALUES (%s,'market','all',10,'openai','m',%s)",(self.s.market,Jsonb(dict(summary="history",items=[]))))
+            source.execute("INSERT INTO news(source_key,revision,topic,title,url,published_at,observed_at,body) VALUES ('forum:1','r','forum:1','Imported','https://us.forums.blizzard.com/en/wow/t/1/1',now(),now(),'evidence')")
+            source.execute("INSERT INTO events(id,market,source_key,revision,topic,event_type,announced_at,prediction,provider,model) VALUES (10,%s,'forum:1','r','forum:1','raid',now(),%s,'openai','m')",(self.s.market,Jsonb(dict(summary="prediction",items=[]))))
+            source.execute("INSERT INTO event_checks(event_id,stage,due_at,completed_at,result) VALUES (10,'announcement_1h',now(),now(),%s)",(Jsonb(dict(items=[])),))
         with self.backend.connect() as target:
             target.execute("INSERT INTO ah_snapshots(id,market,observed_at,fingerprint) VALUES (10,'eu:2:999',now(),'native')")
         with psycopg.connect(source_dsn) as source,self.backend.connect() as target:
@@ -173,12 +178,19 @@ class NativePostgresTests(unittest.TestCase):
             result=import_history(source,target,self.s.market)
             self.assertEqual(result["snapshots"],1)
             self.assertEqual(result["prices"],1)
+            self.assertEqual(result["events"],1)
+            self.assertEqual(result["analyses"],1)
+            self.assertEqual(result["event_checks"],1)
         with psycopg.connect(source_dsn) as source,self.backend.connect() as target:
             source.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             self.assertFalse(any(import_history(source,target,self.s.market).values()))
             row=target.execute("SELECT s.id,p.market FROM ah_prices p JOIN ah_snapshots s ON s.id=p.snapshot_id").fetchone()
             self.assertNotEqual(row[0],10)
             self.assertEqual(row[1],12000)
+            self.assertEqual(target.execute("SELECT snapshot_id FROM ah_analyses").fetchone()[0],row[0])
+            event=target.execute("SELECT id FROM ah_events").fetchone()[0]
+            self.assertNotEqual(event,10)
+            self.assertEqual(target.execute("SELECT event_id FROM ah_event_checks").fetchone()[0],event)
             self.assertEqual(target.execute("SELECT payload FROM snapshots").fetchone()[0],"guildwatch sentinel")
             self.assertEqual(target.execute("SELECT count(*) FROM ah_item_jobs").fetchone()[0],0)
         with psycopg.connect(source_dsn) as source:
