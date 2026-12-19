@@ -58,3 +58,15 @@ the direct live Forever quest records:
 - https://www.wowhead.com/forever/quest=6583/the-test-of-skulls-somnus
 - https://www.wowhead.com/forever/quest=6584/the-test-of-skulls-chronalis
 Quest completion IDs and terminal logic are unchanged.
+
+## Horde introduction — 2026-12-17 (ref #217)
+
+[Blizzard's live Forever raid guide](https://worldofwarcraft.blizzard.com/en-us/news/24320506/world-of-warcraft-forever-raids-now-live)
+places Blood and Thunder before Warlord's Command. The [Forever quest record](https://www.wowhead.com/forever/quest=98325/blood-and-thunder)
+and [Method's Forever guide](https://www.method.gg/wow-forever/onyxias-lair-attunement-in-wow-forever-how-to-get-the-drakefire-amulet)
+identify it as quest `98325`. It is now the first of 15 tracked Horde steps.
+The [Alliance variant `99435`](https://www.wowhead.com/forever/quest=99435/the-great-masquerade)
+continues to count as the same step as `6403`. Neither an introductory flag
+nor a variant flag demonstrates completion, inventory possession, or raid
+access. Authenticated Blizzard profile evidence for both factions is still
+required, and there is no verified basis to add BWL or Naxxramas requirements.
