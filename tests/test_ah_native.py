@@ -101,6 +101,31 @@ class NativePostgresTests(unittest.TestCase):
             self.assertEqual(history(db,other,13444,7),[])
             self.assertEqual(db.execute("SELECT payload FROM snapshots").fetchone()["payload"], "guildwatch sentinel")
 
+    def test_unverified_history_does_not_drive_recommendations_and_recovers(self):
+        from auctionhouse.db import snapshot_fresh
+        from auctionhouse.events import window
+        current=now()
+        catalog=load_catalog()
+        offer=[Offer(13444,1,100,50000,"commodity")]
+        # Distinct unverified historical prices stay in storage, not references.
+        first=save_snapshot(self.s,offer,catalog,None,current-timedelta(minutes=2))
+        self.assertIsNotNone(first)
+        with connect(self.s) as db:
+            shot, rows=overview(db,self.s,catalog)
+            self.assertFalse(snapshot_fresh(shot,current))
+            self.assertEqual(next(row for row in rows if row["item_id"]==13444)["signal"],"insufficient")
+            self.assertEqual(window(db,self.s,13444,current)["samples"],0)
+        recovered=save_snapshot(self.s,offer,catalog,current-timedelta(minutes=1),current-timedelta(minutes=1))
+        self.assertIsNotNone(recovered)
+        self.assertNotEqual(first,recovered)
+        self.assertIsNone(save_snapshot(self.s,offer,catalog,current-timedelta(minutes=1),current))
+        with connect(self.s) as db:
+            shot,rows=overview(db,self.s,catalog)
+            self.assertTrue(snapshot_fresh(shot,current))
+            self.assertEqual(next(row for row in rows if row["item_id"]==13444)["samples"],0)
+            self.assertEqual(window(db,self.s,13444,current)["samples"],1)
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM ah_snapshots").fetchone()["n"],2)
+
     def test_settings_storage_and_safe_diagnostics(self):
         from auctionhouse.settings import save,load,diagnostics
         with self.backend.connect() as db:

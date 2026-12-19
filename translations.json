@@ -1070,7 +1070,7 @@
   "Marktübersicht": "Market overview",
   "Letzter Snapshot": "Last snapshot",
   "Noch keine AH-Daten vorhanden.": "No AH data yet.",
-  "Marktdaten sind veraltet. Keine aktuellen Kaufsignale.": "Market data is stale. No current buying signals.",
+  "Marktdaten sind veraltet oder nicht verifiziert. Keine aktuellen Kaufsignale.": "Market data is stale or unverified. No current buying signals.",
   "Niedrigstes Angebot": "Lowest listing",
   "Marktpreis": "Market price",
   "Herstellung / Stück": "Crafting / unit",

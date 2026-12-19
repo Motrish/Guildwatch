@@ -1168,6 +1168,10 @@ class PortalTest(unittest.TestCase):
                 self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,303)
             with connect() as db:
                 self.assertEqual(db.execute("SELECT count(*) FROM ah_item_jobs").fetchone()[0],1)
+                db.execute("UPDATE ah_snapshots SET source_at=NULL WHERE id=%s",(sid,))
+            self.assertIn("nicht verifiziert",self.c.get("/ah").text)
+            self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,409)
+            with connect() as db:
                 db.execute("UPDATE ah_snapshots SET observed_at=%s,source_at=%s WHERE id=%s",(now-timedelta(hours=3),now-timedelta(hours=3),sid))
             self.assertIn("Marktdaten sind veraltet",self.c.get("/ah").text)
             self.assertEqual(self.c.post("/ah/items/13444/analysis",data=dict(csrf=token)).status_code,409)

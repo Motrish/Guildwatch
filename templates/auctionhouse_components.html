@@ -3,7 +3,7 @@
 {%- endmacro %}
 {% macro freshness(ah) %}
 <p class="muted ah-freshness">{% if ah.shot %}{{'Letzter Snapshot'|ui}}: {{ah.shot.observed_at|ah_utc}} · {{'API-Datenstand'|ui}}: {{ah.shot.source_at|ah_utc}}{% else %}{{'Noch keine AH-Daten vorhanden.'|ui}}{% endif %}</p>
-{% if ah.shot and not ah.fresh %}<p class="notice">{{'Marktdaten sind veraltet. Keine aktuellen Kaufsignale.'|ui}}</p>{% endif %}
+{% if ah.shot and not ah.fresh %}<p class="notice">{{'Marktdaten sind veraltet oder nicht verifiziert. Keine aktuellen Kaufsignale.'|ui}}</p>{% endif %}
 {% endmacro %}
 {% macro craft(row, fresh) %}
 {% if row.craft_status=='available' %}{{row.craft_cost|ah_money}}{% if not fresh %} ({{'veraltet'|ui}}){% elif row.craft_saving is not none %}<small>{{('Selbst herstellen' if row.craft_saving>0 else 'Fertig kaufen' if row.craft_saving<0 else 'Gleich teuer')|ui}}{% if row.craft_saving %} · {{(row.craft_saving|abs)|ah_money}} {{'günstiger'|ui}}{% endif %}</small>{% endif %}
