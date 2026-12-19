@@ -1,6 +1,6 @@
 # Guildwatch Roadmap
 
-Stand: 2026-12-14. Geprüfter main-Commit: [3dfd580](https://github.com/Motrish/Guildwatch/commit/3dfd580f25cd285c9a7268ff112e5a1728f17762).
+Stand der Integrationsprüfung: 19.12.2026. Ausgangspunkt der Integrationsprüfung: [`ce1689b`](https://github.com/Motrish/Guildwatch/commit/ce1689beedcedfde5f4039388042337f4dcd2c9c). [Push-CI #1207](https://github.com/Motrish/Guildwatch/actions/runs/50482377389) erfolgreich. Security-PR #227 wurde danach als [`d4ce626`](https://github.com/Motrish/Guildwatch/commit/d4ce6262d8f77731521d25a6997e2c6d1b3a370e) integriert; seine [Push-CI #1222](https://github.com/Motrish/Guildwatch/actions/runs/50484618439) ist vollständig erfolgreich. #166 wurde danach als [`7e92d82`](https://github.com/Motrish/Guildwatch/commit/7e92d82c92dc6d4a0b3d4d0c8e07456fc771b0ef) integriert (459 native PostgreSQL-Tests, PR- und Branch-CI jeweils erfolgreich); [Main-Push-CI #1239](https://github.com/Motrish/Guildwatch/actions/runs/50485901313) vollständig erfolgreich. #226 wurde als [`3e47a90`](https://github.com/Motrish/Guildwatch/commit/3e47a90d3018f52177552c7e441ff5568f304f57) integriert; [Push-CI #1248](https://github.com/Motrish/Guildwatch/actions/runs/50491005287) vollständig erfolgreich. #220 wurde anschließend als [`ed597a5`](https://github.com/Motrish/Guildwatch/commit/ed597a55246ee2810e0b0cb9a332e7c0c40b921d) integriert; Branch- und PR-CI #1249/#1250 vollständig erfolgreich, Main-Push-CI #1255 zum Zeitpunkt der Bestandsaufnahme noch laufend.
 GitHub Issues bleiben verbindlich; diese Momentaufnahme trennt Codeintegration, CI, Live-Abnahme und Betreiberfreigabe.
 
 ## Produktziel
@@ -8,40 +8,38 @@ Single-Guild-Selfhosting für WoW Forever. GUI-Setup und Control Center, Battle.
 
 ## Statusübersicht
 
-65 Issues: 10 geschlossen, 55 offen (1 P0, 38 P1, 16 P2 gemäß Issue-Titeln). Keine Prioritätsänderung oder Schließung durch diese Bestandsaufnahme.
+Der [offene Backlog auf GitHub](https://github.com/Motrish/Guildwatch/issues?q=is%3Aissue+is%3Aopen) ist maßgeblich. Technische Integration, Live-Abnahme und Betreiberfreigabe sind getrennte Entscheidungen.
 
-| Status offener Issues | Anzahl |
-|---|---:|
-| Teilimplementiert | 6 |
-| Live-Nachweis offen | 15 |
-| Entwicklung offen | 7 |
-| Implementiert, Abnahme offen | 23 |
-| Prüfung offen | 3 |
-| Freigabe offen | 1 |
+| Arbeit | Technischer Stand | Verbleibende Abnahme |
+|---|---|---|
+| [#102](https://github.com/Motrish/Guildwatch/issues/102) · Integrationsschutz | Aktives [Ruleset BranchProtect](https://github.com/Motrish/Guildwatch/rules/29755502), kein Bypass, PR-Pflicht, Gesprächsauflösung, striktes Up-to-date, fünf Pflichtchecks aus GitHub Actions. | Negativer Enforcement-Test und Operator-Abnahme bleiben offen. |
+| [#179](https://github.com/Motrish/Guildwatch/issues/179) · Rangmatrix | #214 und #223 integriert; Notfall-Rollback, private Discord-Anmeldungen und ICS-Regressionen. | Beide HTTP-409- und beide GUI-Sperren bleiben aktiv; Live-Recovery und Betreiberfreigabe ausstehend. |
+| [#215–217](https://github.com/Motrish/Guildwatch/issues/217) · Tracker | #218/#219 und #226 integriert; der Horde-Einstieg ist ergänzt (Main-Push-CI #1248 grün). | Authentifizierte Blizzard-Profile, Originalgrafiken und belegte BWL-/Naxx-Anforderungen. |
+| [#220](https://github.com/Motrish/Guildwatch/pull/220) · Raidlisten | Gemergt; Chromium-Fixtures aus PR-CI #1250 bei 390/768/1280/1920 px mit 1/2/3/4 Spalten gesichtet. | Main-Push-CI #1255, reale Touch-QA in #46. |
+| [#222](https://github.com/Motrish/Guildwatch/issues/222) · Aktivitätswidgets | #224 als Draft mit 164 belegten öffentlichen Katalogeinträgen, PostgreSQL-Historie und Browserregressionen. | Migration 0008 nach #166, aktuelle CI, CodeQL und authentifizierte Rezept-ID-Abnahme. |
+| [#166](https://github.com/Motrish/Guildwatch/pull/166) · private Anmeldenotiz | Gemergt als 7e92d82; private Notes-/Ticket-/Datenschutzregressionen erfolgreich, Migration 0007 für Raid-Notes. | Gesonderte Live-Abnahme falls erforderlich. |
+| [#229](https://github.com/Motrish/Guildwatch/issues/229) · Auktionshaus | AH-Integration und gesperrter Aktivierungs-Preflight (#241) integriert, Main-Push-CI #1207 erfolgreich. | Sämtliche AH-Aktivierungs- und Laufzeitsperren erhalten; verbleibende Live-Abnahme separat. |
+| [#48](https://github.com/Motrish/Guildwatch/issues/48) · Backup/DR | Integrierte Backup-Funktionen bewusst entfernt. | Keine Wiederintegration; vorhandene externe Archive bleiben unangetastet. |
 
-**Implementiert** bedeutet: Funktion bzw. Prüfgrundlage im Repository vorhanden, nicht produktiv abgenommen. Teilimplementiert bezeichnet eine noch unvollständige Lösung oder einen nicht erfüllten technischen Nachweis. Live-Nachweis offen bedeutet bestehende Funktion, aber fehlende dokumentierte Abnahme. CI ist kein Ersatz für echte OAuth-/Discord-/Host-Tests.
-
-Geschlossen: #49–#53 (Dashboard), #90 (Browser-Fixture), #99 (Rezeptfilter), #100 (Integration), #103 (Abschlussaudit), #104 (Roadmap). Die über #103 wieder geöffneten #33/#34/#54 bleiben offen.
-
-Technische PRs #135, #136, #137, #138, #140, #141, #142 sind vollständig in main integriert und ihre Pre-Merge-CI bestand. Die abschließende Push-CI für 3dfd580 war bei der Bestandsaufnahme noch nicht registriert; nicht als bestanden zählen. Keine produktive Migration durchgeführt.
+CI ist kein Ersatz für echte OAuth-/Discord-/Host-Tests. Keine produktive Aktivierung oder Migration durch die Bestandsaufnahme.
 
 ## Priorisierte Restarbeiten und Abhängigkeiten
 
 Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Unabhängige Arbeiten dürfen parallel erfolgen.
 
-1. **P0 / Integrationsschutz:** #102 (Betreiberaufschub dokumentiert; Entwicklung unter manuell geprüftem SHA und vollständiger CI erlaubt; serverseitiger Schutz vor Release erforderlich). Main-Push-CI prüfen. Keine Force-Pushes oder ungeprüften Merges.
-2. **P1 / Sicherheit, Installation und Datenintegrität:** #85, #106, #105, #33, #34, #35, #37, #45, #48, #107, #47. Isolierte Testinstanz mit frischer und historischer Installation, echten Testkonten und separatem Restore-Host. #75–#79 und #80 nach Abhängigkeiten darin validieren; keine produktive Migration ohne Freigabe.
+1. **P0 / Integrationsschutz:** #102. Ruleset aktiv und geprüft; Negativ- und Operatorabnahme ausstehend. Nur regelkonforme Merges nach vollständiger SHA-gebundener CI.
+2. **P1 / Sicherheit, Installation und Datenintegrität:** #85, #106, #105, #33, #34, #35, #37, #45, #107, #47. Isolierte Testinstanz mit frischer und historischer Installation und echten Testkonten. #75–#79 und #80 nach Abhängigkeiten darin validieren; keine produktive Migration ohne Freigabe.
 3. **P1 / Warcraft Logs und bestätigte Lootdrops:** #54 authentifizierter Forever-Probe zuerst; danach #55, #56, dann #57/#58/#59, #60 nach #57 und #67 nach #59. Keine fiktiven Rankings oder Drops; optionales Modul deaktiviert ohne Netzaufrufe. Wenn API-Verifikation scheitert, dokumentierte Betreiberentscheidung über Scope/Verschiebung statt erfundener Daten.
 4. **P1 / Discord und Raidplanung:** #41–#44, #40, #61–#66, #68. Rollen/Nicknames/DM opt-in; echte Testgilde, minimale Bot-Rechte, keine produktiven Discord-Änderungen ohne Freigabe. #64/#68 mit #80 koordinieren.
 5. **P1/P2 / Website und Datenqualität:** #38/#39/#46 sowie #69–#74. Reale Armory-Daten, alle Klassen, Sprachen, responsive Ansichten, Barrierefreiheit und Rechte. #81 Benchmark messen, dann #86 App-Performance; keine DB-Umstellung ohne Messergebnisse.
 6. **Releasevorbereitung:** #82–#84, #108; unabhängige Installation, getesteter signierter Updatepfad, Changelog und Upgrade-/Rollback-Hinweise. #109 erst nach Nachweis der Integration, nur Löschvorschläge.
-7. **1.0:** #87 erst nach dokumentierten QA-, Security-, Installations-, Upgrade- und Recovery-Nachweisen, erfolgreicher Push-CI, signiertem Release und ausdrücklicher Betreiberfreigabe. Offene P1 nur mit expliziter dokumentierter Verschiebung.
+7. **1.0:** #87 erst nach dokumentierten QA-, Security-, Installations-, Upgrade-Nachweisen, erfolgreicher Push-CI, signiertem Release und ausdrücklicher Betreiberfreigabe. Offene P1 nur mit expliziter dokumentierter Verschiebung.
 
-## Vollständiger offener Backlog (55 Issues)
+## Historische Detailübersicht (14.12.2026)
 
 | Issue | Priorität | Stand | Nachweis / Grundlage | Nächster konkreter Schritt |
 |---|---|---|---|---|
-| [#102](https://github.com/Motrish/Guildwatch/issues/102) [P0][INT-02] Merge-Regeln und verpflichtende CI absichern | undefined | Teilimplementiert | PR #112; negativer CI-Test #113 | Betreiberaufschub: Ruleset/Branch Protection aktivieren, wirksame Regeln und Negativtest belegen; vor Release zwingend. |
+| [#102](https://github.com/Motrish/Guildwatch/issues/102) [P0][INT-02] Merge-Regeln und verpflichtende CI absichern | undefined | Teilimplementiert | PR #112; negativer CI-Test #113 | Ruleset 29755502 aktiv und API-verifiziert; Negativtest und Operatorabnahme ausstehend; vor Release zwingend. |
 | [#33](https://github.com/Motrish/Guildwatch/issues/33) [0.8][P1][QA-01] Neuinstallation einer Gildeninstanz abnehmen | undefined | Live-Nachweis offen | Setup vorhanden; #133 | Frischer Host, HTTPS, echtes Battle.net und SHA-Nachweis; abgehakte Checkliste allein reicht nicht. |
 | [#34](https://github.com/Motrish/Guildwatch/issues/34) [0.8][P1][QA-02] Battle.net-Login mit neuen Benutzern und Recovery abnehmen | undefined | Live-Nachweis offen | Battle.net-Login vorhanden | Registrierungsmodi, Recovery und Negativfälle mit echten Konten. |
 | [#35](https://github.com/Motrish/Guildwatch/issues/35) [0.8][P1][QA-03] Gildeneintritt und -austritt synchronisieren | undefined | Live-Nachweis offen | Roster/Charakter-Sync vorhanden | Eintritt/Austritt, Rechteentzug und Cachefehler prüfen. |
@@ -56,7 +54,7 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 | [#45](https://github.com/Motrish/Guildwatch/issues/45) [0.8][P1][QA-12] Same-Origin-Assets produktiv prüfen | undefined | Live-Nachweis offen | Same-origin-Asset-Konzept und Browserregressionen | Netzwerkaufzeichnung aller Seiten, Proxy-Negativfälle, Cache-Ausfall. |
 | [#46](https://github.com/Motrish/Guildwatch/issues/46) [0.8][P1][QA-13] Mobile und responsive Darstellung aller Seiten abnehmen | undefined | Live-Nachweis offen | Responsive UI und Browserregressionen | 375/768/1280/1920/2560 px (1920 px Inhaltsmaximum), Full-HD-Layoutregressionen, reale Touchgeräte, Tastatur/Fokus. |
 | [#47](https://github.com/Motrish/Guildwatch/issues/47) [0.8][P1][QA-14] Signierte automatische Serverupdates live abnehmen | undefined | Live-Nachweis offen | PR #135–#138; RSA-Updater vorhanden | Isolierter Host: gültige/ungültige Signatur, CI-/Health-Fehler, Rollback. |
-| [#48](https://github.com/Motrish/Guildwatch/issues/48) Backup und Disaster Recovery | – | Entfällt (Funktionsumfang entfernt) | – | Bestehende Archive bleiben unangetastet. |
+| [#48](https://github.com/Motrish/Guildwatch/issues/48) [0.8][P1][QA-15] Backup und Wiederherstellung produktiv testen | undefined | Live-Nachweis offen | PR #115, #142 | Separater Restore-Host, DB/Config/Secrets, RPO/RTO messen. |
 | [#54](https://github.com/Motrish/Guildwatch/issues/54) [0.9][P1][WCL-01] Warcraft Logs API über Control Center konfigurieren | undefined | Teilimplementiert | PR #89: GUI, OAuth, Probe | Authentifizierten öffentlichen Forever-Testreport verifizieren; blockiert #55. |
 | [#55](https://github.com/Motrish/Guildwatch/issues/55) [0.9][P1][WCL-02] Warcraft Logs Reports automatisch Gilde und Charakteren zuordnen | undefined | Entwicklung offen | Kein abgenommener Import belegt | Nach #54: stabile IDs, budgetierter idempotenter Import, sichere Actor-Zuordnung. |
 | [#56](https://github.com/Motrish/Guildwatch/issues/56) [0.9][P1][WCL-03] Raidberichte und Bosskills anzeigen | undefined | Entwicklung offen | Abhängig von #55 | Reportliste, Encounter, Kill/Wipe, Rechte. |
@@ -84,7 +82,7 @@ Reihenfolge ist eine Arbeitsplanung, keine Änderung der Issue-Prioritäten. Una
 | [#78](https://github.com/Motrish/Guildwatch/issues/78) [0.8][P2][TECH-04] Alte Domain- und URL-Beispiele aktualisieren | undefined | Implementiert, Abnahme offen | PR #138 | HTTPS, DNS/OAuth/ICS-Kompatibilität; kein Live-Domainwechsel erfolgt. |
 | [#79](https://github.com/Motrish/Guildwatch/issues/79) [0.8][P2][TECH-05] Legacy-Viewer-Keys und Rechtepfade überprüfen | undefined | Teilimplementiert | PR #140: Inventar, Threat Model, Tests | Legacy-Zugriffspfade live prüfen; Entfernung nur nach #34/#37 und Freigabe. |
 | [#80](https://github.com/Motrish/Guildwatch/issues/80) Kalenderdatenübernahme | – | Entfällt | Neuinstallation ohne Bestandsdaten | Keine Übernahme erforderlich |
-| [#81](https://github.com/Motrish/Guildwatch/issues/81) Datenbanklast und Persistenz | – | PostgreSQL | PR #184 | Persistenz auf dem Zielhost prüfen |
+| [#81](https://github.com/Motrish/Guildwatch/issues/81) Datenbanklast und Sicherung | – | PostgreSQL | PR #184 | Wiederherstellung auf dem Zielhost prüfen |
 | [#82](https://github.com/Motrish/Guildwatch/issues/82) [0.9.5][P1][REL-01] Versionierung und GitHub-Releaseprozess etablieren | undefined | Implementiert, Abnahme offen | PR #131 | Release-Candidate-Workflow real ausführen, Signatur und Artefakt prüfen. |
 | [#83](https://github.com/Motrish/Guildwatch/issues/83) [0.9.5][P1][DOC-01] Vollständige Installations- und Konfigurationsdokumentation schreiben | undefined | Implementiert, Abnahme offen | PR #132/#138 | Unabhängige Installation nach Anleitung und letzte Korrekturen. |
 | [#84](https://github.com/Motrish/Guildwatch/issues/84) [0.9.5][P1][REL-02] Installationsprozess für fremde Gilden vereinfachen | undefined | Implementiert, Abnahme offen | PR #133 | Fresh-host-Setup und Recovery anhand #33 abnehmen. |
