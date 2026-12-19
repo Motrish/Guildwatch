@@ -27,3 +27,14 @@
 
 .ah-chart .module-row,.ah-widget .module-row,.ah-page-grid .module-row {flex-wrap:wrap}
 .ah-legend span:nth-child(3):before {height:0;background:none;border-top:2px dashed currentColor}
+/* A wide market table may scroll inside its own panel, never the entire portal. */
+main[data-view="auctionhouse"] .table-wrap {
+    display:block;
+    width:100%;
+    max-width:100%;
+    min-width:0;
+    overflow-x:auto;
+    overscroll-behavior-inline:contain;
+}
+main[data-view="auctionhouse"] .panel {min-width:0;max-width:100%}
+.ah-navigation {flex-wrap:wrap}

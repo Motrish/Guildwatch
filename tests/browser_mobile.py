@@ -96,6 +96,14 @@ for source in (render,avatar,"https://render.worldofwarcraft.com/forever/icons/5
     Image.new("RGBA",(32,32),(30,40,50,255)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
 for source in backgrounds:
     Image.new("RGB",(256,384),(36,39,58)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
+# The AH catalog uses the same signed local icon transport. Keep the fixture
+# self-contained; no real Blizzard, Wowhead or AI request.
+from auctionhouse.catalog import load_catalog
+from auctionhouse.item_visuals import forever_icon_url
+for ident in load_catalog():
+    source=forever_icon_url(ident)
+    if source:
+        Image.new("RGB",(32,32),(30+ident%180,40+ident%120,70+ident%150)).save(cache_dir()/(hashlib.sha256(source.encode()).hexdigest()+".png"))
 spell_art="https://render.worldofwarcraft.com/forever/icons/56/gw_fixture_spell_2840.jpg"
 with connect() as db:
     db.execute("INSERT INTO armory_static VALUES (%s,%s,%s,%s) ON CONFLICT(region,key) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",("eu","ui-spell-2840",stamp,json.dumps(dict(url=spell_art))))
@@ -644,6 +652,9 @@ try:
                 for path,compact in (("/dashboard",True),("/ah",False),("/ah/items",False),("/ah/items/13444",False),("/ah/news",False)):
                     assert page.goto(origin+path).ok,path
                     audit_page(page,"ah-"+path.replace("/","-"),width,compact=compact,capture=False)
+                    if width==390 and path in ("/ah","/ah/items","/ah/items/13444"):
+                        assert page.locator(".table-wrap").first.evaluate("""e=>e.scrollWidth>e.clientWidth &&
+                           getComputedStyle(e).overflowX==='auto' && e.getBoundingClientRect().right<=window.innerWidth"""),path
                     if path=="/dashboard":
                         for key in ("ah_prices","ah_intelligence","ah_report","ah_events","blueposts"):
                             assert page.locator('[data-dashboard-widget="'+key+'"]').count()==1
