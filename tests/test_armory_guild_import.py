@@ -62,13 +62,13 @@ class GuildImportContract:
         )
         with self.connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g')")
-        with  patch("battlenet.credentials",return_value="test"), patch("battlenet.read_json",side_effect=[self.meta,self.roster]) as roster_reader, patch("armory_v2.credentials",return_value="test"), patch("armory_v2.read_json",return_value=professions) as profession_reader, patch("armory_refresh.equipment") as gear_reader:
+        with  patch("battlenet.credentials",return_value="test"), patch("battlenet.read_json",side_effect=[self.meta,self.roster]) as roster_reader, patch("armory_v2.credentials",return_value="test"), patch("armory_v2.read_profile_section",return_value=professions) as profession_reader, patch("armory_refresh.equipment") as gear_reader:
             refresh_once(self.connect)
             refresh_once(self.connect)
             self.assertEqual(roster_reader.call_count,2)
             self.assertEqual(profession_reader.call_count,1)
             self.assertEqual(gear_reader.call_count,1)
-            self.assertIn("/test-mage/professions?",profession_reader.call_args.args[0].full_url)
+            self.assertEqual(profession_reader.call_args.args[:3],("eu","test-mage","professions"))
             with self.connect() as db:
                 profiles = cached_guild_professions(self.connect,self.guild["realm"],roster_snapshot(db,"g")["characters"])
                 db.execute("UPDATE portal_config SET value='0' WHERE name='armory_refresh_tick'")

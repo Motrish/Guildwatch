@@ -6,6 +6,7 @@ from functools import lru_cache
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request
 from urllib.error import HTTPError
+from http.client import HTTPSConnection, HTTPException
 from blizzard_config import configured
 from armory import credentials, read_json, character_slug, character_matches, log
 from localization import wow_locale, locale_key, region_locale
@@ -148,6 +149,70 @@ def clean(section,data,slug,region):
             if name:maps.append(dict(name=name,value=stat_value(stats),stats=[dict(name=caption,value=stats[k]) for k,caption in (("played","Gespielt"),("won","Gewonnen"),("lost","Verloren"),("draw","Unentschieden")) if number(stats.get(k)) is not None]))
         return dict(rows=rows,rank=rank_id if type(rank_id) is int and 1<=rank_id<=14 else 0,rank_name=label(rank.get("title")) or label(rank),maps=maps)
     raise ValueError("Unknown section")
+def profile_section_url(region,slug,section,locale):
+    """Fixed Blizzard origins, a single encoded character segment and enumerated paths."""
+    if region=="eu":
+        base="https://eu.api.blizzard.com/profile/wow/character/"
+        namespace="profile-forever-eu"
+    elif region=="us":
+        base="https://us.api.blizzard.com/profile/wow/character/"
+        namespace="profile-forever-us"
+    else:
+        raise ValueError("Invalid profile region")
+    # Translate each permitted selector to a literal endpoint, never concatenate the caller selector.
+    if section=="statistics":
+        endpoint="statistics"
+    elif section=="specializations":
+        endpoint="specializations"
+    elif section=="professions":
+        endpoint="professions"
+    elif section=="reputations":
+        endpoint="reputations"
+    elif section=="pvp-summary":
+        endpoint="pvp-summary"
+    elif section=="quests":
+        endpoint="quests"
+    elif section=="quests/completed":
+        endpoint="quests/completed"
+    elif section=="character-media":
+        endpoint="character-media"
+    else:
+        raise ValueError("Invalid profile section")
+    if not slug or character_slug(slug)!=slug:
+        raise ValueError("Invalid profile path")
+    if endpoint=="character-media":
+        locale="de_DE" if region=="eu" else "en_US"
+    if locale not in ("de_DE","en_US"):
+        raise ValueError("Invalid profile locale")
+    return base+quote(slug,safe="")+"/"+endpoint+"?"+urlencode({"namespace":namespace,"locale":locale})
+
+def read_profile_section(region,slug,section,locale,token):
+    """Send only an origin-form request to a literal TLS authority; never follow redirects."""
+    url=profile_section_url(region,slug,section,locale)
+    parts=urlsplit(url)
+    if region=="eu":
+        connection=HTTPSConnection("eu.api.blizzard.com",timeout=4)
+    elif region=="us":
+        connection=HTTPSConnection("us.api.blizzard.com",timeout=4)
+    else:
+        raise ValueError("Invalid profile region")
+    try:
+        # Validated path is encoded as a single character segment; query is encoded separately.
+        connection.request("GET",parts.path+"?"+parts.query,headers={
+            "Authorization":"Bearer "+token,"Accept":"application/json"})
+        response=connection.getresponse()
+        if response.status!=200:
+            raise HTTPError(url,response.status,"Profile request failed",None,None)
+        raw=response.read(1024*1024+1)
+        if len(raw)>1024*1024:
+            raise ValueError("Armory response too large")
+        data=json.loads(raw)
+        if not isinstance(data,dict):
+            raise ValueError("Invalid response")
+        return data
+    finally:
+        connection.close()
+
 def section_data(connect,realm,name,section,testing=False,*,background=False):
     key=identity(realm,name)
     if not key or section not in SECTIONS:return None
@@ -184,11 +249,14 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
         try:
             token=credentials(settings_for(connect))
             if token:
-                url=f"https://{region}.api.blizzard.com/profile/wow/character/{quote(slug,safe='')}/{section}?"+urlencode({"namespace":"profile-forever-"+region,"locale":locale if section!="character-media" else ("de_DE" if region=="eu" else "en_US")})
-                data=clean(section,read_json(Request(url,headers={"Authorization":"Bearer "+token,"Accept":"application/json"})),slug,region)
+                raw=read_profile_section(region,slug,section,locale,token)
+                data=clean(section,raw,slug,region)
                 payload=json.dumps(data,ensure_ascii=False,allow_nan=False)
                 if len(payload.encode())>256*1024:raise ValueError("Section too large")
                 with connect() as db:
+                    if section=="professions":
+                        from recipe_activity import record_snapshot
+                        record_snapshot(db,region,slug,now,raw)
                     db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s) ON CONFLICT(region,slug,section) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",(*args,now,payload))
                     if section=="statistics" and locale==region_locale(region):
                         character_history.record_stats(db,region,slug,now,data.get("rows",[]))
@@ -196,7 +264,7 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
                     db.execute("""DELETE FROM armory_sections WHERE (region,slug,section) IN (SELECT region,slug,section FROM armory_sections WHERE (section='professions' OR section LIKE %s)=%s
                         ORDER BY fetched DESC,region,slug,section LIMIT 2147483647 OFFSET 5000)""", ("professions:%",section=="professions"))
                 return dict(stamp=now,data=data)
-        except (OSError,ValueError,TypeError,KeyError,OverflowError) as exc:log.warning("Armory section %s failed (%s, HTTP %s)",section,type(exc).__name__,exc.code if isinstance(exc,HTTPError) else "-")
+        except (OSError,HTTPException,ValueError,TypeError,KeyError,OverflowError) as exc:log.warning("Armory section %s failed (%s, HTTP %s)",section,type(exc).__name__,exc.code if isinstance(exc,HTTPError) else "-")
     if row and now-row[0]<7*86400:return dict(stamp=row[0],data=json.loads(row[1]))
     if section=="professions" and cache_section!=section:
         with connect() as db:
@@ -220,7 +288,7 @@ def record_equipment(db,region,slug,stamp,items):
     db.execute("""DELETE FROM armory_gear_samples WHERE (region,slug,fetched) IN (SELECT region,slug,fetched FROM armory_gear_samples ORDER BY fetched DESC,region,slug,fetched LIMIT 2147483647 OFFSET %s)""",(maximum,))
 
 
-def guild_equipment_changes(connect,realm,roster):
+def guild_equipment_changes(connect,realm,roster,*,include_legacy=True):
     """Compare consecutive known states. A first observation cannot prove a change."""
     from wow_assets import FALLBACK
 
@@ -236,11 +304,11 @@ def guild_equipment_changes(connect,realm,roster):
             WHERE s.region=%s AND s.fetched>=%s
             UNION ALL
             SELECT h.slug,h.day*86400,h.payload FROM members m JOIN armory_history h USING(slug)
-            WHERE h.region=%s AND h.day*86400>=%s
+            WHERE h.region=%s AND h.day*86400>=%s AND %s
             AND h.day<COALESCE((SELECT MIN(s.fetched)/86400 FROM armory_gear_samples s
                                WHERE s.region=h.region AND s.slug=h.slug),9999999)
             ORDER BY 1,2
-        """,(json.dumps(list(people)),region,since,region,since)).fetchall()
+        """,(json.dumps(list(people)),region,since,region,since,include_legacy)).fetchall()
         catalog = {item:(name,icon,quality) for item,name,icon,quality in db.execute(
             "SELECT id,name,icon,quality FROM item_catalog")}
     result = []
