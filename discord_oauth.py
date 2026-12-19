@@ -9,7 +9,7 @@ import re
 import secrets
 import time
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import HTTPError
 from flask import abort, flash, g, redirect, render_template, request, session, url_for
 from discord_support import snowflake, link_guild, link_member, account_link
@@ -18,6 +18,13 @@ from security import audit
 API = "https://discord.com/api/v10"
 AUTHORIZE = "https://discord.com/oauth2/authorize"
 CALLBACK = "/auth/discord/callback"
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+_opener = build_opener(NoRedirect())
 
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
@@ -41,8 +48,17 @@ def api(path, authorization="", data=None):
         headers["Authorization"] = authorization
     if data is not None:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
-    with urlopen(Request(API+path, data=urlencode(data).encode() if data is not None else None, headers=headers), timeout=8) as response:
-        return json.load(response)
+    # Tokens and client credentials must never follow redirects to another origin.
+    with _opener.open(Request(API+path, data=urlencode(data).encode() if data is not None else None, headers=headers), timeout=8) as response:
+        if response.status == 204:
+            return {}
+        raw = response.read(MAX_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise ValueError("Discord response too large")
+    result = json.loads(raw)
+    if not isinstance(result, (dict, list)):
+        raise ValueError("Invalid Discord response")
+    return result
 
 def bot_api(cfg, path):
     if not cfg["token"]:
