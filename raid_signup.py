@@ -17,6 +17,17 @@ STATUSES=("6","8","2","5","9","remove")
 ROLES=("T","M","R","H")
 VALID_ROLES=ROLES+("D",)
 ATTENDING=(1,3,6,9)
+NOTE_STATUSES=(8,9)
+
+def clean_note(note):
+    if not isinstance(note,str) or len(note)>160 or any(not c.isprintable() for c in note):
+        abort(400,"Anmeldenotiz darf maximal 160 Zeichen enthalten.")
+    return note.strip()
+
+def signup_note(db,gid,eid,uid):
+    row=db.execute("SELECT note FROM raid_signup_notes WHERE guild_id=%s AND event_id=%s AND user_id=%s",(gid,eid,uid)).fetchone()
+    return row[0] if row else ""
+
 def guest_plan_key(gid,eid,server,discord_id):
     return "guest-"+hashlib.sha256(json.dumps([gid,eid,server,discord_id]).encode()).hexdigest()
 
@@ -119,7 +130,7 @@ def change_spec(db,gid,eid,uid,revision,key,spec,expected_spec,expected_status,l
     if not spec or spec not in SELECTABLE_SPECS:abort(400)
     return respond(db,gid,eid,uid,revision,key,None,str(old["status"]),limit,spec=spec,preserve_status=True)
 
-def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web",manager_actor=None,spec=None,preserve_status=False):
+def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="web",manager_actor=None,spec=None,preserve_status=False,note=None):
     raid_write_lock(db)
     if status not in STATUSES and not (manager_actor is not None and status=="3") and not (preserve_status and status in ("1","3")):abort(400)
     obj,data,event=load_event(db,gid,eid,uid,revision,manager=manager_actor is not None)
@@ -171,6 +182,15 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
         db.execute("""INSERT INTO event_signups(guild_id,event_id,user_id,character_key,name,role,status,spec) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(guild_id,event_id,user_id)
             DO UPDATE SET character_key=excluded.character_key,name=excluded.name,role=excluded.role,status=excluded.status,spec=excluded.spec""",
             (*identity,key,claim["name"],role,int(status),spec))
+    # A note belongs to its author, not the manager or the shared snapshot.
+    if status=="remove" or int(status) not in NOTE_STATUSES:
+        db.execute("DELETE FROM raid_signup_notes WHERE guild_id=%s AND event_id=%s AND user_id=%s",identity)
+    elif note is not None and manager_actor is None and not preserve_status:
+        value=clean_note(note)
+        if value:
+            db.execute("INSERT INTO raid_signup_notes VALUES (%s,%s,%s,%s) ON CONFLICT(guild_id,event_id,user_id) DO UPDATE SET note=excluded.note",(*identity,value))
+        else:
+            db.execute("DELETE FROM raid_signup_notes WHERE guild_id=%s AND event_id=%s AND user_id=%s",identity)
     refresh_participants(db,obj,data,event,limit)
     audit(db,manager_actor if manager_actor is not None else uid,"event.roster.adjust" if manager_actor is not None else "event.respond.discord" if source=="discord" else "event.respond",gid)
     return status
@@ -210,10 +230,12 @@ def discord_choices(connect,server,channel,message,discord_id,with_ticket=False)
     with connect() as db:
         if with_ticket:begin_raid_write(db)
         gid,eid,uid,revision=discord_context(db,server,channel,message,discord_id)
-        result=(gid,revision,choices(db,gid,uid),previous(db,gid,eid,uid))
+        old=previous(db,gid,eid,uid)
+        if old:old["note"]=signup_note(db,gid,eid,uid)
+        result=(gid,revision,choices(db,gid,uid),old)
         return (*result,issue_dialog(db,gid,eid,server,channel,message,discord_id,uid,revision)) if with_ticket else result
 
-def discord_respond(connect,server,channel,message,discord_id,status,role=None,key=None,revision=None,limit=16*1024*1024,class_token=None,spec=None,ticket=None):
+def discord_respond(connect,server,channel,message,discord_id,status,role=None,key=None,revision=None,limit=16*1024*1024,class_token=None,spec=None,ticket=None,note=None):
     with connect() as db:
         begin_raid_write(db)
         gid,eid,uid,rev=discord_context(db,server,channel,message,discord_id,revision)
@@ -232,7 +254,7 @@ def discord_respond(connect,server,channel,message,discord_id,status,role=None,k
                 if key is None and len(people)==1:key=people[0]["character_key"]
                 if key is None:abort(409,"Wähle zuerst deinen Charakter über den Specc-Button oder auf der Website.")
             # No default DPS: the shared service derives the role from the chosen spec.
-        return respond(db,gid,eid,uid,rev,key,role,status,limit,source="discord",spec=spec)
+        return respond(db,gid,eid,uid,rev,key,role,status,limit,source="discord",spec=spec,note=note)
 
 def private_discord_context(db,server,discord_id,gid,eid,revision):
     """Authorize a private dialog independently of any shared Discord post."""
@@ -257,17 +279,19 @@ def private_discord_choices(connect,server,discord_id,gid,eid,revision):
         # Separate ticket namespace from public message interactions. Bind to
         # policy revision as well as actor, server, guild, event and event rev.
         ticket=issue_dialog(db,gid,eid,server,"private:"+str(policy_revision),"private",discord_id,uid,revision)
-        return people,previous(db,gid,eid,uid),ticket
+        old=previous(db,gid,eid,uid)
+        if old:old["note"]=signup_note(db,gid,eid,uid)
+        return people,old,ticket
 
 
 def private_discord_respond(connect,server,discord_id,gid,eid,status,role=None,key=None,
-                            revision=None,limit=16*1024*1024,spec=None,ticket=None):
+                            revision=None,limit=16*1024*1024,spec=None,ticket=None,note=None):
     with connect() as db:
         begin_raid_write(db)
         uid,policy_revision=private_discord_context(db,server,discord_id,gid,eid,revision)
         consume_dialog(db,gid,eid,server,"private:"+str(policy_revision),"private",discord_id,uid,revision,ticket)
         if status!="remove" and not rank_permissions.verified_character(db,gid,uid,key):abort(403)
-        return respond(db,gid,eid,uid,revision,key,role,status,limit,source="discord",spec=spec)
+        return respond(db,gid,eid,uid,revision,key,role,status,limit,source="discord",spec=spec,note=note)
 
 
 def guest_context(connect,server,channel,message,discord_id,with_ticket=False):

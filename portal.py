@@ -1943,7 +1943,7 @@ def install(app, connect):
                 raid_signup.change_spec(db,gid,eid,user["id"],request.form.get("revision"),key,request.form.get("spec"),request.form.get("expected_spec"),request.form.get("expected_status"),app.config["GUILD_STORAGE_LIMIT"])
                 flash("Specc gespeichert.")
                 return redirect(url_for("portal.guild_page",gid=gid,_anchor=eid))
-            result=raid_signup.respond(db,gid,eid,user["id"],request.form.get("revision"),key,role,status,app.config["GUILD_STORAGE_LIMIT"],spec=request.form.get("spec"))
+            result=raid_signup.respond(db,gid,eid,user["id"],request.form.get("revision"),key,role,status,app.config["GUILD_STORAGE_LIMIT"],spec=request.form.get("spec"),note=request.form.get("note"))
         if result=="5" and status!="5":flash("Raid voll: Du stehst auf der Ersatzbank.")
         return redirect(url_for("portal.guild_page",gid=gid,_anchor=eid))
 
@@ -2123,12 +2123,25 @@ def install(app, connect):
                 for event in data["events"]:
                     for player in event.get("participants",[]):
                         if player.get("guest"):player["guestDisplay"]=guests.get((event["id"],player["name"].casefold()),"")
+            # Private HTML projection within the same authorization snapshot.
+            if user and "signups" not in g.disabled:
+                notes={(r[0],r[1].casefold()):r[2] for r in db.execute(
+                    """SELECT n.event_id,s.name,n.note FROM raid_signup_notes n JOIN event_signups s USING(guild_id,event_id,user_id)
+                       WHERE n.guild_id=%s AND s.status IN (8,9) AND (%s OR n.user_id=%s)""",(gid,calendar_manager,uid))}
+                for event in data["events"]:
+                    if not event.get("native"):continue
+                    for player in event.get("participants",[]):
+                        if not player.get("guest") and isinstance(player.get("name"),str):
+                            note=notes.get((event["id"],player["name"].casefold()))
+                            if note:player["privateNote"]=note
             if user and gid==g.site_id and obj["approved"] and "signups" not in g.disabled and signup_access(db,obj,user):
                 args=(gid,uid)
                 choices=raid_signup.choices(db,*args)
                 named_rows(db)
                 responses={r["event_id"]:dict(r) for r in db.execute("SELECT * FROM event_signups WHERE guild_id=%s AND user_id=%s",args)}
-                for response in responses.values():response["spec"]=canonical_spec(response["spec"],response["role"])
+                for response in responses.values():
+                    response["spec"]=canonical_spec(response["spec"],response["role"])
+                    response["note"]=raid_signup.signup_note(db,gid,response["event_id"],uid)
                 now=dt.datetime.now(ZoneInfo(obj["timezone"])).replace(tzinfo=None).isoformat()
                 for event in data["events"]:
                     event["can_reply"]=event["native"] and not event["hidden"] and (dt.datetime.fromisoformat(event["startTime"])-dt.timedelta(minutes=event.get("signupDeadline",0))).isoformat()>now
