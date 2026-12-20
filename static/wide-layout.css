@@ -25,7 +25,6 @@
  .gw-widget-grid>.panel{margin:0}
  .gw-widget-grid .stats{grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));margin:var(--gw-space-2) 0}
  .gw-widget-grid>.dashboard-characters{grid-column:1/-1}
- .gw-widget-grid .dashboard-character-list{grid-template-columns:repeat(auto-fit,minmax(min(100%,345px),1fr))}
  .gw-widget-grid>[data-dashboard-widget="calendar"],.gw-widget-grid>[data-dashboard-widget="legendary"]{grid-column:1/-1}
  .gw-widget-grid .tracker-selection{grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
  main[data-view="overview"] .dashboard-grid>:only-child,.public-landing-grid>:only-child,
@@ -35,6 +34,7 @@
  main[data-view="account-calendar-key"]>.form-card{max-width:760px;margin:var(--gw-space-6) auto}
 }
 @media(min-width:1024px){
+ .gw-widget-grid>.dashboard-characters{grid-column:auto}
  .gw-pair-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gw-grid-gap);align-items:start;margin:var(--gw-space-4) 0}
  .gw-pair-grid>.panel{margin:0}
  .gw-pair-grid>:only-child{grid-column:1/-1}
