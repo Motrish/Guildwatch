@@ -144,7 +144,7 @@ def character_overview(db,uid,site_id=None):
             key=proofs.get((gid,region,cid))
             eligible=bool(key and key==member["name"].casefold() and now-43200<verified<=now)
             matches.append(dict(name=name,region=region,classToken=account_class(member) or token,guild_id=gid,
-                guild_name=guild_name,rank=member.get("rank"),character_key=key or "",member=True,known=True,eligible=eligible,
+                guild_name=guild_name,rank=member.get("rank"),level=member.get("level"),character_key=key or "",member=True,known=True,eligible=eligible,
                 is_main=bool(eligible and mains.get(gid)==key)))
         result.extend(matches or [dict(name=name,region=region,classToken=token,guild_id=None,guild_name="",rank=None,
             character_key="",member=False,known=known,eligible=False,is_main=False)])

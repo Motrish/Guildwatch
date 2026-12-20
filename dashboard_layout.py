@@ -3,7 +3,7 @@ import json
 
 VERSION = 1
 # Stable IDs; new widgets are visible by default unless explicitly hidden.
-REGISTRY = {"calendar": "Meine Termine", "characters": "Meine bestätigten Charaktere",
+REGISTRY = {"calendar": "Meine Termine", "characters": "Meine Charaktere",
             "gear": "Neue Items", "professions": "Meine Berufe", "new_recipes": "Neue Rezepte",
             "raid_activity": "Meine Raid-Anmeldungen", "guild_activity": "Gildenaktivität", "legendary": "Legendary-Fortschritt"}
 from auctionhouse.views import WIDGETS as AH_WIDGETS

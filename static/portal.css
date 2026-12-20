@@ -257,7 +257,41 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 
 .dashboard-widget-option[data-widget-id]{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--line);gap:8px}.dashboard-widget-option label{display:flex;align-items:center;gap:8px;flex:1;min-width:120px}.widget-grip{cursor:grab;color:var(--muted);font-size:1.2rem}.widget-moves{display:flex;gap:4px}.widget-moves button{min-width:44px;min-height:44px;padding:4px}.widget-moves [aria-disabled=true]{opacity:.4}
 
-.dashboard-character-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px}.dashboard-character{display:flex;align-items:center;gap:var(--gw-space-3);padding:var(--gw-space-3);border:1px solid var(--line);border-radius:var(--gw-radius-card);min-width:0;overflow-wrap:anywhere}.dashboard-character small{display:block}.dashboard-main{grid-column:1/-1;border-color:var(--gold);font-weight:700;font-size:1.15rem}.dashboard-main small{font-weight:400;font-size:.875rem}
+.dashboard-characters .section-title{margin:0 0 var(--gw-space-4);flex-wrap:wrap}
+.dashboard-character-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:var(--gw-space-3)}
+.dashboard-character{position:relative;display:flex;flex-direction:column;gap:var(--gw-space-3);padding:var(--gw-space-4);border:1px solid var(--line);border-radius:var(--gw-radius-card);background:var(--surface-inset);min-width:0;overflow-wrap:anywhere}
+.dashboard-main{border-color:var(--gold)}
+.dashboard-character:has(.dashboard-character-link):hover,.dashboard-character:focus-within{border-color:var(--gold)}
+.dashboard-character-link::after{content:"";position:absolute;inset:0;border-radius:var(--gw-radius-card)}
+.dashboard-character-link:focus-visible::after{outline:2px solid var(--gold);outline-offset:2px}
+.dashboard-character-header{display:flex;align-items:flex-start;gap:var(--gw-space-3);min-width:0}
+.dashboard-class-icon{flex:none}
+.dashboard-character-identity{flex:1;min-width:0}
+.dashboard-character-identity small{display:block}
+.dashboard-character-identity .dashboard-spec{display:flex;align-items:center;gap:5px}
+.dashboard-character-badge{flex:none;font-size:var(--gw-font-xs);border:1px solid var(--line);color:var(--muted);border-radius:var(--gw-radius-sm);padding:2px 6px}
+.dashboard-main .dashboard-character-badge{border-color:var(--gold);color:var(--gold)}
+.dashboard-character-professions{display:grid;gap:var(--gw-space-3);border-top:1px solid var(--line);padding-top:var(--gw-space-3)}
+.dashboard-profession-group h4{color:var(--muted);font-weight:600}
+.dashboard-profession-grid{display:grid;gap:var(--gw-space-2)}
+.dashboard-profession{display:flex;align-items:center;gap:var(--gw-space-2);min-width:0}
+.dashboard-profession .wow-icon{flex:none}
+.dashboard-profession-body{flex:1;min-width:0}
+.dashboard-profession-label{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 8px;font-size:var(--gw-font-sm)}
+.dashboard-profession-label strong{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:var(--gw-font-xs)}
+.dashboard-profession progress{display:block;width:100%;height:6px;margin-top:5px;accent-color:var(--gold);border:0;border-radius:6px;overflow:hidden;background:var(--control-bg)}
+.dashboard-profession progress::-webkit-progress-bar{background:var(--control-bg)}
+.dashboard-profession progress::-webkit-progress-value{background:var(--gold)}
+.dashboard-profession progress::-moz-progress-bar{background:var(--gold)}
+.dashboard-profession.is-complete{--gold:var(--green)}
+.dashboard-profession.is-complete .dashboard-profession-label strong{color:var(--green)}
+.dashboard-secondary-professions{grid-template-columns:repeat(auto-fit,minmax(min(100%,92px),1fr))}
+.dashboard-secondary-professions .dashboard-profession{background:var(--surface-raised);padding:var(--gw-space-2);border-radius:var(--gw-radius-sm);flex-direction:column;align-items:center;text-align:center}
+.dashboard-secondary-professions .dashboard-profession-body{width:100%}
+.dashboard-secondary-professions .dashboard-profession-label{flex-direction:column;align-items:center}
+.dashboard-character-sync{margin-top:auto}
+@media(max-width:420px){.dashboard-character{padding:var(--gw-space-3)}.dashboard-character-header{gap:var(--gw-space-2)}.dashboard-class-icon{width:40px;height:40px}}
+
 
 .dashboard-stat-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.dashboard-stat-row small{margin-inline-start:auto}
 
