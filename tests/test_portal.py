@@ -312,6 +312,7 @@ class PortalTest(unittest.TestCase):
         with other.session_transaction() as s:s["sid"]=fixture_session("visitor")
         html=other.get("/dashboard").text
         self.assertNotIn('data-dashboard-widget="professions"',html)
+        self.assertNotIn('data-dashboard-professions',html)
         self.assertNotIn('data-dashboard-widget="guild_activity"',html)
 
     def test_dashboard_activity_uses_current_roster_and_configured_visibility(self):
