@@ -60,6 +60,56 @@ class LiveQATests(unittest.TestCase):
     def report(self):
         return qa.Report(argparse.Namespace(commit="",role="anonymous"))
 
+    def test_csp_duplicate_directive_cannot_mask_unsafe_first_directive(self):
+        required = ("default-src 'self'; script-src 'self'; object-src 'none'; "
+                    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; "
+                    "connect-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'")
+        for policy, expected in ((required, "PASS"),
+                                 ("script-src *; " + required, "FAIL"),
+                                 ("SCRIPT-SRC *; " + required, "FAIL"),
+                                 (required + "; script-src *", "FAIL")):
+            h = email.message.Message()
+            h["Content-Security-Policy"] = policy
+            report = self.report()
+            qa.headers(report, qa.Reply(200,h,b"",1), True)
+            self.assertEqual(next(x for x in report.data["results"] if x["check"] == "CSP")["status"], expected)
+
+    def test_p0_staging_requires_explicit_isolation_and_pins(self):
+        base = ["--url","https://example.org","--p0-staging","--expect-private",
+                "--guild-id","g1","--commit","a"*40,"--expected-version","1.0"]
+        with patch("sys.stderr"):
+            with self.assertRaises(SystemExit):
+                qa.parse_args(base)
+            with self.assertRaises(SystemExit):
+                qa.parse_args(base + ["--confirm-isolated","--guild-pages"])
+        self.assertTrue(qa.parse_args(base + ["--confirm-isolated"]).p0_staging)
+
+    def test_p0_staging_version_mismatch_stops_before_cookie_requests(self):
+        args = qa.parse_args(["--url","https://example.org","--p0-staging","--confirm-isolated",
+                              "--expect-private","--guild-id","g1","--commit","a"*40,
+                              "--expected-version","wrong","--role","member"])
+        report = self.report()
+        qa.run_http(args,self.base,report,"SECRET_SESSION")
+        self.assertEqual(Handler.requests,[("/health",None)])
+        self.assertGreater(report.summary()["FAIL"],0)
+
+    def test_p0_staging_checks_both_route_variants_and_never_grants_live_acceptance(self):
+        args = argparse.Namespace(p0_staging=True, guild_id="g1", expect_loot_disabled=True)
+        for role in ("anonymous","outsider","member","raidlead","admin"):
+            report = self.report()
+            with patch.object(qa,"check") as checked:
+                qa.p0_read_checks(args, report, object(), role)
+            calls = [c.args for c in checked.call_args_list]
+            for path in ("/settings/roles","/guild/g1/roles",
+                         "/settings/guild/access","/guild/g1/settings/access"):
+                call = next(c for c in calls if c[4][0] == path)
+                self.assertEqual(call[5], (200,) if role == "admin" else qa.DENIED)
+                if role != "admin":
+                    self.assertEqual(call[4], (path,))
+            for path in ("/guild/modules/loot","/guild/g1/modules/loot"):
+                self.assertEqual(next(c for c in calls if c[4] == (path,))[5], qa.DENIED)
+            self.assertEqual(report.summary()["MANUAL"], 2)
+
     def test_origin_policy(self):
         self.assertEqual(qa.origin("https://EXAMPLE.org:443/"),"https://example.org")
         for value in ("http://example.org","https://user:pass@example.org",

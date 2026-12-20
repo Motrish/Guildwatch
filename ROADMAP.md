@@ -49,6 +49,8 @@ Die folgende Reihenfolge ist Arbeitsplanung, keine Änderung der bisherigen GitH
 
 ### P0 – Integrations- und Sicherheitsgates (8)
 
+Gemeinsamer Abnahmeplan: [P0 Staging Acceptance](docs/P0_STAGING_ACCEPTANCE.md). Ausgangsstand `eaffe974`, [Main-Push-CI #1282](https://github.com/Motrish/Guildwatch/actions/runs/50551621725) fünf Pflichtjobs erfolgreich. Owner-Inventar, Live-Host, Testkonten und Freigabe bleiben getrennte Nachweise; keine Issue-Schließung allein durch die QA-Werkzeuge.
+
 | Issue | Status | Nachweis / aktueller Stand | Nächster konkreter Nachweis |
 |---|---|---|---|
 | [#102](https://github.com/Motrish/Guildwatch/issues/102) Merge-Regeln und verpflichtende CI absichern | Sicherheits-Gate | Ruleset 29755502 active/strict, kein Bypass, PR/Gesprächsauflösung/fünf GitHub-Actions-Checks. Negativprobe #243 bewusst ungemergt geschlossen, pending/failure blockiert; positive Integration #242/#1278. | Owner-Nachweis der klassischen Branch-Protection-/Bypass-Inventarisierung bleibt offen (API 403); keine Schutzänderung oder weiterer Merge einer absichtlich roten Probe. |
