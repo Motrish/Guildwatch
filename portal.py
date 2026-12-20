@@ -663,7 +663,7 @@ def install(app, connect):
     @bp.post("/account/language")
     @bp.post("/settings/account/language")
     def language_preferences():
-        from urllib.parse import urlsplit
+        from urllib.parse import unquote, urlsplit, urlunsplit
         require_login()
         field=request.form.get("field")
         value=request.form.get("value")
@@ -675,11 +675,15 @@ def install(app, connect):
         target=request.form.get("return_to","")
         try:
             parsed=urlsplit(target)
+            decoded=unquote(parsed.path,errors="strict")
             safe=(target.startswith("/") and not target.startswith("//") and not parsed.netloc and not parsed.scheme
-                  and "\\" not in target and not any(ord(ch)<32 for ch in target) and len(target)<=2048
-                  and parsed.path not in ("/logout","/account/language","/settings/account/language"))
-        except ValueError:safe=False
-        return redirect(target if safe else url_for("portal.account"),code=303)
+                  and decoded.startswith("/") and not decoded.startswith("//")
+                  and "\\" not in target and "\\" not in decoded
+                  and not any(ord(ch)<32 or ord(ch)==127 for ch in target+decoded) and len(target)<=2048
+                  and decoded not in ("/logout","/account/language","/settings/account/language"))
+            destination=urlunsplit(("", "", parsed.path, parsed.query, parsed.fragment)) if safe else url_for("portal.account")
+        except (ValueError,UnicodeError):destination=url_for("portal.account")
+        return redirect(destination,code=303)
     @bp.post("/logout")
     def logout():
         with connect() as db:

@@ -38,13 +38,9 @@ def talent_rank(x):
 def number(x):
     return x if type(x) in (int,float) and math.isfinite(x) and abs(x)<=10**15 else None
 def media_url(value,region):
-    if not isinstance(value,str) or len(value)>512:return ""
-    if value.startswith("render.worldofwarcraft.com/"):value="https://"+value
-    try:p=urlsplit(value)
-    except ValueError:return ""
-    if p.scheme!="https" or p.netloc!="render.worldofwarcraft.com" or p.query or p.fragment:return ""
-    if not re.fullmatch(r"/forever-"+region+r"/character/[0-9]+/[0-9]+-(?:avatar|avatar-sd|inset|main|main-raw|main-sd-raw)\.(?:png|jpg|jpeg|webp)",p.path):return ""
-    return value
+    if not isinstance(value,str) or len(value)>512 or region not in ("eu","us"):return ""
+    match=re.fullmatch(r"(?:https://)?render\.worldofwarcraft\.com(/forever-"+region+r"/character/[0-9]+/[0-9]+-(?:avatar|avatar-sd|inset|main|main-raw|main-sd-raw)\.(?:png|jpg|jpeg|webp))",value)
+    return "https://render.worldofwarcraft.com"+match.group(1) if match else ""
 STAT_LABELS=dict(health="Lebenspunkte",power="Ressource",strength="Stärke",agility="Beweglichkeit",intellect="Intelligenz",stamina="Ausdauer",spirit="Willenskraft",spell_healing="Zauberheilung",spell_power="Zauberschaden",armor="Rüstung",defense="Verteidigung",attack_power="Angriffskraft",mana_regen="Manaregeneration",mana_regen_combat="Manaregeneration im Kampf",spell_crit="Zauberkritisch",melee_crit="Nahkampfkritisch",ranged_crit="Fernkampfkritisch",spell_hit="Zaubertreffer",melee_hit="Nahkampftreffer",ranged_hit="Fernkampftreffer",fire_resistance="Feuerwiderstand",nature_resistance="Naturwiderstand",frost_resistance="Frostwiderstand",shadow_resistance="Schattenwiderstand",arcane_resistance="Arkanwiderstand")
 def stat_value(v):
     if number(v) is not None:return str(round(v,2))

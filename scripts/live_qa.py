@@ -188,6 +188,7 @@ class Report:
         self.data = {"schema": 1, "utc": dt.datetime.now(dt.timezone.utc).isoformat(),
                      "operator_supplied_commit": args.commit or None,
                      "observed_version": None, "profile": args.role,
+                     "p0_staging_operator_attested": bool(getattr(args, "p0_staging", False)),
                      "mode": "bounded GET-only; optional isolated local checks",
                      "results": []}
 
@@ -258,17 +259,22 @@ def check(report, client, issues, name, paths, expected=(200,), html=False):
 def headers(report, reply, https):
     h = reply.headers
     csp = {}
-    for directive in h.get("Content-Security-Policy", "").split(";"):
+    policies = h.get_all("Content-Security-Policy", [])
+    unique_directives = True
+    for directive in (policies[0] if len(policies) == 1 else "").split(";"):
         words = directive.split()
         if words:
-            csp[words[0]] = set(words[1:])
+            name = words[0].lower()
+            if name in csp:
+                unique_directives = False
+            csp.setdefault(name, set(words[1:]))
     required = {"default-src":{"'self'"}, "script-src":{"'self'"},
                 "object-src":{"'none'"}, "frame-ancestors":{"'none'"},
                 "base-uri":{"'none'"}, "form-action":{"'self'"},
                 "connect-src":{"'self'"}, "img-src":{"'self'","data:"},
                 "font-src":{"'self'"}, "media-src":{"'self'"}}
     # script-src can inherit default-src. No external, wildcard or unsafe script sources.
-    csp_ok = all(bool(csp.get(k, csp.get("default-src", set()) if k == "script-src" else set()))
+    csp_ok = len(policies) == 1 and unique_directives and all(bool(csp.get(k, csp.get("default-src", set()) if k == "script-src" else set()))
                  and csp.get(k, csp.get("default-src", set()) if k == "script-src" else set()) <= v
                  for k,v in required.items())
     cache = {v.strip().lower() for v in h.get("Cache-Control", "").split(",")}
@@ -324,6 +330,43 @@ def calendar(report, reply):
                events=n)
 
 
+def p0_read_checks(args, report, client, role):
+    """Probe each canonical and legacy path independently; never submit a form."""
+    if not getattr(args, "p0_staging", False):
+        return
+    guild = "/guild/" + args.guild_id
+    owner_only = [
+        ("Roles", ("/settings/roles", guild + "/roles")),
+        ("Invitations", ("/settings/guild/access", guild + "/settings/access")),
+        ("Calendar access", ("/settings/guild/calendar-access", guild + "/settings/calendar-access")),
+    ]
+    for name, paths in owner_only:
+        for i, path in enumerate(paths):
+            allowed = role == "admin"
+            # Allow the known equivalent route as a redirect only for positive checks.
+            routes = (path, paths[1-i]) if allowed else (path,)
+            check(report, client, [37,79,85,179], name + " " + ("canonical" if i == 0 else "legacy"),
+                  routes, (200,) if allowed else DENIED, html=allowed)
+    if role in ("anonymous", "outsider"):
+        for name, path in (
+            ("Private guild canonical", "/guild"),
+            ("Private roster canonical", "/guild/roster"),
+            ("Private recipes canonical", "/guild/recipes"),
+            ("Private roster legacy", guild + "/roster"),
+            ("Private recipes legacy", guild + "/recipes"),
+            ("Private calendar API", "/api/v1/guilds/" + args.guild_id + "/events"),
+            ("Private public-feed URL", guild + "/calendar.ics"),
+        ):
+            check(report, client, [35,37,79,85], name, (path,), DENIED)
+    if getattr(args, "expect_loot_disabled", False):
+        for path, label in (("/guild/modules/loot", "canonical"), (guild + "/modules/loot", "legacy")):
+            check(report, client, [106,85], "Disabled loot " + label, (path,), DENIED)
+    report.add([179], "Matrix mutation and GUI locks", "MANUAL",
+               "GET checks do not prove either HTTP 409 mutation lock or GUI lock; inspect CI and isolated owner rehearsal")
+    report.add([105,106,79], "Stateful acceptance", "MANUAL",
+               "Use disposable accounts and fixtures for export/delete, module/worker effects and actual token revocation")
+
+
 def run_http(args, base, report, cookie):
     anon = Client(base, delay=args.delay)
     reply = check(report, anon, [33,71,82], "Health", ("/health",))
@@ -338,6 +381,9 @@ def run_http(args, base, report, cookie):
     if args.expected_version:
         report.add([82], "Expected version", "PASS" if valid and version==args.expected_version else "FAIL",
                    "Compare deployed health version to operator expectation")
+    if getattr(args, "p0_staging", False) and (not valid or version != args.expected_version):
+        report.add([85], "Staging target preflight", "FAIL", "Health/version mismatch; no further probes")
+        return anon, []
     for name, paths in (("Landing DE", ("/?lang=de",)), ("Landing EN", ("/?lang=en",))):
         page = check(report, anon, [33,72,73], name, paths, html=True)
         if page and name == "Landing DE":
@@ -368,12 +414,14 @@ def run_http(args, base, report, cookie):
             check(report, anon, [35,37,73,79], name, paths, DENIED)
     if args.public_ics:
         calendar(report, check(report, anon, [44,80], "Public ICS", (guild+"/calendar.ics",)))
+    p0_read_checks(args, report, anon, "anonymous")
     browser_pages = [("Landing", ("/?lang=de",))]
     active = anon
     if cookie and not anon.stopped:
         active = Client(base, cookie, delay=args.delay)
         session_page = check(report, active, [34], "Existing authenticated session", ("/dashboard",), html=True)
         if session_page:
+            p0_read_checks(args, report, active, args.role)
             browser_pages = [("Dashboard", ("/dashboard",))]
             headers(report, session_page, base.startswith("https:"))
             for name, paths in (("Account", ("/account","/settings/account")),
@@ -631,8 +679,8 @@ MANUAL = [
     ([71,73],"Compare diagnostics to actual jobs and confirm hidden/private content with known fixtures"),
     ([85,105,106],"Full security audit, isolated CSRF/negative write tests, privacy export/deletion and module/worker toggles"),
     ([75,76,77,78,80,107],"Isolated upgrade, legacy config and hostname migration, rollback; no production cutover"),
-    ([47,48],"Signed update/negative signature tests, separate-host restore and measured RPO/RTO"),
-    ([81,86],"Representative host benchmarks, concurrent HTTP load only on isolated instance, optimize measured bottlenecks"),
+    ([47],"Signed update/negative signature tests and isolated upgrade/restart/rollback; external data protection is operator responsibility"),
+    ([86,176],"Representative host benchmarks, concurrent HTTP load only on isolated instance, optimize measured bottlenecks"),
     ([102,109],"Operator branch-protection evidence and safe branch cleanup review; no GitHub mutation"),
     ([82,83,87,108],"Reviewed release artifact, signed release, docs verification and explicit operator approval"),
 ]
@@ -645,6 +693,9 @@ def parse_args(argv=None):
     p.add_argument("--role",choices=("anonymous","outsider","member","raidlead","admin"),default="anonymous",
                    help="Non-anonymous prompts for an existing test session cookie; no login performed")
     p.add_argument("--guild-id")
+    p.add_argument("--p0-staging", action="store_true", help="Extra isolated private-guild P0 read probes")
+    p.add_argument("--confirm-isolated", action="store_true", help="Attest separate test instance, accounts and data; not verified by this tool")
+    p.add_argument("--expect-loot-disabled", action="store_true", help="Probe both loot routes when disabled on staging")
     p.add_argument("--expect-private",action="store_true")
     p.add_argument("--public-ics",action="store_true",help="Check explicitly enabled public feed")
     p.add_argument("--guild-pages",action="store_true",help="Opt into pages that may refresh Armory/cache data")
@@ -659,6 +710,12 @@ def parse_args(argv=None):
     p.add_argument("--commit",help="Operator-supplied deployed commit SHA, not remotely attested")
     p.add_argument("--output",type=Path,default=Path("guildwatch-qa-"+dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")))
     args=p.parse_args(argv)
+    if args.p0_staging and not (args.confirm_isolated and args.expect_private and args.guild_id
+                                and args.commit and len(args.commit) == 40 and args.expected_version
+                                and not args.guild_pages):
+        p.error("--p0-staging requires --confirm-isolated, --expect-private, --guild-id, full SHA, --expected-version and no --guild-pages")
+    if args.expect_loot_disabled and not args.p0_staging:
+        p.error("--expect-loot-disabled requires --p0-staging")
     if args.expect_discord and not args.service_check:
         p.error("--expect-discord requires --service-check")
     try:

@@ -174,12 +174,9 @@ def grouped_quests(connect,records,testing):
 
 def icon_url(raw):
     if not isinstance(raw,str) or len(raw)>512:return ""
-    if raw.startswith("render.worldofwarcraft.com/"):raw="https://"+raw
-    try:p=urlsplit(raw)
-    except ValueError:return ""
-    if p.scheme!="https" or p.netloc!="render.worldofwarcraft.com" or p.query or p.fragment:return ""
-    if not re.fullmatch(r"/(?:forever(?:-(?:eu|us))?|eu|us)/icons/(?:18|36|56|64|128)/[a-zA-Z0-9_-]{1,120}\.(?:jpg|jpeg|png|webp)",p.path):return ""
-    return raw
+    # Match the entire raw input; urlsplit silently strips some control characters.
+    match=re.fullmatch(r"(?:https://)?render\.worldofwarcraft\.com(/(?:forever(?:-(?:eu|us))?|eu|us)/icons/(?:18|36|56|64|128)/[a-zA-Z0-9_-]{1,120}\.(?:jpg|jpeg|png|webp))",raw)
+    return "https://render.worldofwarcraft.com"+match.group(1) if match else ""
 # Exact texture names from Forever spell records (not illustrative icons).
 SPELL_ICON_NAMES={1279507:"ability_druid_focusedgrowth",1282595:"trade_engineering",1296149:"spell_frost_wisp"}
 STAFF_ITEM_IDS=frozenset((266151,266152,266153))

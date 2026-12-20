@@ -2,6 +2,8 @@
 
 Refs #33–#48, #54, #61–#86, #102, #105–#109. This tool reports evidence per check; it does not close issues or grant release approval.
 
+For the combined P0 isolated rehearsal and operator checklist, see [Phase 2 staging acceptance](P0_STAGING_ACCEPTANCE.md).
+
 ## Run on a reviewed checkout
 
 Python 3.10+; default checks use only the standard library. Run on a trusted workstation or the operator's host, not as a web endpoint. Use your actual HTTPS origin (no path or credentials). The default is anonymous, sequential, bounded GET requests with verified TLS, no automatic external redirects, no POST, no OAuth flows, no production database access, no Discord API writes, no setup/recovery-token generation, and no server restart. GET is non-destructive at the protocol level, but application pages may renew a session, write cache/diagnostic data, or call Blizzard; deeper guild pages are opt-in. Server access logs still record requests. Do not use this as a scanner against other hosts.
@@ -48,8 +50,8 @@ A new guildwatch-qa-UTC directory (or --output NEW_DIRECTORY) contains report.md
 | #41–#44, #61–#66, #68 | account/calendar/series pages where applicable | real OAuth, Discord posts/roles/DMs, signup/plan/series writes and concurrency |
 | #45–#46, #85 | security headers, invalid signed-asset URL, initial browser network and overflow | full interaction, real devices, security audit and controlled negative write tests |
 | #54–#60, #67 | no automatic WCL credential use | #54 authenticated Forever probe; dependent development remains open |
-| #47–#48, #75–#81, #107 | health, retired API, optional Compose inspection, public ICS structure | separate host restore/upgrade, signed deployment/rollback, migrations, UID stability across changes |
+| #47, #75–#80, #107 | health, retired API, optional Compose inspection, public ICS structure | isolated host upgrade, signed deployment/rollback, migrations, UID stability across changes; external data protection remains operator responsibility |
 | #105–#106 | account/admin route status | export/delete and module toggles/worker effects on disposable fixtures |
 | #82–#84, #86–#87, #102, #108–#109 | version and optional smoke latency | release artifact, branch protection, full performance, docs and operator approval |
 
-For write-dependent flows use existing synthetic unit/browser CI regressions on a reviewed checkout and an isolated test instance per docs/UPGRADE_MATRIX.md. Never run destructive negative tests, account deletion, role changes, calendar writes, restore or signing against production as part of this tool. Follow the actual issue acceptance criteria; a successful read does not prove a feature's semantics or absence of vulnerabilities.
+For write-dependent flows use existing synthetic unit/browser CI regressions on a reviewed checkout and an isolated test instance per docs/UPGRADE_MATRIX.md. Never run destructive negative tests, account deletion, role changes, calendar writes, or signing against production as part of this tool. Follow the actual issue acceptance criteria; a successful read does not prove a feature's semantics or absence of vulnerabilities.

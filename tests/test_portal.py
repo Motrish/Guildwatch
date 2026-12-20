@@ -686,6 +686,11 @@ class PortalTest(unittest.TestCase):
         self.assertIn('id="profile-menu"',page)
         result=self.c.post(url,data={"csrf":csrf,"field":"wow_language","value":"en","return_to":"//evil.example/"})
         self.assertEqual(result.location,"/settings/account")
+        for target in ("/%2fevil.example", "/%5cevil.example", "/%0aevil", "/%7f", "/%6cogout", "/%ff"):
+            result=self.c.post(url,data={"csrf":csrf,"field":"wow_language","value":"en","return_to":target})
+            self.assertEqual(result.location,"/settings/account")
+        result=self.c.post(url,data={"csrf":csrf,"field":"wow_language","value":"en","return_to":"/guild?lang=en#raid"})
+        self.assertEqual(result.location,"/guild?lang=en#raid")
         page=self.c.get("/account",follow_redirects=True).get_data(as_text=True)
         self.assertIn('lang="en" data-wow-language="en"',page)
         with connect() as db:
@@ -2203,6 +2208,9 @@ class CharacterProfileTests(PortalTest):
         self.assertEqual(clean("statistics",dict(base,intellect=dict(effective=314)), "test-mage","eu")["rows"][0]["value"],"effective: 314")
         url="https://render.worldofwarcraft.com/forever-eu/character/20/123-main-raw.png"
         self.assertEqual(media_url(url,"eu"),url)
+        self.assertEqual(media_url(url.removeprefix("https://"),"eu"),url)
+        for malformed in ("\x00"+url, url.replace("https://","https://\t"), url+"\n", url.replace("render.", "user@render.")):
+            self.assertEqual(media_url(malformed,"eu"),"")
         for bad in ("https://evil.invalid/x","https://render.worldofwarcraft.com.evil.invalid/forever-eu/character/20/123-main-raw.png","https://render.worldofwarcraft.com/forever-eu/character/20/123-main-raw.png?x=1"):
             self.assertEqual(media_url(bad,"eu"),"")
         self.assertEqual(clean("reputations",dict(base,reputations=[dict(faction=dict(name="Test"),standing=dict(value=50,max=100))]),"test-mage","eu")["reputations"][0]["percent"],50)
@@ -2364,6 +2372,10 @@ class CharacterProfileTests(PortalTest):
         self.assertEqual([x[0] for x in grouped_quests(connect,qs,True)],["Westfall","Zone unbekannt"])
         self.assertEqual(icon_url("https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg"),"https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg")
         self.assertEqual(icon_url("https://render.worldofwarcraft.com.evil.invalid/forever/icons/56/inv_misc_01.jpg"),"")
+        valid="https://render.worldofwarcraft.com/forever/icons/56/inv_misc_01.jpg"
+        self.assertEqual(icon_url(valid.removeprefix("https://")),valid)
+        for malformed in ("\x00"+valid,valid+"\n",valid.replace("https://","https://\t"),valid.replace("render.","user@render.")):
+            self.assertEqual(icon_url(malformed),"")
         with self.assertRaises(ValueError):clean("character-media",dict(assets=[]),"test","eu")
         m=clean("character-media",dict(assets=[dict(key="main-raw",value="render.worldofwarcraft.com/forever-eu/character/20/123-main-raw.png"),dict(key="main-sd-raw",value="render.worldofwarcraft.com/forever-eu/character/20/123-main-sd-raw.png")]),"test","eu")
         self.assertEqual(len(m["fallbacks"]),1)
