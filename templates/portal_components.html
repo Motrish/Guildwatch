@@ -29,11 +29,11 @@
 </div>
 {% endmacro %}
 
-{% macro dashboard_profession(row) %}
+{% macro dashboard_profession(row,compact=false) %}
 <div class="dashboard-profession{{' is-complete' if row.complete else ''}}" data-profession-id="{{row.id}}">
-  <img class="wow-icon" src="{{url_for('wow_icon',name=row.id|profession_icon)}}" width="22" height="22" alt="" loading="lazy">
+  <img class="wow-icon" src="{{url_for('wow_icon',name=row.id|profession_icon)}}" width="{{18 if compact else 22}}" height="{{18 if compact else 22}}" alt="{{row.name if compact else ''}}" {% if compact %}title="{{row.name}}"{% endif %} loading="lazy">
   <div class="dashboard-profession-body">
-    <div class="dashboard-profession-label"><span>{{row.name}}</span><strong>{{row.skill if row.skill is not none else '–'}} / {{row.maximum if row.maximum is not none else '–'}}</strong></div>
+    <div class="dashboard-profession-label">{% if not compact %}<span>{{row.name}}</span>{% endif %}<strong>{{row.skill if row.skill is not none else '–'}}{{'/' if compact else ' / '}}{{row.maximum if row.maximum is not none else '–'}}</strong></div>
     {% if row.maximum and row.skill is not none %}<progress aria-label="{{row.name}}" max="{{row.maximum}}" value="{{[row.skill,row.maximum]|min}}"></progress>{% endif %}
   </div>
 </div>
@@ -57,7 +57,7 @@
     {% elif not (cached.data.primary or cached.data.secondary or cached.data.other) %}<p class="muted">{{"Keine Berufe"|ui}}</p>
     {% else %}
     {% for key,title in [('primary','Hauptberufe'),('secondary','Nebenberufe'),('other','Weitere Berufe')] %}
-      {% if cached.data[key] %}<section class="dashboard-profession-group"><h4>{{title|ui}}</h4><div class="dashboard-profession-grid {{'dashboard-secondary-professions' if key=='secondary' else ''}}">{% for row in cached.data[key] %}{{dashboard_profession(row)}}{% endfor %}</div></section>{% endif %}
+      {% if cached.data[key] %}<section class="dashboard-profession-group"><h4>{{title|ui}}</h4><div class="dashboard-profession-grid {{'dashboard-secondary-professions' if key=='secondary' else ''}}">{% for row in cached.data[key] %}{{dashboard_profession(row,compact=key=='secondary')}}{% endfor %}</div></section>{% endif %}
     {% endfor %}
     {% endif %}
   </div>

@@ -571,6 +571,42 @@ try:
                     assert page.locator('[data-dashboard-widget="professions"]').count()==0
                     cards.first.scroll_into_view_if_needed()
                     page.wait_for_function("() => {const e=document.querySelector('.dashboard-class-icon');return e && e.complete && e.naturalWidth>0}")
+        # Secondary professions use a single compact three-column icon/meter row.
+        # Keep the existing recipe fixtures unchanged outside this focused check.
+        secondary_slug="verylongmaincharactername-example"
+        with connect() as db:
+            original=db.execute("SELECT payload FROM armory_sections WHERE region='eu' AND slug=%s AND section='professions'",(secondary_slug,)).fetchone()[0]
+            secondary_payload=json.loads(original)
+            secondary_payload["professions"].extend([
+                dict(id=129,name="Erste Hilfe",skill=300,maximum=300,recipes=[]),
+                dict(id=185,name="Kochkunst",skill=281,maximum=300,recipes=[]),
+                dict(id=356,name="Angeln",skill=2,maximum=75,recipes=[])])
+            db.execute("UPDATE armory_sections SET payload=%s WHERE region='eu' AND slug=%s AND section='professions'",(json.dumps(secondary_payload),secondary_slug))
+        try:
+            for width in (320,390,1280,1920):
+                page.set_viewport_size({"width":width,"height":850})
+                assert page.goto(origin+"/dashboard").ok
+                tiles=page.locator(".dashboard-secondary-professions .dashboard-profession")
+                assert tiles.count()==3
+                assert tiles.locator(".dashboard-profession-label span").count()==0
+                geometry=[tile.bounding_box() for tile in tiles.all()]
+                assert max(box["y"] for box in geometry)-min(box["y"] for box in geometry)<=1
+                assert all(geometry[i]["x"]<geometry[i+1]["x"] for i in range(2))
+                for pid,name,value,maximum in ((129,"Erste Hilfe",300,300),(185,"Kochkunst",281,300),(356,"Angeln",2,75)):
+                    tile=page.locator(f'.dashboard-secondary-professions [data-profession-id="{pid}"]')
+                    assert tile.inner_text().strip()==f"{value}/{maximum}"
+                    assert tile.locator("img").get_attribute("alt")==name
+                    assert tile.locator("img").get_attribute("title")==name
+                    assert tile.locator("img").evaluate("e=>e.getBoundingClientRect().width")==18
+                    assert tile.locator("progress").get_attribute("aria-label")==name
+                    assert tile.locator("progress").get_attribute("max")==str(maximum)
+                    assert tile.locator("progress").get_attribute("value")==str(value)
+                    assert tile.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"dashboard-secondary-compact-{width}.png"),full_page=True,animations="disabled")
+        finally:
+            with connect() as db:
+                db.execute("UPDATE armory_sections SET payload=%s WHERE region='eu' AND slug=%s AND section='professions'",(original,secondary_slug))
         # The preview must carry the actual edited matrix and never unlock save.
         for review_width in (390,1280):
             page.set_viewport_size({"width":review_width,"height":850})

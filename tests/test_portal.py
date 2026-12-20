@@ -1745,7 +1745,9 @@ class PortalTest(unittest.TestCase):
         self.assertIn('data-profession-id="171"',dashboard)
         self.assertIn('max="275" value="250"',dashboard)
         self.assertIn('Alchimie',dashboard)
-        self.assertIn('2 / –',dashboard)
+        self.assertIn('2/–',dashboard)
+        self.assertIn('alt="Angeln"',dashboard)
+        self.assertIn('title="Angeln"',dashboard)
         with connect() as db:
             db.execute("INSERT INTO user_languages VALUES (1,'en','en') ON CONFLICT(user_id) DO UPDATE SET ui_language='en',wow_language='en'")
         localized=self.c.get("/dashboard").text
