@@ -1,5 +1,5 @@
 {% from "action_icons.html" import action_icon %}
-{% from 'portal_components.html' import character_ref, item_ref, profession_groups with context %}
+{% from 'portal_components.html' import character_ref, item_ref, profession_groups, dashboard_character_card with context %}
 <!doctype html>
 <html lang="{{ui_language}}" data-wow-language="{{wow_language}}" data-theme="{{preferences.get('theme','classic')}}" style="{{theme_style}}">
 {% set registration_open = preferences.get('registration') != 'closed' %}
