@@ -558,6 +558,10 @@ try:
                 if path=="/dashboard":
                     cards=page.locator(".dashboard-characters .dashboard-character")
                     assert cards.count()==2,(audit_width,cards.count())
+                    assert cards.first.evaluate("e=>parseFloat(getComputedStyle(e).paddingTop)")<=8
+                    assert cards.first.locator(".dashboard-class-icon").evaluate("e=>e.getBoundingClientRect().width")==32
+                    assert cards.first.locator('[data-profession-id="186"] img').evaluate("e=>e.getBoundingClientRect().width")==22
+                    assert cards.first.locator('[data-profession-id="186"] progress').evaluate("e=>e.getBoundingClientRect().height")==4
                     assert cards.first.locator(".dashboard-character-badge").inner_text()=="Main"
                     assert cards.first.locator(".dashboard-character-link").get_attribute("href").endswith("VeryLongMainCharacterName%20Example")
                     assert cards.first.locator('[data-profession-id="186"] progress').get_attribute("max")=="300"
@@ -684,7 +688,9 @@ try:
             cards=page.locator(".dashboard-characters .dashboard-character")
             assert cards.count()==2
             assert cards.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
-            if width==1920:
+            if width>=1280:
+                panel=page.locator(".dashboard-characters")
+                assert panel.evaluate("e=>e.getBoundingClientRect().width/e.parentElement.getBoundingClientRect().width")<=0.51
                 assert abs(cards.first.bounding_box()["y"]-cards.nth(1).bounding_box()["y"])<=1
             page.locator(".dashboard-editor summary").click()
             page.locator('[data-widget-id="professions"] input[name=visible]').uncheck()
