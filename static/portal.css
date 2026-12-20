@@ -291,11 +291,13 @@ button.talent-positioned img.wow-icon{position:absolute;inset:0;width:100%;heigh
 .dashboard-profession progress::-moz-progress-bar{background:var(--gold)}
 .dashboard-profession.is-complete{--gold:var(--green)}
 .dashboard-profession.is-complete .dashboard-profession-label strong{color:var(--green)}
-.dashboard-secondary-professions{grid-template-columns:repeat(auto-fit,minmax(min(100%,65px),1fr))}
-.dashboard-secondary-professions .dashboard-profession{background:var(--surface-raised);padding:var(--gw-space-1);gap:3px;border-radius:var(--gw-radius-sm);flex-direction:column;align-items:center;text-align:center}
-.dashboard-secondary-professions .dashboard-profession .wow-icon{flex-basis:18px;width:18px;height:18px;max-width:18px;max-height:18px}
-.dashboard-secondary-professions .dashboard-profession-body{width:100%}
-.dashboard-secondary-professions .dashboard-profession-label{flex-direction:column;align-items:center;font-size:var(--gw-font-xs)}
+.dashboard-secondary-professions{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.dashboard-secondary-professions .dashboard-profession{background:var(--surface-raised);padding:3px 2px;gap:3px;border-radius:var(--gw-radius-sm);align-items:center}
+.dashboard-secondary-professions .dashboard-profession .wow-icon{position:relative;z-index:1;flex:0 0 18px;width:18px;height:18px;max-width:18px;max-height:18px}
+.dashboard-secondary-professions .dashboard-profession-body{flex:1;min-width:0}
+.dashboard-secondary-professions .dashboard-profession-label{justify-content:center;line-height:1.1}
+.dashboard-secondary-professions .dashboard-profession-label strong{font-size:clamp(9px,1vw,11px);white-space:normal;overflow-wrap:anywhere}
+.dashboard-secondary-professions .dashboard-profession progress{margin-top:2px}
 .dashboard-character-sync{margin-top:auto;font-size:var(--gw-font-xs);line-height:1.3}
 
 
