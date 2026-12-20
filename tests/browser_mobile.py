@@ -514,17 +514,6 @@ try:
             assert page.locator('input[name="password"]').count()==0
             browser_login(context)
             visit("/dashboard")
-            cards=page.locator(".dashboard-characters .dashboard-character")
-            assert cards.count()==2,(width,cards.count())
-            assert cards.first.locator(".dashboard-character-badge").inner_text()=="Main"
-            assert cards.first.locator(".dashboard-character-link").get_attribute("href").endswith("VeryLongMainCharacterName%20Example")
-            assert cards.first.locator('[data-profession-id="186"] progress').get_attribute("max")=="300"
-            assert cards.first.locator('[data-profession-id="186"].is-complete').count()==1
-            assert cards.first.locator('[data-profession-id="186"] img').get_attribute("src").endswith("trade_mining.jpg")
-            assert cards.nth(1).locator(".dashboard-character-professions").inner_text().strip()=="Keine Cache-Daten"
-            assert page.locator('[data-dashboard-widget="professions"]').count()==0
-            cards.first.scroll_into_view_if_needed()
-            page.wait_for_function("() => {const e=document.querySelector('.dashboard-class-icon');return e && e.complete && e.naturalWidth>0}")
             assert page.locator(".profile-avatar img").get_attribute("src").startswith("/assets/local/")
             visit("/guild/g1/settings")
             for section in ("access","members","professions","discord","loot","events"):
@@ -566,6 +555,18 @@ try:
                 assert response and response.ok,(audit_width,path,response.status if response else None)
                 page.wait_for_load_state("networkidle")
                 audit_page(page,"installed-"+re.sub(r"[^a-zA-Z0-9]+","-",path).strip("-"),audit_width,compact)
+                if path=="/dashboard":
+                    cards=page.locator(".dashboard-characters .dashboard-character")
+                    assert cards.count()==2,(audit_width,cards.count())
+                    assert cards.first.locator(".dashboard-character-badge").inner_text()=="Main"
+                    assert cards.first.locator(".dashboard-character-link").get_attribute("href").endswith("VeryLongMainCharacterName%20Example")
+                    assert cards.first.locator('[data-profession-id="186"] progress').get_attribute("max")=="300"
+                    assert cards.first.locator('[data-profession-id="186"].is-complete').count()==1
+                    assert cards.first.locator('[data-profession-id="186"] img').get_attribute("src").endswith("trade_mining.jpg")
+                    assert cards.nth(1).locator(".dashboard-character-professions").inner_text().strip()=="Keine Cache-Daten"
+                    assert page.locator('[data-dashboard-widget="professions"]').count()==0
+                    cards.first.scroll_into_view_if_needed()
+                    page.wait_for_function("() => {const e=document.querySelector('.dashboard-class-icon');return e && e.complete && e.naturalWidth>0}")
         # The preview must carry the actual edited matrix and never unlock save.
         for review_width in (390,1280):
             page.set_viewport_size({"width":review_width,"height":850})
