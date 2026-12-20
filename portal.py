@@ -1006,6 +1006,14 @@ def install(app, connect):
             for item in result.get("gear",[])+result.get("new_recipes",[]):
                 item["href"]=url_for("portal.character_page",gid=gid,name=item["character"])
         if "professions" in visible:
+            from dashboard_characters import profession_summary
+            from recipe_assets import profession_name
+            from localization import ui_language
+            try:
+                zone = ZoneInfo(obj["timezone"])
+            except (TypeError, ValueError, ZoneInfoNotFoundError):
+                zone = dt.timezone.utc
+            stamp_pattern = "%Y-%m-%d %H:%M %Z" if ui_language()=="en" else "%d.%m.%Y %H:%M %Z"
             keys = {key:p for p in people if (key:=identity(obj["realm"],p["name"]))}
             result["professions"] = [dict(name=p["name"],classToken=p["classToken"],data=None,fetched=None) for p in people]
             if keys:
@@ -1013,17 +1021,27 @@ def install(app, connect):
                 for region in {key[0] for key in keys}:
                     section = locale_key("professions",region,wow_locale(region))
                     named_rows(db)
-                    records=db.execute("""SELECT slug,payload,fetched FROM armory_sections
-                        WHERE region=%s AND section=%s AND fetched>%s""",(region,section,int(time.time())-7*86400))
+                    # Prefer the requested locale, with the regional cache as a
+                    # fallback. Known profession IDs are localized at render time.
+                    now = int(time.time())
+                    records=db.execute("""SELECT slug,section,payload,fetched FROM armory_sections
+                        WHERE region=%s AND section IN (%s,'professions') AND slug=ANY(%s)
+                        AND fetched>%s AND fetched<=%s
+                        ORDER BY CASE WHEN section=%s THEN 1 ELSE 0 END""",
+                        (region,section,[slug for r,slug in keys if r==region],now-7*86400,now,section))
                     for record in records:
                         key=(region,record["slug"])
                         if key in keys:
-                            data=json.loads(record["payload"])
-                            if isinstance(data.get("professions"),list):
-                                cached[keys[key]["name"]] = (data["professions"],record["fetched"])
+                            try:
+                                data=json.loads(record["payload"])
+                            except (TypeError, ValueError):
+                                continue
+                            if isinstance(data,dict) and isinstance(data.get("professions"),list):
+                                cached[keys[key]["name"]] = (profession_summary(data["professions"],profession_name),record["fetched"])
                 for person in result["professions"]:
                     if person["name"] in cached:
                         person["data"],person["fetched"]=cached[person["name"]]
+                        person["local_stamp"]=dt.datetime.fromtimestamp(person["fetched"],zone).strftime(stamp_pattern)
         if "raid_activity" in visible or "guild_activity" in visible:
             named_rows(db)
             data=snapshot(obj,privileged,db=db)
@@ -1072,6 +1090,11 @@ def install(app, connect):
             revoked={"gear","professions","new_recipes","raid_activity","guild_activity"} & (set(visible)-set(stats))
             visible=[k for k in visible if k not in revoked]
             widgets=[k for k in widgets if k not in revoked]
+            # Merge the two presentation slots only after both authorization
+            # and preference checks. Keep persisted widget IDs independent.
+            profession_cards = {p["name"]:p for p in stats.get("professions",[])}
+            for person in people:
+                person["profession_summary"] = profession_cards.get(person["name"])
             upcoming=upcoming_events(db=db) if "calendar" in visible else None
             legendary=legendary_dashboard(site_guild,layout,db=db) if site_guild and "legendary" in visible else None
             ah=None

@@ -312,6 +312,7 @@ class PortalTest(unittest.TestCase):
         with other.session_transaction() as s:s["sid"]=fixture_session("visitor")
         html=other.get("/dashboard").text
         self.assertNotIn('data-dashboard-widget="professions"',html)
+        self.assertNotIn('data-dashboard-professions',html)
         self.assertNotIn('data-dashboard-widget="guild_activity"',html)
 
     def test_dashboard_activity_uses_current_roster_and_configured_visibility(self):
@@ -356,7 +357,7 @@ class PortalTest(unittest.TestCase):
         html=self.c.get("/dashboard").text
         self.assertNotIn('data-dashboard-widget="gear"',html)
         self.assertNotIn('data-dashboard-widget="new_recipes"',html)
-        self.assertIn('data-dashboard-widget="professions"',html)
+        self.assertIn('data-dashboard-professions',html)
 
     def test_legendary_dashboard_media_with_legacy_and_forever_realm(self):
         with connect() as db:
@@ -1724,6 +1725,10 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO character_claims VALUES ('g1','test mage',1,'Test Mage')")
             db.execute("INSERT INTO bnet_claims VALUES ('g1','test mage',1,'eu',101)")
             db.execute("INSERT INTO bnet_main VALUES ('g1',1,'test mage')")
+            data=dict(professions=[dict(id=171,name="Alchemy",skill=266,maximum=300),
+                dict(id=185,name="Cooking",skill=250,maximum=275),
+                dict(id=356,name="Fishing",skill=2,maximum=None)])
+            db.execute("INSERT INTO armory_sections VALUES ('eu','test-mage','professions',%s,%s)",(now,json.dumps(data)))
         page = self.c.get("/my-characters",follow_redirects=True)
         self.assertIn('class="is-main ',page.text)
         self.assertIn('classicon_mage',page.text)
@@ -1736,6 +1741,18 @@ class PortalTest(unittest.TestCase):
         self.assertIn("Test Mage",dashboard)
         self.assertIn("classicon_mage",dashboard)
         self.assertNotIn("Other Mage",dashboard)
+        self.assertIn('data-dashboard-professions',dashboard)
+        self.assertIn('data-profession-id="171"',dashboard)
+        self.assertIn('max="275" value="250"',dashboard)
+        self.assertIn('Alchimie',dashboard)
+        self.assertIn('2 / –',dashboard)
+        with connect() as db:
+            db.execute("INSERT INTO user_languages VALUES (1,'en','en') ON CONFLICT(user_id) DO UPDATE SET ui_language='en',wow_language='en'")
+        localized=self.c.get("/dashboard").text
+        self.assertIn('Primary professions',localized)
+        self.assertIn('Alchemy',localized)
+        self.assertIn('Secondary professions',localized)
+        self.assertIn('Cooking',localized)
         with connect() as db:db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=1")
         self.assertNotIn("Test Mage",self.c.get("/dashboard").text)
 

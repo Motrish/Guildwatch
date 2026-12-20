@@ -28,3 +28,40 @@
 {% endif %}
 </div>
 {% endmacro %}
+
+{% macro dashboard_profession(row) %}
+<div class="dashboard-profession{{' is-complete' if row.complete else ''}}" data-profession-id="{{row.id}}">
+  <img class="wow-icon" src="{{url_for('wow_icon',name=row.id|profession_icon)}}" width="30" height="30" alt="" loading="lazy">
+  <div class="dashboard-profession-body">
+    <div class="dashboard-profession-label"><span>{{row.name}}</span><strong>{{row.skill if row.skill is not none else '–'}} / {{row.maximum if row.maximum is not none else '–'}}</strong></div>
+    {% if row.maximum and row.skill is not none %}<progress aria-label="{{row.name}}" max="{{row.maximum}}" value="{{[row.skill,row.maximum]|min}}"></progress>{% endif %}
+  </div>
+</div>
+{% endmacro %}
+
+{% macro dashboard_character_card(p,show_professions,show_identity=true) %}
+<article class="dashboard-character {{'dashboard-main' if p.is_main and show_identity else ''}}">
+  <div class="dashboard-character-header">
+    <img class="wow-icon dashboard-class-icon" src="{{url_for('wow_icon',name=p.classToken|class_icon)}}" width="48" height="48" alt="{{p.classToken|class_label}}" loading="lazy">
+    <div class="dashboard-character-identity">
+      <h3>{% if p.href %}<a class="dashboard-character-link" href="{{p.href}}" style="color:{{p.classToken|class_color}}">{{p.name}}</a>{% else %}<span style="color:{{p.classToken|class_color}}">{{p.name}}</span>{% endif %}</h3>
+      <small>{{p.classToken|class_label}}{% if p.level is defined and p.level is not none %} · {{'Stufe'|ui}} {{p.level}}{% endif %}</small>
+      {% if show_identity and p.main_spec in raid_specs %}{% set spec=raid_specs[p.main_spec] %}<small class="dashboard-spec"><img class="wow-icon" src="{{url_for('wow_icon',name=spec.icon)}}" width="18" height="18" alt="" loading="lazy">{{spec.label|ui}}</small>{% endif %}
+    </div>
+    {% if show_identity %}<span class="dashboard-character-badge">{{ ("Main" if p.is_main else "Twink")|ui }}</span>{% endif %}
+  </div>
+  {% if show_professions %}
+  {% set cached=p.profession_summary %}
+  <div class="dashboard-character-professions">
+    {% if not cached or cached.data is none %}<p class="muted">{{"Keine Cache-Daten"|ui}}</p>
+    {% elif not (cached.data.primary or cached.data.secondary or cached.data.other) %}<p class="muted">{{"Keine Berufe"|ui}}</p>
+    {% else %}
+    {% for key,title in [('primary','Hauptberufe'),('secondary','Nebenberufe'),('other','Weitere Berufe')] %}
+      {% if cached.data[key] %}<section class="dashboard-profession-group"><h4>{{title|ui}}</h4><div class="dashboard-profession-grid {{'dashboard-secondary-professions' if key=='secondary' else ''}}">{% for row in cached.data[key] %}{{dashboard_profession(row)}}{% endfor %}</div></section>{% endif %}
+    {% endfor %}
+    {% endif %}
+  </div>
+  {% if cached and cached.fetched %}<small class="dashboard-character-sync">{{"Synchronisiert"|ui}}: {{cached.local_stamp}}</small>{% endif %}
+  {% endif %}
+</article>
+{% endmacro %}

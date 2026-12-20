@@ -555,6 +555,18 @@ try:
                 assert response and response.ok,(audit_width,path,response.status if response else None)
                 page.wait_for_load_state("networkidle")
                 audit_page(page,"installed-"+re.sub(r"[^a-zA-Z0-9]+","-",path).strip("-"),audit_width,compact)
+                if path=="/dashboard":
+                    cards=page.locator(".dashboard-characters .dashboard-character")
+                    assert cards.count()==2,(audit_width,cards.count())
+                    assert cards.first.locator(".dashboard-character-badge").inner_text()=="Main"
+                    assert cards.first.locator(".dashboard-character-link").get_attribute("href").endswith("VeryLongMainCharacterName%20Example")
+                    assert cards.first.locator('[data-profession-id="186"] progress').get_attribute("max")=="300"
+                    assert cards.first.locator('[data-profession-id="186"].is-complete').count()==1
+                    assert cards.first.locator('[data-profession-id="186"] img').get_attribute("src").endswith("trade_mining.jpg")
+                    assert cards.nth(1).locator(".dashboard-character-professions").inner_text().strip()=="Keine Cache-Daten"
+                    assert page.locator('[data-dashboard-widget="professions"]').count()==0
+                    cards.first.scroll_into_view_if_needed()
+                    page.wait_for_function("() => {const e=document.querySelector('.dashboard-class-icon');return e && e.complete && e.naturalWidth>0}")
         # The preview must carry the actual edited matrix and never unlock save.
         for review_width in (390,1280):
             page.set_viewport_size({"width":review_width,"height":850})
@@ -625,6 +637,9 @@ try:
             page.set_viewport_size({"width":width,"height":812})
             assert page.goto(origin+"/dashboard").ok
             assert recipe_widget.get_by_role("heading",name=title).count()==1
+            mining=page.locator('.dashboard-characters [data-profession-id="186"]')
+            assert mining.count()==1
+            assert mining.locator(".dashboard-profession-label span").inner_text()==("Mining" if language=="en" else "Bergbau")
             recipe_icon=recipe_widget.locator('[data-wow-item="18291"] img')
             assert recipe_icon.get_attribute("src").startswith("/assets/armory/eu/item/18291/")
             assert recipe_icon.evaluate("async image => { await image.decode(); return image.naturalWidth; }")==56
@@ -666,6 +681,23 @@ try:
         for width in (375,1280,1920):
             page.set_viewport_size({"width":width,"height":812})
             audit_page(page,"dashboard-widgets-functional",width,compact=True)
+            cards=page.locator(".dashboard-characters .dashboard-character")
+            assert cards.count()==2
+            assert cards.first.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+            if width==1920:
+                assert abs(cards.first.bounding_box()["y"]-cards.nth(1).bounding_box()["y"])<=1
+            page.locator(".dashboard-editor summary").click()
+            page.locator('[data-widget-id="professions"] input[name=visible]').uncheck()
+            page.locator('.dashboard-editor button[value=save]').click()
+            assert cards.count()==2 and cards.locator(".dashboard-character-professions").count()==0
+            page.locator(".dashboard-editor summary").click()
+            page.locator('[data-widget-id="professions"] input[name=visible]').check()
+            page.locator('[data-widget-id="characters"] input[name=visible]').uncheck()
+            page.locator('.dashboard-editor button[value=save]').click()
+            assert page.locator('[data-dashboard-widget="professions"] .dashboard-character').count()==2
+            page.locator(".dashboard-editor summary").click()
+            page.locator('[data-widget-id="characters"] input[name=visible]').check()
+            page.locator('.dashboard-editor button[value=save]').click()
             page.locator(".dashboard-editor summary").click()
             assert page.locator('[data-widget-id="shortcuts"]').count()==0
             assert page.locator('[data-dashboard-widget="shortcuts"]').count()==0

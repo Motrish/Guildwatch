@@ -1,5 +1,5 @@
 {% from "action_icons.html" import action_icon %}
-{% from 'portal_components.html' import character_ref, item_ref, profession_groups with context %}
+{% from 'portal_components.html' import character_ref, item_ref, profession_groups, dashboard_character_card with context %}
 <!doctype html>
 <html lang="{{ui_language}}" data-wow-language="{{wow_language}}" data-theme="{{preferences.get('theme','classic')}}" style="{{theme_style}}">
 {% set registration_open = preferences.get('registration') != 'closed' %}
@@ -396,15 +396,13 @@
 {% endif %}
 <div class="gw-widget-grid">
 {% for widget in visible_widgets %}
-{% if widget=='characters' %}
-<section class="panel" data-dashboard-widget="characters">
-<div class="section-title"><h2>{{ "Meine bestätigten Charaktere"|ui }}</h2><a href="{{url_for('portal.my_characters')}}">{{ "Meine Charaktere"|ui }} →</a></div>
+{% if widget=='characters' or (widget=='professions' and 'characters' not in visible_widgets) %}
+<section class="panel dashboard-characters" data-dashboard-widget="{{widget}}"{% if 'professions' in visible_widgets %} data-dashboard-professions{% endif %}>
+<div class="section-title"><h2>{{ ("Meine Charaktere" if 'characters' in visible_widgets else "Meine Berufe")|ui }}</h2><a href="{{url_for('portal.my_characters')}}">{{ "Verwalten"|ui }} →</a></div>
 <div class="dashboard-character-list">
-{% for p in dashboard_characters %}<article class="dashboard-character {{'dashboard-main' if p.is_main else ''}}">
-{% if p.classToken %}<img class="wow-icon" src="{{url_for('wow_icon',name=p.classToken|class_icon)}}" width="32" height="32" alt="{{p.classToken|class_label}}" loading="lazy">{% endif %}
-<div>{% if p.href %}<a href="{{p.href}}" style="color:{{p.classToken|class_color}}">{{p.name}}</a>{% else %}<span style="color:{{p.classToken|class_color}}">{{p.name}}</span>{% endif %}<small class="muted">{{ "Main" if p.is_main else "Twink" }}{% if p.main_spec in raid_specs %} · {{raid_specs[p.main_spec].label}}{% endif %}</small></div>
-</article>{% else %}<p class="muted">{{ "Keine bestätigten Gildencharaktere verfügbar."|ui }}</p>{% endfor %}
+{% for p in dashboard_characters %}{{dashboard_character_card(p,'professions' in visible_widgets,'characters' in visible_widgets)}}{% else %}<p class="muted">{{ "Keine bestätigten Gildencharaktere verfügbar."|ui }}</p>{% endfor %}
 </div></section>
+{% elif widget=='professions' %}{# already rendered in the character overview #}
 {% elif widget in ('ah_prices','ah_intelligence','ah_report','ah_events','blueposts') and ah %}
 {% include 'auctionhouse_widget.html' %}
 {% elif widget=='gear' %}
@@ -415,11 +413,6 @@
 <section class="panel" data-dashboard-widget="new_recipes"><h2>{{widget_labels[widget]|ui}}</h2>
 {% for item in dashboard_stats.new_recipes %}<div class="dashboard-stat-row">{% if item.href %}<a href="{{item.href}}" style="color:{{item.classToken|class_color}}">{{item.character}}</a>{% else %}<span style="color:{{item.classToken|class_color}}">{{item.character}}</span>{% endif %}{{item_ref(item.itemId,item.itemName,item.icon,item.quality,media_url=armory_asset_url(dashboard_realm,'item',item.itemId) if not item.icon or item.icon=='inv_misc_questionmark' else '')}}<small class="muted">{{item.profession}} · {{item.timestamp|stamp}}</small></div>
 {% else %}<p class="muted">{{ "Keine belegten neu erlernten seltenen Rezepte im Cache."|ui }}</p>{% endfor %}</section>
-{% elif widget=='professions' %}
-<section class="panel" data-dashboard-widget="professions"><h2>{{widget_labels[widget]|ui}}</h2>
-{% for p in dashboard_stats.professions %}<div class="dashboard-stat-row"><span style="color:{{p.classToken|class_color}}">{{p.name}}</span>
-{% if p.data is none %}<span class="muted">{{ "Keine Cache-Daten"|ui }}</span>{% else %}{% for profession in p.data %}<span>{{profession.name|wow}} {% if profession.skill is defined %}{{profession.skill}}{% endif %}</span>{% else %}<span>{{ "Keine Berufe"|ui }}</span>{% endfor %}<small class="muted">{{p.fetched|stamp}}</small>{% endif %}</div>
-{% else %}<p class="muted">{{ "Keine bestätigten Gildencharaktere verfügbar."|ui }}</p>{% endfor %}</section>
 {% elif widget=='legendary' and legendary_dashboard %}
 {% include 'legendary_dashboard.html' %}
 {% elif widget=='raid_activity' %}
