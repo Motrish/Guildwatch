@@ -127,6 +127,8 @@ def allows(db,gid,uid,key,minimum=1):
 
 def legendary_watchlist_allowed(db,gid,uid):
     """Shared HTTP/worker authorization; caller owns a consistent read."""
+    import quest_tracker
+    if not quest_tracker.LEGENDARY_READY:return False
     from discord_support import link_member
     if uid is None:return False
     row=db.execute("""SELECT g.owner,g.approved,g.visibility,u.admin FROM guilds g
