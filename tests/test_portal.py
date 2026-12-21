@@ -387,6 +387,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn('data-dashboard-widget="new_recipes"',html)
         self.assertIn('data-dashboard-professions',html)
 
+    @patch("quest_tracker.LEGENDARY_READY",True)
     def test_legendary_dashboard_media_with_legacy_and_forever_realm(self):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
