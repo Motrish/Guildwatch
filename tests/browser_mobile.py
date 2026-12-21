@@ -9,6 +9,10 @@ from test_portal import PortalTest,app,connect,fixture_session
 
 fixture=PortalTest()
 fixture.setUp()
+# Isolated visual fixture only.
+import quest_tracker
+quest_tracker.LEGENDARY_READY = True
+quest_tracker.ATTUNEMENT_READY = True
 stamp=int(time.time())
 with connect() as db:
     db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
