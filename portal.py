@@ -1632,7 +1632,8 @@ def install(app, connect):
             active = section_data(connect,obj["realm"],person["name"],"quests",app.testing)
             tracker = (quest_tracker.attunement(obj["realm"],quest_completed,active) if tab=="attunement"
                        else quest_tracker.legendary(quest_completed,active))
-            tracker_raids = quest_tracker.attunement(obj["realm"],quest_completed,active)
+            if quest_tracker.ATTUNEMENT_READY:
+                tracker_raids = quest_tracker.attunement(obj["realm"],quest_completed,active)
         active_quests=grouped_quests(connect,d.get("active_records",[]),app.testing) if tab=="quests" else []
         completed_quests=grouped_quests(connect,quest_completed["data"].get("records",[]),app.testing) if tab=="quests" and quest_completed else []
         if tab=="specializations":
