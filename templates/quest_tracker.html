@@ -71,6 +71,7 @@
 </div>
 {% endif %}
 </section>
+{% if tracker_raids is not none %}
 <section class="panel tracker-raid-panel">
 <h2>{{'Raidzugänge'|ui}}</h2>
 {% set raids=[('Onyxia','inv_misc_head_dragon_01',tracker_raids),('BWL (Blackwing Lair)','inv_misc_head_dragon_black',none),('Naxxramas','spell_shadow_raisedead',none)] %}
@@ -82,6 +83,7 @@
 </div>
 {% endfor %}
 </section>
+{% endif %}
 </div>
 {% if legendary %}
 <section class="panel tracker-vessels">
