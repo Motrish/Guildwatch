@@ -319,6 +319,22 @@ class RankPostgresSecurityTests(unittest.TestCase):
         with connect() as db:
             self.assertEqual(db.execute("SELECT revoked FROM guild_keys WHERE id=%s",(kid,)).fetchone()[0],1)
 
+    def test_tracker_release_gates_default_closed(self):
+        self.tracker_fixture()
+        self.activate(2)
+        c=self.member_client()
+        for tab in ("legendary","attunement"):
+            self.assertEqual(c.get("/guild/character/Main?tab="+tab).status_code,404)
+        self.assertEqual(c.get("/guild/character/Main?tab=quests").status_code,200)
+        self.assertNotIn('data-dashboard-widget="legendary"',c.get("/dashboard").text)
+        self.assertEqual(self.post(c,"/dashboard/legendary",character="Main").status_code,404)
+        with patch("quest_tracker.ATTUNEMENT_READY",True):
+            self.assertEqual(c.get("/guild/character/Main?tab=attunement").status_code,200)
+            self.assertEqual(c.get("/guild/character/Main?tab=legendary").status_code,404)
+        with patch("quest_tracker.LEGENDARY_READY",True):
+            self.assertEqual(c.get("/guild/character/Main?tab=legendary").status_code,200)
+            self.assertEqual(c.get("/guild/character/Main?tab=attunement").status_code,404)
+
     def tracker_fixture(self):
         people=[dict(p,classToken="DRUID",level=60) for p in self.people]
         with connect() as db:
@@ -326,6 +342,8 @@ class RankPostgresSecurityTests(unittest.TestCase):
             db.execute("INSERT INTO armory_visibility VALUES ('g1','[\"quests\"]')")
         return people
 
+    @patch("quest_tracker.LEGENDARY_READY",True)
+    @patch("quest_tracker.ATTUNEMENT_READY",True)
     def test_legendary_watchlist_requires_character_grant_and_quest_visibility(self):
         self.tracker_fixture()
         values=self.values()
@@ -344,6 +362,8 @@ class RankPostgresSecurityTests(unittest.TestCase):
         self.assertNotIn('data-dashboard-widget="legendary"',c.get("/dashboard").text)
         self.assertEqual(self.post(c,"/dashboard/legendary",character="Main").status_code,404)
 
+    @patch("quest_tracker.LEGENDARY_READY",True)
+    @patch("quest_tracker.ATTUNEMENT_READY",True)
     def test_tracker_revocation_during_external_read_blocks_response(self):
         self.tracker_fixture()
         self.activate(2)
@@ -450,6 +470,22 @@ class RankPostgresSecurityTests(unittest.TestCase):
             db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=2 AND character_id=42")
         self.assertEqual(c.get(path+"?spec=druid_balance").status_code,404)
 
+    def test_background_legendary_release_gate_blocks_saved_selection(self):
+        import os
+        import dashboard_layout
+        from armory_refresh import refresh_once
+        self.tracker_fixture()
+        self.activate(2)
+        with connect() as db:
+            dashboard_layout.save(db,2,{"legendary_selection":{"guild":"g1","names":["Main"]}})
+            db.execute("DELETE FROM portal_config WHERE name='armory_refresh_tick'")
+        self.addCleanup(self.clear_armory_tick)
+        with patch("armory_refresh.configured_for",return_value=True),patch("armory_refresh.refresh_roster",return_value="fresh"),patch("armory_refresh.section_data") as fetch,patch("armory_refresh.equipment"),patch("recipe_assets.refresh_recipe_products"),patch.dict(os.environ,{"GUILDWATCH_HISTORY_BACKGROUND":"0"}):
+            refresh_once(connect)
+            self.assertFalse(any(x.args[3]=="quests/completed" for x in fetch.call_args_list))
+
+    @patch("quest_tracker.LEGENDARY_READY",True)
+    @patch("quest_tracker.ATTUNEMENT_READY",True)
     def test_background_legendary_selection_stops_after_rank_revocation(self):
         import os
         import dashboard_layout

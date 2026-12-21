@@ -242,10 +242,13 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
             db.execute("DELETE FROM armory_section_attempt WHERE attempted<%s",(now-7*86400,))
             db.execute("DELETE FROM armory_section_attempt WHERE (region,slug,section) IN (SELECT region,slug,section FROM armory_section_attempt ORDER BY attempted DESC,region,slug,section LIMIT 2147483647 OFFSET 20000)")
     if allowed:
+        profile_request=False
         try:
             token=credentials(settings_for(connect))
             if token:
+                profile_request=True
                 raw=read_profile_section(region,slug,section,locale,token)
+                profile_request=False
                 data=clean(section,raw,slug,region)
                 payload=json.dumps(data,ensure_ascii=False,allow_nan=False)
                 if len(payload.encode())>256*1024:raise ValueError("Section too large")
@@ -260,7 +263,11 @@ def section_data(connect,realm,name,section,testing=False,*,background=False):
                     db.execute("""DELETE FROM armory_sections WHERE (region,slug,section) IN (SELECT region,slug,section FROM armory_sections WHERE (section='professions' OR section LIKE %s)=%s
                         ORDER BY fetched DESC,region,slug,section LIMIT 2147483647 OFFSET 5000)""", ("professions:%",section=="professions"))
                 return dict(stamp=now,data=data)
-        except (OSError,HTTPException,ValueError,TypeError,KeyError,OverflowError) as exc:log.warning("Armory section %s failed (%s, HTTP %s)",section,type(exc).__name__,exc.code if isinstance(exc,HTTPError) else "-")
+        except (OSError,HTTPException,ValueError,TypeError,KeyError,OverflowError) as exc:
+            if profile_request and isinstance(exc,HTTPError) and exc.code==404:
+                with connect() as db:
+                    db.execute("UPDATE armory_section_attempt SET attempted=%s WHERE region=%s AND slug=%s AND section=%s AND attempted=%s",(now+21600-900,*args,now))
+            log.warning("Armory section %s failed (%s, HTTP %s)",section,type(exc).__name__,exc.code if isinstance(exc,HTTPError) else "-")
     if row and now-row[0]<7*86400:return dict(stamp=row[0],data=json.loads(row[1]))
     if section=="professions" and cache_section!=section:
         with connect() as db:

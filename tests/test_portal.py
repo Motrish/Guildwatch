@@ -387,6 +387,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn('data-dashboard-widget="new_recipes"',html)
         self.assertIn('data-dashboard-professions',html)
 
+    @patch("quest_tracker.LEGENDARY_READY",True)
     def test_legendary_dashboard_media_with_legacy_and_forever_realm(self):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
@@ -2269,6 +2270,51 @@ class CharacterProfileTests(PortalTest):
         self.assertIn("OAuth HTTP 401",logs.output[0])
         self.assertNotIn("fixture-secret",logs.output[0])
         self.assertNotIn("private-body",logs.output[0])
+
+    def test_armory_404_preserves_stale_positive_cache(self):
+        from urllib.error import HTTPError
+        from armory import equipment
+        from armory_v2 import section_data
+        from localization import locale_key, wow_locale
+        realm="Forever:EU:PvE:Alliance"
+        now=int(time.time())
+        stamp=now-86400
+        locale=wow_locale("eu")
+        gear=[dict(id=2840,name="Cached",tooltip=[])]
+        prof=dict(professions=[dict(id=186,name="Cached")])
+        with connect() as db:
+            db.execute("INSERT INTO armory_cache VALUES (%s,%s,%s,%s)",("eu",locale_key("cache-mage","eu",locale),stamp,json.dumps(gear)))
+            db.execute("INSERT INTO armory_sections VALUES (%s,%s,%s,%s,%s)",("eu","cache-mage",locale_key("professions","eu",locale),stamp,json.dumps(prof)))
+        error=HTTPError("https://example.invalid",404,"fixture",{},None)
+        with patch("armory.configured_for",return_value=True),patch("armory.credentials",return_value="fixture"),patch("armory.read_json",side_effect=error):
+            result=equipment(connect,realm,"Cache Mage")
+            self.assertEqual(result["stamp"],stamp)
+            self.assertEqual(result["items"][0]["id"],2840)
+        with patch("armory_v2.configured_for",return_value=True),patch("armory_v2.credentials",return_value="fixture"),patch("armory_v2.read_profile_section",side_effect=error):
+            result=section_data(connect,realm,"Cache Mage","professions")
+            self.assertEqual(result,dict(stamp=stamp,data=prof))
+
+    def test_armory_profile_404_backoff(self):
+        from urllib.error import HTTPError
+        from armory import equipment
+        from armory_v2 import section_data
+        realm="Forever:EU:PvE:Alliance"
+        now=int(time.time())
+        for module,request,call in (
+            ("armory","read_json",lambda name:equipment(connect,realm,name)),
+            ("armory_v2","read_profile_section",lambda name:section_data(connect,realm,name,"professions")),
+        ):
+            for status in (404,503):
+                name="Backoff "+("Gear" if module=="armory" else "Professions")+" "+("Missing" if status==404 else "Unavailable")
+                with patch(module+".configured_for",return_value=True),patch(module+".credentials",return_value="fixture"),patch(module+"."+request,side_effect=HTTPError("https://example.invalid",status,"fixture",{},None)) as fetch:
+                    with patch(module+".time.time",return_value=now):
+                        call(name)
+                    with patch(module+".time.time",return_value=now+901):
+                        call(name)
+                    self.assertEqual(fetch.call_count,1 if status==404 else 2)
+                    with patch(module+".time.time",return_value=now+21601):
+                        call(name)
+                    self.assertEqual(fetch.call_count,2 if status==404 else 3)
 
     def test_armory_v2_cache_visibility_and_render(self):
         import json

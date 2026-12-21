@@ -1596,7 +1596,8 @@ def install(app, connect):
         if tab=="quests/completed" and "quests" in permitted:return redirect(url_for("portal.character_page",gid=gid,name=person["name"],tab="quests"))
         tabs=[("gear","Übersicht")]+[(k,v) for k,v in SECTIONS.items() if k in permitted and k not in ("character-media","quests/completed")]
         if "quests" in permitted:
-            tabs.extend((("attunement","Attunement"),("legendary","Legendary-Tracker")))
+            if quest_tracker.ATTUNEMENT_READY:tabs.append(("attunement","Attunement"))
+            if quest_tracker.LEGENDARY_READY:tabs.append(("legendary","Legendary-Tracker"))
         if privileged or own:tabs.append(("history","Verlauf"))
         if tab not in dict(tabs):abort(404)
         gear=equipment(connect,obj["realm"],person["name"],person.get("classToken",""),testing=app.testing) if tab=="gear" and "gear" in permitted else dict(items=[],url="",message="Ausrüstung nicht freigegeben.",stamp=0)
@@ -1631,7 +1632,8 @@ def install(app, connect):
             active = section_data(connect,obj["realm"],person["name"],"quests",app.testing)
             tracker = (quest_tracker.attunement(obj["realm"],quest_completed,active) if tab=="attunement"
                        else quest_tracker.legendary(quest_completed,active))
-            tracker_raids = quest_tracker.attunement(obj["realm"],quest_completed,active)
+            if quest_tracker.ATTUNEMENT_READY:
+                tracker_raids = quest_tracker.attunement(obj["realm"],quest_completed,active)
         active_quests=grouped_quests(connect,d.get("active_records",[]),app.testing) if tab=="quests" else []
         completed_quests=grouped_quests(connect,quest_completed["data"].get("records",[]),app.testing) if tab=="quests" and quest_completed else []
         if tab=="specializations":
