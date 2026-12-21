@@ -2143,6 +2143,45 @@ class SecurityRegressionTests(PortalTest):
             self.assertEqual(reader.call_count,2)
             self.assertIn("60 Sekunden",self.c.get("/my-characters",follow_redirects=True,base_url=ORIGIN).text)
 
+    def test_invalid_manual_account_refresh_preserves_membership_proof(self):
+        main=dict(id=42,slug="test-mage",name="Test Mage",level=60,classToken="MAGE",rank=1)
+        now=int(time.time())
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance',visibility='private' WHERE id='g1'")
+            db.execute("INSERT INTO bnet_rosters VALUES (%s,%s,%s,%s,%s,%s)",
+                       ("g1","guild-a",1,now-120,now-120,json.dumps([main])))
+        self.oauth(self.c,subject="member",people=[main])
+        def snapshot():
+            with connect() as db:
+                return tuple(db.execute(query).fetchall() for query in (
+                    "SELECT * FROM bnet_characters ORDER BY user_id,region,character_id",
+                    "SELECT * FROM bnet_access ORDER BY user_id,guild_id",
+                    "SELECT * FROM bnet_claims ORDER BY guild_id,character_key"))
+        before=snapshot()
+        self.assertTrue(all(before))
+        person=dict(id=42,name="Test Mage",playable_class=dict(id=8))
+        invalid=[
+            {"wow_accounts":[{"characters":[person,dict(person,name="Other Mage")]}]},
+            {"wow_accounts":[{"characters":[]}]*100+[{"characters":[person]}]},
+            {"wow_accounts":[{"characters":[person]*1001}]},
+        ]
+        for response in invalid:
+            with self.subTest(response_kind=len(response["wow_accounts"])),patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=ORIGIN),patch("bnet_auth.exchange",return_value="fixture-access"),patch("bnet_auth.identity",return_value=("member","Fixture#1234")),patch("battlenet.read_json",return_value=response) as reader,patch("bnet_portal.refresh_roster",return_value="testing") as refresh:
+                page=self.c.get("/my-characters",follow_redirects=True,base_url=ORIGIN)
+                csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+                start=self.c.post("/account/battlenet/start",data=dict(csrf=csrf,region="eu"),base_url=ORIGIN)
+                self.assertEqual(start.status_code,200)
+                target=unescape(re.search(r'id="bnet-continue" href="([^"]+)"',start.text).group(1))
+                state=parse_qs(urlsplit(target).query)["state"][0]
+                callback="/account/battlenet/callback?"+urlencode(dict(state=state,code="fixture-code"))
+                self.assertEqual(self.c.get(callback,base_url=ORIGIN).status_code,302)
+                reader.assert_called_once()
+                refresh.assert_not_called()
+                self.assertEqual(snapshot(),before)
+                page=self.c.get("/my-characters",follow_redirects=True,base_url=ORIGIN)
+                self.assertIn("Charakterdaten momentan nicht verfügbar.",page.text)
+
     def test_account_classes_are_parsed(self):
         from battlenet import clean_account
         people=clean_account({"wow_accounts":[{"characters":[

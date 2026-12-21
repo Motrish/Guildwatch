@@ -6,7 +6,7 @@ from urllib.parse import urlencode, quote, urlsplit
 from urllib.request import Request
 from blizzard_config import settings, configured
 from armory import credentials, read_json, character_slug, log
-from armory_v2 import obj, arr, label
+from armory_v2 import obj, label
 
 CLASSES={1:"WARRIOR",2:"PALADIN",3:"HUNTER",4:"ROGUE",5:"PRIEST",7:"SHAMAN",8:"MAGE",9:"WARLOCK",11:"DRUID"}
 def redirect_uri(origin):
@@ -41,17 +41,31 @@ def account_class(character):
     return token if isinstance(token,str) and token in CLASSES.values() else ""
 
 def clean_account(data):
-    if not isinstance(data.get("wow_accounts"),list):raise ValueError("Unexpected account schema")
+    """Accept only a complete, unambiguous bounded account snapshot."""
+    accounts=obj(data).get("wow_accounts")
+    if not isinstance(accounts,list):raise ValueError("Unexpected account schema")
+    if len(accounts)>100:raise ValueError("Too many accounts")
     result={}
-    for account in arr(data["wow_accounts"],100):
-        if not isinstance(obj(account).get("characters"),list):raise ValueError("Unexpected character list")
-        for character in arr(account["characters"],1000):
+    for account in accounts:
+        characters=obj(account).get("characters")
+        if not isinstance(characters,list):raise ValueError("Unexpected character list")
+        if len(characters)>1000:raise ValueError("Too many account character entries")
+        for character in characters:
             c=clean_character(character)
             if not c:raise ValueError("Invalid character identity in account response")
             token=account_class(character)
             if token:c["classToken"]=token
+            previous=result.get(c["id"])
+            if previous is not None:
+                if previous["name"]!=c["name"] or previous["slug"]!=c["slug"]:
+                    raise ValueError("Conflicting character identity in account response")
+                old_token=previous.get("classToken")
+                if old_token and token and old_token!=token:
+                    raise ValueError("Conflicting character class in account response")
+                if token:previous["classToken"]=token
+                continue
             result[c["id"]]=c
-    if len(result)>200:raise ValueError("Too many characters")
+            if len(result)>200:raise ValueError("Too many characters")
     return list(result.values())
 def account_characters(token,region):
     if region not in ("eu","us"):raise ValueError("Invalid region")
