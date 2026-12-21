@@ -74,6 +74,115 @@ class LiveQATests(unittest.TestCase):
             qa.headers(report, qa.Reply(200,h,b"",1), True)
             self.assertEqual(next(x for x in report.data["results"] if x["check"] == "CSP")["status"], expected)
 
+    def header_findings(self, fields, https=True):
+        h = email.message.Message()
+        for name, value in fields:
+            h[name] = value
+        report = self.report()
+        qa.headers(report, qa.Reply(200, h, b"", 1), https)
+        return {x["check"]: x["status"] for x in report.data["results"]}, report
+
+    def test_security_headers_accept_actual_application_policy(self):
+        policy = ("default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                  "img-src 'self' data:; connect-src 'self'; font-src 'self'; "
+                  "media-src 'self'; object-src 'none'; frame-ancestors 'none'; "
+                  "form-action 'self'; base-uri 'none'")
+        findings, report = self.header_findings([
+            ("Content-Security-Policy", policy),
+            ("X-Frame-Options", "DENY"), ("X-Content-Type-Options", "nosniff"),
+            ("Referrer-Policy", "no-referrer"), ("Cache-Control", "private, no-store"),
+            ("Strict-Transport-Security", "max-age=31536000"),
+            ("Set-Cookie", "session=SECRET_VALUE; Secure; HttpOnly; SameSite=Lax; Path=/"),
+        ])
+        self.assertEqual(set(findings.values()), {"PASS"})
+        self.assertNotIn("SECRET_VALUE", json.dumps(report.data))
+
+    def test_csp_fetch_directive_overrides_cannot_weaken_parent_policy(self):
+        policy = ("default-src 'self'; script-src 'self'; object-src 'none'; "
+                  "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; "
+                  "connect-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'")
+        for extra, expected in (
+            ("script-src-elem https://external.invalid", "FAIL"),
+            ("script-src-attr 'unsafe-inline'", "FAIL"),
+            ("script-src-elem 'self'", "PASS"),
+            ("script-src-attr 'none'", "PASS"),
+            ("style-src https://external.invalid", "FAIL"),
+            ("style-src 'self' 'unsafe-inline'", "PASS"),
+            ("style-src-elem https://external.invalid", "FAIL"),
+            ("style-src-attr 'unsafe-inline'", "PASS"),
+            ("worker-src blob:", "FAIL"),
+            ("frame-src *", "FAIL"),
+            ("child-src https://external.invalid", "FAIL"),
+            ("manifest-src https://external.invalid", "FAIL"),
+            ("worker-src 'none'", "PASS"),
+            ("script-src-elem", "PASS"),
+        ):
+            with self.subTest(extra=extra):
+                findings, report = self.header_findings([
+                    ("Content-Security-Policy", policy + "; " + extra)])
+                self.assertEqual(findings["CSP"], expected)
+                self.assertNotIn("external.invalid", json.dumps(report.data))
+
+    def test_hsts_requires_single_unambiguous_valid_max_age(self):
+        for values, expected in (
+            (["max-age=31536000"], "PASS"),
+            (["MAX-AGE=63072000; includeSubDomains; preload"], "PASS"),
+            (["max-age=0"], "FAIL"),
+            (["max-age=31536000garbage"], "FAIL"),
+            (["max-age=31536000; max-age=0"], "FAIL"),
+            (["max-age=0; max-age=31536000"], "FAIL"),
+            (["max-age=31536000", "max-age=0"], "FAIL"),
+            (["max-age=31536000, max-age=0"], "FAIL"),
+            (["max-age=" + "9"*5000], "FAIL"),
+        ):
+            with self.subTest(expected=expected, lengths=list(map(len, values))):
+                findings, _ = self.header_findings([
+                    ("Strict-Transport-Security", value) for value in values])
+                self.assertEqual(findings["HSTS"], expected)
+
+    def test_scalar_security_headers_reject_duplicates_in_either_order(self):
+        for check, field, safe, conflicting in (
+            ("Frame protection", "X-Frame-Options", "DENY", "SAMEORIGIN"),
+            ("MIME protection", "X-Content-Type-Options", "nosniff", "invalid"),
+            ("Referrer privacy", "Referrer-Policy", "no-referrer", "unsafe-url"),
+        ):
+            with self.subTest(field=field):
+                for values in ((safe, conflicting), (conflicting, safe), (safe, safe)):
+                    findings, _ = self.header_findings([(field, v) for v in values])
+                    self.assertEqual(findings[check], "FAIL")
+                findings, _ = self.header_findings([(field, safe)])
+                self.assertEqual(findings[check], "PASS")
+
+    def test_cache_control_requires_private_no_store_without_conflicting_directives(self):
+        for values, expected in (
+            (["private, no-store"], "PASS"),
+            (["PRIVATE", "no-store"], "PASS"),
+            (["private, no-store, max-age=0, must-revalidate"], "PASS"),
+            (["private, no-store, public"], "FAIL"),
+            (["private, no-store", "public"], "FAIL"),
+            (["public", "private, no-store"], "FAIL"),
+            (["private, no-store, s-maxage=600"], "FAIL"),
+            (["private, no-store, max-age=600"], "FAIL"),
+            (["private, no-store, immutable"], "FAIL"),
+            (["private"], "FAIL"),
+        ):
+            with self.subTest(values=values):
+                findings, _ = self.header_findings([("Cache-Control", v) for v in values])
+                self.assertEqual(findings["Private no-store"], expected)
+
+    def test_session_cookie_conflicting_attributes_cannot_pass(self):
+        for attrs, expected in (
+            ("Secure; HttpOnly; SameSite=Lax; Path=/", "PASS"),
+            ("Secure; HttpOnly; SameSite=Lax; SameSite=None", "FAIL"),
+            ("Secure; HttpOnly; SameSite=None; SameSite=Lax", "FAIL"),
+            ("Secure; HttpOnly; SameSite=Lax; SameSite=Lax", "FAIL"),
+            ("Secure; HttpOnly; SameSite=Lax; Path=/; Path=/other", "FAIL"),
+        ):
+            with self.subTest(attrs=attrs):
+                findings, report = self.header_findings([("Set-Cookie", "session=SECRET; " + attrs)])
+                self.assertEqual(findings["Session cookie flags"], expected)
+                self.assertNotIn("SECRET", json.dumps(report.data))
+
     def test_p0_staging_requires_explicit_isolation_and_pins(self):
         base = ["--url","https://example.org","--p0-staging","--expect-private",
                 "--guild-id","g1","--commit","a"*40,"--expected-version","1.0"]
