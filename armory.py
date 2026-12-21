@@ -176,7 +176,10 @@ def equipment(connect,realm,name,class_token="",testing=False,*,background=False
                     except HTTPError as exc:
                         log.warning("Armory %s HTTP %s (region=%s)",stage,exc.code,region)
                         if stage=="OAuth":result["message"]="Blizzard-Anmeldung fehlgeschlagen. API-Konfiguration prüfen."
-                        elif exc.code==404:result["message"]="Blizzard hat für diesen Charakter keine Ausrüstung geliefert (404)."
+                        elif stage=="equipment" and exc.code==404:
+                            with connect() as db:
+                                db.execute("UPDATE armory_attempt SET attempted=%s WHERE region=%s AND slug=%s AND attempted=%s",(now+21600-900,region,cache_slug,now))
+                            result["message"]="Blizzard hat für diesen Charakter keine Ausrüstung geliefert (404)."
                         else:result["message"]="Blizzard-Ausrüstung momentan nicht abrufbar."
                     except (URLError,OSError) as exc:
                         log.warning("Armory %s connection failed (%s, region=%s)",stage,type(exc).__name__,region)
