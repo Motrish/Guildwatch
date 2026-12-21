@@ -256,6 +256,34 @@ def check(report, client, issues, name, paths, expected=(200,), html=False):
     return reply if ok else None
 
 
+def hsts_policy_ok(headers):
+    values = headers.get_all("Strict-Transport-Security", [])
+    if len(values) != 1:
+        return False
+    # Accept only the expected HSTS policy and known flag directives. Reject
+    # ambiguous repeated fields/directives and malformed or unbounded numbers.
+    seen = set()
+    max_age = None
+    for raw in values[0].split(";"):
+        directive = raw.strip()
+        if not directive:
+            continue
+        name, sep, value = directive.partition("=")
+        name = name.strip().lower()
+        if name in seen:
+            return False
+        seen.add(name)
+        if name == "max-age":
+            value = value.strip()
+            match = re.fullmatch(r'([0-9]{1,20})|"([0-9]{1,20})"', value)
+            if not sep or not match:
+                return False
+            max_age = int(match.group(1) or match.group(2))
+        elif name not in ("includesubdomains", "preload") or sep:
+            return False
+    return max_age is not None and max_age >= 31536000
+
+
 def headers(report, reply, https):
     h = reply.headers
     csp = {}
@@ -277,14 +305,34 @@ def headers(report, reply, https):
     csp_ok = len(policies) == 1 and unique_directives and all(bool(csp.get(k, csp.get("default-src", set()) if k == "script-src" else set()))
                  and csp.get(k, csp.get("default-src", set()) if k == "script-src" else set()) <= v
                  for k,v in required.items())
-    cache = {v.strip().lower() for v in h.get("Cache-Control", "").split(",")}
-    checks = [("CSP", csp_ok), ("Frame protection", h.get("X-Frame-Options","").upper()=="DENY"),
-              ("MIME protection", h.get("X-Content-Type-Options","").lower()=="nosniff"),
-              ("Referrer privacy", h.get("Referrer-Policy","").lower()=="no-referrer"),
-              ("Private no-store", {"private","no-store"} <= cache)]
+    # More-specific CSP fetch directives override their parent/default source
+    # list. Check each explicitly present override against the app's local-only
+    # policy; inline styles (but not scripts) are intentional. An empty list
+    # or 'none' is more restrictive and safe here.
+    local = {"'self'", "'none'"}
+    style = local | {"'unsafe-inline'"}
+    overrides = {
+        "script-src-elem": local, "script-src-attr": local,
+        "style-src": style, "style-src-elem": style, "style-src-attr": style,
+        "child-src": local, "frame-src": local, "worker-src": local,
+        "manifest-src": local, "prefetch-src": local,
+    }
+    csp_ok = csp_ok and all(csp[k] <= allowed for k, allowed in overrides.items() if k in csp)
+    cache = {v.strip().lower() for field in h.get_all("Cache-Control", []) for v in field.split(",")}
+    # Multiple list-valued Cache-Control fields are combined, not ignored.
+    # Fail closed on contradictory public/cacheable/unknown directives.
+    cache_ok = {"private", "no-store"} <= cache <= {
+        "private", "no-store", "no-cache", "max-age=0", "s-maxage=0",
+        "must-revalidate", "proxy-revalidate",
+    }
+    def single_header(name, expected):
+        return [v.strip().lower() for v in h.get_all(name, [])] == [expected]
+    checks = [("CSP", csp_ok), ("Frame protection", single_header("X-Frame-Options", "deny")),
+              ("MIME protection", single_header("X-Content-Type-Options", "nosniff")),
+              ("Referrer privacy", single_header("Referrer-Policy", "no-referrer")),
+              ("Private no-store", cache_ok)]
     if https:
-        match = re.search(r"(?:^|;)\s*max-age=(\d+)", h.get("Strict-Transport-Security",""), re.I)
-        checks.append(("HSTS", bool(match and int(match.group(1)) >= 31536000)))
+        checks.append(("HSTS", hsts_policy_ok(h)))
     else:
         report.add([85], "HSTS", "SKIP", "Explicit loopback HTTP mode")
     for name, ok in checks:
@@ -293,8 +341,12 @@ def headers(report, reply, https):
     if not cookies:
         report.add([34,85], "Session cookie flags", "SKIP", "No session cookie emitted by this response")
     else:
-        flags = [set(part.strip().lower() for part in c.split(";")[1:]) for c in cookies]
-        good = all("httponly" in f and "samesite=lax" in f and ("secure" in f or not https) for f in flags)
+        flags = [[part.strip().lower() for part in c.split(";")[1:] if part.strip()] for c in cookies]
+        def good_flags(parts):
+            names = [part.partition("=")[0].strip() for part in parts]
+            return (len(names) == len(set(names)) and "httponly" in parts
+                    and "samesite=lax" in parts and ("secure" in parts or not https))
+        good = all(good_flags(parts) for parts in flags)
         report.add([34,85], "Session cookie flags", "PASS" if good else "FAIL",
                    "HttpOnly, SameSite=Lax and Secure on HTTPS")
 
