@@ -49,6 +49,34 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs','auctionhouse_settings','auctionhouse_activation_receipt')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+    def test_untrusted_host_is_rejected_without_portal_or_database_access(self):
+        from app import _backend
+        trusted = "https://guildwatch.example"
+        untrusted = "https://rejected.example"
+        with patch.dict(app.config, {"TRUSTED_HOSTS": ["guildwatch.example"]}):
+            # A routing-level rejection must not load guild/account state, render
+            # portal navigation or use an untrusted host to generate URLs.
+            with patch.object(_backend, "connect", side_effect=AssertionError("Rejected host accessed the database")):
+                for method, path in (("GET", "/health"), ("GET", "/login"),
+                                     ("GET", "/api/v1/sync/"), ("GET", "/static/portal.css"),
+                                     ("POST", "/settings/guild")):
+                    with self.subTest(method=method, path=path):
+                        response = self.c.open(path, method=method, base_url=untrusted,
+                                               headers={"X-Forwarded-Host": "guildwatch.example"})
+                        self.assertEqual(response.status_code, 400)
+                        self.assertNotIn("rejected.example", response.get_data(as_text=True))
+                        self.assertNotIn("Location", response.headers)
+                        self.assertNotIn("Set-Cookie", response.headers)
+                        self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+                        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+                        self.assertEqual(response.headers["X-Frame-Options"], "DENY")
+                        self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
+            health = self.c.get("/health", base_url=trusted)
+            self.assertEqual(health.status_code, 200)
+            self.assertEqual(health.json["status"], "ok")
+            self.assertEqual(self.c.get("/login", base_url=trusted).status_code, 200)
+            self.assertEqual(self.c.get("/does-not-exist", base_url=trusted).status_code, 404)
+
     def test_fingerprinted_assets_are_public_without_database_access(self):
         from app import _backend
         version = app.config["STATIC_ASSET_VERSIONS"]["portal.css"]
