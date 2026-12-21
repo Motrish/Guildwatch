@@ -470,6 +470,20 @@ class RankPostgresSecurityTests(unittest.TestCase):
             db.execute("UPDATE bnet_characters SET verified=0 WHERE user_id=2 AND character_id=42")
         self.assertEqual(c.get(path+"?spec=druid_balance").status_code,404)
 
+    def test_background_legendary_release_gate_blocks_saved_selection(self):
+        import os
+        import dashboard_layout
+        from armory_refresh import refresh_once
+        self.tracker_fixture()
+        self.activate(2)
+        with connect() as db:
+            dashboard_layout.save(db,2,{"legendary_selection":{"guild":"g1","names":["Main"]}})
+            db.execute("DELETE FROM portal_config WHERE name='armory_refresh_tick'")
+        self.addCleanup(self.clear_armory_tick)
+        with patch("armory_refresh.configured_for",return_value=True),patch("armory_refresh.refresh_roster",return_value="fresh"),patch("armory_refresh.section_data") as fetch,patch("armory_refresh.equipment"),patch("recipe_assets.refresh_recipe_products"),patch.dict(os.environ,{"GUILDWATCH_HISTORY_BACKGROUND":"0"}):
+            refresh_once(connect)
+            self.assertFalse(any(x.args[3]=="quests/completed" for x in fetch.call_args_list))
+
     @patch("quest_tracker.LEGENDARY_READY",True)
     @patch("quest_tracker.ATTUNEMENT_READY",True)
     def test_background_legendary_selection_stops_after_rank_revocation(self):
