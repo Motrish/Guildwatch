@@ -93,6 +93,91 @@ class LiveQATests(unittest.TestCase):
         self.assertEqual(Handler.requests,[("/health",None)])
         self.assertGreater(report.summary()["FAIL"],0)
 
+
+    def test_http_redirect_probe_requires_anonymous_isolated_https_p0(self):
+        base = ["--url", "https://example.org", "--p0-staging", "--confirm-isolated",
+                "--expect-private", "--guild-id", "g1", "--commit", "a"*40, "--expected-version", "1.0"]
+        self.assertTrue(qa.parse_args(base + ["--check-http-redirect"]).check_http_redirect)
+        self.assertFalse(qa.parse_args(base).check_http_redirect)
+        with patch("sys.stderr"):
+            for args in (["--url", "https://example.org"],
+                         base + ["--role", "member"],
+                         base[2:] + ["--url", self.base, "--allow-loopback-http"]):
+                with self.assertRaises(SystemExit):
+                    qa.parse_args(args + ["--check-http-redirect"])
+
+    def test_http_redirect_checks_exact_location_and_no_cookies_without_following(self):
+        from unittest.mock import MagicMock
+        from urllib.error import HTTPError
+        base = "https://example.org:8443"
+        for status, locations, cookies, expected in (
+            (301, [base+"/login"], [], True),
+            (308, [base+"/login"], [], True),
+            (200, [], [], False),
+            (500, [], [], False),
+            (429, [], [], False),
+            (302, ["http://example.org/login"], [], False),
+            (302, ["https://other.invalid/login"], [], False),
+            (302, [base+"/login?secret=hidden"], [], False),
+            (302, [base+"/login", base+"/login"], [], False),
+            (302, [base+"/login"], ["session=SECRET_VALUE"], False),
+        ):
+            with self.subTest(status=status, locations=len(locations), cookies=bool(cookies)):
+                report = self.report()
+                headers = email.message.Message()
+                for location in locations:
+                    headers["Location"] = location
+                for cookie in cookies:
+                    headers["Set-Cookie"] = cookie
+                opener = MagicMock()
+                if status == 200:
+                    response = opener.open.return_value
+                    response.__enter__.return_value = response
+                    response.code = status
+                    response.headers = headers
+                else:
+                    opener.open.side_effect = HTTPError("http://example.org/login", status, "", headers, None)
+                with patch.object(qa, "build_opener", return_value=opener) as factory:
+                    self.assertEqual(qa.check_http_redirect(report, base), expected)
+                self.assertIsInstance(factory.call_args.args[0], qa.ProxyHandler)
+                self.assertEqual(factory.call_args.args[0].proxies, {})
+                self.assertIsInstance(factory.call_args.args[1], qa.NoRedirect)
+                opener.open.assert_called_once()
+                if status == 200:
+                    response.read.assert_not_called()
+                    response.__exit__.assert_called_once()
+                req = opener.open.call_args.args[0]
+                self.assertEqual(req.full_url, "http://example.org/login")
+                self.assertEqual(req.get_method(), "GET")
+                self.assertIsNone(req.get_header("Cookie"))
+                self.assertIsNone(req.get_header("Authorization"))
+                finding = report.data["results"][0]
+                self.assertEqual(finding["status"], "PASS" if expected else "FAIL")
+                self.assertNotIn("SECRET_VALUE", json.dumps(report.data))
+                self.assertNotIn("example.org", json.dumps(report.data))
+                self.assertNotIn("hidden", json.dumps(report.data))
+
+    def test_http_redirect_transport_error_records_only_exception_type(self):
+        report = self.report()
+        from unittest.mock import MagicMock
+        opener = MagicMock()
+        opener.open.side_effect = OSError("private-host SECRET")
+        with patch.object(qa, "build_opener", return_value=opener):
+            self.assertFalse(qa.check_http_redirect(report, "https://example.org"))
+        self.assertEqual(report.summary()["FAIL"], 1)
+        self.assertNotIn("SECRET", json.dumps(report.data))
+
+    def test_http_redirect_failure_stops_after_https_health(self):
+        args = qa.parse_args(["--url", "https://example.org", "--p0-staging", "--confirm-isolated",
+                              "--expect-private", "--guild-id", "g1", "--commit", "a"*40,
+                              "--expected-version", "0.9.0-dev.1", "--check-http-redirect"])
+        report = self.report()
+        with patch.object(qa, "check_http_redirect", return_value=False) as probe:
+            qa.run_http(args, self.base, report, "")
+        probe.assert_called_once_with(report, self.base)
+        self.assertEqual(Handler.requests, [("/health", None)])
+        self.assertEqual(report.data["results"][-1]["status"], "FAIL")
+
     def test_p0_staging_checks_both_route_variants_and_never_grants_live_acceptance(self):
         args = argparse.Namespace(p0_staging=True, guild_id="g1", expect_loot_disabled=True)
         for role in ("anonymous","outsider","member","raidlead","admin"):
