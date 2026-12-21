@@ -2305,7 +2305,7 @@ class CharacterProfileTests(PortalTest):
             ("armory_v2","read_profile_section",lambda name:section_data(connect,realm,name,"professions")),
         ):
             for status in (404,503):
-                name="Backoff "+module.replace("_","")+" "+str(status)
+                name="Backoff "+("Gear" if module=="armory" else "Professions")+" "+("Missing" if status==404 else "Unavailable")
                 with patch(module+".configured_for",return_value=True),patch(module+".credentials",return_value="fixture"),patch(module+"."+request,side_effect=HTTPError("https://example.invalid",status,"fixture",{},None)) as fetch:
                     with patch(module+".time.time",return_value=now):
                         call(name)
