@@ -70,3 +70,7 @@ continues to count as the same step as `6403`. Neither an introductory flag
 nor a variant flag demonstrates completion, inventory possession, or raid
 access. Authenticated Blizzard profile evidence for both factions is still
 required, and there is no verified basis to add BWL or Naxxramas requirements.
+
+## Release gates
+
+Both tracker features default to closed (`LEGENDARY_READY = False`, `ATTUNEMENT_READY = False`). The Legendary dashboard and its background refresh share the same gate; character tabs and direct routes are gated separately. Ordinary quest logs remain available under existing permissions. The isolated test fixtures may exercise enabled paths without authorizing release. Issues #216 and #217 remain open pending live evidence.
