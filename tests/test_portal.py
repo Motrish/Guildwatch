@@ -2060,6 +2060,24 @@ class SecurityRegressionTests(PortalTest):
         csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
         self.assertEqual(client.post("/recover",data=dict(csrf=csrf,token=token),base_url=ORIGIN).status_code,403)
 
+    def test_recovery_preserves_explicit_guild_role(self):
+        from bnet_auth import create_recovery_token
+        with connect() as db:
+            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
+            db.execute("INSERT INTO users(id,username,password,admin) VALUES (2,'helper','unused',0)")
+            key=db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','recovery-member-key','viewer','helper',0) RETURNING id").fetchone()[0]
+            db.execute("INSERT INTO members VALUES ('g1',2,%s)",(key,))
+        self.login()
+        page=self.c.get("/settings/roles")
+        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+        self.assertEqual(self.c.post("/settings/roles/2",data=dict(csrf=csrf,role="raid_leader",previous="member")).status_code,302)
+        token=create_recovery_token(connect,"helper")
+        self.oauth(app.test_client(),path="/recover",subject="recovered-helper",data=dict(token=token),profile_error=True)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT role FROM guild_roles WHERE guild_id='g1' AND user_id=2").fetchone()[0],"raid_leader")
+            self.assertEqual(db.execute("SELECT admin FROM users WHERE id=2").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT user_id FROM bnet_identity WHERE subject='recovered-helper'").fetchone()[0],2)
+
     def test_recovery_expired_token(self):
         from bnet_auth import create_recovery_token
         token=create_recovery_token(connect,"leader")
