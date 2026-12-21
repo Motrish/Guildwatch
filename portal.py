@@ -21,6 +21,7 @@ from bnet_portal import install_routes
 from blizzard_config import settings as blizzard_config, configured_for
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Blueprint, abort, flash, get_flashed_messages, g, jsonify, redirect, render_template, request, session, url_for, Response
+from werkzeug.exceptions import SecurityError
 from wow_assets import install_assets, FALLBACK
 from characters import group_characters, role_labels, raid_role_groups
 from discord_support import snowflake, account_link, unlink_account, link_guild
@@ -375,6 +376,10 @@ def install(app, connect):
 
     @app.before_request
     def load_user():
+        # A rejected Host can leave Flask without a URL adapter. Do not load
+        # account/guild state (or run a view) for this routing security error.
+        if isinstance(request.routing_exception, SecurityError):
+            raise request.routing_exception
         # Health performs its own bounded probe; static files require no DB.
         if request.endpoint in ("health", "static"):
             return None
@@ -460,6 +465,13 @@ def install(app, connect):
                         result.headers.pop("Content-Length", None)
                         return result
         return response
+
+    @app.errorhandler(SecurityError)
+    def rejected_request(error):
+        # The normal portal error template generates URLs, which is unsafe
+        # when routing rejected the Host and the URL adapter is unavailable.
+        # Never reflect the rejected Host or expose account/guild context.
+        return Response("Bad Request", status=400, mimetype="text/plain")
 
     @app.errorhandler(400)
     @app.errorhandler(401)
