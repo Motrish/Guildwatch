@@ -2052,6 +2052,72 @@ class SecurityRegressionTests(PortalTest):
             self.assertEqual(db.execute("SELECT admin FROM users WHERE id=1").fetchone()[0],1)
             self.assertEqual(db.execute("SELECT count(*) FROM bnet_recovery").fetchone()[0],0)
         self.assertEqual(self.c.get("/dashboard").status_code,403)
+        self.assert_recovery_denied(token)
+
+    def assert_recovery_denied(self, token):
+        client=app.test_client()
+        page=client.get("/recover",base_url=ORIGIN)
+        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+        self.assertEqual(client.post("/recover",data=dict(csrf=csrf,token=token),base_url=ORIGIN).status_code,403)
+
+    def test_recovery_expired_token(self):
+        from bnet_auth import create_recovery_token
+        token=create_recovery_token(connect,"leader")
+        with connect() as db:
+            db.execute("UPDATE bnet_recovery SET expires=%s",(int(time.time())-1,))
+        self.assert_recovery_denied(token)
+
+    def test_recovery_rejects_existing_foreign_identity(self):
+        from bnet_auth import create_recovery_token
+        self.login()
+        with connect() as db:
+            db.execute("INSERT INTO users(id,username,password,admin) VALUES (2,'other','unused',0)")
+            db.execute("INSERT INTO bnet_identity VALUES ('foreign',2)")
+        token=create_recovery_token(connect,"leader")
+        self.oauth(app.test_client(),path="/recover",subject="foreign",data=dict(token=token),expected=403)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT user_id FROM bnet_identity WHERE subject='foreign'").fetchone()[0],2)
+            self.assertEqual(db.execute("SELECT user_id FROM bnet_identity WHERE subject='fixture-leader'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_recovery").fetchone()[0],1)
+        self.assertEqual(self.c.get("/dashboard").status_code,200)
+
+    def test_recovery_parallel_callbacks_and_access_revocation(self):
+        from bnet_auth import create_recovery_token
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        self.login()
+        with connect() as db:
+            db.execute("INSERT INTO bnet_access VALUES ('g1',1,%s,1)",(int(time.time())+3600,))
+            db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
+        token=create_recovery_token(connect,"leader")
+        clients=[app.test_client(),app.test_client()]
+        callbacks=[]
+        barrier=Barrier(2,timeout=20)
+        def identity(access):
+            barrier.wait()
+            return ("recovered-"+access,"Fixture#1234")
+        with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=ORIGIN),patch("bnet_auth.exchange",side_effect=lambda code,*args:code),patch("bnet_auth.identity",side_effect=identity),patch("bnet_auth.account_characters",side_effect=OSError()),patch("bnet_portal.credentials",return_value="app-token"):
+            for i,client in enumerate(clients):
+                page=client.get("/recover",base_url=ORIGIN)
+                csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+                start=client.post("/recover",data=dict(csrf=csrf,token=token),base_url=ORIGIN)
+                self.assertEqual(start.status_code,200)
+                target=unescape(re.search(r'id="bnet-continue" href="([^"]+)"',start.text).group(1))
+                state=parse_qs(urlsplit(target).query)["state"][0]
+                callbacks.append("/account/battlenet/callback?"+urlencode(dict(state=state,code=str(i))))
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results=list(pool.map(lambda i:clients[i].get(callbacks[i],base_url=ORIGIN).status_code,range(2)))
+        self.assertEqual(sorted(results),[302,403])
+        winner=results.index(302)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT subject FROM bnet_identity WHERE user_id=1").fetchone()[0],"recovered-"+str(winner))
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_recovery").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_access WHERE user_id=1").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM bnet_claims WHERE user_id=1").fetchone()[0],0)
+            self.assertEqual(db.execute("SELECT count(*) FROM guilds WHERE owner=1").fetchone()[0],2)
+            self.assertEqual(db.execute("SELECT admin FROM users WHERE id=1").fetchone()[0],1)
+        self.assertEqual(self.c.get("/dashboard").status_code,403)
+        self.assert_recovery_denied(token)
 
     def test_oauth_guild_only_and_rank_mapping(self):
         import json
