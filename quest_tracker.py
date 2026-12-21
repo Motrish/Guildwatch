@@ -1,4 +1,8 @@
 """Forever quest-ID progression. Cache-only dashboard; unknown is not incomplete."""
+
+# Release gates: independent of user permissions and configuration.
+LEGENDARY_READY = False
+ATTUNEMENT_READY = False
 import json
 import time
 
