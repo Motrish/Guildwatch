@@ -36,6 +36,7 @@ Optional local checks (explicit opt-in; no live DB access):
 - --samples 1–5: small sequential latency smoke sample on up to five selected pages; when --guild-pages is enabled, prioritize guild overview, roster, recipes, calendar and dashboard. Measures elapsed HTTP time across allowed redirects excluding deliberate request pacing; no concurrency, cache flush or performance SLA assertion. Response size is reported for successful reads, and oversized responses fail explicitly at the unchanged 2 MiB limit.
 - --expected-version 0.9.0-dev.1 and --commit YOUR_SHA: compare health version and record operator-supplied deployed SHA, not a cryptographic attestation.
 - --allow-loopback-http: only explicit anonymous local CI/test use. No insecure TLS override.
+- --check-http-redirect: opt-in only for an anonymous, operator-attested isolated HTTPS P0 run (see P0 runbook). After the HTTPS health/version check, one GET to port 80 on the same hostname checks for a redirect to the exact selected canonical HTTPS origin plus /login, with no Set-Cookie. No credentials, redirect following, response body reading, or raw Location reporting. A failed redirect stops further HTTP probes. A passing redirect does not establish trusted-proxy/backend network isolation.
 
 ## Reports and exit codes
 

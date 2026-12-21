@@ -29,6 +29,8 @@ From reviewed checkout on a trusted terminal, run one profile at a time (replace
 
     python scripts/live_qa.py --url https://STAGING-HOST --p0-staging --confirm-isolated --expect-private --guild-id TEST_ID --commit FULL_DEPLOYED_SHA --expected-version VERSION --role anonymous --output qa-p0-anonymous
 
+For the anonymous profile only, add `--check-http-redirect` to verify the previously observed plain-HTTP failure (#85). The tool checks port 80 on the selected hostname, expects an exact canonical HTTPS /login redirect without Set-Cookie, does not follow it and stops further HTTP probes if it fails. A passing check does not attest the reverse proxy trust boundary, firewall or isolation. Run only after the isolation checklist is satisfied; no credentials are sent over HTTP.
+
 Repeat with member, outsider, raidlead, admin and unique output directories. For authenticated runs use only the disposable session prompted via hidden terminal. The operator attests isolation; the tool cannot independently verify it. Failed health or version mismatch stops further HTTP probes. Canonical and legacy owner-only routes and private guild negatives are individually probed; select --expect-loot-disabled only when the actual staging module is disabled. Read pass does not prove actual role mapping, data content, revocation, stateful effects or activation readiness. Optional --compose-check and --service-check only from isolated deployment checkout. Inspect all FAIL, SKIP and MANUAL; never treat skip as acceptance. See [LIVE_QA](LIVE_QA.md).
 
 ## Stateful evidence matrix (only on isolated instance)

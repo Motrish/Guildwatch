@@ -367,6 +367,36 @@ def p0_read_checks(args, report, client, role):
                "Use disposable accounts and fixtures for export/delete, module/worker effects and actual token revocation")
 
 
+def check_http_redirect(report, base, timeout=8):
+    """Probe only the selected canonical hostname on port 80; never follow or send cookies."""
+    hostname = urlsplit(base).hostname
+    http_host = "[" + hostname + "]" if ":" in hostname else hostname
+    http_url = "http://" + http_host + "/login"
+    expected_location = base + "/login"
+    opener = build_opener(ProxyHandler({}), NoRedirect())
+    try:
+        try:
+            response = opener.open(Request(http_url, headers={
+                "User-Agent": "Guildwatch-Live-QA/1", "Accept": "*/*",
+            }, method="GET"), timeout=timeout)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            status = response.code
+            locations = response.headers.get_all("Location", [])
+            exact_target = locations == [expected_location]
+            sets_cookie = bool(response.headers.get_all("Set-Cookie", []))
+        ok = status in (301, 302, 303, 307, 308) and exact_target and not sets_cookie
+        report.add([85], "Plain HTTP redirect", "PASS" if ok else "FAIL",
+                   "Port 80 GET /login must redirect exactly to canonical HTTPS /login without setting cookies; not followed",
+                   http_status=status, canonical_target=exact_target, sets_cookie=sets_cookie)
+        return ok
+    except (OSError, URLError, ValueError, RuntimeError) as exc:
+        report.add([85], "Plain HTTP redirect", "FAIL",
+                   "Transport or response-policy error: " + type(exc).__name__)
+        return False
+
+
 def run_http(args, base, report, cookie):
     anon = Client(base, delay=args.delay)
     reply = check(report, anon, [33,71,82], "Health", ("/health",))
@@ -384,6 +414,14 @@ def run_http(args, base, report, cookie):
     if getattr(args, "p0_staging", False) and (not valid or version != args.expected_version):
         report.add([85], "Staging target preflight", "FAIL", "Health/version mismatch; no further probes")
         return anon, []
+    if getattr(args, "check_http_redirect", False):
+        # HTTPS health and expected version have already passed. The plain HTTP
+        # probe is anonymous, not part of the authenticated client, and has no redirects.
+        time.sleep(args.delay)
+        if not check_http_redirect(report, base):
+            report.add([85], "Staging target preflight", "FAIL", "HTTP redirect failed; no further HTTP probes")
+            return anon, []
+        time.sleep(args.delay)
     for name, paths in (("Landing DE", ("/?lang=de",)), ("Landing EN", ("/?lang=en",))):
         page = check(report, anon, [33,72,73], name, paths, html=True)
         if page and name == "Landing DE":
@@ -695,6 +733,7 @@ def parse_args(argv=None):
     p.add_argument("--guild-id")
     p.add_argument("--p0-staging", action="store_true", help="Extra isolated private-guild P0 read probes")
     p.add_argument("--confirm-isolated", action="store_true", help="Attest separate test instance, accounts and data; not verified by this tool")
+    p.add_argument("--check-http-redirect", action="store_true", help="Isolated anonymous P0 probe: port 80 /login must redirect to canonical HTTPS /login")
     p.add_argument("--expect-loot-disabled", action="store_true", help="Probe both loot routes when disabled on staging")
     p.add_argument("--expect-private",action="store_true")
     p.add_argument("--public-ics",action="store_true",help="Check explicitly enabled public feed")
@@ -722,6 +761,9 @@ def parse_args(argv=None):
         args.url=origin(args.url,args.allow_loopback_http)
     except ValueError as exc:
         p.error(str(exc))
+    if args.check_http_redirect and not (args.p0_staging and args.role == "anonymous"
+                                         and args.url.startswith("https://") and args.confirm_isolated):
+        p.error("--check-http-redirect requires isolated anonymous HTTPS --p0-staging")
     if not 0.25<=args.delay<=5:
         p.error("--delay must be between 0.25 and 5")
     if args.guild_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",args.guild_id):
