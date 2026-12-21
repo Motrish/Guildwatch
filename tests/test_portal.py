@@ -2271,6 +2271,28 @@ class CharacterProfileTests(PortalTest):
         self.assertNotIn("fixture-secret",logs.output[0])
         self.assertNotIn("private-body",logs.output[0])
 
+    def test_armory_profile_404_backoff(self):
+        from urllib.error import HTTPError
+        from armory import equipment
+        from armory_v2 import section_data
+        realm="Forever:EU:PvE:Alliance"
+        now=int(time.time())
+        for module,request,call in (
+            ("armory","read_json",lambda name:equipment(connect,realm,name)),
+            ("armory_v2","read_profile_section",lambda name:section_data(connect,realm,name,"professions")),
+        ):
+            for status in (404,503):
+                name="Backoff "+module.replace("_","")+" "+str(status)
+                with patch(module+".configured_for",return_value=True),patch(module+".credentials",return_value="fixture"),patch(module+"."+request,side_effect=HTTPError("https://example.invalid",status,"fixture",{},None)) as fetch:
+                    with patch(module+".time.time",return_value=now):
+                        call(name)
+                    with patch(module+".time.time",return_value=now+901):
+                        call(name)
+                    self.assertEqual(fetch.call_count,1 if status==404 else 2)
+                    with patch(module+".time.time",return_value=now+21601):
+                        call(name)
+                    self.assertEqual(fetch.call_count,2 if status==404 else 3)
+
     def test_armory_v2_cache_visibility_and_render(self):
         import json
         stamp=int(time.time())
