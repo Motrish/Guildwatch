@@ -6,6 +6,10 @@ from urllib.error import HTTPError, URLError
 class TransportError(RuntimeError):
     pass
 
+
+class BlizzardBudgetDeferred(TransportError):
+    """Local shared quota exhausted; no upstream request was made for this reservation."""
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
