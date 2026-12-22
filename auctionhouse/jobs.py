@@ -104,17 +104,13 @@ def refresh_item_visuals(s,blizzard,catalog):
     representatives=set(CATEGORY_REPRESENTATIVES.values())
     pending.sort(key=lambda i:(i in checked,i not in representatives))
     start=time.monotonic()
-    found=missing=failed=0
+    found=missing=0
     for i in pending[:12]:
         if time.monotonic()-start>20: break
-        try:
-            icon,tooltip=blizzard.item_visual(i,s.item_locale)
-        except TransportError as exc:
-            # Authentication, rate limit and service-wide failures should not fan out.
-            if str(exc).startswith(("Upstream HTTP 401","Upstream HTTP 403","Upstream HTTP 429","Upstream HTTP 5","Upstream connection")):
-                raise
-            failed+=1
-            icon=tooltip=None
+        # A returned empty result is a verified absence (e.g. HTTP 404).
+        # Never turn quota, activation or transport failures into a negative cache
+        # entry with a one-day cooldown; keep completed items and abort the batch.
+        icon,tooltip=blizzard.item_visual(i,s.item_locale)
         with connect(s) as c:
             c.execute("""INSERT INTO ah_item_visual_metadata(region,locale,item_id,icon_url,tooltip,last_attempt)
                 VALUES(%s,%s,%s,%s,%s,now()) ON CONFLICT(region,locale,item_id) DO UPDATE SET
@@ -124,7 +120,6 @@ def refresh_item_visuals(s,blizzard,catalog):
         if icon: found+=1
         else: missing+=1
     summary=f"Item-Icons: {found} aktualisiert, {missing} ohne Icon, {len(pending)-found-missing} ausstehend"
-    if failed: raise TransportError(summary+f", {failed} fehlerhafte API-Antworten")
     return summary
 
 def collect_news(s):

@@ -44,6 +44,10 @@ Only on staging: set `GUILDWATCH_AH_BASE_READY=1` in the project .env; recreate 
 
 Observe at least two scheduled captures and the current source timestamps, market eu:2:111, credible prices/recipe costs, member-only scope and unchanged core worker health. Verify no optional jobs or paid requests, no unexpected market/credential/429 errors. Record redacted evidence in #229. Shared API budget and backoff may delay capture.
 
+## Metadata jobs and shared budget
+
+A local exhausted Blizzard background budget is a scheduling deferral, not an upstream failure or a missing item. The affected AH job retains its previous success/failure history, is marked deferred in task diagnostics and may retry after 60 seconds. A real transport or activation error aborts the metadata batch without writing a negative cache entry for the failed item. Completed items remain committed; the shared budget is unchanged. Upstream 404 responses that the adapter explicitly interprets as absent still use the existing negative-cache interval. Older empty visual cache rows from a previous build are not deleted or rewritten; they remain eligible for their original retry interval (up to one day). Validate the fixed behavior on a fresh isolated fixture or after that interval, not by modifying production data.
+
 ## Disable and rollback
 
 Disable AH via admin settings first; verify receipt removal and pages/work stop. If necessary also disable the module. Inspect worker logs without secrets, allow in-flight requests to finish, verify no new AH work and core health. Set `GUILDWATCH_AH_BASE_READY=0` and recreate web/worker together to restore the hard lock. If GUI cannot be used, restore hard lock first; before any later readiness change, clear stale enabled state via the disabled admin form and reconfirm no receipt. Do not toggle readiness back on with a valid previously authorized receipt: it would resume its earlier reviewed configuration. No data deletion, migration or history import is required.

@@ -44,11 +44,20 @@ def renew(db, name, token, ttl=90, now=None):
         (stamp+ttl, stamp, name, token, stamp)).rowcount == 1
 
 
-def finish(db, name, token, success, interval=20, now=None):
+def finish(db, name, token, success, interval=20, now=None, *, deferred=False):
     check(name, interval, interval=True)
+    if deferred and (success or name not in AH_JOBS):
+        raise ValueError("Invalid AH quota deferral")
     if not token:
         return False
     stamp = clock(db, now)
+    if deferred:
+        # Wait a full budget window without counting a local quota pause as
+        # success or failure; retain earlier genuine failure/success evidence.
+        return db.execute("""UPDATE worker_jobs SET token='',lease_until=0,
+            next_run=%s,heartbeat=%s
+            WHERE name=%s AND token=%s AND lease_until>%s""",
+            (stamp+60, stamp, name, token, stamp)).rowcount == 1
     if success:
         return db.execute("""UPDATE worker_jobs SET token='',lease_until=0,
             next_run=%s,failures=0,last_success=%s,heartbeat=%s

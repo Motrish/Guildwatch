@@ -93,6 +93,25 @@ Event().wait()
             self.assertTrue(claim(db, "recipes", now=162))
             self.assertEqual(status(db)[0]["failures"], 2)
 
+    def test_ah_quota_deferral_preserves_lease_history_and_retries(self):
+        with self.backend.connect() as db:
+            token = claim(db, "ah-visuals", now=100)
+            self.assertTrue(finish(db, "ah-visuals", token, True, interval=20, now=101))
+            token = claim(db, "ah-visuals", now=121)
+            self.assertTrue(finish(db, "ah-visuals", token, False, now=122))
+            token = claim(db, "ah-visuals", now=142)
+            self.assertTrue(finish(db, "ah-visuals", token, False, now=143, deferred=True))
+            row = status(db)[0]
+            self.assertEqual((row["last_success"],row["failures"],row["next_run"]),(101,1,203))
+            self.assertIsNone(claim(db, "ah-visuals", now=202))
+            new = claim(db, "ah-visuals", now=203)
+            self.assertTrue(new)
+            self.assertFalse(finish(db, "ah-visuals", token, False, now=204, deferred=True))
+            self.assertTrue(finish(db, "ah-visuals", new, True, now=204))
+            self.assertEqual(status(db)[0]["failures"],0)
+            with self.assertRaises(ValueError):
+                finish(db, "armory", "fixture", False, now=205, deferred=True)
+
 
 @unittest.skipUnless(os.environ.get("GUILDWATCH_TEST_POSTGRES_DSN"), "isolated PostgreSQL DSN required")
 class PostgreSQLLeaseTests(LeaseContract, unittest.TestCase):

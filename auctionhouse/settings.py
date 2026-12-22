@@ -227,7 +227,7 @@ def diagnostics(db,realm,blizzard_ready):
         task_names=set(("capture","market_ai","news","event_classification","event_checks","item_ai","item_names","item_visuals"))
         for name,status,attempt,success in db.execute("SELECT name,status,last_attempt,last_success FROM ah_tasks WHERE market=%s ORDER BY name",(market,)):
             if name in task_names:
-                result["tasks"].append(dict(name=name,status=status if status in {"ok","error"} else "unknown",
+                result["tasks"].append(dict(name=name,status=status if status in {"ok","error","deferred"} else "unknown",
                                              last_attempt=int(attempt.timestamp()),last_success=int(success.timestamp()) if success else 0))
         if db.execute("SELECT to_regclass('worker_jobs')").fetchone()[0] is not None:
             from worker_jobs import AH_JOBS

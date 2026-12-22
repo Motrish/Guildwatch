@@ -5,7 +5,7 @@ from . import settings as admin_settings
 from .config import Settings
 from .catalog import load_catalog
 from .blizzard import Blizzard
-from .http import TransportError
+from .http import TransportError, BlizzardBudgetDeferred
 from .db import connect as ah_connect, record_task
 from . import jobs, events
 
@@ -82,7 +82,7 @@ class BudgetedBlizzard(Blizzard):
         if self.reserved:
             self.reserved-=1
         elif not reserve_blizzard(self.factory):
-            raise TransportError("Shared Blizzard API budget reached")
+            raise BlizzardBudgetDeferred("Shared Blizzard API budget reached")
         result=super().get(*args,**kwargs)
         self.s.require_active()
         return result
@@ -100,7 +100,7 @@ def run_once(connect,run_job,stop=None):
         # Index + regular + commodities are one indivisible reservation. No
         # partial snapshot, even when Armory already used the remaining budget.
         if not reserve_blizzard(connect,3):
-            raise TransportError("Shared Blizzard API budget reached")
+            raise BlizzardBudgetDeferred("Shared Blizzard API budget reached")
         return jobs.capture(cfg,BudgetedBlizzard(connect,expected,cfg,reserved=3),catalog)
 
     def localize(cfg):
@@ -139,6 +139,11 @@ def run_once(connect,run_job,stop=None):
             try:
                 detail=callback(cfg) or "Completed"
                 active()
+            except BlizzardBudgetDeferred:
+                active() # A changed configuration or lost lease is not a budget deferral.
+                with ah_connect(cfg) as db:
+                    record_task(db,cfg,task,"deferred","BlizzardBudgetDeferred")
+                raise
             except Exception as exc:
                 require_lease() # A superseded worker must not overwrite live diagnostics.
                 with ah_connect(cfg) as db:
