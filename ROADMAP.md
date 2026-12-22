@@ -6,6 +6,25 @@ Stand der ursprünglichen Gesamtbestandsaufnahme: **19.12.2026**. Phase-2-Teilst
 
 [GitHub Issues](https://github.com/Motrish/Guildwatch/issues?q=is%3Aissue+is%3Aopen) bleiben verbindlich. Von 68 zuvor offenen Issues wurden 68 anhand ihrer Akzeptanzkriterien, vorhandener Kommentare, integrierter PRs und CI-Nachweise abgeglichen. **Vier technische Entwicklungs-Issues geschlossen, 64 verbleiben offen.** Vor dem Dokumentations-PR gab es keine offenen Entwicklungs- oder Dependabot-PRs. Technische Integration, Live-Abnahme und Betreiberfreigabe sind getrennte Entscheidungen.
 
+## Aktueller Integrationsstopp – 22.12.2026
+
+**Phase 1 der aktuellen Integrationsplanung bleibt offen.** Geprüfter main: [`e1279d2a`](https://github.com/Motrish/Guildwatch/commit/e1279d2ac5e5dab63050f9cd8d6d04f673feb82f). [#261](https://github.com/Motrish/Guildwatch/pull/261) (kontrollierte AH-Basisfreigabe mit explizitem Deployment-Opt-in) ist integriert; kein Nachweis eines produktiven Rollouts. Die jüngste [Main-Push-CI #1385](https://github.com/Motrish/Guildwatch/actions/runs/51016510934) ist fehlgeschlagen: test, codeql, secret-scan erfolgreich; dependency-audit und guildwatch-merge-gate fehlgeschlagen. Ältere grüne Läufe sind kein aktueller Sicherheitsnachweis.
+
+**P0-Blocker [#265](https://github.com/Motrish/Guildwatch/issues/265):** CVE-2026-137940 betrifft Pillow bis einschließlich 13.0.0. [Hersteller-Advisory](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9) nennt 13.1.0, [Release-Ticket #10276](https://github.com/python-pillow/Pillow/issues/10276) plant den 02.01.2027; [PyPI](https://pypi.org/project/pillow/) und [Upstream-Releases](https://github.com/python-pillow/Pillow/releases) weisen aktuell keinen veröffentlichten gepatchten Build nach. Kein spekulativer Pin, keine Audit-Ausnahme und keine Abschwächung des Rulesets.
+
+| PR | Exakter Head | Push/PR-CI | Rückstand zu main | Status |
+|---|---|---|---|---|
+| [#260](https://github.com/Motrish/Guildwatch/pull/260) | `40156def` | [#1376](https://github.com/Motrish/Guildwatch/actions/runs/50931741259) / [#1377](https://github.com/Motrish/Guildwatch/actions/runs/50931749311), 5/5 je Lauf | 2 Commits | offen, neu synchronisieren |
+| [#262](https://github.com/Motrish/Guildwatch/pull/262) | `1be9434c` | [#1379](https://github.com/Motrish/Guildwatch/actions/runs/50932187723) / [#1380](https://github.com/Motrish/Guildwatch/actions/runs/50932236371), 5/5 je Lauf | 2 Commits | offen, neu synchronisieren |
+| [#263](https://github.com/Motrish/Guildwatch/pull/263) | `8ccbd652` | [#1383](https://github.com/Motrish/Guildwatch/actions/runs/50933202268) / [#1384](https://github.com/Motrish/Guildwatch/actions/runs/50933210131), 5/5 je Lauf | 0 | offen; historisch grün vor Advisory, neue Sicherheitsabnahme erforderlich |
+| [#264](https://github.com/Motrish/Guildwatch/pull/264) | `b069721e` | [#1386](https://github.com/Motrish/Guildwatch/actions/runs/51016540768) / [#1387](https://github.com/Motrish/Guildwatch/actions/runs/51016589360), 3/5 je Lauf | 0 | offen; Audit und Merge-Gate rot |
+
+Fortsetzung nach verifiziertem offiziellen Sicherheitsrelease:
+1. Gepatchten Paketstand und Verfügbarkeit, Paketintegrität und Audit verifizieren; eigenständiger Dependency-PR mit Bildverarbeitungsregressionen (Logo, Asset-Proxy, Discord), fünf grünen Pflichtjobs, aktuellem main, danach exakte Main-Push-CI. #265 erst nach vollständiger Integration schließen.
+2. #263, #264, #262, #260 nacheinander auf tatsächlichen main synchronisieren (ohne Force-Push), Konflikte und konkurrierende Änderungen erhalten. Je PR exakte Head-CI, PostgreSQL, Chromium, Artefakte, Compose, Benchmarks, Reviewthreads und Branch Protection prüfen; Merge mit erwarteter Head-SHA, anschließend exakte Main-Push-CI bis zum Ergebnis.
+3. #159/#160 und #246 nur nach vollständiger Integration schließen. #34/#85: Entfernung der Kontowiederherstellung nach #263 dokumentieren; übrige Live-Nachweise bleiben offen. #229: AH-Quota-/Cache-Fix nach #264 dokumentieren, isolierte Live-Nachprüfung vorbereiten; Issue nicht voreilig schließen.
+4. Alle Aktivierungs- und Sicherheitssperren, getrennte Betreiberfreigaben, AH-Opt-in und KI/News-Gates unverändert erhalten. Keine produktive Aktivierung oder Deployment.
+
 ## Produktziel
 
 Single-Guild-Selfhosting für WoW Forever. GUI-Setup und Control Center, Battle.net als einzige Web-Authentifizierung, automatische Charakter-/Gildenidentität, optionale Discord- und Warcraft-Logs-Module, native Raidplanung, persönliche Dashboards, lokale Website-Assets. Keine verpflichtenden Addons oder externen Browser-CDNs.
