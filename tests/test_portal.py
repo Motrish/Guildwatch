@@ -726,7 +726,7 @@ class PortalTest(unittest.TestCase):
         self.assertIn('name="field" value="ui_language"',popup)
         self.assertIn('name="field" value="wow_language"',popup)
         self.assertIn('name="csrf" value="'+csrf+'"',popup)
-        self.assertIn('name="return_to" value="/settings/account?"',popup)
+        self.assertIn('name="return_to" value="/account?"',popup)
         guest=app.test_client()
         self.assertNotIn('id="profile-menu"',guest.get("/?lang=en").text)
         self.assertIn('lang="en" data-wow-language="de"',guest.get("/?lang=en").text)
