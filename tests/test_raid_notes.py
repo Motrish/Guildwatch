@@ -74,3 +74,45 @@ class RaidNoteTests(unittest.TestCase):
         self.assertEqual(old["note"],"private")
         self.assertEqual(discord_respond(*args,"8",spec="shaman_restoration",ticket=ticket,note=""),"8")
         self.assertIsNone(self.note())
+
+    def test_board_notification_commit_noop_rollback_and_private_note(self):
+        from raid_board_updates import connection,decode,notify
+        from raid_signup import discord_respond
+        from werkzeug.exceptions import HTTPException
+        with connection() as listener:
+            listener.execute("LISTEN guildwatch_raid_board_v1")
+            def notices(timeout=0.25):
+                return [decode(n.payload) for n in listener.notifies(timeout=timeout,stop_after=10)]
+            expected=[("g1",self.eid)]
+            self.assertEqual(self.reply("8",note="first").status_code,302)
+            self.assertEqual(notices(),expected)
+            self.assertEqual(self.reply("8",note="first").status_code,302)
+            self.assertEqual(notices(),[])
+            self.assertEqual(self.reply("8",note="second").status_code,302)
+            self.assertEqual(notices(),expected)
+            self.assertEqual(self.reply("9",note="x"*161).status_code,400)
+            self.assertEqual(notices(),[])
+            self.assertEqual(self.note(),"second")
+            self.assertEqual(self.reply("8",spec="shaman_elemental").status_code,302)
+            self.assertEqual(notices(),expected)
+            args=(connect,self.server,self.channel,self.message,self.actor)
+            self.assertEqual(discord_respond(*args,"9",spec="shaman_restoration"),"9")
+            self.assertEqual(notices(),expected)
+            self.assertEqual(discord_respond(*args,"9",spec="shaman_restoration"),"9")
+            self.assertEqual(notices(),[])
+            with self.assertRaises(HTTPException):
+                discord_respond(connect,self.server,self.channel,self.message,"999999999999999999","6")
+            self.assertEqual(notices(),[])
+            self.assertEqual(self.reply("remove").status_code,302)
+            self.assertEqual(notices(),expected)
+            self.assertEqual(self.reply("remove").status_code,302)
+            self.assertEqual(notices(),[])
+            with self.assertRaises(RuntimeError):
+                with connect() as db:
+                    notify(db,"g1",self.eid)
+                    raise RuntimeError("force rollback")
+            self.assertEqual(notices(),[])
+            with connect() as db:
+                notify(db,"g1",self.eid)
+                notify(db,"g1",self.eid)
+            self.assertEqual(notices(),expected)

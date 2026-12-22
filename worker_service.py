@@ -6,6 +6,7 @@ from threading import Event, Thread
 from database import application_backend
 from env_compat import setting
 from worker_jobs import claim, renew, finish, AH_JOBS
+from auctionhouse.http import BlizzardBudgetDeferred
 
 log = logging.getLogger("guildwatch.worker")
 
@@ -53,6 +54,7 @@ def run_job(connect, name, callback, interval, ttl=90):
     thread = Thread(target=heartbeat, name="worker-lease-"+name, daemon=True)
     thread.start()
     success = False
+    deferred = False
     try:
         # Job implementations must remain idempotent. Lease expiry cannot
         # forcibly cancel a network call already in progress.
@@ -63,6 +65,10 @@ def run_job(connect, name, callback, interval, ttl=90):
         else:
             callback()
         success = True
+    except BlizzardBudgetDeferred as exc:
+        deferred = name in AH_JOBS
+        if not deferred:
+            log.warning("Job %s failed (%s)", name, type(exc).__name__)
     except Exception as exc:
         log.warning("Job %s failed (%s)", name, type(exc).__name__)
     finally:
@@ -71,7 +77,7 @@ def run_job(connect, name, callback, interval, ttl=90):
     completed = False
     if not lost.is_set():
         with connect() as db:
-            completed = finish(db, name, token, success, interval)
+            completed = finish(db, name, token, success, interval, deferred=deferred)
             if not completed:
                 log.warning("Lease expired before completion for %s", name)
     return success and completed

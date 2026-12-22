@@ -759,7 +759,7 @@ def service_checks(args, report):
 
 MANUAL = [
     ([33,83,84],"Fresh-host setup, one-time token and independent installation/recovery"),
-    ([34,35,37,79],"Real OAuth login/logout/recovery, membership and rank transitions, legacy-key revocation and role matrix"),
+    ([34,35,37,79],"Real OAuth login/logout, membership and rank transitions, legacy-key revocation and role matrix"),
     ([38,39,40,69,70,72],"Compare actual Armory professions/talents, spec defaults, BiS/history and translation completeness"),
     ([41,42,43,61,62,63,66],"Real Discord OAuth, buttons, icons, opt-in role/nickname/DM changes and deduplication"),
     ([44,64,65,68,80],"Create/edit/signup/limits/waitlist/series/DST/raid groups; verify persistent IDs and ICS across changes"),
