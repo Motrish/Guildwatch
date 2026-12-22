@@ -6,7 +6,7 @@ For the combined P0 isolated rehearsal and operator checklist, see [Phase 2 stag
 
 ## Run on a reviewed checkout
 
-Python 3.10+; default checks use only the standard library. Run on a trusted workstation or the operator's host, not as a web endpoint. Use your actual HTTPS origin (no path or credentials). The default is anonymous, sequential, bounded GET requests with verified TLS, no automatic external redirects, no POST, no OAuth flows, no production database access, no Discord API writes, no setup/recovery-token generation, and no server restart. GET is non-destructive at the protocol level, but application pages may renew a session, write cache/diagnostic data, or call Blizzard; deeper guild pages are opt-in. Server access logs still record requests. Do not use this as a scanner against other hosts.
+Python 3.10+; default checks use only the standard library. Run on a trusted workstation or the operator's host, not as a web endpoint. Use your actual HTTPS origin (no path or credentials). The default is anonymous, sequential, bounded GET requests with verified TLS, no automatic external redirects, no POST, no OAuth flows, no production database access, no Discord API writes, no setup-token generation, and no server restart. GET is non-destructive at the protocol level, but application pages may renew a session, write cache/diagnostic data, or call Blizzard; deeper guild pages are opt-in. Server access logs still record requests. Do not use this as a scanner against other hosts.
 
     python scripts/live_qa.py --url https://YOUR-HOST
 
@@ -48,7 +48,7 @@ A new guildwatch-qa-UTC directory (or --output NEW_DIRECTORY) contains report.md
 
 | Issues | Automated evidence | Still needs operator/isolated acceptance |
 |---|---|---|
-| #33–#35, #37, #79 | health, anonymous/authenticated route status, private-guild denial | real setup, registration, recovery, membership/rank transitions, key revocation |
+| #33–#35, #37, #79 | health, anonymous/authenticated route status, private-guild denial | real setup, registration, membership/rank transitions, key revocation |
 | #38–#40, #69–#74 | selected views, HTTP, static HTML/runtime asset and viewport checks | data accuracy, talent/spec/locale completeness, themes, hidden content with known fixture |
 | #41–#44, #61–#66, #68 | account/calendar/series pages where applicable | real OAuth, Discord posts/roles/DMs, signup/plan/series writes and concurrency |
 | #45–#46, #85 | security headers, invalid signed-asset URL, initial browser network and overflow | full interaction, real devices, security audit and controlled negative write tests |

@@ -39,8 +39,23 @@ class NativeSchemaTests(unittest.TestCase):
                         note_uid = db.execute("INSERT INTO users(username,password) VALUES ('UpgradeNotes','') RETURNING id").fetchone()[0]
                         db.execute("INSERT INTO event_signups(guild_id,event_id,user_id,character_key,name,role,status) VALUES ('upgrade-g','event',%s,'key','Character','R',8)", (note_uid,))
                         db.execute("INSERT INTO raid_signup_notes(guild_id,event_id,user_id,note) VALUES ('upgrade-g','event',%s,'Private upgrade fixture')", (note_uid,))
+                    apply_postgres_migrations(backend, migration_steps()[:8])
+                    with backend.connect() as db:
+                        db.execute("INSERT INTO bnet_identity VALUES ('upgrade-subject',%s)", (note_uid,))
+                        db.execute("INSERT INTO web_sessions VALUES ('upgrade-session',%s,9999999999,1,'upgrade-credential')", (note_uid,))
+                        db.execute("INSERT INTO bnet_recovery VALUES (%s,'legacy-token',9999999999)", (note_uid,))
+                        for mode in ("recover", "login", "refresh", "setup", "delete"):
+                            db.execute("INSERT INTO bnet_auth_flow VALUES (%s,%s,%s,9999999999)",
+                                       (mode,mode,json.dumps(dict(mode=mode))))
                     initialize(backend)
                     initialize(backend)
+                    with backend.connect() as db:
+                        self.assertIsNone(db.execute("SELECT to_regclass('bnet_recovery')").fetchone()[0])
+                        self.assertEqual(db.execute("SELECT binding FROM bnet_auth_flow ORDER BY binding").fetchall(),
+                                         [("delete",), ("login",), ("refresh",), ("setup",)])
+                        self.assertEqual(db.execute("SELECT user_id FROM bnet_identity WHERE subject='upgrade-subject'").fetchone()[0],note_uid)
+                        self.assertEqual(db.execute("SELECT user_id FROM web_sessions WHERE digest='upgrade-session'").fetchone()[0],note_uid)
+
                     with backend.connect() as db:
                         self.assertEqual(db.execute("SELECT note FROM raid_signup_notes WHERE user_id=%s", (note_uid,)).fetchone(), ("Private upgrade fixture",))
                         self.assertEqual(db.execute("SELECT count(*) FROM recipe_activity_baseline").fetchone()[0], 0)
@@ -64,7 +79,7 @@ class NativeSchemaTests(unittest.TestCase):
                                      "ah_item_visual_metadata", "ah_recipe_quotes", "ah_news_deltas",
                                      "ah_schema_versions"}
                         self.assertEqual({name for name in tables if name.startswith("ah_")}, ah_tables)
-                        self.assertEqual(len(tables - ah_tables), 87)
+                        self.assertEqual(len(tables - ah_tables), 86)
                         self.assertEqual(db.execute("SELECT version FROM ah_schema_versions").fetchall(), [(1,)])
                         self.assertEqual(db.execute("""SELECT data_type FROM information_schema.columns
                             WHERE table_schema=current_schema() AND table_name='site_binary_config'
@@ -89,7 +104,7 @@ class NativeSchemaTests(unittest.TestCase):
                         db.execute("INSERT INTO user_languages(user_id) VALUES (%s)", (uid,))
                         db.execute("DELETE FROM users WHERE id=%s", (uid,))
                         self.assertEqual(db.execute("SELECT count(*) FROM user_languages").fetchone()[0], 0)
-                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,)])
+                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,), (9,)])
                     from raid_signup import issue_dialog, consume_dialog
                     from security import quota, audit
                     from werkzeug.exceptions import Conflict, RequestEntityTooLarge
