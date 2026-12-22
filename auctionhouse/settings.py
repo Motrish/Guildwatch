@@ -1,8 +1,9 @@
-"""Administrative AH settings; no network on reads/saves, no activation yet."""
+"""Administrative AH settings; no network on reads/saves, explicit two-stage basis activation."""
 import json
 import hashlib
 import hmac
 import time
+import os
 from .config import Settings
 
 # Only the source project's documented market is currently supported. Never infer
@@ -11,9 +12,12 @@ MARKETS = {"Forever:EU:PvE:Alliance": ("eu", 2, 111, "alliance")}
 NAME = "auctionhouse_settings"
 RECEIPT = "auctionhouse_activation_receipt"
 PREFLIGHT_TTL = 600
-DEFAULT = dict(revision=0, enabled=False, provider="none", model="", ai_key="", poll_minutes=15,
+DEFAULT = dict(revision=0, enabled=False, provider="none", model="", ai_key="", poll_minutes=30,
                ai_minutes=30, news_minutes=15, ai_daily_limit=120, news_enabled=False)
-RUNTIME_READY = False
+# Exact deployment opt-in is eligibility only, never activation.
+RUNTIME_READY = os.environ.get("GUILDWATCH_AH_BASE_READY") == "1"
+# Separate release required; only isolated feature-parity fixtures may patch this.
+OPTIONAL_RUNTIME_READY = False
 
 
 def load(db):
@@ -117,7 +121,7 @@ def activation_context(db):
 
 def receipt(value,context):
     """Persist only a digest of the exact authorized revision and target."""
-    return _digest({"version":1,"value":value,"context":context})
+    return _digest({"version":2,"scope":"basis","value":value,"context":context})
 
 
 def active_config(db):
@@ -126,7 +130,7 @@ def active_config(db):
         return None
     try:
         value=load(db)
-        if not value["enabled"]:
+        if not value["enabled"] or (not OPTIONAL_RUNTIME_READY and not _basis(value)):
             return None
         context,blocker=activation_context(db)
         if blocker:
@@ -145,7 +149,7 @@ def _basis(value):
 
 def _review_token(value,context,sid,secret,stamp):
     key=secret.encode() if isinstance(secret,str) else secret
-    payload=json.dumps(["ah-preflight-v1",sid,stamp,receipt(value,context)],separators=(",",":")).encode()
+    payload=json.dumps(["ah-preflight-v2",sid,stamp,receipt(value,context)],separators=(",",":")).encode()
     return str(stamp)+"."+hmac.new(key,payload,hashlib.sha256).hexdigest()
 
 

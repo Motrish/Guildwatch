@@ -49,3 +49,7 @@ CI #1167 exposed a real mobile overflow in the native AH table at 390 px (docume
 PR #230 was merged only after the five GitHub Actions source pins were verified, with successful push CI #1172. The earlier rule audit above records the historical discrepancy, not the current configuration.
 
 The [isolated live acceptance runbook](AUCTIONHOUSE_LIVE_ACCEPTANCE.md) and opt-in `python -m scripts.ah_live_acceptance` prepare dedicated operator tests without a database, production deployment, or activation. Source-time validation and bounded AI requests are staged for review; real provider credentials, market identity evidence, isolated staging acceptance, and explicit release approval remain outstanding.
+
+## Controlled basis release (#229)
+
+The previous sections record historical locked phases. See [basis release and isolated target acceptance](AUCTIONHOUSE_BASIS_RELEASE.md) for the current two-stage gate. The default remains locked unless the operator explicitly sets `GUILDWATCH_AH_BASE_READY=1` on both web and worker. Even then a separate admin review/confirmation with a new version-2 receipt is required. Old receipts cannot activate a deployment; AI and news runtime remain hard-disabled. New installations default to a 30-minute capture interval; existing saved values are unchanged. No production activation is implied by merging the release code.

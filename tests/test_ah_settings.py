@@ -75,3 +75,35 @@ class AdminSettingsTests(unittest.TestCase):
         db=Mock()
         self.assertIsNone(active_config(db))
         db.execute.assert_not_called()
+
+    def test_deployment_opt_in_requires_exact_value_and_does_not_change_default(self):
+        import os
+        import subprocess
+        import sys
+        for raw, expected in ((None, False), ("0", False), ("true", False), ("yes", False), ("1", True)):
+            env = dict(os.environ)
+            env.pop("GUILDWATCH_AH_BASE_READY", None)
+            if raw is not None:
+                env["GUILDWATCH_AH_BASE_READY"] = raw
+            output = subprocess.check_output(
+                [sys.executable, "-c", "from auctionhouse.settings import RUNTIME_READY, DEFAULT, OPTIONAL_RUNTIME_READY; print(RUNTIME_READY, DEFAULT['enabled'], OPTIONAL_RUNTIME_READY, DEFAULT['poll_minutes'])"],
+                env=env, text=True,
+            ).strip()
+            self.assertEqual(output, f"{expected} False False 30")
+
+    def test_old_receipt_and_optional_config_fail_closed_after_release(self):
+        from auctionhouse.settings import receipt, _digest
+        context = dict(guild="g", realm="Forever:EU:PvE:Alliance", credentials="digest")
+        basis = dict(DEFAULT, revision=1, enabled=True)
+        for value, saved, accepted in (
+            (basis, _digest({"version": 1, "value": basis, "context": context}), False),
+            (basis, receipt(basis, context), True),
+            (dict(basis, news_enabled=True), None, False),
+            (dict(basis, provider="openai", model="fixture", ai_key="fixture-key"), None, False),
+        ):
+            db = Mock()
+            db.execute.return_value.fetchone.return_value = (saved or receipt(value, context),)
+            with patch("auctionhouse.settings.RUNTIME_READY", True), \
+                 patch("auctionhouse.settings.load", return_value=value), \
+                 patch("auctionhouse.settings.activation_context", return_value=(context, None)):
+                self.assertEqual(active_config(db) is not None, accepted)

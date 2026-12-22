@@ -1211,7 +1211,7 @@ class PortalTest(unittest.TestCase):
         path="/settings/admin/auctionhouse"
         with self.c.session_transaction() as state: csrf=state["csrf"]
         values=dict(csrf=csrf,revision="0",provider="none",model="",ai_key="",
-                    poll_minutes="15",ai_minutes="30",news_minutes="15",ai_daily_limit="120")
+                    poll_minutes="30",ai_minutes="30",news_minutes="15",ai_daily_limit="120")
         with patch.object(ah,"RUNTIME_READY",True),patch("portal.worker_mode",return_value="external"), \
              patch("auctionhouse.blizzard.Blizzard.get",side_effect=AssertionError("network")), \
              patch("auctionhouse.ai.json_request",side_effect=AssertionError("paid API")):
@@ -1226,7 +1226,7 @@ class PortalTest(unittest.TestCase):
             self.assertEqual(self.c.post(path,data=dict(form,csrf="invalid")).status_code,400)
             self.assertEqual(self.c.post(path,data=dict(form,preflight_token="forged")).status_code,409)
             self.assertEqual(self.c.post(path,data=dict(form,confirm_activation="")).status_code,409)
-            self.assertEqual(self.c.post(path,data=dict(form,poll_minutes="30")).status_code,409)
+            self.assertEqual(self.c.post(path,data=dict(form,poll_minutes="15")).status_code,409)
             self.assertEqual(self.c.post(path,data=form).status_code,303)
             self.assertEqual(self.c.get("/ah").status_code,200)
             self.assertIn("AH aktiv",self.c.get(path).text)
@@ -1264,7 +1264,7 @@ class PortalTest(unittest.TestCase):
         # No path or widget can bypass the production activation lock, even with a manipulated DB flag.
         for path in paths:self.assertEqual(self.c.get(path).status_code,404,path)
         self.assertNotIn('data-dashboard-widget="ah_prices"',self.c.get("/dashboard").text)
-        with patch.object(ah,"RUNTIME_READY",True),patch("auctionhouse.ai.json_request",side_effect=AssertionError("paid API call")),patch("auctionhouse.blizzard.Blizzard.get",side_effect=AssertionError("Blizzard AH API call")):
+        with patch.object(ah,"RUNTIME_READY",True),patch.object(ah,"OPTIONAL_RUNTIME_READY",True),patch("auctionhouse.ai.json_request",side_effect=AssertionError("paid API call")),patch("auctionhouse.blizzard.Blizzard.get",side_effect=AssertionError("Blizzard AH API call")):
             # A stored flag alone is insufficient even in a hypothetically unlocked build.
             self.assertEqual(self.c.get("/ah").status_code,404)
             with connect() as db:
@@ -1272,6 +1272,9 @@ class PortalTest(unittest.TestCase):
                 self.assertIsNone(blocker)
                 # Synthetic feature-parity fixture, never a production activation.
                 db.execute("INSERT INTO portal_config VALUES (%s,%s)",(ah.RECEIPT,ah.receipt(value,context)))
+            with patch.object(ah,"OPTIONAL_RUNTIME_READY",False):
+                for path in paths:self.assertEqual(self.c.get(path).status_code,404,path)
+                self.assertNotIn('data-dashboard-widget="ah_prices"',self.c.get("/dashboard").text)
             guest=app.test_client()
             for path in paths:
                 self.assertEqual(guest.get(path).status_code,404,path)
