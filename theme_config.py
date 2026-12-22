@@ -8,7 +8,8 @@ THEMES = {
     "violet": "Amethyst",
     "slate": "Stahlblau",
     "ember": "Glut",
-    "light": "Helles Pergament"
+    "light": "Helles Pergament",
+    "parchment": "Klassisches Pergament"
 }
 PALETTES = {
     "classic": {
@@ -196,6 +197,37 @@ PALETTES = {
         "accent-border": "#69430a",
         "tank-color": "#22548a",
         "damage-color": "#9a3e22"
+    },
+    "parchment": {
+        "scheme": "light",
+        "bg": "#efe0c1",
+        "panel": "#fff3d8",
+        "line": "#95784f",
+        "gold": "#654115",
+        "text": "#302315",
+        "muted": "#55432a",
+        "green": "#22532d",
+        "red": "#852c26",
+        "warning": "#70410a",
+        "surface-raised": "#f5e5c4",
+        "surface-hover": "#ebd7af",
+        "surface-inset": "#f0dfb8",
+        "control-bg": "#fff7e4",
+        "control-line": "#91724b",
+        "border-strong": "#806039",
+        "topbar": "#f5e4bd",
+        "hero-glow": "#ead3a6",
+        "hero-start": "#fff1d2",
+        "hero-end": "#eddbb6",
+        "panel-end": "#f8e9ca",
+        "label-color": "#4d371e",
+        "hero-text": "#55432a",
+        "accent-start": "#654115",
+        "accent-end": "#654115",
+        "accent-ink": "#fff7e4",
+        "accent-border": "#654115",
+        "tank-color": "#224b70",
+        "damage-color": "#87371e"
     }
 }
 SURFACES = ("bg", "panel", "surface-raised", "surface-hover", "surface-inset", "control-bg",

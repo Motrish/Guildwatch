@@ -956,10 +956,49 @@ try:
                 db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(saved_snapshot,))
         page.set_viewport_size({"width":1920,"height":1080})
         assert page.goto(plan_path).ok
-        # Settings are reachable from the single main navigation, not the profile.
+        # Only quick language controls in the profile; settings navigation stays separate.
         menu=page.locator("#profile-menu")
         assert menu.locator('a[href="/settings"]').count()==0
-        assert menu.locator(".language-form").count()==0
+        assert menu.locator(".language-form").count()==2
+        for width in (375,1920):
+            page.set_viewport_size({"width":width,"height":812})
+            trigger=menu.locator("summary")
+            trigger.focus()
+            trigger.press("Enter")
+            assert menu.evaluate("(e)=>e.open")
+            popup=menu.locator(".profile-popup")
+            bounds=popup.bounding_box()
+            assert bounds and bounds["x"]>=0 and bounds["x"]+bounds["width"]<=width+1,(width,bounds)
+            ui=menu.locator(".language-form").filter(has=page.locator('input[name="field"][value="ui_language"]'))
+            wow=menu.locator(".language-form").filter(has=page.locator('input[name="field"][value="wow_language"]'))
+            assert ui.locator('button[value="de"]').get_attribute("aria-pressed")=="true"
+            with page.expect_navigation():
+                wow.locator('button[value="en"]').click()
+            assert page.url==plan_path
+            assert page.locator("html").get_attribute("lang")=="de"
+            assert page.locator("html").get_attribute("data-wow-language")=="en"
+            trigger.click()
+            with page.expect_navigation():
+                ui.locator('button[value="en"]').click()
+            assert page.url==plan_path
+            assert page.locator("html").get_attribute("lang")=="en"
+            assert page.locator("html").get_attribute("data-wow-language")=="en"
+            trigger.click()
+            assert ui.locator('button[value="en"]').get_attribute("aria-pressed")=="true"
+            with page.expect_navigation():
+                ui.locator('button[value="de"]').click()
+            trigger.click()
+            with page.expect_navigation():
+                wow.locator('button[value="de"]').click()
+            assert page.url==plan_path
+            assert page.locator("html").get_attribute("lang")=="de"
+            assert page.locator("html").get_attribute("data-wow-language")=="de"
+            trigger.focus()
+            trigger.press("Enter")
+            trigger.press("Escape")
+            assert not menu.evaluate("(e)=>e.open")
+            assert trigger.evaluate("(e)=>document.activeElement===e")
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1"),width
         main_tabs=page.locator("nav.desktop-guild-tabs").filter(has=page.locator('a[href="/settings"]'))
         with page.expect_navigation():
             main_tabs.get_by_role("link",name="Einstellungen",exact=True).click()
@@ -1032,6 +1071,37 @@ try:
             page.get_by_role("button",name="Änderungen speichern").click()
         assert page.locator("html").get_attribute("data-theme")=="violet"
         assert not page.locator('[name="use_accent"]').is_checked()
+        # Classic parchment: independent palette, preview, locale, persistence and reset.
+        page.locator('[name="theme"]').select_option("parchment")
+        page.locator('[name="accent"]').evaluate("""e=>{e.value='#111111';e.dispatchEvent(new Event('input',{bubbles:true}));}""")
+        assert page.locator("html").get_attribute("data-theme")=="parchment"
+        assert page.evaluate("document.documentElement.style.getPropertyValue('--gold')").strip()=="#111111"
+        for width in (375,1280):
+            page.set_viewport_size({"width":width,"height":812})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1"),width
+        with page.expect_navigation():
+            page.get_by_role("button",name="Änderungen speichern").click()
+        assert page.locator("html").get_attribute("data-theme")=="parchment"
+        assert page.locator('[name="use_accent"]').is_checked()
+        assert page.locator('[name="accent"]').input_value()=="#111111"
+        page.locator('[data-theme-reset]').click()
+        with page.expect_navigation():
+            page.get_by_role("button",name="Änderungen speichern").click()
+        assert page.locator("html").get_attribute("data-theme")=="parchment"
+        assert page.evaluate("document.documentElement.style.getPropertyValue('--gold')").strip()=="#654115"
+        assert not page.locator('[name="use_accent"]').is_checked()
+        assert page.locator('[name="theme"] option[value="parchment"]').inner_text()=="Klassisches Pergament"
+        menu.locator("summary").click()
+        with page.expect_navigation():
+            menu.locator('.language-form').filter(has=page.locator('input[name="field"][value="ui_language"]')).locator('button[value="en"]').click()
+        assert page.locator('[name="theme"] option[value="parchment"]').inner_text()=="Classic parchment"
+        menu.locator("summary").click()
+        with page.expect_navigation():
+            menu.locator('.language-form').filter(has=page.locator('input[name="field"][value="ui_language"]')).locator('button[value="de"]').click()
+        page.locator('[name="theme"]').select_option("violet")
+        with page.expect_navigation():
+            page.get_by_role("button",name="Änderungen speichern").click()
+        assert page.locator("html").get_attribute("data-theme")=="violet"
         with page.expect_navigation():
             page.locator('nav.desktop-guild-tabs a[href="/settings/admin/modules"]').click()
         assert page.url==origin+"/settings/admin/modules"
