@@ -4,7 +4,7 @@ Stand der ursprünglichen Gesamtbestandsaufnahme: **19.12.2026**. Phase-2-Teilst
 
 [Main-Push-CI #1278](https://github.com/Motrish/Guildwatch/actions/runs/50538883739) vollständig erfolgreich (Push, main, exakt dieser SHA, fünf Pflichtjobs; 477 Tests, native PostgreSQL-, Benchmark-, Chromium-, Fresh-Compose- und Upgrade-Prüfungen). [Asset-Audit #20](https://github.com/Motrish/Guildwatch/actions/runs/50538883747) ebenfalls abgeschlossen und erfolgreich. Dies ist der dokumentierte Ausgangsstand; die CI nachfolgender Änderungen ist separat am jeweiligen SHA nachzuweisen.
 
-[GitHub Issues](https://github.com/Motrish/Guildwatch/issues?q=is%3Aissue+is%3Aopen) bleiben verbindlich. Von 68 zuvor offenen Issues wurden 68 anhand ihrer Akzeptanzkriterien, vorhandener Kommentare, integrierter PRs und CI-Nachweise abgeglichen. **Vier technische Entwicklungs-Issues geschlossen, 64 verbleiben offen.** Vor dem Dokumentations-PR gab es keine offenen Entwicklungs- oder Dependabot-PRs. Technische Integration, Live-Abnahme und Betreiberfreigabe sind getrennte Entscheidungen.
+[GitHub Issues](https://github.com/Motrish/Guildwatch/issues?q=is%3Aissue+is%3Aopen) bleiben verbindlich. Von 68 zuvor offenen Issues wurden 68 anhand ihrer Akzeptanzkriterien, vorhandener Kommentare, integrierter PRs und CI-Nachweise abgeglichen. **Vier technische Entwicklungs-Issues wurden damals geschlossen; 64 verblieben offen.** Zum erneuten Abgleich am 22.12.2026 gegen [`2d5cd7a8`](https://github.com/Motrish/Guildwatch/commit/2d5cd7a8c5b46a089b820a70e08a908e8f7ba2d5) sind 62 Issues offen und keine PRs offen. [Main-Push-CI #1413](https://github.com/Motrish/Guildwatch/actions/runs/51086141229) ist vollständig erfolgreich (fünf Pflichtjobs und sämtliche Schritte einschließlich PostgreSQL, Benchmarkmatrix, Chromium, Compose, serverseitiger Audit mit #265 und strikter Cache-Audit). Die 60 offenen Tabellenzeilen unten sowie #265 und #248 bilden diesen Bestand ab. Technische Integration, Live-Abnahme und Betreiberfreigabe sind getrennte Entscheidungen.
 
 ## Integrationsstand – 22.12.2026
 
@@ -57,6 +57,15 @@ Single-Guild-Selfhosting für WoW Forever. GUI-Setup und Control Center, Battle.
 
 Die zugehörigen Live-QA-Elternissues bleiben offen. Die Schließung ist keine Aktivierungs- oder Betriebsfreigabe.
 
+### Weitere verifizierte Issue-Abschlüsse – 22.12.2026
+
+| Issue | Tatsächlicher Abschluss | Verbleibende Grenzen |
+|---|---|---|
+| [#109](https://github.com/Motrish/Guildwatch/issues/109) Branch-Inventar | Geschlossen: [Inventar und Vorschläge](https://github.com/Motrish/Guildwatch/issues/109#issuecomment-7930727921), 164 Refs geprüft, 91 Löschvorschläge, 12 divergente Refs und 60 konservativ aufbewahrte integrierte Refs. | Keine Branch-Löschung; vor späterer Löschung erneut Ancestry und Abhängigkeiten prüfen. |
+| [#159](https://github.com/Motrish/Guildwatch/issues/159) Spracheinstellungen im Account-Popup | Geschlossen: [#260](https://github.com/Motrish/Guildwatch/pull/260), [Main-Push-CI #1407](https://github.com/Motrish/Guildwatch/actions/runs/51078454973). | Reale Sprachen-/Locale-Abnahme #72 offen. |
+| [#160](https://github.com/Motrish/Guildwatch/issues/160) Klassisches Pergament | Geschlossen: #260, Main-Push-CI #1407. | Reale Theme-/Kontrast-/Mobil-Abnahme #74 offen. |
+| [#246](https://github.com/Motrish/Guildwatch/issues/246) Discord-Board-Sync | Geschlossen: [#262](https://github.com/Motrish/Guildwatch/pull/262), [Main-Push-CI #1404](https://github.com/Motrish/Guildwatch/actions/runs/51076020272). | Reale Discord-Abnahme #42 offen. |
+
 ## Unveränderte Aktivierungs- und Release-Sperren
 
 - [#102](https://github.com/Motrish/Guildwatch/issues/102): [BranchProtect-Ruleset 29755502](https://github.com/Motrish/Guildwatch/rules/29755502) aktiv, kein Bypass, PR-Pflicht, aufgelöste Reviewthreads, striktes Up-to-date, fünf erforderliche GitHub-Actions-Checks (integration 15368): test, codeql, dependency-audit, secret-scan, guildwatch-merge-gate. Kein Force-Push, keine Abschwächung.
@@ -85,7 +94,7 @@ Gemeinsamer Abnahmeplan: [P0 Staging Acceptance](docs/P0_STAGING_ACCEPTANCE.md).
 | [#106](https://github.com/Motrish/Guildwatch/issues/106) Modulabschaltung | 10/10 gemeldet; Rest-QA | Web-/Discord-/Loot-Sperren und Datenerhalt bei Wiederaktivierung bestehender erlaubter Module bestanden gemeldet. | Vollständige direkte Rollen/API/Worker/Cache/ICS-Matrix; keine gesperrten Module aktivieren. |
 | [#79](https://github.com/Motrish/Guildwatch/issues/79) Keys und Zugänge | 12/12 gemeldet; Sicherheits-Gate offen | Einladungen und ICS-Erstellung/Erneuerung/Widerruf, unabhängige Rechte erhalten. | Legacy-/Cross-Guild-/Owner-/Claim-Negativpfade und Betreiberentscheidung vor Entfernung. |
 
-Zusätzlich aus der funktionalen Abnahme im Backlog, nicht Bestandteil der Releasefreigabe: [#246](https://github.com/Motrish/Guildwatch/issues/246) ereignisgesteuerte Discord-Synchronisierung mit 60-s-Fallback; [#248](https://github.com/Motrish/Guildwatch/issues/248) vereinfachtes, von Gilden-/Discord-Rängen getrenntes Rollenmodell mit Einladung für Gäste. Beide offen, keine Implementierung in diesem Dokumentationsstand.
+Zusätzlich aus der funktionalen Abnahme: [#246](https://github.com/Motrish/Guildwatch/issues/246) ereignisgesteuerte Discord-Synchronisierung mit 60-s-Fallback ist technisch abgeschlossen (#262, Main-Push #1404); echte Discord-Abnahme #42 bleibt offen. [#248](https://github.com/Motrish/Guildwatch/issues/248) (vereinfachtes, von Gilden-/Discord-Rängen getrenntes Rollenmodell mit Einladung für Gäste) bleibt ein offener Architektur-Backlog mit fachlichen Entscheidungen vor Implementierung; keine Aktivierung.
 
 ### P1 – Installation, Betrieb und signierte Updates (10)
 
@@ -98,8 +107,8 @@ Zusätzlich aus der funktionalen Abnahme im Backlog, nicht Bestandteil der Relea
 | [#107](https://github.com/Motrish/Guildwatch/issues/107) Upgrade- und Migrationsmatrix erstellen | Live-QA | PostgreSQL-only (#184); #196 und #1278 Fresh-Compose/Schema-Upgrade/Health erfolgreich, Notes 0007 und Aktivität 0008 sequenziell. Integriertes Backup/DR und SQLite-Übernahme entfallen. | Separater realer PG-Upgrade-/Wiederanlauf-/signierter Rollback-Test inkl. alten unterstützten PG-Ständen; #47/#75/#176. Keine produktive Migration. |
 | [#176](https://github.com/Motrish/Guildwatch/issues/176) Phase 7 – Lasttests, Release-Abnahme und Betriebsfreigabe | Performance-/Betriebs-Gate | #184 PostgreSQL-only; #1278 synthetischer DB-Benchmark, Upgrade, Compose und native Tests grün. Historische Backup/DR-Automatisierung ist absichtlich entfernt (#48). | Repräsentativer Host: warme Web-p95 <500 ms, parallele Web/Bot/Worker, Ressourcen und Locks, Upgrade/Wiederanlauf; kein integriertes Backup/RPO/RTO mehr als Produktanforderung, externe Betreibermaßnahmen gesondert. |
 | [#82](https://github.com/Motrish/Guildwatch/issues/82) Versionierung und GitHub-Releaseprozess etablieren | Release-Gate | #131 zentraler Release-Candidate-Prozess (read-only), Version und Prüflogik integriert; keine Veröffentlichung. | Geprüften Kandidaten reproduzieren, Versions-/Changelog-/Artefakt-/Checksumme und unabhängige Signatur prüfen; #47/#87. |
-| [#83](https://github.com/Motrish/Guildwatch/issues/83) Vollständige Installations- und Konfigurationsdokumentation schreiben | Live-QA | #132/#138 Runbooks vorhanden; PostgreSQL-only und Entfernung integrierter Backup/DR-Funktionen sind neue Vorgaben. | Anleitungen am unabhängigen Host prüfen, obsolete Backup-/SQLite-Beispiele beseitigen, exakte OAuth-Callbacks/minimale Discord-Rechte und Update dokumentieren; #33/#41/#47/#108. |
-| [#84](https://github.com/Motrish/Guildwatch/issues/84) Installationsprozess für fremde Gilden vereinfachen | Live-QA | #133/#148/#149 Setup-Feedback und Recovery verbessert; Fresh-Compose CI grün. | Unabhängige Neuinstallation auf realem Testhost mit HTTPS, echter OAuth-Verbindung und sicherer Fortsetzung; #33/#147/#83. |
+| [#83](https://github.com/Motrish/Guildwatch/issues/83) Vollständige Installations- und Konfigurationsdokumentation schreiben | Live-QA | #132/#138 Runbooks vorhanden; PostgreSQL-only; Backup/DR ist aus dem Produktscope entfernt (#48), Kontowiederherstellung entfällt (#263). | Anleitungen am unabhängigen Host prüfen, exakte OAuth-Callbacks/minimale Discord-Rechte, PostgreSQL-Persistenz sowie signierte Updates und externe Betreibermaßnahmen verifizieren; #33/#41/#47/#108. |
+| [#84](https://github.com/Motrish/Guildwatch/issues/84) Installationsprozess für fremde Gilden vereinfachen | Live-QA | #133/#148/#149 Setup-Feedback und sichere Setup-Fortsetzung verbessert; Fresh-Compose CI grün. | Unabhängige Neuinstallation auf realem Testhost mit HTTPS, echter OAuth-Verbindung und sicherer Fortsetzung; #33/#147/#83. |
 | [#87](https://github.com/Motrish/Guildwatch/issues/87) Guildwatch 1.0 Public Release abnehmen | Release gesperrt | #1278 grün, keine Veröffentlichung oder produktive Aktivierung. Integrierte Backup/DR-Funktionen entfallen (#48); externe Datenabsicherung bleibt Betreiberverantwortung. | Alle vereinbarten P1-/Release-Gates, echte Live- und Upgrade-Abnahme, signierter Kandidat, Dokumentation und ausdrückliche Betreiberfreigabe; keine Freigabe durch CI allein. |
 
 ### P1 – Discord und Raidplanung (14)
@@ -150,7 +159,7 @@ Zusätzlich aus der funktionalen Abnahme im Backlog, nicht Bestandteil der Relea
 | [#60](https://github.com/Motrish/Guildwatch/issues/60) Charakterbezogene Raid-Historie integrieren | Entwicklung blockiert | Abgenommene Charakter-Report-Historie fehlt; #55/#56/#57 Voraussetzung. | Stabile Actor-IDs, paginierte Historie, Spec, Rechte und fehlende Metriken. |
 | [#67](https://github.com/Motrish/Guildwatch/issues/67) Tatsächliche Lootdrops mit Boss und Raid verknüpfen | Entwicklung blockiert | Keine bestätigte tatsächliche Drop-Zuordnung; Item-Icon-Fix #163 ersetzt keinen Kill-/Loot-Nachweis. | Nach #56/#59 bestätigte Drops mit Boss/Raid verknüpfen, Rechte/Unbekannt/Mehrdeutigkeit testen. |
 
-### P2 – Website, Diagnose, Konfiguration und Wartung (13)
+### P2 – Website, Diagnose, Konfiguration und Wartung (10)
 
 | Issue | Status | Nachweis / aktueller Stand | Nächster konkreter Nachweis |
 |---|---|---|---|
@@ -164,9 +173,6 @@ Zusätzlich aus der funktionalen Abnahme im Backlog, nicht Bestandteil der Relea
 | [#76](https://github.com/Motrish/Guildwatch/issues/76) GUILDSYNC-Umgebungsvariablen auf GUILDWATCH migrieren | Live-QA | #136 kanonische Variablen, Legacy-Fallbacks und redigierte Warnungen integriert. | Aktueller PostgreSQL-only ENV-Inventar-/Hosttest für alte und neue kompatible Konfiguration, deterministische Konflikte ohne Secrets; #75/#108. |
 | [#86](https://github.com/Motrish/Guildwatch/issues/86) Performance vor Public Release optimieren | Performance-QA | #1278 enthält synthetischen Benchmark, Chromium und PostgreSQL; kein repräsentativer Host-p95-Nachweis. | Kalte/warme Browser-/API-/DB-Messungen und parallele Web/Bot/Worker-Zugriffe inkl. Talentbäume #157; #176. |
 | [#108](https://github.com/Motrish/Guildwatch/issues/108) README nach Migration konsolidieren | Dokumentation offen | #132/#138 und aktuelle ROADMAP-Abstimmung; Legacy-/aktuelle ENV- und Updater-Kompatibilität nicht vollständig auf Zielhost belegt. | README und Runbooks nach #75/#76/#83 validieren, obsolete SQLite-/Backup-Referenzen korrigieren, Kompatibilität erhalten. |
-| [#109](https://github.com/Motrish/Guildwatch/issues/109) Alte Feature-Branches sicher bereinigen | Wartung offen | Zum Prüfstand keine offenen Entwicklungs- oder Dependabot-PRs nach #242; kein Branch-Löschinventar mit Ancestry erstellt. | Alle Branches gegen tatsächliches main und offene PRs abgleichen; nur nachgewiesen integrierte/nicht benötigte Branches zur Löschung vorschlagen, Backup-Branches erhalten. |
-| [#159](https://github.com/Motrish/Guildwatch/issues/159) Spracheinstellungen ins Account-Popup | Entwicklung/QA offen | Getrennte UI-/WoW-Locale technisch vorhanden (#127); eigener PR und vollständige Abnahme des Account-Popup-Workflows nicht belegt. | Popup inkl. Tastatur/Mobil, CSRF, Rückkehr-URL und Gast-Sprachwechsel gegen #72 prüfen und ggf. implementieren. |
-| [#160](https://github.com/Motrish/Guildwatch/issues/160) Klassisches Pergament-Farbtemplate | Entwicklung/QA offen | #129 sechs Themes/helles Pergament; zusätzlicher klassischer Pergament-Entwicklungsauftrag nicht vollständig nachgewiesen. | Eigenständige Palette, Kontrast, Klassen-/Statusfarben, Akzent/Reset, Persistenz und Mobil/DE/EN prüfen; #74. |
 
 ## PostgreSQL, Worker und optionaler Cache
 
