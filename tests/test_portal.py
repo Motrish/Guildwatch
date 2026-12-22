@@ -209,7 +209,9 @@ class PortalTest(unittest.TestCase):
         html=self.c.get("/dashboard").text
         self.assertNotIn('data-dashboard-widget="shortcuts"',html)
         self.assertNotIn('data-widget-id="shortcuts"',html)
-        self.assertNotIn('class="profile-languages"',html)
+        self.assertIn('class="profile-languages"',html)
+        self.assertIn('name="field" value="ui_language"',html)
+        self.assertIn('name="field" value="wow_language"',html)
         self.assertNotIn('class="navlinks desktop-nav"',html)
         self.assertEqual(self.c.post("/settings/account/language",data={}).status_code,400)
         self.assertEqual(self.c.post("/settings/roles/2",data={}).status_code,400)
@@ -243,6 +245,12 @@ class PortalTest(unittest.TestCase):
         self.assertIn("guildwatch-icon.svg",html)
         self.assertEqual(self.c.post("/admin",data={**data,"use_accent":"0"}).status_code,302)
         self.assertIn("--gold:"+PALETTES["light"]["gold"],app.test_client().get("/").text)
+        self.assertEqual(self.c.post("/admin",data={**data,"theme":"parchment"}).status_code,302)
+        html=app.test_client().get("/").text
+        self.assertIn('data-theme="parchment"',html)
+        self.assertIn("--gold:#111111",html)
+        self.assertEqual(self.c.post("/admin",data={**data,"theme":"parchment","use_accent":"0"}).status_code,302)
+        self.assertIn("--gold:"+PALETTES["parchment"]["gold"],app.test_client().get("/").text)
 
     def test_public_landing_opt_in_and_xss(self):
         with connect() as db:
@@ -714,6 +722,14 @@ class PortalTest(unittest.TestCase):
         self.assertIn('lang="en" data-wow-language="de"',page)
         self.assertIn("My account",page)
         self.assertIn('id="profile-menu"',page)
+        popup=page.split('class="profile-languages"',1)[1].split('</details>',1)[0]
+        self.assertIn('name="field" value="ui_language"',popup)
+        self.assertIn('name="field" value="wow_language"',popup)
+        self.assertIn('name="csrf" value="'+csrf+'"',popup)
+        self.assertIn('name="return_to" value="/settings/account?"',popup)
+        guest=app.test_client()
+        self.assertNotIn('id="profile-menu"',guest.get("/?lang=en").text)
+        self.assertIn('lang="en" data-wow-language="de"',guest.get("/?lang=en").text)
         result=self.c.post(url,data={"csrf":csrf,"field":"wow_language","value":"en","return_to":"//evil.example/"})
         self.assertEqual(result.location,"/settings/account")
         for target in ("/%2fevil.example", "/%5cevil.example", "/%0aevil", "/%7f", "/%6cogout", "/%ff"):

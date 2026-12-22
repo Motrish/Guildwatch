@@ -24,6 +24,19 @@ class ThemeContrastTests(unittest.TestCase):
             self.assertEqual(custom[key],PALETTES["light"][key])
         self.assertEqual(palette("classic","#000000;--red:red"),PALETTES["classic"])
 
+    def test_classic_parchment_is_distinct_and_has_warm_surfaces(self):
+        p=PALETTES["parchment"]
+        self.assertEqual(p["scheme"],"light")
+        self.assertNotEqual(p,PALETTES["light"])
+        self.assertEqual(set(p),set(PALETTES["light"]))
+        self.assertTrue(validate_accent("parchment","#111111"))
+        self.assertFalse(validate_accent("parchment","#ffffff"))
+        custom=palette("parchment","#111111")
+        self.assertEqual(custom["gold"],"#111111")
+        for key in ("green","red","warning","tank-color","damage-color"):
+            self.assertEqual(custom[key],p[key])
+        self.assertEqual(palette("parchment",""),p)
+
     def test_quality_filter_uses_request_palette(self):
         from app import app
         from flask import g
