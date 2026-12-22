@@ -4,6 +4,7 @@
 {% if not ah_admin.runtime_ready %}<p class="notice">{{"AH-Aktivierung bis zur technischen Abnahme gesperrt."|ui}}</p>
 {% elif preflight.active %}<p class="notice">{{"AH aktiv. Vor Änderungen zuerst deaktivieren."|ui}}</p>
 {% else %}<p class="notice">{{"AH deaktiviert. Einstellungen speichern und Preflight erneut laden."|ui}}</p>{% endif %}
+{% if ah_admin.runtime_ready %}<p class="notice">{{"KI und Blueposts müssen für die Basisfreigabe deaktiviert sein"|ui}}</p>{% endif %}
 <p>{{"Preflight (nur lesend)"|ui}} · {{"Revision"|ui}} {{preflight.revision}}</p>
 {% set labels={'locked':'Aktivierung gesperrt','site':'Keine genehmigte Site-Gilde','market':'Markt nicht unterstützt','module':'Auktionshaus-Modul deaktiviert','blizzard':'Blizzard-Zugangsdaten fehlen oder sind ungültig','worker':'Externer Worker erforderlich','enabled':'Gespeicherte Aktivierung zuerst deaktivieren','options':'KI und Blueposts müssen für die Basisfreigabe deaktiviert sein'} %}
 {% for blocker in preflight.blockers %}<p class="muted">{{labels[blocker]|ui}}</p>{% endfor %}

@@ -133,16 +133,6 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
         if g.preferences.get("registration")=="closed" or not one("SELECT 1 FROM users WHERE admin=1"):abort(403)
         return login()
 
-    @bp.route("/recover",methods=["GET","POST"])
-    def recover():
-        if g.user:abort(403)
-        if request.method=="POST":
-            rate("recover:"+str(request.remote_addr))
-            token=auth.digest(request.form.get("token",""))
-            if not one("SELECT 1 FROM bnet_recovery WHERE digest=%s AND expires>%s",(token,int(time.time()))):abort(403)
-            return start(dict(mode="recover",token=token,region=region()))
-        return display("recover")
-
     @bp.post("/admin/blizzard")
     @bp.post("/settings/admin/blizzard")
     def blizzard_settings():
@@ -192,9 +182,10 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
             if not flow:abort(403)
         session.pop("oauth_binding",None)
         payload=json.loads(flow[1]);mode=payload["mode"]
+        if mode not in ("setup","login","refresh","delete"):abort(403)
         if payload["config"]!=auth.fingerprint(cfg):abort(403)
         if mode not in ("refresh","delete") and g.user:abort(403)
-        target={"setup":"portal.setup","recover":"portal.recover","refresh":"portal.my_characters","delete":"portal.account"}.get(mode,"portal.login")
+        target={"setup":"portal.setup","refresh":"portal.my_characters","delete":"portal.account"}.get(mode,"portal.login")
         if not code or request.args.get("error"):
             flash("Battle.net-Anmeldung abgebrochen.")
             return redirect(url_for(target))
@@ -271,18 +262,6 @@ def install_routes(bp, app, connect, one, rate, realm_identity, realm_parts, sit
                     if payload["slug"]:
                         db.execute("INSERT INTO bnet_rosters(guild_id,slug,enabled) VALUES (%s,%s,1)",(gid,payload["slug"]))
                     audit(db,uid,"site.setup",gid)
-            elif mode=="recover":
-                row=db.execute("SELECT user_id FROM bnet_recovery WHERE digest=%s AND expires>%s",(payload["token"],int(time.time()))).fetchone()
-                if not row or (existing and existing[0]!=row[0]):abort(403)
-                uid=row[0]
-                revoke_verified(db,uid)
-                db.execute("DELETE FROM bnet_character_specs WHERE user_id=%s",(uid,))
-                db.execute("DELETE FROM bnet_access WHERE user_id=%s",(uid,))
-                db.execute("DELETE FROM bnet_identity WHERE user_id=%s",(uid,))
-                db.execute("INSERT INTO bnet_identity VALUES (%s,%s)",(subject,uid))
-                db.execute("DELETE FROM bnet_recovery WHERE user_id=%s",(uid,))
-                db.execute("DELETE FROM web_sessions WHERE user_id=%s",(uid,))
-                audit(db,uid,"bnet.recover")
             elif mode=="refresh":
                 user=session_record(db)
                 if not user or not existing or existing[0]!=user["id"] or auth.digest(session["sid"])!=payload["session"]:abort(403)
