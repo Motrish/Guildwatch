@@ -1,5 +1,5 @@
-from database import execute_many, begin_raid_write, raid_write_lock
-"""Battle.net browser identity, recovery and verified guild membership."""
+from database import execute_many, raid_write_lock
+"""Battle.net browser identity and verified guild membership."""
 import hashlib
 import json
 import time
@@ -34,15 +34,6 @@ def identity(token):
     if not isinstance(tag,str) or not 1<=len(tag)<=80 or any(ord(c)<32 or ord(c)==127 for c in tag):
         tag="Battle.net"
     return subject,tag
-
-def create_recovery_token(connect, username):
-    token=secrets.token_urlsafe(32)
-    with connect() as db:
-        begin_raid_write(db)
-        row=db.execute("SELECT id FROM users WHERE username=%s",(username,)).fetchone()
-        if not row:raise SystemExit("User not found")
-        db.execute("INSERT INTO bnet_recovery VALUES (%s,%s,%s) ON CONFLICT(user_id) DO UPDATE SET digest=excluded.digest,expires=excluded.expires",(row[0],digest(token),int(time.time())+900))
-    return token
 
 def new_user(db,subject,tag,admin=False):
     raid_write_lock(db)

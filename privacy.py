@@ -6,7 +6,7 @@ import time
 from flask import abort
 from security import audit
 
-# Explicit projections: no passwords, bearer tokens, token digests, recovery codes,
+# Explicit projections: no passwords, bearer tokens, token digests,
 # session credentials, configuration secrets or other accounts' records.
 EXPORT = {
     "memberships": ("members", "guild_id"),
@@ -113,10 +113,9 @@ def delete_account(db, user):
         abort(409, "Administrators and guild owners require an operator-managed transfer before deletion.")
     remove_event_references(db, uid)
     sessions = {r[0] for r in db.execute("SELECT digest FROM web_sessions WHERE user_id=%s", (uid,))}
-    recovery = {r[0] for r in db.execute("SELECT digest FROM bnet_recovery WHERE user_id=%s", (uid,))}
     for row in db.execute("SELECT binding,payload FROM bnet_auth_flow").fetchall():
         payload = json.loads(row["payload"])
-        if payload.get("session") in sessions or payload.get("token") in recovery:
+        if payload.get("session") in sessions:
             db.execute("DELETE FROM bnet_auth_flow WHERE binding=%s", (row["binding"],))
     link = db.execute("""SELECT l.discord_id,p.avatar FROM discord_account_links l
         LEFT JOIN discord_oauth_profiles p USING(discord_id) WHERE l.subject=%s""", (subject,)).fetchone()
@@ -133,7 +132,7 @@ def delete_account(db, user):
                   "bnet_character_specs", "bnet_character_classes", "bnet_characters",
                   "bnet_state", "bnet_main", "bnet_access", "guild_roles",
                   "dashboard_layout", "dashboard_calendar", "user_languages",
-                  "bnet_recovery", "web_sessions", "bnet_identity"):
+                  "web_sessions", "bnet_identity"):
         db.execute(f"DELETE FROM {table} WHERE user_id=%s", (uid,))
     for prefix in ("guild", "join", "personal", "discord-admin", "discord-oauth", "blizzard-config"):
         db.execute("DELETE FROM attempts WHERE bucket=%s", (f"{prefix}:{uid}",))
