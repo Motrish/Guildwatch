@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from env_compat import setting
 
 
-def application_backend():
+def application_dsn():
     dsn = setting("GUILDWATCH_DATABASE_URL")
     dsn_file = setting("GUILDWATCH_DATABASE_URL_FILE")
     if bool(dsn) == bool(dsn_file):
@@ -19,6 +19,11 @@ def application_backend():
             raise RuntimeError("Cannot read PostgreSQL connection secret") from None
     if not dsn or not dsn.strip():
         raise RuntimeError("PostgreSQL connection secret is empty")
+    return dsn
+
+
+def application_backend():
+    dsn = application_dsn()
     try:
         return PostgreSQLBackend(dsn, max_size=int(setting("GUILDWATCH_DB_POOL_SIZE", "4")))
     except (ValueError, psycopg.Error):

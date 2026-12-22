@@ -1,4 +1,5 @@
 import rank_permissions
+from raid_board_updates import notify as notify_board
 """Transactional shared signup service for web and Discord."""
 import datetime as dt
 import json
@@ -134,7 +135,8 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
     raid_write_lock(db)
     if status not in STATUSES and not (manager_actor is not None and status=="3") and not (preserve_status and status in ("1","3")):abort(400)
     obj,data,event=load_event(db,gid,eid,uid,revision,manager=manager_actor is not None)
-    if manager_actor is not None and not previous(db,gid,eid,uid):abort(404)
+    before=(previous(db,gid,eid,uid),signup_note(db,gid,eid,uid))
+    if manager_actor is not None and not before[0]:abort(404)
     identity=(gid,eid,uid)
     if status=="remove":
         db.execute("DELETE FROM event_signups WHERE guild_id=%s AND event_id=%s AND user_id=%s",identity)
@@ -191,12 +193,15 @@ def respond(db,gid,eid,uid,revision,key,role,status,limit=16*1024*1024,source="w
             db.execute("INSERT INTO raid_signup_notes VALUES (%s,%s,%s,%s) ON CONFLICT(guild_id,event_id,user_id) DO UPDATE SET note=excluded.note",(*identity,value))
         else:
             db.execute("DELETE FROM raid_signup_notes WHERE guild_id=%s AND event_id=%s AND user_id=%s",identity)
-    refresh_participants(db,obj,data,event,limit)
+    participants_changed=refresh_participants(db,obj,data,event,limit)
+    if participants_changed or before!=(previous(db,gid,eid,uid),signup_note(db,gid,eid,uid)):
+        notify_board(db,gid,eid)
     audit(db,manager_actor if manager_actor is not None else uid,"event.roster.adjust" if manager_actor is not None else "event.respond.discord" if source=="discord" else "event.respond",gid)
     return status
 
 def refresh_participants(db,obj,data,event,limit):
     gid,eid=obj["id"],event["id"]
+    old_participants=event.get("participants",[])
     db.execute("DELETE FROM raid_dialog_tickets WHERE guild_id=%s AND event_id=%s",(gid,eid))
     roster=roster_classes(db,gid)
     event["participants"]=[dict(r) for r in db.execute("""SELECT s.name,s.role,s.status,s.spec,COALESCE(k.class_token,'') AS account_class FROM event_signups s LEFT JOIN bnet_claims b ON b.guild_id=s.guild_id AND b.character_key=s.character_key AND b.user_id=s.user_id LEFT JOIN bnet_character_classes k ON k.user_id=b.user_id AND k.region=b.region AND k.character_id=b.character_id WHERE s.guild_id=%s AND s.event_id=%s ORDER BY s.name""",(gid,eid))]
@@ -212,6 +217,7 @@ def refresh_participants(db,obj,data,event,limit):
     data["exportedAt"]=int(time.time())
     update_snapshot(db,data["exportedAt"],json.dumps(data,ensure_ascii=False),obj["realm"],obj["name"])
     quota(db,gid,limit)
+    return old_participants!=event["participants"]
 
 def discord_context(db,server,channel,message,discord_id,expected_revision=None,allow_guest=False):
     named_rows(db)
@@ -315,6 +321,10 @@ def guest_respond(connect,server,channel,message,discord_id,status,revision=None
         if ticket is not None:consume_dialog(db,gid,eid,server,channel,message,discord_id,None,rev,ticket)
         obj,data,event=load_event(db,gid,eid,None,rev,guest=True)
         identity=(gid,server,discord_id)
+        def event_reply():
+            row=db.execute("SELECT * FROM discord_guest_signups WHERE guild_id=%s AND event_id=%s AND server_id=%s AND discord_id=%s",(gid,eid,server,discord_id)).fetchone()
+            return tuple(row) if row else None
+        before=event_reply()
         if status=="remove":
             db.execute("DELETE FROM discord_guest_signups WHERE guild_id=%s AND event_id=%s AND server_id=%s AND discord_id=%s",(gid,eid,server,discord_id))
         else:
@@ -340,7 +350,8 @@ def guest_respond(connect,server,channel,message,discord_id,status,revision=None
                 ON CONFLICT(guild_id,server_id,discord_id) DO UPDATE SET character_key=excluded.character_key,name=excluded.name,class_token=excluded.class_token,spec=excluded.spec,display_name=excluded.display_name,updated=excluded.updated""",(*identity,key,name,token,spec,display,int(time.time())))
             db.execute("""INSERT INTO discord_guest_signups VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                 ON CONFLICT(guild_id,event_id,server_id,discord_id) DO UPDATE SET character_key=excluded.character_key,name=excluded.name,class_token=excluded.class_token,spec=excluded.spec,role=excluded.role,status=excluded.status,display_name=excluded.display_name""",(gid,eid,server,discord_id,key,name,token,spec,role,int(status),display))
-        refresh_participants(db,obj,data,event,limit)
+        participants_changed=refresh_participants(db,obj,data,event,limit)
+        if participants_changed or before!=event_reply():notify_board(db,gid,eid)
         audit(db,None,"event.respond.discord.guest",gid)
         return status
 
@@ -400,5 +411,7 @@ def guest_cleanup(db,discord_id,server=None,uid=None,limit=16*1024*1024):
     db.execute("DELETE FROM discord_raid_guests WHERE "+condition,args)
     for obj,data,ids in affected.values():
         for event in data["events"]:
-            if event["id"] in ids and event.get("source")=="web":refresh_participants(db,obj,data,event,limit)
+            if event["id"] in ids and event.get("source")=="web":
+                refresh_participants(db,obj,data,event,limit)
+                notify_board(db,obj["id"],event["id"])
     return dict(adopted=adopted,withdrawn=withdrawn)
