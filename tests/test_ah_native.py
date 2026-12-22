@@ -142,7 +142,7 @@ class NativePostgresTests(unittest.TestCase):
 
     def test_shared_blizzard_budget_and_runtime_gate(self):
         from auctionhouse.scheduler import reserve_blizzard,runtime
-        from auctionhouse.settings import save,preflight,Conflict,NAME,RECEIPT,DEFAULT
+        from auctionhouse.settings import save,preflight,Conflict,NAME,RECEIPT,DEFAULT,receipt,_digest
         import json
         from unittest.mock import patch
         with self.backend.connect() as db:
@@ -161,6 +161,18 @@ class NativePostgresTests(unittest.TestCase):
             with self.backend.connect() as db:
                 # A legacy enabled flag cannot start the worker after a future unlock.
                 db.execute("INSERT INTO portal_config VALUES (%s,%s)",(NAME,json.dumps(dict(DEFAULT,revision=1,enabled=True))))
+            self.assertIsNone(runtime(self.backend.connect))
+            with self.backend.connect() as db:
+                from auctionhouse.settings import activation_context
+                context,blocker=activation_context(db)
+                self.assertIsNone(blocker)
+                legacy=dict(DEFAULT,revision=1,enabled=True)
+                db.execute("INSERT INTO portal_config VALUES (%s,%s)",(RECEIPT,_digest({"version":1,"value":legacy,"context":context})))
+            self.assertIsNone(runtime(self.backend.connect))
+            with self.backend.connect() as db:
+                value=dict(legacy,news_enabled=True)
+                db.execute("UPDATE portal_config SET value=%s WHERE name=%s",(json.dumps(value),NAME))
+                db.execute("UPDATE portal_config SET value=%s WHERE name=%s",(receipt(value,context),RECEIPT))
             self.assertIsNone(runtime(self.backend.connect))
             with self.backend.connect() as db:
                 save(db,dict(form,revision="1",enabled="0"))
@@ -202,6 +214,8 @@ class NativePostgresTests(unittest.TestCase):
             self.assertEqual(cfg.settings.market,"eu:2:111")
             self.assertEqual(cfg.settings.blizzard_id,"fixture-id")
             self.assertEqual(cfg.settings.blizzard_secret,"fixture-value")
+            self.assertFalse(cfg.settings.ai_enabled)
+            self.assertFalse(cfg.settings.news_enabled)
             with self.backend.connect() as db:
                 db.execute("INSERT INTO disabled_modules VALUES ('g','auctionhouse')")
             self.assertIsNone(runtime(self.backend.connect))

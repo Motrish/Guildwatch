@@ -195,8 +195,8 @@
 <form method="get" class="search"><input name="q" value="{{q}}" placeholder="{{ "Gilden suchen…"|ui }}" aria-label="{{ "Gilden suchen"|ui }}"><button>{{action_icon('search')}}<span class="action-label">{{ "Suchen"|ui }}</span></button></form><div class="section-title"><h2>{{ "Öffentliche Gilden"|ui }}</h2><span class="muted">{{guilds|length}} {{ "Gilden"|ui }}</span></div>
 <div class="guild-grid">{% for g in guilds %}{{guild_card(g)}}{% else %}<div class="empty">{{"Noch keine öffentlichen Gilden. Private Gilden findest du über deinen persönlichen Zugang."|ui}}</div>{% endfor %}</div>
 
-{% elif view in ('login','register','setup','recover') %}
-<section class="form-card narrow{% if view=='setup' %} gw-setup-form{% endif %}"><p class="eyebrow">GUILDWATCH ACCOUNT</p><h1>{{{'login':'Willkommen zurück','register':'Willkommen zurück','setup':'Ersteinrichtung','recover':'Konto wiederherstellen'}[view]|ui}}</h1>
+{% elif view in ('login','register','setup') %}
+<section class="form-card narrow{% if view=='setup' %} gw-setup-form{% endif %}"><p class="eyebrow">GUILDWATCH ACCOUNT</p><h1>{{{'login':'Willkommen zurück','register':'Willkommen zurück','setup':'Ersteinrichtung'}[view]|ui}}</h1>
 <p class="muted">{{"Melde dich direkt bei Battle.net an. Guildwatch erhält kein Blizzard-Passwort."|ui}}</p>
 {% if view=='setup' %}
 <section class="panel stack" aria-label="{{'Einrichtung vorbereiten'|ui}}">
@@ -213,7 +213,6 @@
 {% if not bnet_ready and view!='setup' %}<p class="notice">{{"Blizzard-API noch nicht eingerichtet. Wende dich an den Serverbetreiber."|ui}}</p>{% endif %}
 <form method="post" class="stack"{% if view=='setup' %} id="setup-form" action="{{url_for('portal.setup')}}"{% endif %}>{{hidden_csrf()}}
 {% if view=='setup' %}{% if not existing %}<h2>{{ "Deine Gilde"|ui }}</h2><label>{{ "Gildenname (exakt wie im Spiel)"|ui }}<input name="name" required maxlength="200"></label><div class="identity-fields"><label>Region<select name="region" required><option value="">{{ "Auswählen"|ui }}</option>{% for region in ['EU','US','KR','TW','CN'] %}<option>{{region}}</option>{% endfor %}</select></label><label>{{ "Regelwerk"|ui }}<select name="ruleset" required><option value="">{{ "Auswählen"|ui }}</option>{% for rule in ['PvE','PvP','RP-PvE','RP-PvP','Hardcore'] %}<option>{{rule}}</option>{% endfor %}</select></label><label>{{ "Fraktion"|ui }}<select name="faction" required><option value="">{{ "Auswählen"|ui }}</option><option value="Alliance">{{ "Allianz"|ui }}</option><option value="Horde">Horde</option></select></label></div><label>{{"Blizzard-Gildenslug (aus dem Arsenal)"|ui}}<input name="guild_slug" maxlength="150" placeholder="allies-im-wunderland"></label><p class="muted">{{"Die Gilde startet privat. Ein Slug aktiviert den Mitgliederabgleich."|ui}}</p>{{appearance()}}{% endif %}<h2>{{ "Blizzard-API"|ui }}</h2>{{blizzard_fields()}}<label>{{ "Einmaliger Setup-Code"|ui }}<input name="token" required type="password" autocomplete="off"></label>
-{% elif view=='recover' %}<label>{{"Einmaliger Wiederherstellungscode vom Serverbetreiber"|ui}}<input name="token" required type="password" autocomplete="off"></label>
 {% elif not site %}<label>{{ "WoW-Region"|ui }}<select name="region"><option value="eu">{{ "Europa"|ui }}</option><option value="us">{{ "Amerika"|ui }}</option></select></label>{% endif %}
 {% if view=='setup' %}
 {% if not setup_https or not setup_code_ready %}<div id="setup-blocked" class="notice" role="alert">
@@ -225,7 +224,7 @@
 <script src="{{url_for('static',filename='setup-submit.js',v=asset_version('setup-submit.js'))}}" defer></script>
 {% endif %}
 <button {% if view=='setup' %}type="submit" {% if not setup_https or not setup_code_ready %}aria-describedby="setup-blocked" disabled{% endif %}{% elif not bnet_ready %}disabled{% endif %}>{{action_icon('login')}}<span class="action-label">{{ "Mit Battle.net anmelden"|ui }}</span></button></form>
-{% if view=='login' %}<p><a href="{{url_for('portal.recover')}}">{{"Bestehendes Konto übernehmen / wiederherstellen"|ui}}</a></p>{% endif %}</section>
+</section>
 {% elif view=='error' %}
 <section class="form-card narrow error-page"><p class="eyebrow">GUILDWATCH · {{error_code}}</p><h1>{{ (error_title)|ui }}</h1><p class="muted">{{ (error_detail)|ui }}</p><div class="actions"><a class="btn" href="{{url_for('portal.setup') if request.endpoint=='portal.setup' else url_for('portal.home')}}">{{action_icon('home')}}<span class="action-label">{{ ("Zurück zur Einrichtung" if request.endpoint=='portal.setup' else "Zur Startseite")|ui }}</span></a></div></section>
 {% elif view=='wishlist' %}
