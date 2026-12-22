@@ -30,7 +30,7 @@ and Compose runtime settings. Automated tests are necessary, not proof of all pa
 
 | Area | Observed protections / limits |
 |---|---|
-| Identity and HTTP | Battle.net-only server-side session records, subject binding, expiry, CSRF, secure cookies, CSP, HSTS on HTTPS, host/proxy deployment configuration. Live OAuth, trusted proxy and recovery still require #33/#34/#35/#37. |
+| Identity and HTTP | Battle.net-only server-side session records, subject binding, expiry, CSRF, secure cookies, CSP, HSTS on HTTPS, host/proxy deployment configuration. Live OAuth and trusted proxy still require #33/#34/#35/#37. Account recovery was subsequently removed from scope. |
 | Access | Central role/rank resolver, transaction-bound writes, fresh roster proofs, private signups, ICS revocation and public projection. Both unconditional rank mutation 409 gates remain. Real role revocation/Discord delivery and #179 rehearsal remain. |
 | External data | Fixed Blizzard TLS destinations, capped JSON, no redirects in Blizzard, AH, WCL, image proxy; this PR closes the remaining inspected Discord and public catalog/asset redirect paths. Actual provider availability and semantic correctness remain separate. |
 | PostgreSQL / privacy | Native PostgreSQL, parameterized values and fixed internal SQL identifiers, transaction-based deletion/export and migrations, restricted DB network. Test-account deletion/export, retention policy and target host privilege configuration remain #105/#107. |

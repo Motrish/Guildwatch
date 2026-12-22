@@ -209,7 +209,9 @@ class PortalTest(unittest.TestCase):
         html=self.c.get("/dashboard").text
         self.assertNotIn('data-dashboard-widget="shortcuts"',html)
         self.assertNotIn('data-widget-id="shortcuts"',html)
-        self.assertNotIn('class="profile-languages"',html)
+        self.assertIn('class="profile-languages"',html)
+        self.assertIn('name="field" value="ui_language"',html)
+        self.assertIn('name="field" value="wow_language"',html)
         self.assertNotIn('class="navlinks desktop-nav"',html)
         self.assertEqual(self.c.post("/settings/account/language",data={}).status_code,400)
         self.assertEqual(self.c.post("/settings/roles/2",data={}).status_code,400)
@@ -243,6 +245,12 @@ class PortalTest(unittest.TestCase):
         self.assertIn("guildwatch-icon.svg",html)
         self.assertEqual(self.c.post("/admin",data={**data,"use_accent":"0"}).status_code,302)
         self.assertIn("--gold:"+PALETTES["light"]["gold"],app.test_client().get("/").text)
+        self.assertEqual(self.c.post("/admin",data={**data,"theme":"parchment"}).status_code,302)
+        html=app.test_client().get("/").text
+        self.assertIn('data-theme="parchment"',html)
+        self.assertIn("--gold:#111111",html)
+        self.assertEqual(self.c.post("/admin",data={**data,"theme":"parchment","use_accent":"0"}).status_code,302)
+        self.assertIn("--gold:"+PALETTES["parchment"]["gold"],app.test_client().get("/").text)
 
     def test_public_landing_opt_in_and_xss(self):
         with connect() as db:
@@ -714,6 +722,14 @@ class PortalTest(unittest.TestCase):
         self.assertIn('lang="en" data-wow-language="de"',page)
         self.assertIn("My account",page)
         self.assertIn('id="profile-menu"',page)
+        popup=page.split('class="profile-languages"',1)[1].split('</details>',1)[0]
+        self.assertIn('name="field" value="ui_language"',popup)
+        self.assertIn('name="field" value="wow_language"',popup)
+        self.assertIn('name="csrf" value="'+csrf+'"',popup)
+        self.assertIn('name="return_to" value="/account?"',popup)
+        guest=app.test_client()
+        self.assertNotIn('id="profile-menu"',guest.get("/?lang=en").text)
+        self.assertIn('lang="en" data-wow-language="de"',guest.get("/?lang=en").text)
         result=self.c.post(url,data={"csrf":csrf,"field":"wow_language","value":"en","return_to":"//evil.example/"})
         self.assertEqual(result.location,"/settings/account")
         for target in ("/%2fevil.example", "/%5cevil.example", "/%0aevil", "/%7f", "/%6cogout", "/%ff"):
@@ -1058,7 +1074,6 @@ class PortalTest(unittest.TestCase):
             db.execute("INSERT INTO personal_feeds VALUES (%s,'g1',2,'Memberchar',1)",(sha256(personal_token.encode()).hexdigest(),))
             db.execute("INSERT INTO account_calendars VALUES (%s,2,'all',1)",(sha256(calendar_token.encode()).hexdigest(),))
             db.execute("INSERT INTO user_languages VALUES (2,'en','de')")
-            db.execute("INSERT INTO bnet_recovery VALUES (2,'fixture-recovery-secret',%s)",(int(time.time())+600,))
             db.execute("INSERT INTO security_audit(stamp,actor,action,guild_id) VALUES (%s,2,'fixture.action','g1')",(int(time.time()),))
         sid=fixture_session("privacy-member")
         other_sid=fixture_session("privacy-member")
@@ -1087,7 +1102,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("foreign-private-note",export.text)
         self.assertEqual(export.json["discord"][0]["discord_id"],did)
         self.assertEqual(export.json["created_events"][0]["id"],"web-privacy")
-        for secret in ("other-private-user","Otherchar","excluded-credential","other-secret","fixture-recovery-secret",
+        for secret in ("other-private-user","Otherchar","excluded-credential","other-secret",
                        personal_token,calendar_token,sha256(personal_token.encode()).hexdigest(),sid,other_sid):
             self.assertNotIn(secret,export.text)
         self.assertEqual(post("/account/privacy/delete",confirm="wrong").status_code,400)
@@ -1113,7 +1128,7 @@ class PortalTest(unittest.TestCase):
             self.assertIsNone(db.execute("SELECT 1 FROM users WHERE id=2").fetchone())
             self.assertIsNotNone(db.execute("SELECT 1 FROM users WHERE id=3").fetchone())
             self.assertEqual(db.execute("SELECT note FROM raid_signup_notes WHERE user_id=3").fetchone()[0],"foreign-private-note")
-            for table in ("raid_signup_notes","event_signups","character_claims","personal_feeds","account_calendars","user_languages","web_sessions","bnet_recovery"):
+            for table in ("raid_signup_notes","event_signups","character_claims","personal_feeds","account_calendars","user_languages","web_sessions"):
                 self.assertIsNone(db.execute("SELECT 1 FROM "+table+" WHERE user_id=2").fetchone(),table)
             for table in ("discord_account_links","discord_oauth_profiles","discord_oauth_flows","bnet_auth_flow"):
                 self.assertEqual(db.execute("SELECT count(*) FROM "+table).fetchone()[0],0,table)
@@ -2044,101 +2059,36 @@ class SecurityRegressionTests(PortalTest):
         self.oauth(self.c,subject="unknown",expected=403)
         self.oauth(app.test_client(),subject="fixture-leader",profile_error=True)
 
-    def test_oauth_recovery_preserves_roles_and_rejects_reuse(self):
-        from bnet_auth import create_recovery_token
-        self.login()
-        token=create_recovery_token(connect,"leader")
+    def test_account_recovery_route_and_login_link_removed(self):
         client=app.test_client()
-        self.oauth(client,path="/recover",subject="recovered",data=dict(token=token))
+        page=client.get("/login",base_url=ORIGIN)
+        self.assertEqual(page.status_code,200)
+        self.assertNotIn('href="/recover"',page.text)
+        self.assertNotIn("portal.recover",app.view_functions)
+        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+        self.assertEqual(client.get("/recover",base_url=ORIGIN).status_code,404)
+        self.assertEqual(client.post("/recover",data=dict(csrf=csrf,token="retired"),base_url=ORIGIN).status_code,404)
+
+    def test_retired_recovery_callback_rejected_before_provider_exchange(self):
+        client=app.test_client()
+        self.login()
+        with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=ORIGIN),patch("bnet_auth.exchange") as exchange:
+            page=client.get("/login",base_url=ORIGIN)
+            csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+            start=client.post("/login",data=dict(csrf=csrf),base_url=ORIGIN)
+            self.assertEqual(start.status_code,200)
+            target=unescape(re.search(r'id="bnet-continue" href="([^"]+)"',start.text).group(1))
+            state=parse_qs(urlsplit(target).query)["state"][0]
+            with connect() as db:
+                db.execute("UPDATE bnet_auth_flow SET payload=jsonb_set(payload::jsonb,'{mode}',to_jsonb('recover'::text))::text")
+            callback="/account/battlenet/callback?"+urlencode(dict(state=state,code="fixture-code"))
+            self.assertEqual(client.get(callback,base_url=ORIGIN).status_code,403)
+            self.assertEqual(client.get(callback,base_url=ORIGIN).status_code,403)
+            exchange.assert_not_called()
         with connect() as db:
-            self.assertEqual(db.execute("SELECT user_id FROM bnet_identity WHERE subject='recovered'").fetchone()[0],1)
+            self.assertEqual(db.execute("SELECT subject FROM bnet_identity WHERE user_id=1").fetchone()[0],"fixture-leader")
             self.assertEqual(db.execute("SELECT admin FROM users WHERE id=1").fetchone()[0],1)
-            self.assertEqual(db.execute("SELECT count(*) FROM bnet_recovery").fetchone()[0],0)
-        self.assertEqual(self.c.get("/dashboard").status_code,403)
-        self.assert_recovery_denied(token)
-
-    def assert_recovery_denied(self, token):
-        client=app.test_client()
-        page=client.get("/recover",base_url=ORIGIN)
-        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
-        self.assertEqual(client.post("/recover",data=dict(csrf=csrf,token=token),base_url=ORIGIN).status_code,403)
-
-    def test_recovery_preserves_explicit_guild_role(self):
-        from bnet_auth import create_recovery_token
-        with connect() as db:
-            db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
-            db.execute("INSERT INTO users(id,username,password,admin) VALUES (2,'helper','unused',0)")
-            key=db.execute("INSERT INTO guild_keys(guild_id,digest,kind,label,created) VALUES ('g1','recovery-member-key','viewer','helper',0) RETURNING id").fetchone()[0]
-            db.execute("INSERT INTO members VALUES ('g1',2,%s)",(key,))
-        self.login()
-        page=self.c.get("/settings/roles")
-        csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
-        self.assertEqual(self.c.post("/settings/roles/2",data=dict(csrf=csrf,role="raid_leader",previous="member")).status_code,302)
-        token=create_recovery_token(connect,"helper")
-        self.oauth(app.test_client(),path="/recover",subject="recovered-helper",data=dict(token=token),profile_error=True)
-        with connect() as db:
-            self.assertEqual(db.execute("SELECT role FROM guild_roles WHERE guild_id='g1' AND user_id=2").fetchone()[0],"raid_leader")
-            self.assertEqual(db.execute("SELECT admin FROM users WHERE id=2").fetchone()[0],0)
-            self.assertEqual(db.execute("SELECT user_id FROM bnet_identity WHERE subject='recovered-helper'").fetchone()[0],2)
-
-    def test_recovery_expired_token(self):
-        from bnet_auth import create_recovery_token
-        token=create_recovery_token(connect,"leader")
-        with connect() as db:
-            db.execute("UPDATE bnet_recovery SET expires=%s",(int(time.time())-1,))
-        self.assert_recovery_denied(token)
-
-    def test_recovery_rejects_existing_foreign_identity(self):
-        from bnet_auth import create_recovery_token
-        self.login()
-        with connect() as db:
-            db.execute("INSERT INTO users(id,username,password,admin) VALUES (2,'other','unused',0)")
-            db.execute("INSERT INTO bnet_identity VALUES ('foreign',2)")
-        token=create_recovery_token(connect,"leader")
-        self.oauth(app.test_client(),path="/recover",subject="foreign",data=dict(token=token),expected=403)
-        with connect() as db:
-            self.assertEqual(db.execute("SELECT user_id FROM bnet_identity WHERE subject='foreign'").fetchone()[0],2)
-            self.assertEqual(db.execute("SELECT user_id FROM bnet_identity WHERE subject='fixture-leader'").fetchone()[0],1)
-            self.assertEqual(db.execute("SELECT count(*) FROM bnet_recovery").fetchone()[0],1)
         self.assertEqual(self.c.get("/dashboard").status_code,200)
-
-    def test_recovery_parallel_callbacks_and_access_revocation(self):
-        from bnet_auth import create_recovery_token
-        from concurrent.futures import ThreadPoolExecutor
-        from threading import Barrier
-        self.login()
-        with connect() as db:
-            db.execute("INSERT INTO bnet_access VALUES ('g1',1,%s,1)",(int(time.time())+3600,))
-            db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',100)")
-        token=create_recovery_token(connect,"leader")
-        clients=[app.test_client(),app.test_client()]
-        callbacks=[]
-        barrier=Barrier(2,timeout=20)
-        def identity(access):
-            barrier.wait()
-            return ("recovered-"+access,"Fixture#1234")
-        with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=ORIGIN),patch("bnet_auth.exchange",side_effect=lambda code,*args:code),patch("bnet_auth.identity",side_effect=identity),patch("bnet_auth.account_characters",side_effect=OSError()),patch("bnet_portal.credentials",return_value="app-token"):
-            for i,client in enumerate(clients):
-                page=client.get("/recover",base_url=ORIGIN)
-                csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
-                start=client.post("/recover",data=dict(csrf=csrf,token=token),base_url=ORIGIN)
-                self.assertEqual(start.status_code,200)
-                target=unescape(re.search(r'id="bnet-continue" href="([^"]+)"',start.text).group(1))
-                state=parse_qs(urlsplit(target).query)["state"][0]
-                callbacks.append("/account/battlenet/callback?"+urlencode(dict(state=state,code=str(i))))
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                results=list(pool.map(lambda i:clients[i].get(callbacks[i],base_url=ORIGIN).status_code,range(2)))
-        self.assertEqual(sorted(results),[302,403])
-        winner=results.index(302)
-        with connect() as db:
-            self.assertEqual(db.execute("SELECT subject FROM bnet_identity WHERE user_id=1").fetchone()[0],"recovered-"+str(winner))
-            self.assertEqual(db.execute("SELECT count(*) FROM bnet_recovery").fetchone()[0],0)
-            self.assertEqual(db.execute("SELECT count(*) FROM bnet_access WHERE user_id=1").fetchone()[0],0)
-            self.assertEqual(db.execute("SELECT count(*) FROM bnet_claims WHERE user_id=1").fetchone()[0],0)
-            self.assertEqual(db.execute("SELECT count(*) FROM guilds WHERE owner=1").fetchone()[0],2)
-            self.assertEqual(db.execute("SELECT admin FROM users WHERE id=1").fetchone()[0],1)
-        self.assertEqual(self.c.get("/dashboard").status_code,403)
-        self.assert_recovery_denied(token)
 
     def test_oauth_guild_only_and_rank_mapping(self):
         import json

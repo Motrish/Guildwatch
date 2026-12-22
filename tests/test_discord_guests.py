@@ -42,6 +42,25 @@ class DiscordGuestTests(unittest.TestCase):
         self.assertEqual(self.c.post("/guild/g1/events/respond",data=self.args).status_code,302)
         self.assertEqual(self.guest(self.actor,"6"),"5")
         with connect() as db:self.assertEqual(db.execute("SELECT status FROM event_signups").fetchone()[0],6)
+    def test_guest_board_notification_only_after_change(self):
+        from raid_board_updates import connection,decode
+        with connection() as listener:
+            listener.execute("LISTEN guildwatch_raid_board_v1")
+            def notices():
+                return [decode(n.payload) for n in listener.notifies(timeout=0.25,stop_after=10)]
+            expected=[("g1",self.eid)]
+            self.assertEqual(self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration"),"6")
+            self.assertEqual(notices(),expected)
+            self.assertEqual(self.guest(self.actor,"6"),"6")
+            self.assertEqual(notices(),[])
+            with self.assertRaises(HTTPException):
+                self.guest(self.other,"6",name="Guestfixture",spec="shaman_restoration")
+            self.assertEqual(notices(),[])
+            self.assertEqual(self.guest(self.actor,"remove"),"remove")
+            self.assertEqual(notices(),expected)
+            self.assertEqual(self.guest(self.actor,"remove"),"remove")
+            self.assertEqual(notices(),[])
+
     def test_disabled_and_linked_fail_closed(self):
         with connect() as db:db.execute("INSERT INTO disabled_modules VALUES ('g1','discord')")
         with self.assertRaises(HTTPException):self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration")
@@ -230,3 +249,4 @@ class DiscordGuestTests(unittest.TestCase):
         self.assertEqual(unlink_discord(connect,self.server,self.actor),"unlinked")
         with self.assertRaises(HTTPException):
             self.guest(self.actor,"6",name="Guestfixture",spec="shaman_restoration",ticket=ticket)
+
