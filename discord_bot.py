@@ -13,6 +13,8 @@ from app import connect, STATUS, app
 from database import begin_consistent_read, begin_raid_write, execute_many, named_rows, snapshot_record
 from werkzeug.exceptions import HTTPException
 import raid_signup
+import raid_board_updates
+from threading import Event
 from localization import ui as translate_ui
 from discord_support import recipe_question, rank_recipes, stable_key, unlink_discord, link_guild
 from discord_support import recipe_actor_allowed
@@ -516,6 +518,11 @@ class GuildsyncBot(discord.Client):
         self.spec_icons={}
         self.role_icons={}
         self.board_verified={}
+        self.board_lock=asyncio.Lock()
+        self.board_wakeups=raid_board_updates.Wakeups()
+        self.board_listener_stop=Event()
+        self.board_listener_task=None
+        self.board_update_task=None
         self.lookup_lock=asyncio.Lock()
         self.lookup_pending=0
         self.guild_lookup_budget={}
@@ -612,6 +619,11 @@ class GuildsyncBot(discord.Client):
         try:await self.tree.sync()
         except discord.HTTPException as exc:log.warning("Could not register slash command (HTTP %s)",exc.status)
         self.sync_loop.start()
+        loop=asyncio.get_running_loop()
+        self.board_listener_task=asyncio.create_task(asyncio.to_thread(
+            raid_board_updates.listen,raid_board_updates.connection,self.board_listener_stop,
+            lambda key:loop.call_soon_threadsafe(self.board_wakeups.add,key)))
+        self.board_update_task=asyncio.create_task(self.run_board_updates())
         self.class_icon_loop.start()
         self.nickname_sync_loop.start()
         self.rank_sync_loop.start()
@@ -710,19 +722,21 @@ class GuildsyncBot(discord.Client):
         except discord.HTTPException:return False
         write("DELETE FROM discord_raid_posts WHERE guild_id=%s AND event_id=%s AND message_id=%s",(p["guild_id"],p["event_id"],p["message_id"]))
         return True
-    async def sync_board(self,c,upcoming):
+    async def sync_board(self,c,upcoming,event_ids=None):
         gid=c["guild_id"]
         channel=await self.channel(c,"raid_channel") if active(c) else None
         selected=upcoming[:25] if channel else []
         ids={e["id"] for e in selected}
         for p in rows("SELECT * FROM discord_raid_posts WHERE guild_id=%s",(gid,)):
+            if event_ids is not None and p["event_id"] not in event_ids:continue
             if not channel or p["channel_id"]!=str(channel.id) or p["server_id"]!=c["server_id"] or p["event_id"] not in ids:
                 await self.remove_post(p)
         if not channel:return
-        verify=time.monotonic()-self.board_verified.get(gid,-600)>=600
+        verify=event_ids is None and time.monotonic()-self.board_verified.get(gid,-600)>=600
         role_map={}
         class_map=class_map_for(one,c) if c["participant_names"] else {}
         for e in selected:
+            if event_ids is not None and e["id"] not in event_ids:continue
             latest=current_config(gid)
             if not active(latest) or not publication_allowed(latest,"events_read") or any(latest[k]!=c[k] for k in ("server_id","raid_channel","participant_names")):return
             if one("SELECT 1 FROM hidden_events WHERE guild_id=%s AND event_id=%s",(gid,e["id"])):continue
@@ -829,7 +843,34 @@ class GuildsyncBot(discord.Client):
             if not publication_target(c,"events_read","raid_channel",e["id"]):return
             await channel.send(embed=embed,allowed_mentions=MENTIONS)
             write("INSERT INTO discord_seen VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",(gid,"reminder",channel_id,key))
-    @tasks.loop(seconds=30)
+    async def run_board_updates(self):
+        await self.wait_until_ready()
+        while not self.is_closed():
+            batch=await self.board_wakeups.batch()
+            await self.wait_until_ready()
+            async with self.board_lock:
+                for gid,event_ids in batch.items():
+                    try:
+                        c=current_config(gid)
+                        if not active(c):continue
+                        # Full current visibility/order, targeted write for changed events only.
+                        # Permission and channel checks inside sync_board remain authoritative.
+                        await self.sync_board(c,events(c),event_ids=event_ids)
+                    except Exception as exc:
+                        # The 60s fallback retries; no busy loop or duplicate concurrent sends.
+                        log.warning("Triggered Discord raid view failed (%s)",type(exc).__name__)
+
+    async def close(self):
+        self.sync_loop.cancel()
+        self.board_listener_stop.set()
+        if self.board_update_task:
+            self.board_update_task.cancel()
+            await asyncio.gather(self.board_update_task,return_exceptions=True)
+        if self.board_listener_task:
+            await asyncio.gather(self.board_listener_task,return_exceptions=True)
+        await super().close()
+
+    @tasks.loop(seconds=raid_board_updates.FALLBACK_SECONDS)
     async def sync_loop(self):
         from diagnostics import report
         report(connect,"discord_gateway","ok" if self.is_ready() else "disconnected")
@@ -840,7 +881,13 @@ class GuildsyncBot(discord.Client):
                 log.warning("Could not read Discord calendar (%s)",type(exc).__name__)
                 continue
             try:
-                await self.sync_board(c,upcoming)
+                async with self.board_lock:
+                    # Re-read after acquiring the lock: a triggered writer may have
+                    # reconciled newer data while this fallback was waiting.
+                    latest=current_config(c["guild_id"])
+                    if latest:
+                        current_events=events(latest) if active(latest) else []
+                        await self.sync_board(latest,current_events)
                 report(connect,"discord_board","ok" if active(c) else "skipped",c["guild_id"])
             except Exception as exc:
                 report(connect,"discord_board","error",c["guild_id"])
