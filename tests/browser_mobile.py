@@ -775,7 +775,7 @@ try:
             db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,10000,12000,15000,1)",(snapshot,))
             db.execute("INSERT INTO ah_news(source_key,revision,topic,title,url,published_at,observed_at,body) VALUES ('forum:1','r','forum:1','Browser Bluepost','https://us.forums.blizzard.com/en/wow/t/1/1',%s,%s,'body')",(now,now))
         assert page.goto(origin+"/ah").status==404
-        with ah_patch.object(ah_settings,"RUNTIME_READY",True):
+        with ah_patch.object(ah_settings,"RUNTIME_READY",True), ah_patch.object(ah_settings,"OPTIONAL_RUNTIME_READY",True):
             assert page.goto(origin+"/ah").status==404
             with connect() as db:
                 ah_context,blocker=ah_settings.activation_context(db)
