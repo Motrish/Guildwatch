@@ -51,6 +51,31 @@ class WarcraftLogsTest(unittest.TestCase):
             with self.assertRaisesRegex(WarcraftLogsError,"rate_limit"): client.verify_forever(self.code)
             self.assertEqual(post.call_count,4)
 
+    def test_malformed_quota_numbers_fail_with_fixed_error(self):
+        for field, value in (
+            ("limitPerHour", 10 ** 400),
+            ("limitPerHour", True),
+            ("limitPerHour", 0),
+            ("pointsSpentThisHour", 10 ** 400),
+            ("pointsSpentThisHour", float("inf")),
+            ("pointsSpentThisHour", float("nan")),
+            ("pointsSpentThisHour", -1),
+            ("pointsSpentThisHour", True),
+            ("pointsResetIn", 3601),
+        ):
+            with self.subTest(field=field, value=value):
+                quota = dict(self.quota, **{field: value})
+                payload = dict(data=dict(rateLimitData=quota, reportData=dict(report=self.report)))
+                with patch("warcraft_logs.post_json", side_effect=[self.token, payload]) as post:
+                    with self.assertRaisesRegex(WarcraftLogsError, "^quota$"):
+                        Client(self.cfg).verify_forever(self.code)
+                    self.assertEqual(post.call_count, 2)
+
+    def test_fractional_quota_points_are_valid(self):
+        self.quota["pointsSpentThisHour"] = 1.25
+        with patch("warcraft_logs.post_json", side_effect=[self.token, self.payload()]):
+            self.assertTrue(Client(self.cfg).verify_forever(self.code))
+
     def test_http_rate_limit(self):
         with patch("warcraft_logs.post_json",side_effect=[self.token,WarcraftLogsError("rate_limit")]) as post:
             client=Client(self.cfg)
