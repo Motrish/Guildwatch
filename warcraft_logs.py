@@ -1,7 +1,6 @@
 """Optional, public-only Warcraft Logs v2 client and control-center configuration."""
 import base64
 import json
-import math
 import re
 import time
 from urllib.error import HTTPError, URLError
@@ -20,6 +19,8 @@ FOREVER_PROBE_ZONE = 3001
 QUOTA_FIELDS = "rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn }"
 PROBE = "query ForeverProbe($code: String!) { " + QUOTA_FIELDS + " reportData { report(code: $code, allowUnlisted: false) { code visibility zone { id name } } } }"
 MAX_RESPONSE = 2 * 1024 * 1024
+# Keep untrusted JSON quota numbers within an interoperable, bounded range.
+MAX_QUOTA_POINTS = (1 << 53) - 1
 
 
 class WarcraftLogsError(Exception):
@@ -126,8 +127,9 @@ class Client:
         if not isinstance(quota, dict):
             raise WarcraftLogsError("quota")
         limit, used, reset = (quota.get(k) for k in ("limitPerHour", "pointsSpentThisHour", "pointsResetIn"))
-        if (type(limit) is not int or limit <= 0 or type(reset) is not int or not 0 <= reset <= 3600
-                or type(used) not in (int, float) or not math.isfinite(used) or used < 0):
+        if (type(limit) is not int or not 0 < limit <= MAX_QUOTA_POINTS
+                or type(reset) is not int or not 0 <= reset <= 3600
+                or type(used) not in (int, float) or not 0 <= used <= MAX_QUOTA_POINTS):
             raise WarcraftLogsError("quota")
         if used >= limit * .9:
             self.blocked_until = time.monotonic() + max(1, reset)
