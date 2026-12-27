@@ -128,7 +128,7 @@ def compact_history(c, s, shot, item_ids):
         percentile_disc(0.5) WITHIN GROUP (ORDER BY p.market) AS market
         FROM ah_prices p JOIN ah_snapshots h ON h.id=p.snapshot_id
         WHERE h.market=%s AND p.item_id=ANY(%s) AND p.market IS NOT NULL
-          AND h.observed_at>%s - interval '7 days' AND h.observed_at<=%s
+          AND h.observed_at>%s - interval '168 hours' AND h.observed_at<=%s
           AND h.source_at BETWEEN h.observed_at-interval '2 hours' AND h.observed_at+interval '5 minutes'
         GROUP BY p.item_id,bucket""", (at,s.market,list(item_ids),at,at)).fetchall()
     result = {}

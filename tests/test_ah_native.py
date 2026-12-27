@@ -132,6 +132,23 @@ class NativePostgresTests(unittest.TestCase):
             regular=views.overview(db,self.s,{"ah_prices"})
             self.assertNotIn("compact_trend",regular["lookup"][13444])
 
+    def test_compact_history_is_168_hours_across_dst(self):
+        from datetime import datetime, timezone
+        from auctionhouse.db import compact_history
+        catalog=load_catalog()
+        # Europe/Berlin falls back within this seven-day window. An earlier
+        # calendar-week cutoff would admit a bucket outside 0..6.
+        current=datetime(2026,10,27,12,tzinfo=timezone.utc)
+        for offset,price in ((timedelta(hours=168,minutes=30),100),
+                             (timedelta(hours=167,minutes=30),200),
+                             (timedelta(0),300)):
+            at=current-offset
+            save_snapshot(self.s,[Offer(13444,1,20,price,"commodity")],catalog,at,at)
+        with connect(self.s) as db:
+            db.execute("SET LOCAL TIME ZONE 'Europe/Berlin'")
+            self.assertEqual(compact_history(db,self.s,latest(db,self.s.market),[13444]),
+                             {13444:[200,None,None,None,None,None,300]})
+
     def test_unverified_history_does_not_drive_recommendations_and_recovers(self):
         from auctionhouse.db import snapshot_fresh
         from auctionhouse.events import window

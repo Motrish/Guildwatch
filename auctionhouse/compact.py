@@ -83,8 +83,8 @@ def trend(values):
 def decorate(items, histories, fresh):
     for row in items:
         row["compact_category"] = category_label(row)
-        tooltip = row.get("tooltip") or {}
-        quality = tooltip.get("quality")
+        tooltip = row.get("tooltip")
+        quality = tooltip.get("quality") if isinstance(tooltip, dict) else None
         row["compact_quality"] = QUALITY.get(quality.casefold(), 1) if isinstance(quality, str) else 1
         row["compact_trend"] = trend(histories.get(row["item_id"], [None]*7))
         # Hypothetical gross difference at the observed market price, not
