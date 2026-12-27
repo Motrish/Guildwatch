@@ -91,3 +91,46 @@ document.querySelectorAll("[data-ah-chart]").forEach(root => {
     else window.addEventListener("resize",draw);
     syncCategory();load();
 });
+
+// Reorder complete row groups so expanded recipe details stay attached.
+// These controls never call the API or modify persisted market data.
+document.querySelectorAll("[data-ah-market]").forEach(root => {
+    const table = root.querySelector(".ah-compact-table");
+    if (!table) return;
+    const collator = new Intl.Collator(document.documentElement.lang || "de", {numeric:true, sensitivity:"base"});
+    const groups = [...table.querySelectorAll("[data-ah-market-row]")];
+    const headers = [...table.querySelectorAll("[data-ah-sort]")];
+    headers.forEach(button => {
+        button.disabled = false;
+        button.addEventListener("click", () => {
+            const heading = button.closest("th");
+            const ascending = heading.getAttribute("aria-sort") !== "ascending";
+            const key = button.dataset.ahSort;
+            const number = button.dataset.kind === "number";
+            groups.sort((a,b) => {
+                const av = a.dataset[key], bv = b.dataset[key];
+                // Unknown data always sorts after real observations, including zero.
+                if (av === "" || bv === "") return av === bv ? 0 : av === "" ? 1 : -1;
+                const cmp = number ? Number(av)-Number(bv) : collator.compare(av,bv);
+                return (ascending ? cmp : -cmp) || collator.compare(a.dataset.name,b.dataset.name);
+            });
+            groups.forEach(group => table.append(group));
+            headers.forEach(other => {
+                other.closest("th").setAttribute("aria-sort", other === button ? ascending ? "ascending" : "descending" : "none");
+                other.querySelector("span").textContent = other === button ? ascending ? "↑" : "↓" : "↕";
+            });
+        });
+    });
+    table.querySelectorAll("[data-ah-expand]").forEach(button => {
+        const group = button.closest("tbody");
+        const detail = group.querySelector(".ah-recipe-row");
+        if (!detail || detail.id !== button.getAttribute("aria-controls")) return;
+        button.hidden = false;
+        button.addEventListener("click", () => {
+            const expanded = button.getAttribute("aria-expanded") !== "true";
+            button.setAttribute("aria-expanded",String(expanded));
+            group.dataset.expanded = String(expanded);
+            detail.hidden = !expanded;
+        });
+    });
+});

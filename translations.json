@@ -1208,5 +1208,14 @@
   "Revision": "Revision",
   "Optionale Notiz (Verspätet oder Unsicher)": "Optional note (late or tentative)",
   "Nur du und die Raidleitung sehen diese Notiz.": "Only you and the raid leaders can see this note.",
-  "Anmeldenotiz darf maximal 160 Zeichen enthalten.": "Signup note must not exceed 160 characters."
+  "Anmeldenotiz darf maximal 160 Zeichen enthalten.": "Signup note must not exceed 160 characters.",
+  "Erze & Steine": "Ores & stone",
+  "Elementar": "Elemental",
+  "Herstellbar": "Craftable",
+  "Item suchen …": "Search item …",
+  "Bruttodifferenz": "Gross difference",
+  "Angebote": "Listings",
+  "7-Tage-Preisverlauf (verifizierte Tagesmediane)": "7-day price history (verified daily medians)",
+  "Trend: ältester bis jüngster verifizierter Tagesmedian im 7-Tage-Fenster; fehlende Tage bleiben offen. Bruttodifferenz = Marktpreis minus geschätzte Herstellungskosten; Prozentanteil am Marktpreis, ohne Gebühren und ohne realisierten Gewinn.": "Trend: oldest to newest verified daily median in the 7-day window; missing days are left blank. Gross difference = market price minus estimated crafting costs; percentage of market price, excluding fees and without realized profit.",
+  "Kräuter": "Herbs"
 }

@@ -773,6 +773,19 @@ try:
             now=datetime.now(timezone.utc)
             snapshot=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:111',%s,%s,'browser-fixture') RETURNING id",(now,now)).fetchone()[0]
             db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,10000,12000,15000,1)",(snapshot,))
+            from datetime import timedelta
+            previous=now-timedelta(days=2,hours=1)
+            historical=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:111',%s,%s,'browser-history') RETURNING id",(previous,previous)).fetchone()[0]
+            db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum) VALUES (%s,13444,20,2,8000,10000,12000)",(historical,))
+            from auctionhouse.crafting import recipe_signature
+            entry=load_catalog()[13444]
+            recipe=entry["recipes"][0]
+            # Synthetic complete quote with all per-reagent costs represented.
+            materials=[dict(i,cost=1000,missing_units=0) for i in recipe["ingredients"]]
+            batch=sum(m["cost"] for m in materials)
+            unit=(batch+recipe["yield"]-1)//recipe["yield"]
+            db.execute("INSERT INTO ah_recipe_quotes(snapshot_id,item_id,recipe_signature,variants) VALUES (%s,13444,%s,%s)",
+                       (snapshot,recipe_signature(entry),Jsonb([dict(spell_id=recipe["spell_id"],materials=materials,batch_cost=batch,unit_cost=unit)])))
             db.execute("INSERT INTO ah_news(source_key,revision,topic,title,url,published_at,observed_at,body) VALUES ('forum:1','r','forum:1','Browser Bluepost','https://us.forums.blizzard.com/en/wow/t/1/1',%s,%s,'body')",(now,now))
         assert page.goto(origin+"/ah").status==404
         with ah_patch.object(ah_settings,"RUNTIME_READY",True), ah_patch.object(ah_settings,"OPTIONAL_RUNTIME_READY",True):
@@ -806,6 +819,34 @@ try:
                                 return range.getClientRects().length===1;
                             });
                         }"""),path
+                    if path in ("/ah","/ah/items"):
+                        compact_table=page.locator(".ah-compact-table")
+                        assert compact_table.count()==1
+                        market_row=compact_table.locator('tbody[data-ah-market-row][data-item-id="13444"]').first
+                        assert market_row.get_attribute("data-market")=="12000"
+                        assert market_row.get_attribute("data-listings")=="2"
+                        assert market_row.get_attribute("data-trend")=="20.0"
+                        assert market_row.locator("meter").get_attribute("value")=="2"
+                        assert market_row.locator("[data-ah-expand]").get_attribute("aria-expanded")=="false"
+                        market_row.locator("[data-ah-expand]").click()
+                        assert market_row.locator(".ah-recipe-row").is_visible()
+                        assert market_row.locator(".ah-recipe-materials a").count()>0
+                        compact_table.locator('[data-ah-sort="market"]').click()
+                        assert compact_table.locator("tbody[data-ah-market-row]").first.get_attribute("data-market")=="12000"
+                        assert market_row.locator(".ah-recipe-row").is_visible()
+                        compact_table.locator('[data-ah-sort="market"]').click()
+                        assert compact_table.locator('[data-ah-sort="market"]').evaluate("e=>e.closest('th').getAttribute('aria-sort')")=="descending"
+                        market_row.locator("[data-ah-expand]").click()
+                        assert not market_row.locator(".ah-recipe-row").is_visible()
+                        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                        if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"ah-market-{path.replace('/','-')}-{width}.png"),full_page=True,animations="disabled")
+                        if path=="/ah/items":
+                            page.locator('#ah-market-q').fill("13444")
+                            page.locator('.ah-market-search button').click()
+                            assert page.locator(".ah-compact-table tbody[data-ah-market-row]").count()==1
+                            page.locator('.ah-category-chip[href*="category=craftable"]').click()
+                            assert page.locator(".ah-compact-table tbody[data-ah-market-row]").count()==1
+                            assert page.locator(".ah-category-chip[aria-current=true]").get_attribute("href").find("category=craftable")>=0
                     if path=="/dashboard":
                         for key in ("ah_prices","ah_intelligence","ah_report","ah_events","blueposts"):
                             assert page.locator('[data-dashboard-widget="'+key+'"]').count()==1

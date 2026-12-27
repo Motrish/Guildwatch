@@ -6,7 +6,7 @@ No credential projections are returned to templates or JSON clients.
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 from psycopg.rows import dict_row
-from . import db, settings
+from . import db, settings, compact
 from .catalog import load_catalog, CATEGORY_LABELS
 from .config import Settings
 from .news import related_news
@@ -79,7 +79,7 @@ def posts(conn, s, limit=5, relations=False):
     return result
 
 
-def overview(conn, s, widgets=None):
+def overview(conn, s, widgets=None, *, compact_market=False):
     """Load only the projections needed by visible widgets or the full AH page."""
     selected = set(WIDGETS) if widgets is None else set(widgets)
     result = dict(shot=None, rows=[], lookup={}, deals=[], alerts=[], events=[], posts=[],
@@ -88,6 +88,10 @@ def overview(conn, s, widgets=None):
         if selected & {"ah_prices", "ah_intelligence", "ah_report"}:
             shot, items = db.overview(conn, s, load_catalog())
             result.update(shot=shot, rows=items, lookup={r["item_id"]:r for r in items}, fresh=fresh(shot))
+            if compact_market:
+                compact.decorate(items, db.compact_history(conn, s, shot, result["lookup"]), result["fresh"])
+                result["compact_filters"] = compact.filters(items, CATEGORY_LABELS)
+                result["max_listings"] = max((r["compact_listings"] or 0 for r in items), default=0) or 1
             if result["fresh"]:
                 result["deals"] = sorted((r for r in items if r["signal"]=="buy"), key=lambda r:r["delta"])
                 result["alerts"] = sorted((r for r in items if r.get("cheap_units",0)>0),
@@ -109,7 +113,7 @@ def current_analysis(report, shot, s):
 
 def filter_items(items, q, category):
     query=q[:100].casefold()
-    return [r for r in items if (not category or r["category"]==category)
+    return [r for r in items if compact.matches(r,category)
             and (not query or query==str(r["item_id"]) or any(query in (r.get(k) or "").casefold()
                   for k in ("name","name_en","name_de")))]
 

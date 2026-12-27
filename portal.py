@@ -861,7 +861,7 @@ def install(app, connect):
         with connect() as db:
             begin_consistent_read(db)
             scope=require_ah(db)
-            data=ah_views.overview(db,scope)
+            data=ah_views.overview(db,scope,compact_market=True)
         return ah_render("dashboard",data)
 
     @bp.get("/ah/items")
@@ -869,9 +869,9 @@ def install(app, connect):
         with connect() as db:
             begin_consistent_read(db)
             scope=require_ah(db)
-            data=ah_views.overview(db,scope,{"ah_prices"})
+            data=ah_views.overview(db,scope,{"ah_prices"},compact_market=True)
         category=request.args.get("category","")
-        if category not in CATEGORY_LABELS:category=""
+        if category not in {key for key,_,_ in data["compact_filters"]}:category=""
         q=request.args.get("q","")[:100]
         filtered=ah_views.filter_items(data["rows"],q,category)
         return ah_render("items",data,ah_filtered=filtered,ah_query=q,ah_category=category)
