@@ -776,7 +776,7 @@ try:
             from datetime import timedelta
             previous=now-timedelta(days=2,hours=1)
             historical=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:111',%s,%s,'browser-history') RETURNING id",(previous,previous)).fetchone()[0]
-            db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum) VALUES (%s,13444,20,2,8000,10000,12000)",(historical,))
+            db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,8000,10000,12000,0)",(historical,))
             from auctionhouse.crafting import recipe_signature
             entry=load_catalog()[13444]
             recipe=entry["recipes"][0]
