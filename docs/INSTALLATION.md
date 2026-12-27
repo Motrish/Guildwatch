@@ -12,11 +12,12 @@ Install Git, Docker Engine and Compose v2 on a supported Linux host. Configure D
 Use a private .env file (chmod 600). Example for a proxy running on the same host:
 
     GUILDWATCH_BIND_ADDRESS=127.0.0.1
+    GUILDWATCH_BIND_PORT=8080
     GUILDWATCH_PUBLIC_ORIGIN=https://YOUR-GUILDWATCH-HOST
     GUILDWATCH_TRUSTED_HOSTS=YOUR-GUILDWATCH-HOST,127.0.0.1,localhost
     GUILDWATCH_TRUST_PROXY=1
 
-Replace the hostname everywhere. The legacy proxy variable remains supported; do not rename the Compose project or named volume. For a remote reverse proxy, bind a restricted private interface instead and firewall the port. The proxy must overwrite forwarded proto and client address, preserve the public Host and forward to port 8080. Enable proxy trust only with direct backend access restricted.
+Replace the hostname everywhere. The legacy proxy variable remains supported; do not rename the Compose project or named volume. For a remote reverse proxy, bind a restricted private interface instead and firewall the port. The proxy must overwrite forwarded proto and client address, preserve the public Host and forward to the configured host bind port (8080 in this example; container port remains 8080). Enable proxy trust only with direct backend access restricted.
 
     docker compose config --quiet
     docker compose up -d --build
@@ -29,7 +30,7 @@ Keep the printed setup code private. Create a Blizzard application and register 
 
 Open /setup over the public HTTPS address. Enter exact guild name, region, ruleset, faction, guild slug and Blizzard client credentials. EU/US support automatic membership. Select the desired registration policy; guild-only registration requires a supported region and slug. Complete Battle.net authentication to create the first administrator. If OAuth is cancelled, return to /setup and retry; the token is consumed only upon successful setup. Regenerate the code from the host if lost. Do not create a user by editing PostgreSQL.
 
-Verify dashboard, private guild visibility, /admin, and /health after restarting the service. Start the optional bot only after its configuration is complete.
+Verify dashboard, private guild visibility, `/settings/admin/appearance` (the legacy `/admin` redirects there), and `/health` after restarting the service. Start the optional bot only after its configuration is complete.
 
 ## Acceptance
 
