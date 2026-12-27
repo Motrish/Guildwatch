@@ -53,3 +53,30 @@ The [isolated live acceptance runbook](AUCTIONHOUSE_LIVE_ACCEPTANCE.md) and opt-
 ## Controlled basis release (#229)
 
 The previous sections record historical locked phases. See [basis release and isolated target acceptance](AUCTIONHOUSE_BASIS_RELEASE.md) for the current two-stage gate. The default remains locked unless the operator explicitly sets `GUILDWATCH_AH_BASE_READY=1` on both web and worker. Even then a separate admin review/confirmation with a new version-2 receipt is required. Old receipts cannot activate a deployment; AI and news runtime remain hard-disabled. New installations default to a 30-minute capture interval; existing saved values are unchanged. No production activation is implied by merging the release code.
+
+
+## Compact market overview
+
+Both native AH dashboard and item overview expose the same compact, sortable
+market table. All existing dashboard panels, item details, charts, signals,
+news, widgets and administration remain available. Category chips use the
+existing supported categories and item-ID-backed subsets for herbs, stones
+and elementals; no empty invented categories or unverified catalog entries
+are added. The search remains server-side and supports item IDs and both names.
+
+The sparkline contains verified market-price medians in seven rolling 24-hour
+buckets ending at the last snapshot; missing buckets are disconnected. The
+percentage uses the oldest/newest available daily medians, not an assumed
+full-week return. This is separate from the existing reference/market signal.
+A single market- and catalog-scoped PostgreSQL aggregation supplies the table;
+widgets and history API retain their existing queries. Listing counts and
+available units are distinct; bars are normalized to the largest observed
+listing count in the catalog. Unknown data are not displayed as zero.
+Quality colors use known cached metadata only, otherwise neutral. Recipe
+variants expand inline, show snapshot-based cost and missing quantities;
+full item detail remains linked. Gross difference and its share of market
+price are hypothetical, exclude fees, and are hidden if stale or incomplete.
+
+Responsive tables scroll inside the panel, with keyboard-accessible row
+expansion/sort and native GET-based filters. No vendor calls, extra schema,
+settings, permissions or activation changes.

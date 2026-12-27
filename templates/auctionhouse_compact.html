@@ -1,0 +1,82 @@
+{% from 'auctionhouse_components.html' import item, craft with context %}
+{% macro coins(value) -%}
+{% if value is none %}—{% else %}<span class="ah-coins" aria-label="{{value|ah_money}}">{% if value < 0 %}−{% endif %}{% set n=value|abs %}<span>{{n//10000}}<b class="ah-gold">g</b></span> <span>{{'%02d'|format((n//100)%100)}}<b class="ah-silver">s</b></span> <span>{{'%02d'|format(n%100)}}<b class="ah-copper">c</b></span></span>{% endif %}
+{%- endmacro %}
+{% macro image_for(row) -%}
+<img class="wow-icon tiny" src="{{(row.icon_url|local_asset(row.icon_fallback_url|default(none))) or url_for('wow_icon',name='inv_misc_questionmark')}}" alt="" width="20" height="20" loading="lazy" data-icon-fallback="{{url_for('wow_icon',name='inv_misc_questionmark')}}">
+{%- endmacro %}
+{% macro recipe_details(row, ah) %}
+<p class="muted ah-cost-note">{{'Geschätzte Materialkosten im selben AH-Snapshot. Unteilbare Stapel, Gebühren, Bonus-Procs und Abklingzeiten sind nicht eingerechnet.'|ui}}</p>
+{% for recipe in row.recipes %}
+{% set quote=(row.craft_quotes|selectattr('spell_id','equalto',recipe.spell_id)|first)|default(none) %}
+<div class="ah-recipe-line">
+  <div class="ah-recipe-title"><strong>{{recipe.name_de if wow_language=='de' else recipe.name}}</strong><small>{{recipe.yield}} {{'Stück'|ui}}</small></div>
+  <div class="ah-recipe-materials">
+    {% for ingredient in recipe.ingredients %}
+    {% set material=quote.materials[loop.index0] if quote else none %}
+    <div>{{item(ah.lookup[ingredient.id])}} <strong>×{{ingredient.quantity}}</strong>
+    <small>{{coins(material.cost if material else none)}}{% if material and material.missing_units %} · {{material.missing_units}} {{'Stück fehlen'|ui}}{% endif %}</small></div>
+    {% endfor %}
+  </div>
+  <div class="ah-recipe-total"><small>{{'Kosten je Herstellung'|ui}}</small><strong>{{coins(quote.batch_cost if quote else none)}}</strong>
+  <small>{{'Herstellung / Stück'|ui}}: {{coins(quote.unit_cost if quote else none)}}</small></div>
+</div>
+{% endfor %}
+{% endmacro %}
+{% macro compact_market(items, ah, query='', category='', preview=false) %}
+<nav class="ah-category-bar" aria-label="{{'Kategorie'|ui}}">
+  {% for key,label,representative in ah.compact_filters %}
+  <a class="btn secondary ah-category-chip" href="{{url_for('portal.ah_items',category=key,q=query)}}" {% if key==category %}aria-current="true"{% endif %}>{% if representative %}{{image_for(representative)}}{% endif %}{{label|ui}}</a>
+  {% endfor %}
+</nav>
+<section class="panel ah-market-panel" data-ah-market>
+  <div class="ah-market-heading">
+    {% if preview %}<h2>{{'Marktübersicht'|ui}}</h2>{% endif %}
+    <form class="ah-market-search" method="get" action="{{url_for('portal.ah_items')}}">
+      <input type="hidden" name="category" value="{{category}}">
+      <label for="ah-market-q" class="muted">{{'Suche'|ui}}</label><input id="ah-market-q" name="q" value="{{query}}" placeholder="{{'Item suchen …'|ui}}" maxlength="100">
+      <button>{{'Suchen'|ui}}</button>
+    </form>
+  </div>
+  <div class="table-wrap ah-market-scroll" tabindex="0" role="region" aria-label="{{'Marktübersicht'|ui}}">
+    <table class="ah-table ah-compact-table">
+      <thead><tr>
+        {% for key,label,kind in [('name','Gegenstand','text'),('market','Marktpreis','number'),('trend','7 Tage','number'),('craft','Herstellung / Stück','number'),('margin','Bruttodifferenz','number'),('listings','Angebote','number')] %}
+        <th scope="col" aria-sort="none"><button class="ah-sort" data-ah-sort="{{key}}" data-kind="{{kind}}" disabled>{{label|ui}} <span aria-hidden="true">↕</span></button></th>
+        {% endfor %}
+      </tr></thead>
+      {% for row in items %}
+      {% set t=row.compact_trend %}
+      <tbody data-ah-market-row data-item-id="{{row.item_id}}" data-name="{{row.name}}" data-market="{{row.market if row.market is not none else ''}}" data-trend="{{t.percent if t.percent is not none else ''}}" data-craft="{{row.craft_cost if row.craft_cost is not none else ''}}" data-margin="{{row.compact_margin if row.compact_margin is not none else ''}}" data-listings="{{row.compact_listings if row.compact_listings is not none else ''}}">
+        <tr class="ah-market-main">
+          <td><div class="ah-market-item">
+            {% if row.recipes %}<button type="button" class="ah-expand" data-ah-expand aria-expanded="false" aria-controls="ah-recipe-{{row.item_id}}" aria-label="{{'Herstellungsmaterialien'|ui}}: {{row.name}}" hidden><span aria-hidden="true">›</span></button>{% else %}<span class="ah-expand-placeholder"></span>{% endif %}
+            <div>{{item(row)}}<small class="ah-market-category">{{row.compact_category|ui}}</small></div>
+          </div></td>
+          <td><strong>{{coins(row.market)}}</strong><small>{{'Niedrigstes Angebot'|ui}}: {{coins(row.minimum)}}</small></td>
+          <td>
+            {% if t.points %}
+            <div class="ah-trend" data-direction="{{'up' if t.percent is not none and t.percent>0 else 'down' if t.percent is not none and t.percent<0 else 'flat'}}">
+              <svg viewBox="0 0 104 32" width="104" height="32" role="img" aria-label="{{'7-Tage-Preisverlauf (verifizierte Tagesmediane)'|ui}}">
+                {% for a,b in t.segments %}<line x1="{{a[0]}}" y1="{{a[1]}}" x2="{{b[0]}}" y2="{{b[1]}}" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>{% endfor %}
+                {% for point in t.points %}<circle cx="{{point[0]}}" cy="{{point[1]}}" r="1.8" fill="currentColor"/>{% endfor %}
+              </svg><strong data-ah-trend-value>{{'%+.1f'|format(t.percent) ~ ' %' if t.percent is not none else '—'}}</strong>
+            </div>
+            {% else %}—{% endif %}
+            <small>{{'7-Tage-Referenz'|ui}}: {{coins(row.reference|default(none))}}</small>
+            {% set signal={'buy':'Günstig','wait':'Teuer','normal':'Normal','insufficient':'Zu wenig Daten'}.get(row.signal,'Zu wenig Daten') %}
+            <small class="ah-signal" data-signal="{{row.signal if ah.fresh else 'insufficient'}}">{{(signal if ah.fresh else 'veraltet' if ah.shot else 'Zu wenig Daten')|ui}}{% if ah.fresh and row.delta is not none %} · {{'%+.1f'|format(row.delta)}} %{% endif %}</small>
+          </td>
+          <td>{% if row.craft_status=='available' %}<strong>{{coins(row.craft_cost)}}</strong>{% if not ah.fresh %}<small>{{'veraltet'|ui}}</small>{% elif row.craft_saving is not none %}<small>{{('Selbst herstellen' if row.craft_saving>0 else 'Fertig kaufen' if row.craft_saving<0 else 'Gleich teuer')|ui}}{% if row.craft_saving %} · {{coins(row.craft_saving|abs)}} {{'günstiger'|ui}}{% endif %}</small>{% endif %}{% else %}{{craft(row,ah.fresh)}}{% endif %}</td>
+          <td><span class="ah-margin" data-direction="{{'up' if row.compact_margin is not none and row.compact_margin>0 else 'down' if row.compact_margin is not none and row.compact_margin<0 else 'flat'}}">{{coins(row.compact_margin)}}</span>{% if row.compact_margin_percent is not none %}<small>{{'%+.1f'|format(row.compact_margin_percent)}} %</small>{% endif %}</td>
+          <td>{% if row.compact_listings is not none %}<div class="ah-listings"><strong>{{row.compact_listings}}</strong><meter min="0" max="{{ah.max_listings}}" value="{{row.compact_listings}}" aria-label="{{'Angebote'|ui}}"></meter></div><small>{{'Verfügbare Stückzahl'|ui}}: {{row.units}}</small>{% else %}—{% endif %}</td>
+        </tr>
+        {% if row.recipes %}<tr id="ah-recipe-{{row.item_id}}" class="ah-recipe-row" hidden><td colspan="6">{{recipe_details(row,ah)}}</td></tr>{% endif %}
+      </tbody>
+      {% else %}<tbody><tr><td colspan="6" class="muted">{{'Keine passenden Angebote.'|ui}}</td></tr></tbody>{% endfor %}
+    </table>
+  </div>
+  <p class="muted ah-market-note">{{'Trend: ältester bis jüngster verifizierter Tagesmedian im 7-Tage-Fenster; fehlende Tage bleiben offen. Bruttodifferenz = Marktpreis minus geschätzte Herstellungskosten; Prozentanteil am Marktpreis, ohne Gebühren und ohne realisierten Gewinn.'|ui}}</p>
+  {% if preview %}<a href="{{url_for('portal.ah_items')}}">{{'Alle Items'|ui}}</a>{% endif %}
+</section>
+{% endmacro %}

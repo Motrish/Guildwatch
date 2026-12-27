@@ -101,6 +101,54 @@ class NativePostgresTests(unittest.TestCase):
             self.assertEqual(history(db,other,13444,7),[])
             self.assertEqual(db.execute("SELECT payload FROM snapshots").fetchone()["payload"], "guildwatch sentinel")
 
+    def test_compact_market_history_read_is_scoped_bounded_and_verified(self):
+        from auctionhouse.db import compact_history
+        from auctionhouse import views
+        current = now()
+        catalog = load_catalog()
+        other = replace(self.s,house=112,faction="horde")
+        def capture(scope,price,at,verified=True):
+            return save_snapshot(scope,[Offer(13444,1,20,price,"commodity")],
+                                 catalog,at if verified else None,at)
+        capture(self.s,1000,current-timedelta(days=8))
+        capture(self.s,2000,current-timedelta(days=6,hours=1))
+        capture(self.s,3000,current-timedelta(days=3,hours=1))
+        capture(self.s,8000,current-timedelta(days=2),verified=False)
+        capture(other,99999,current-timedelta(days=1))
+        capture(self.s,4000,current)
+        with connect(self.s) as db:
+            shot = latest(db,self.s.market)
+            self.assertEqual(compact_history(db,self.s,shot,[13444]),
+                             {13444:[2000,None,None,3000,None,None,4000]})
+            self.assertEqual(compact_history(db,self.s,shot,[]),{})
+            self.assertEqual(compact_history(db,self.s,None,[13444]),{})
+            projected=views.overview(db,self.s,{"ah_prices"},compact_market=True)
+            row=projected["lookup"][13444]
+            self.assertEqual(row["compact_trend"]["percent"],100)
+            self.assertEqual(row["compact_listings"],1)
+            self.assertEqual(row["units"],20)
+            self.assertTrue(projected["fresh"])
+            self.assertEqual(views.filter_items(projected["rows"],"13444","craftable"),[row])
+            regular=views.overview(db,self.s,{"ah_prices"})
+            self.assertNotIn("compact_trend",regular["lookup"][13444])
+
+    def test_compact_history_is_168_hours_across_dst(self):
+        from datetime import datetime, timezone
+        from auctionhouse.db import compact_history
+        catalog=load_catalog()
+        # Europe/Berlin falls back within this seven-day window. An earlier
+        # calendar-week cutoff would admit a bucket outside 0..6.
+        current=datetime(2026,10,27,12,tzinfo=timezone.utc)
+        for offset,price in ((timedelta(hours=168,minutes=30),100),
+                             (timedelta(hours=167,minutes=30),200),
+                             (timedelta(0),300)):
+            at=current-offset
+            save_snapshot(self.s,[Offer(13444,1,20,price,"commodity")],catalog,at,at)
+        with connect(self.s) as db:
+            db.execute("SET LOCAL TIME ZONE 'Europe/Berlin'")
+            self.assertEqual(compact_history(db,self.s,latest(db,self.s.market),[13444]),
+                             {13444:[200,None,None,None,None,None,300]})
+
     def test_unverified_history_does_not_drive_recommendations_and_recovers(self):
         from auctionhouse.db import snapshot_fresh
         from auctionhouse.events import window

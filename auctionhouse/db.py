@@ -116,6 +116,27 @@ def overview(c,s,catalog):
         result.append(row)
     return shot,result
 
+def compact_history(c, s, shot, item_ids):
+    """One bounded, verified, same-market read of rolling daily price buckets."""
+    if not shot or not item_ids:
+        return {}
+    at = shot["observed_at"]
+    # Buckets 0..6: each represents the 24h immediately preceding its
+    # right edge, including the latest observation. No future/invalid source.
+    rows = c.execute("""SELECT p.item_id,
+        floor(extract(epoch FROM (%s::timestamptz-h.observed_at))/86400)::int AS bucket,
+        percentile_disc(0.5) WITHIN GROUP (ORDER BY p.market) AS market
+        FROM ah_prices p JOIN ah_snapshots h ON h.id=p.snapshot_id
+        WHERE h.market=%s AND p.item_id=ANY(%s) AND p.market IS NOT NULL
+          AND h.observed_at>%s - interval '168 hours' AND h.observed_at<=%s
+          AND h.source_at BETWEEN h.observed_at-interval '2 hours' AND h.observed_at+interval '5 minutes'
+        GROUP BY p.item_id,bucket""", (at,s.market,list(item_ids),at,at)).fetchall()
+    result = {}
+    for row in rows:
+        result.setdefault(row["item_id"], [None]*7)[6-row["bucket"]] = row["market"]
+    return result
+
+
 def history(c,s,item_id,days):
     bucket="15 minutes" if days<=7 else "1 hour" if days<=90 else "1 day"
     return c.execute("""SELECT date_bin(%s::interval,h.observed_at,'2000-01-01'::timestamptz) AS at,

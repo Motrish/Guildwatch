@@ -44,3 +44,68 @@ main[data-view="auctionhouse"] .panel {min-width:0;max-width:100%}
     .ah-table :is(th,td):first-child {min-width:13rem}
     .ah-table .ah-item strong {overflow-wrap:break-word;word-break:normal}
 }
+
+/* Compact market: scoped to its own panel, native Guildwatch theme tokens. */
+.ah-category-bar{display:flex;flex-wrap:wrap;gap:6px;margin:.8rem 0}
+.ah-category-chip{padding:5px 9px;min-height:36px;font-size:var(--gw-font-sm);color:var(--text)}
+.ah-category-chip[aria-current=true]{border-color:var(--gold);color:var(--gold);background:var(--gw-row-selected)}
+.ah-market-panel{padding:0!important;overflow:hidden}
+.ah-market-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;background:var(--surface-raised)}
+.ah-market-heading h2{margin:0}
+.ah-market-search{display:flex;align-items:center;flex-wrap:wrap;gap:6px;max-width:100%;margin-left:auto}
+.ah-market-search input:not([type=hidden]){width:clamp(120px,24vw,300px);min-width:0;max-width:100%;min-height:34px}
+.ah-market-search button{min-height:34px;padding:5px 12px}
+.ah-market-scroll{max-height:65vh;overflow:auto!important}
+.ah-market-scroll:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
+.ah-compact-table{width:100%;min-width:1060px;border-collapse:separate;border-spacing:0;font-size:var(--gw-font-sm);font-variant-numeric:tabular-nums}
+.ah-compact-table th{position:sticky;top:0;z-index:2;background:var(--surface-raised);white-space:nowrap;border-bottom:1px solid var(--line);padding:3px 8px;text-align:left}
+.ah-compact-table td{padding:5px 8px;vertical-align:middle;border-bottom:1px solid var(--line)}
+.ah-compact-table tbody:nth-of-type(even) tr{background:var(--surface-inset)}
+.ah-compact-table tbody:hover .ah-market-main,.ah-compact-table tbody:focus-within .ah-market-main{background:var(--surface-hover)}
+.ah-compact-table tbody[data-expanded=true] .ah-market-main,.ah-compact-table .ah-recipe-row{background:var(--surface-raised)}
+.ah-compact-table [hidden]{display:none!important}
+.ah-compact-table small{line-height:1.35;opacity:1;font-size:var(--gw-font-xs)}
+.ah-compact-table th:first-child,.ah-compact-table td:first-child{min-width:235px}
+.ah-sort{min-height:33px;padding:3px 0;border:0;border-radius:3px;background:transparent;color:var(--text);font:inherit;font-weight:650;text-align:left;justify-content:flex-start}
+.ah-sort span{color:var(--muted)}
+.ah-sort:disabled{opacity:1}
+.ah-market-item{display:flex;align-items:center;gap:5px;min-width:0}
+.ah-market-item>div{min-width:0}
+.ah-market-category{padding-left:34px}
+.ah-expand,.ah-expand-placeholder{flex:0 0 28px;width:28px}
+.ah-expand{min-height:32px;padding:0;background:transparent;border-color:var(--line);color:var(--text);font-size:20px}
+.ah-expand[aria-expanded=true] span{transform:rotate(90deg)}
+.ah-market-item .wow-ref strong{color:var(--text)}
+.ah-market-item .wow-ref[data-wow-quality="2"] strong{color:var(--green)}
+.ah-market-item .wow-ref[data-wow-quality="3"] strong{color:var(--tank-color)}
+.ah-market-item .wow-ref[data-wow-quality="4"] strong{color:#c09af2}
+.ah-market-item .wow-ref[data-wow-quality="5"] strong{color:var(--gold)}
+:root:is([data-theme=light],[data-theme=parchment]) .ah-market-item .wow-ref[data-wow-quality="4"] strong{color:#63388d}
+.ah-coins{white-space:nowrap;font-variant-numeric:tabular-nums}
+.ah-coins b{font-size:.85em;margin-left:2px}
+.ah-gold{color:var(--gold)}.ah-silver{color:var(--muted)}.ah-copper{color:var(--damage-color)}
+.ah-trend{display:flex;align-items:center;gap:5px;white-space:nowrap}
+.ah-trend svg{display:block;flex:0 0 104px;max-width:104px}
+.ah-trend[data-direction=up],.ah-margin[data-direction=up]{color:var(--green)}
+.ah-trend[data-direction=down],.ah-margin[data-direction=down]{color:var(--red)}
+.ah-trend[data-direction=flat],.ah-margin[data-direction=flat]{color:var(--muted)}
+.ah-listings{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.ah-listings meter{width:clamp(52px,7vw,130px);height:12px;border:0;accent-color:var(--tank-color)}
+.ah-listings meter::-webkit-meter-bar{background:var(--surface-hover);border:0;border-radius:5px}
+.ah-listings meter::-webkit-meter-optimum-value{background:var(--tank-color);border-radius:5px}
+.ah-listings meter::-moz-meter-bar{background:var(--tank-color)}
+.ah-recipe-row td{padding:8px 12px}
+.ah-recipe-line{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;padding:8px 12px;margin:6px 0;border:1px solid var(--line);border-radius:var(--gw-radius-control)}
+.ah-recipe-title{flex:0 1 175px}
+.ah-recipe-materials{display:flex;align-items:flex-start;gap:10px 18px;flex:1 1 380px;flex-wrap:wrap}
+.ah-recipe-materials>div{min-width:120px}
+.ah-recipe-total{flex:0 1 auto}
+.ah-cost-note,.ah-market-note{font-size:var(--gw-font-xs)}
+.ah-market-note,.ah-market-panel>a{display:block;margin:8px 12px}
+@media(max-width:600px){
+  .ah-category-chip{min-height:44px}
+  .ah-market-search{width:100%;margin-left:0}
+  .ah-market-search input:not([type=hidden]){flex:1 1 120px;width:auto}
+  .ah-expand{min-height:44px}
+  .ah-market-scroll{max-height:65vh}
+}

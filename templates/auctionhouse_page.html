@@ -1,3 +1,4 @@
+{% from 'auctionhouse_compact.html' import compact_market with context %}
 {% from 'auctionhouse_components.html' import item, freshness, craft, chart, table, report, intelligence, event_list, blueposts with context %}
 <div class="section-title"><h1>{{('AH Dashboard' if ah_section=='dashboard' else 'Marktübersicht' if ah_section=='items' else 'Blueposts & Marktereignisse' if ah_section=='news' else ah.row.name if ah_section=='item' else ah.event.title)|ui}}</h1></div>
 <nav class="actions ah-navigation" aria-label="{{'Auktionshaus'|ui}}">
@@ -7,6 +8,7 @@
 </nav>
 {% if ah_section in ('dashboard','items','item') %}<p class="muted">EU · PvE · {{'Allianz'|ui}}</p>{{freshness(ah)}}{% endif %}
 {% if ah_section=='dashboard' %}
+{{compact_market(ah.rows,ah,preview=true)}}
 <div class="dashboard-grid ah-page-grid">
 <section class="panel"><h2>{{'AH Preise Raidmats'|ui}}</h2>{{chart(ah)}}</section>
 <section class="panel"><h2>{{'KI-Marktbericht'|ui}}</h2>{{report(ah)}}</section>
@@ -15,7 +17,7 @@
 </div>
 <section class="panel"><div class="section-title"><h2>{{'Aktuelle Kaufgelegenheiten'|ui}}</h2><a href="{{url_for('portal.ah_items')}}">{{'Alle Items'|ui}}</a></div>{{table(ah.deals[:20],ah)}}</section>
 {% elif ah_section=='items' %}
-<section class="panel"><form class="ah-controls" method="get" action="{{url_for('portal.ah_items')}}"><label>{{'Suche'|ui}}<input name="q" value="{{ah_query}}" maxlength="100"></label><label>{{'Kategorie'|ui}}<select name="category"><option value="">{{'Alle'|ui}}</option>{% for key,label in ah_categories.items() %}<option value="{{key}}" {% if key==ah_category %}selected{% endif %}>{{label|ui}}</option>{% endfor %}</select></label><button>{{'Suchen'|ui}}</button></form>{{table(ah_filtered,ah)}}</section>
+{{compact_market(ah_filtered,ah,ah_query,ah_category)}}
 {% elif ah_section=='item' %}
 <section class="panel">{{item(ah.row)}}<p class="muted">{{ah.row.category_label|ui}} · #{{ah.row.item_id}} · {{ah.row.name_source|ui}}</p>{% if ah.row.tooltip %}{% for line in ah.row.tooltip.lines %}<p>{{line}}</p>{% endfor %}{% endif %}{{table([ah.row],ah)}}</section>
 <div class="dashboard-grid ah-page-grid"><section class="panel"><h2>{{'Preisverlauf'|ui}}</h2>{{chart(ah)}}</section>
