@@ -8,7 +8,7 @@ Use /health for database readability and Control Center system diagnostics for l
     docker compose logs --tail=100 guildwatch worker postgres
     docker compose logs --tail=100 discord-bot
 
-Check HTTPS origin, exact OAuth callback, proxy forwarding, allowed hosts and API credentials for failed login. Never post raw OAuth callback URLs, tokens, private ICS URLs or database files. A healthy web process does not prove Discord or Blizzard connectivity.
+Check HTTPS origin, exact OAuth callback, proxy forwarding, allowed hosts and API credentials for failed login. Never post raw OAuth callback URLs, tokens, private ICS URLs or database files. A healthy web process does not prove Discord or Blizzard connectivity. See [Docker image revision evidence](IMAGE_PROVENANCE.md) for a read-only image identity check; metadata does not authorize an update or activation.
 
 ## Transition from the retired backup integration
 
