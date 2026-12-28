@@ -1,0 +1,42 @@
+{# Inactive component: only render a projection supplied after external ACL/public-scope checks.
+   Not included by the portal or registered in dashboard_layout. Use autoescape. #}
+{% macro live_raid_widget(model) %}
+{% if model.cards %}
+{% set labels = model.labels %}
+<section class="panel wcl-live-widget" aria-label="{{ labels.title }}">
+  <h2>{{ labels.title }}</h2>
+  <div class="wcl-live-reports">
+    {% for card in model.cards %}
+    <article class="wcl-live-report" data-wcl-state="{{ card.state }}">
+      <header class="wcl-live-header">
+        <h3>{{ card.zone }}</h3>
+        <span class="wcl-live-status">{{ labels[card.state] }}</span>
+      </header>
+      <p class="wcl-live-updated muted">{{ labels.updated }} <time datetime="{{ card.observed_iso }}" title="{{ card.observed_utc }}">{{ card.age }}</time></p>
+      {% if card.state == 'stale' %}<p class="wcl-live-note">{{ labels.stale_note }}</p>{% endif %}
+      {% if card.attempts %}
+      <ul class="wcl-live-attempts" aria-label="{{ labels.attempts }}">
+        {% for attempt in card.attempts %}
+        <li class="wcl-live-attempt" data-wcl-outcome="{{ attempt.outcome }}">
+          <span class="wcl-live-boss">{{ attempt.boss }}</span>
+          <strong class="wcl-live-result">{{ labels[attempt.outcome] }}</strong>
+          {% if attempt.outcome == 'wipe' %}
+          <span class="wcl-live-health">
+            {% if attempt.health is not none %}
+            <meter min="0" max="100" value="{{ attempt.health }}" aria-label="{{ labels.health }}"></meter>
+            <span>{{ attempt.health_display }} % {{ labels.health }}</span>
+            {% else %}<span>{{ labels.health }} {{ labels.unknown }}</span>{% endif %}
+          </span>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="muted">{{ labels.empty }}</p>{% endif %}
+      <a class="wcl-live-link" href="{{ card.report_url }}" target="_blank" rel="noopener noreferrer">{{ labels.open_live if card.state == 'live' else labels.open }} →</a>
+    </article>
+    {% endfor %}
+  </div>
+  {% if model.more %}<p class="muted">{{ model.more }}</p>{% endif %}
+</section>
+{% endif %}
+{% endmacro %}

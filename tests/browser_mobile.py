@@ -1250,6 +1250,8 @@ try:
                     context.close()
         finally:
             app.wsgi_app=previous_wsgi
+        from browser_wcl_dashboard import check_live_widget
+        check_live_widget(browser, visual_dir)
         browser.close()
 finally:
     server.shutdown();thread.join(timeout=5)
