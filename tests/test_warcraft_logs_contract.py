@@ -155,10 +155,68 @@ class WarcraftLogsContractTest(unittest.TestCase):
         self.assertFalse(result["activation_authorized"])
         self.assertEqual(result["public_probe"], "pass")
         self.assertEqual(result["sample_status"], "complete")
+        self.assertEqual(result["sample_missing"], [])
+        self.assertEqual(result["report_contract"]["completed_attempts_with_resolved_actors"], 2)
         self.assertEqual(result["guild_page"]["status"], "sample_found")
         self.assertTrue(result["live_hint"]["real_live_report_observed"])
         for sensitive in (CODE, "FixturePlayer", "FixtureRealm"):
             self.assertNotIn(sensitive, str(result))
+
+    def _probe_without_metrics(self):
+        self.client.verify_forever.return_value = True
+        self.client.query.side_effect = [response(self.raw), page_response([self.raw])]
+        result = probe(self.client, CODE, GUILD, clock=lambda: NOW / 1000)
+        self.assertEqual(self.client.query.call_count, 2)
+        return result
+
+    def test_operator_sample_requires_known_completed_attempt(self):
+        for fight in self.raw["fights"]:
+            fight["inProgress"] = True
+        result = self._probe_without_metrics()
+        self.assertEqual(result["sample_status"], "incomplete")
+        self.assertEqual(result["report_contract"]["status"], "incomplete")
+        self.assertIn("no_completed_boss_attempt", result["sample_missing"])
+        self.assertTrue(result["live_hint"]["real_live_report_observed"])
+
+    def test_operator_sample_rejects_unknown_outcomes(self):
+        for fight in self.raw["fights"]:
+            fight["kill"] = None
+        result = self._probe_without_metrics()
+        self.assertEqual(result["sample_status"], "incomplete")
+        self.assertIn("no_completed_boss_attempt", result["sample_missing"])
+
+    def test_operator_sample_requires_actor_reference_on_completed_attempt(self):
+        for fight in self.raw["fights"]:
+            if not fight["inProgress"]:
+                fight["friendlyPlayers"] = []
+        result = self._probe_without_metrics()
+        self.assertEqual(result["report_contract"]["referenced_actor_ids"], 1)
+        self.assertEqual(result["report_contract"]["completed_attempts_with_resolved_actors"], 0)
+        self.assertEqual(result["sample_status"], "incomplete")
+        self.assertIn("no_completed_attempt_with_resolved_actor", result["sample_missing"])
+
+    def test_operator_sample_rejects_unresolved_actor_even_with_other_valid_attempt(self):
+        self.raw["fights"][0]["friendlyPlayers"] = [999]
+        result = self._probe_without_metrics()
+        self.assertEqual(result["report_contract"]["completed_attempts_with_resolved_actors"], 1)
+        self.assertEqual(result["sample_status"], "incomplete")
+        self.assertIn("unresolved_actor_ids", result["sample_missing"])
+        self.assertNotIn("999", str(result))
+
+    def test_operator_sample_reports_missing_page_and_sanitized_failure_time(self):
+        self.client.verify_forever.return_value = True
+        self.client.query.side_effect = [response(self.raw), page_response([], more=True)]
+        result = probe(self.client, CODE, GUILD, clock=lambda: NOW / 1000)
+        self.assertEqual(result["sample_missing"], ["sample_not_on_first_page"])
+        self.assertEqual(result["sample_status"], "incomplete")
+        self.client.query.side_effect = ContractError("fixture_error")
+        evidence = {}
+        with self.assertRaises(ContractError):
+            probe(self.client, CODE, GUILD, clock=lambda: NOW / 1000, evidence=evidence)
+        self.assertEqual(evidence["sample_status"], "incomplete")
+        self.assertEqual(evidence["observed_utc"], result["observed_utc"])
+        self.assertFalse(evidence["activation_authorized"])
+        self.assertNotIn(CODE, str(evidence))
 
     def test_failed_identity_stops_before_page_or_metrics(self):
         self.client.verify_forever.return_value = True

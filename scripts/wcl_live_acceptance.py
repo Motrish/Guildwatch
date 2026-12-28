@@ -23,6 +23,8 @@ def probe(client, code, identity, *, include_metrics=False, clock=time.time, evi
     code = report_code(code)
     evidence["provider"] = "Warcraft Logs v2 / Forever Onyxia"
     evidence["activation_authorized"] = False
+    evidence["sample_status"] = "incomplete"
+    evidence["observed_utc"] = datetime.fromtimestamp(clock(), timezone.utc).isoformat()
     evidence["public_probe"] = "pending"
     if client.verify_forever(code) is not True:
         raise ContractError("forever_probe")
@@ -31,8 +33,21 @@ def probe(client, code, identity, *, include_metrics=False, clock=time.time, evi
     report, fights, actors = get_report(client, code, identity, {FOREVER_ONYXIA_ZONE})
     actor_ids = {a.actor_id for a in actors}
     referenced_ids = {actor_id for f in fights for actor_id, _ in f.participants}
+    completed = tuple(f for f in fights if f.outcome in ("kill", "wipe"))
+    completed_with_resolved_actors = sum(
+        any(actor_id in actor_ids for actor_id, _ in fight.participants)
+        for fight in completed
+    )
+    missing = []
+    if not completed:
+        missing.append("no_completed_boss_attempt")
+    if not completed_with_resolved_actors:
+        missing.append("no_completed_attempt_with_resolved_actor")
+    if referenced_ids - actor_ids:
+        missing.append("unresolved_actor_ids")
     evidence["report_contract"] = {
-        "status": "pass" if fights else "incomplete_no_boss_fights",
+        "status": "incomplete" if missing else "pass",
+        "completed_attempts_with_resolved_actors": completed_with_resolved_actors,
         "zone_id": report.zone_id,
         "guild_identity_matches": True,
         "boss_attempts": len(fights),
@@ -58,8 +73,12 @@ def probe(client, code, identity, *, include_metrics=False, clock=time.time, evi
     evidence["guild_page"] = "pending"
     reports, more, skipped = get_page(client, identity, report.zone_id, 1,
                                      max(0, report.start_ms - 1), report.end_ms + 1)
-    evidence["guild_page"] = {"status": "sample_found" if code in {r.code for r in reports} else "sample_not_on_first_page",
+    sample_found = code in {r.code for r in reports}
+    if not sample_found:
+        missing.append("sample_not_on_first_page")
+    evidence["guild_page"] = {"status": "sample_found" if sample_found else "sample_not_on_first_page",
                               "public_matching_reports": len(reports), "skipped": skipped, "more_pages": more}
+    evidence["sample_missing"] = missing
     evidence["metric_contract"] = "not_requested"
     if include_metrics:
         selected = next((f for f in fights if f.outcome == "kill"), None)
@@ -69,8 +88,7 @@ def probe(client, code, identity, *, include_metrics=False, clock=time.time, evi
             evidence["metric_contract"] = "pending"
             evidence["metric_contract"] = metric_shape(client, report, selected)
     evidence["observed_utc"] = datetime.fromtimestamp(clock(), timezone.utc).isoformat()
-    evidence["sample_status"] = ("complete" if fights and code in {r.code for r in reports}
-                                 and not (referenced_ids - actor_ids) else "incomplete")
+    evidence["sample_status"] = "incomplete" if missing else "complete"
     # This is provider evidence, not full runtime or live-widget acceptance.
     return evidence
 
