@@ -84,3 +84,21 @@ class RaidPlanTests(unittest.TestCase):
             self.assertIn("Main",response.text)
             refresh.assert_not_called()
         self.assertEqual(self.c.post(self.path,data=dict(self.form(),action="save")).status_code,303)
+
+    def test_inactive_assignment_storage_never_exposed_or_overwritten_by_legacy_editor(self):
+        self.assertEqual(self.c.post(self.path,data=dict(self.form(),action="publish",confirm="1")).status_code,303)
+        with connect() as db:
+            db.execute("INSERT INTO raid_assignment_stages VALUES ('g1','web-plan','draft',2,%s,%s)",("a"*64,"b"*64))
+            db.execute("INSERT INTO raid_assignment_raids(guild_id,event_id,stage,raid_count,raid_index,capacity) VALUES ('g1','web-plan','draft',2,1,20),('g1','web-plan','draft',2,2,20)")
+            db.execute("UPDATE raid_plan_positions SET assignment_stage='draft',raid_index=2,raid_capacity=20 WHERE guild_id='g1' AND event_id='web-plan' AND stage='draft' AND user_id=1")
+            # An unrelated inactive draft does not hide an already released legacy plan.
+            self.assertIsNotNone(published(db,"g1",self.e))
+        previous=self.form()
+        self.assertEqual(self.c.get(self.path+"?id=web-plan").status_code,409)
+        for action in ("save","publish","unpublish"):
+            self.assertEqual(self.c.post(self.path,data=dict(previous,action=action,confirm="1")).status_code,409)
+        with connect() as db:
+            self.assertEqual(db.execute("SELECT raid_index FROM raid_plan_positions WHERE guild_id='g1' AND event_id='web-plan' AND stage='draft' AND user_id=1").fetchone()[0],2)
+            db.execute("INSERT INTO raid_assignment_stages VALUES ('g1','web-plan','published',2,%s,%s)",("a"*64,"b"*64))
+            self.assertIsNone(published(db,"g1",self.e))
+        self.assertNotIn("Veröffentlichte Aufstellung",self.c.get("/guild/g1",follow_redirects=True).text)
