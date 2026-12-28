@@ -30,9 +30,16 @@ def head(db,gid,eid):
     r=db.execute("SELECT * FROM raid_plans WHERE guild_id=%s AND event_id=%s",(gid,eid)).fetchone()
     return dict(r) if r else dict(revision=0,draft_source="",published_source="",published_at=0)
 
+def assignment_present(db,gid,eid,stage=None):
+    """Inactive assignment stages cannot be read or changed by the legacy editor."""
+    if stage is None:
+        return bool(db.execute("SELECT 1 FROM raid_assignment_stages WHERE guild_id=%s AND event_id=%s LIMIT 1",(gid,eid)).fetchone())
+    return bool(db.execute("SELECT 1 FROM raid_assignment_stages WHERE guild_id=%s AND event_id=%s AND stage=%s",(gid,eid,stage)).fetchone())
+
+
 def positions(db,gid,eid,stage):
-    result=[dict(r) for r in db.execute("SELECT user_id,position,spec,role FROM raid_plan_positions WHERE guild_id=%s AND event_id=%s AND stage=%s ORDER BY position=0,position,user_id",(gid,eid,stage))]
-    for row in db.execute("SELECT server_id,discord_id,position,spec,role FROM raid_guest_plan_positions WHERE guild_id=%s AND event_id=%s AND stage=%s",(gid,eid,stage)):
+    result=[dict(r) for r in db.execute("SELECT user_id,position,spec,role FROM raid_plan_positions WHERE guild_id=%s AND event_id=%s AND stage=%s AND assignment_stage IS NULL ORDER BY position=0,position,user_id",(gid,eid,stage))]
+    for row in db.execute("SELECT server_id,discord_id,position,spec,role FROM raid_guest_plan_positions WHERE guild_id=%s AND event_id=%s AND stage=%s AND assignment_stage IS NULL",(gid,eid,stage)):
         p=dict(row);p["user_id"]=guest_plan_key(gid,eid,p.pop("server_id"),p.pop("discord_id"));result.append(p)
     return sorted(result,key=lambda p:(p["position"]==0,p["position"],str(p["user_id"])))
 
@@ -73,6 +80,7 @@ def validate(db,gid,event,answers,form):
 
 def save(db,gid,event,answers,form,action):
     raid_write_lock(db)
+    if assignment_present(db,gid,event["id"]):abort(409,"Assignment-Aufstellung gesperrt.")
     answers=signups(db,gid,event["id"])
     eid=event["id"];h=head(db,gid,eid);source=signature(event,answers)
     if form.get("revision")!=str(h["revision"]) or form.get("source")!=source:abort(409,"Anmeldung oder Aufstellung wurde geändert. Bitte erneut öffnen.")
@@ -91,9 +99,9 @@ def save(db,gid,event,answers,form,action):
         guests={guest_plan_key(gid,eid,r[0],r[1]):(r[0],r[1]) for r in db.execute("SELECT server_id,discord_id FROM discord_guest_signups WHERE guild_id=%s AND event_id=%s",(gid,eid))}
         for p in plan:
             if p["user_id"] in guests:
-                db.execute("INSERT INTO raid_guest_plan_positions VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",(gid,eid,stage,*guests[p["user_id"]],p["position"],p["spec"],p["role"]))
+                db.execute("INSERT INTO raid_guest_plan_positions(guild_id,event_id,stage,server_id,discord_id,position,spec,role) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",(gid,eid,stage,*guests[p["user_id"]],p["position"],p["spec"],p["role"]))
             else:
-                db.execute("INSERT INTO raid_plan_positions VALUES (%s,%s,%s,%s,%s,%s,%s)",(gid,eid,stage,p["user_id"],p["position"],p["spec"],p["role"]))
+                db.execute("INSERT INTO raid_plan_positions(guild_id,event_id,stage,user_id,position,spec,role) VALUES (%s,%s,%s,%s,%s,%s,%s)",(gid,eid,stage,p["user_id"],p["position"],p["spec"],p["role"]))
     db.execute("UPDATE raid_plans SET revision=revision+1,draft_source=%s WHERE guild_id=%s AND event_id=%s",(source,gid,eid))
     if action=="publish":
         db.execute("UPDATE raid_plans SET published_source=%s,published_at=%s WHERE guild_id=%s AND event_id=%s",(source,int(time.time()),gid,eid))
@@ -101,7 +109,7 @@ def save(db,gid,event,answers,form,action):
 def published(db,gid,event):
     """Return no plan if the underlying signup/metadata version changed."""
     h=head(db,gid,event["id"])
-    if not h["published_source"]:return None
+    if not h["published_source"] or assignment_present(db,gid,event["id"],"published"):return None
     answers=signups(db,gid,event["id"])
     if signature(event,answers)!=h["published_source"]:return None
     by_uid={s["user_id"]:s for s in answers}
@@ -144,6 +152,7 @@ def install(bp,connect,manage,write_owner,read_data,find_event,read_owner):
             if not obj["approved"] or db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='signups'",(gid,)).fetchone():abort(404)
             event=find_event(read_data(db,obj),eid)
             if not event:abort(404)
+            if assignment_present(db,gid,eid):abort(409,"Assignment-Aufstellung gesperrt.")
             answers=signups(db,gid,eid)
             h=head(db,gid,eid)
             source=signature(event,answers)
@@ -160,3 +169,4 @@ def install(bp,connect,manage,write_owner,read_data,find_event,read_owner):
         return render_template("portal.html",view="raid_plan",guild=obj,event=event,plan_head=h,plan_source=source,plan_answers=answers,
                                    plan_stale=bool(h["published_source"] and h["published_source"]!=source),
                                    plan_capacity=min(40,event.get("capacity",0) or 40))
+
