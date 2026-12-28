@@ -66,6 +66,8 @@ jobs:
         run: |
           set -euo pipefail
           compose=(docker compose)
+          # Label the actual checkout (the tested merge tree on PR CI).
+          export GUILDWATCH_BUILD_REVISION="$(git rev-parse --verify HEAD)"
           tmp=$(mktemp -d)
           trap '"${compose[@]}" --profile discord down -v; rm -rf "$tmp"' EXIT
           "${compose[@]}" --profile discord config --quiet
@@ -101,6 +103,19 @@ jobs:
                   db.execute("INSERT INTO portal_config VALUES (%s,%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value", (key, stamp))
           PYTHON
           "${compose[@]}" up -d --build worker
+          # Inspect the exact images attached to the running containers, not
+          # a mutable Compose tag or a claimed checkout directory.
+          for service in guildwatch worker; do
+            container=$("${compose[@]}" ps -q "$service")
+            test -n "$container"
+            image=$(docker container inspect "$container" --format '{{.Image}}')
+            test -n "$image"
+            revision=$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+            source=$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.source"}}')
+            test "$revision" = "$GUILDWATCH_BUILD_REVISION"
+            test "$source" = 'https://github.com/Motrish/Guildwatch'
+            echo "CI_IMAGE_PROVENANCE service=$service image=$image revision=$revision"
+          done
           "${compose[@]}" --profile discord run -T --build --no-deps --rm discord-bot python -c 'from discord_bot import configs, worker_mode; assert worker_mode() == "external"; assert configs() == []'
           # Readiness is a completed scheduler cycle, not merely container Running:
           # PID 1 may not yet have installed its SIGTERM handler at that point.
