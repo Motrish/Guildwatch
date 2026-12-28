@@ -5,7 +5,7 @@ from database import apply_postgres_migrations
 def migration_steps():
     root = Path(__file__).with_name("migrations") / "postgresql"
     migrations = []
-    for version, filename in ((1, "0001_initial.sql"), (2, "0002_discord_guests.sql"), (3, "0003_worker_jobs.sql"), (4, "0004_access_links.sql"), (5, "0005_rank_permissions.sql"), (6, "0006_rank_policy_rollback.sql"), (7, "0007_raid_signup_notes.sql"), (8, "0008_recipe_activity.sql"), (9, "0009_remove_account_recovery.sql")):
+    for version, filename in ((1, "0001_initial.sql"), (2, "0002_discord_guests.sql"), (3, "0003_worker_jobs.sql"), (4, "0004_access_links.sql"), (5, "0005_rank_permissions.sql"), (6, "0006_rank_policy_rollback.sql"), (7, "0007_raid_signup_notes.sql"), (8, "0008_recipe_activity.sql"), (9, "0009_remove_account_recovery.sql"), (10, "0010_raid_assignment_layout.sql")):
         # Trusted static DDL; no semicolons in literals.
         statements = tuple(s.strip() for s in (root / filename).read_text(encoding="utf-8").split(";") if s.strip())
         migrations.append((version, statements))
@@ -35,3 +35,4 @@ def bootstrap_portal(db):
         db.execute("""INSERT INTO guilds(id,realm,name) VALUES (%s,%s,%s)
             ON CONFLICT DO NOTHING""", (secrets.token_urlsafe(15),realm,name))
     return db.execute("SELECT value FROM portal_config WHERE name='session_secret'").fetchone()[0]
+
