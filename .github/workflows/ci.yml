@@ -69,7 +69,7 @@ jobs:
           tmp=$(mktemp -d)
           trap '"${compose[@]}" --profile discord down -v; rm -rf "$tmp"' EXIT
           "${compose[@]}" --profile discord config --quiet
-          "${compose[@]}" up -d --build
+          "${compose[@]}" up -d --build postgres guildwatch
           "${compose[@]}" exec -T guildwatch python -c 'import os; assert os.getuid()==10001'
           test "$(docker inspect "$("${compose[@]}" ps -q guildwatch)" --format '{{.HostConfig.ReadonlyRootfs}}')" = true
           password=$("${compose[@]}" exec -T postgres cat /run/db-secrets/app)
@@ -90,31 +90,91 @@ jobs:
               assert isinstance(db, psycopg.Connection)
               assert db.execute("SELECT count(*) FROM guildwatch_schema_versions").fetchone()[0] >= 2
           PYTHON
-          "${compose[@]}" --profile discord run -T --build --no-deps --rm discord-bot python -c 'from discord_bot import configs, worker_mode; assert worker_mode() == "external"; assert configs() == []'
-          worker_id=$("${compose[@]}" ps -q worker)
-          test -n "$worker_id"
-          for i in $(seq 1 30); do
-            if "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
-          from app import connect
-          from worker_jobs import status
-          with connect() as db:
-              assert any(job["last_success"] > 0 for job in status(db))
-          PYTHON
-            then break; fi
-            sleep 2
-          done
+          # Fresh isolated database: model a recent public-catalog refresh attempt so
+          # actual worker callbacks need no third-party network. Their leases,
+          # scheduling, database commits and signal handling remain real.
           "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
           from app import connect
+          with connect() as db:
+              stamp = str(db.execute("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint").fetchone()[0])
+              for key in ("item_catalog_attempt", "recipe_game_catalog_attempt", "quest_catalog_attempt"):
+                  db.execute("INSERT INTO portal_config VALUES (%s,%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value", (key, stamp))
+          PYTHON
+          "${compose[@]}" up -d --build worker
+          "${compose[@]}" --profile discord run -T --build --no-deps --rm discord-bot python -c 'from discord_bot import configs, worker_mode; assert worker_mode() == "external"; assert configs() == []'
+          # Readiness is a completed scheduler cycle, not merely container Running:
+          # PID 1 may not yet have installed its SIGTERM handler at that point.
+          wait_worker() {
+            local previous="$1"
+            for i in $(seq 1 30); do
+              if "${compose[@]}" exec -T -e CI_PREVIOUS_SUCCESS="$previous" guildwatch python - <<'PYTHON'
+          import os
+          from app import connect
+          from worker_jobs import JOBS, status
+          with connect() as db:
+              jobs = {job["name"]: job for job in status(db)}
+              assert set(JOBS) <= jobs.keys()
+              assert all(jobs[name]["last_success"] > 0 and jobs[name]["lease_until"] == 0
+                         and jobs[name]["failures"] == 0 for name in JOBS)
+              assert jobs["raid-series"]["last_success"] > int(os.environ["CI_PREVIOUS_SUCCESS"])
+          PYTHON
+              then return 0; fi
+              sleep 1
+            done
+            echo "Worker did not complete a fresh idle scheduler cycle" >&2
+            return 1
+          }
+          stop_worker() {
+            local id start elapsed exit_code
+            id=$("${compose[@]}" ps -q worker)
+            test -n "$id"
+            start=$(date +%s%N)
+            "${compose[@]}" stop worker
+            elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
+            exit_code=$(docker inspect "$id" --format '{{.State.ExitCode}}')
+            echo "CI_WORKER_STOP elapsed_ms=$elapsed exit_code=$exit_code"
+            test "$exit_code" = 0
+            test "$(docker inspect "$id" --format '{{.State.OOMKilled}}')" = false
+            "${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
           from worker_jobs import status
           with connect() as db:
-              assert any(job["last_success"] > 0 for job in status(db))
+              assert all(job["lease_until"] == 0 for job in status(db)), "Worker left an outstanding lease"
           PYTHON
-          "${compose[@]}" stop worker
+          }
+          wait_worker 0
+          stop_worker
           wait_health
           "${compose[@]}" --profile discord run -T --no-deps --rm discord-bot python -c 'from discord_bot import configs, worker_mode; assert worker_mode() == "external"; assert configs() == []'
+          previous=$("${compose[@]}" exec -T guildwatch python - <<'PYTHON'
+          from app import connect
+          with connect() as db:
+              value = db.execute("SELECT last_success FROM worker_jobs WHERE name='raid-series'").fetchone()[0]
+              assert value > 0
+              print(value)
+          PYTHON
+          )
+          # Make the real raid-series callback due again in this disposable DB,
+          # without fabricating success or clearing any outstanding lease.
+          "${compose[@]}" exec -T -e CI_PREVIOUS_SUCCESS="$previous" guildwatch python - <<'PYTHON'
+          import os
+          import time
+          from app import connect
+          previous = int(os.environ["CI_PREVIOUS_SUCCESS"])
+          with connect() as db:
+              assert db.execute("SELECT count(*) FROM worker_jobs WHERE lease_until <> 0").fetchone()[0] == 0
+              for _ in range(20):
+                  if db.execute("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint").fetchone()[0] > previous:
+                      break
+                  time.sleep(0.1)
+              else:
+                  raise AssertionError("Database clock did not advance")
+              assert db.execute("UPDATE worker_jobs SET next_run=0 WHERE name='raid-series' AND lease_until=0").rowcount == 1
+          PYTHON
           "${compose[@]}" up -d worker
           test "$(docker inspect "$("${compose[@]}" ps -q worker)" --format '{{.State.Running}}')" = true
-          "${compose[@]}" stop worker
+          wait_worker "$previous"
+          stop_worker
           test "$(docker inspect "$("${compose[@]}" ps -q postgres)" --format '{{len .HostConfig.PortBindings}}')" = 0
           if docker inspect "$("${compose[@]}" ps -q guildwatch)" --format '{{range .Mounts}}{{println .Destination}}{{end}}' | grep -q '^/run/guildwatch-backup-status$'; then
             echo "Fresh installation contains a retired status mount" >&2
