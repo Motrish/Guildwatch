@@ -169,6 +169,27 @@ def browser_login(context):
 try:
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True)
+        # Measure actual sections and the existing network-idle waits without
+        # changing any browser readiness, assertions, or screenshot behaviour.
+        timing = {"section": None, "started": time.perf_counter(), "idle_calls": 0, "idle_ms": 0.0}
+        def begin_section(name):
+            now = time.perf_counter()
+            if timing["section"] is not None:
+                print("CI_BROWSER_SECTION " + json.dumps(dict(
+                    section=timing["section"], elapsed_ms=round((now-timing["started"])*1000,3),
+                    networkidle_calls=timing["idle_calls"], networkidle_ms=round(timing["idle_ms"],3))),
+                    flush=True)
+            timing.update(section=name, started=now, idle_calls=0, idle_ms=0.0)
+
+        def timed_networkidle(page):
+            start = time.perf_counter()
+            try:
+                page.wait_for_load_state("networkidle")
+            finally:
+                timing["idle_calls"] += 1
+                timing["idle_ms"] += (time.perf_counter()-start)*1000
+
+        begin_section("web_performance")
         # Measure actual loopback HTTP navigation and browser resource transfer,
         # using the same isolated PostgreSQL fixture as the responsive tests.
         import math
@@ -221,6 +242,7 @@ try:
                                                        "warm":summarize(warm)},sort_keys=True),flush=True)
 
         web_performance(browser)
+        begin_section("tooltip_cache")
         def tooltip_cache_regression(browser):
             # Synthetic public tooltip replies; no external API or production data.
             context=browser.new_context()
@@ -346,6 +368,7 @@ try:
                 assert table.locator('tbody tr form input[name="event_id"]').count()==table.locator("tbody tr").count(),(name,width)
             if visual_dir and capture:
                 page.screenshot(path=str(Path(visual_dir)/f"audit-{name}-{width}.png"),full_page=True,animations="disabled")
+        begin_section("responsive_public")
         for width in (320,390,768,1280,1536):
             mobile=width<=700
             context=browser.new_context(viewport={"width":width,"height":850},device_scale_factor=1,is_mobile=mobile,has_touch=mobile)
@@ -356,7 +379,7 @@ try:
             def visit(path):
                 response=page.goto(base+path)
                 assert response and response.ok,(width,path,response.status if response else None)
-                page.wait_for_load_state("networkidle")
+                timed_networkidle(page)
                 dimensions=page.evaluate("({w:document.documentElement.clientWidth,s:document.documentElement.scrollWidth})")
                 assert dimensions["s"]<=dimensions["w"]+1,(width,path,dimensions)
                 assert not external_assets,(width,path,external_assets)
@@ -583,6 +606,7 @@ try:
                     assert max(v["h"] for v in layout)<=36,(width,layout)
                 assert all(v["w"]>0 for v in layout),(width,layout)
             context.close()
+        begin_section("installed_routes")
         origin=base
         context=browser.new_context()
         page=context.new_page()
@@ -605,7 +629,7 @@ try:
             for path,compact in audit_paths:
                 response=page.goto(origin+path)
                 assert response and response.ok,(audit_width,path,response.status if response else None)
-                page.wait_for_load_state("networkidle")
+                timed_networkidle(page)
                 audit_page(page,"installed-"+re.sub(r"[^a-zA-Z0-9]+","-",path).strip("-"),audit_width,compact)
                 if path=="/dashboard":
                     cards=page.locator(".dashboard-characters .dashboard-character")
@@ -623,6 +647,7 @@ try:
                     assert page.locator('[data-dashboard-widget="professions"]').count()==0
                     cards.first.scroll_into_view_if_needed()
                     page.wait_for_function("() => {const e=document.querySelector('.dashboard-class-icon');return e && e.complete && e.naturalWidth>0}")
+        begin_section("secondary_professions")
         # Secondary professions use a single compact three-column icon/meter row.
         # Keep the existing recipe fixtures unchanged outside this focused check.
         secondary_slug="verylongmaincharactername-example"
@@ -676,6 +701,7 @@ try:
             assert review.locator('button[type="submit"]').is_disabled()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth+1")
             if visual_dir:page.screenshot(path=str(Path(visual_dir)/f"rank-review-{review_width}.png"),full_page=True,animations="disabled")
+        begin_section("wide_routes")
         # Full HD and above-cap desktop: verify fluid growth and the centered width cap.
         wide_paths=[("/dashboard",True),("/guild/roster",True),("/guild/recipes",True),
                     ("/guild/month?month=2099-12",True),("/guild/modules/loot",True),
@@ -687,8 +713,9 @@ try:
             for path,compact in (audit_paths if audit_width==1920 else wide_paths):
                 response=page.goto(origin+path)
                 assert response and response.ok,(audit_width,path,response.status if response else None)
-                page.wait_for_load_state("networkidle")
+                timed_networkidle(page)
                 audit_page(page,"wide-"+re.sub(r"[^a-zA-Z0-9]+","-",path).strip("-"),audit_width,compact)
+        begin_section("palettes")
         # Render representative public, guild, character and admin pages under
         # every persisted palette; restore the original fixture config afterwards.
         page.set_viewport_size({"width":1280,"height":850})
@@ -709,6 +736,7 @@ try:
             with connect() as db:
                 if prior:db.execute("UPDATE portal_config SET value=%s WHERE name='site_preferences'",(prior[0],))
                 else:db.execute("DELETE FROM portal_config WHERE name='site_preferences'")
+        begin_section("recipe_activity")
         # Exercise the actual snapshot comparison, not a pre-manufactured activity row.
         from recipe_activity import record_snapshot
         with connect() as db:
@@ -807,6 +835,7 @@ try:
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.locator(".dashboard-editor summary").click()
             page.locator('.dashboard-editor button[value=reset]').click()
+        begin_section("auctionhouse")
         # AH is locked by default. Unlock ONLY in this isolated browser fixture.
         from unittest.mock import patch as ah_patch
         from auctionhouse import settings as ah_settings
@@ -899,6 +928,7 @@ try:
             if previous_blizzard:
                 db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s)",(previous_blizzard[0],))
         assert page.goto(origin+"/ah").status==404
+        begin_section("raid_lineup")
         # Exercise the actual persisted lineup form, drag/swap and mobile select fallback.
         with connect() as db:
             db.execute("INSERT INTO users VALUES (2,'plan-fixture-member','',0)")
@@ -945,6 +975,7 @@ try:
         assert page.locator('.gw-event-fields input[name="revision"]').count()==1
         assert page.locator('.gw-event-side input[name="participant"]').count()==2
         assert page.goto(plan_path).ok
+        begin_section("calendar_density")
         # Real rendered calendar density: two compact events share a desktop row,
         # while a 40-player event retains its entire width. Restore fixture data.
         with connect() as db:
@@ -1027,6 +1058,7 @@ try:
                 db.execute("UPDATE snapshots SET payload=%s WHERE guild='Guild A'",(saved_snapshot,))
         page.set_viewport_size({"width":1920,"height":1080})
         assert page.goto(plan_path).ok
+        begin_section("settings_and_profile")
         # Only quick language controls in the profile; settings navigation stays separate.
         menu=page.locator("#profile-menu")
         assert menu.locator('a[href="/settings"]').count()==0
@@ -1185,6 +1217,7 @@ try:
             page.set_viewport_size({"width":width,"height":812})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         context.close()
+        begin_section("public_landing")
         # Public landing: explicit opt-in, language, responsive layout and no external assets.
         with connect() as db:
             db.execute("UPDATE guilds SET visibility='public' WHERE id='g1'")
@@ -1195,7 +1228,7 @@ try:
             external=[]
             guest.on("request",lambda req: external.append(req.url) if not req.url.startswith(base+"/") and not req.is_navigation_request() else None)
             assert guest.goto(base+"/?lang=en").ok
-            guest.wait_for_load_state("networkidle")
+            timed_networkidle(guest)
             assert guest.get_by_text("Guild description",exact=True).is_visible()
             assert guest.locator(".public-landing").is_visible()
             audit_page(guest,"public-landing-en",width)
@@ -1204,6 +1237,7 @@ try:
             assert guest.goto(base+"/?lang=de").ok
             assert guest.get_by_text("Gildenbeschreibung",exact=True).is_visible()
             guest_context.close()
+        begin_section("oauth")
         # Exercise the actual login POST and client-side navigation with CSP
         # enforced by Chromium. No requests reach the real Blizzard service.
         import os
@@ -1280,8 +1314,10 @@ try:
                     context.close()
         finally:
             app.wsgi_app=previous_wsgi
+        begin_section("wcl_dashboard")
         from browser_wcl_dashboard import check_live_widget
         check_live_widget(browser, visual_dir)
+        begin_section(None)
         browser.close()
 finally:
     server.shutdown();thread.join(timeout=5)
