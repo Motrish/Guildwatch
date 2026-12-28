@@ -35,7 +35,8 @@ def reset_postgres_fixture(db):
         db.execute(sql.SQL("ALTER TABLE {} ALTER COLUMN id RESTART WITH 100").format(sql.Identifier(table)))
 
 
-class PortalTest(unittest.TestCase):
+class PortalFixture:
+    """Shared setup and helpers, intentionally no discoverable test methods."""
     def setUp(self):
         app.config.update(TESTING=True,SESSION_COOKIE_SECURE=False,BNET_ORIGIN=ORIGIN,GUILD_STORAGE_LIMIT=16*1024*1024,GUILD_DAILY_UPLOAD_LIMIT=64*1024*1024)
         with connect() as db:
@@ -49,6 +50,50 @@ class PortalTest(unittest.TestCase):
             db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences','landing_preferences','blizzard_settings','discord_oauth','warcraft_logs','auctionhouse_settings','auctionhouse_activation_receipt')")
         self.c=app.test_client()
         self.payload=dict(schemaVersion=1,guild="Guild A",realm="Forever",exportedAt=int(time.time()),events=[dict(id="1",title="Test raid",startTime="2099-12-11T20:00:00",description="Test",participantsComplete=True,participants=[dict(name="Testmage",status=6,level=60,**{"class":"MAGE"})])])
+
+    def clear_setup_config(self):
+        with connect() as db:
+            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences')")
+            db.execute("DELETE FROM site_binary_config")
+
+    def upload(self,key="upload-key",payload=None):
+        return self.c.post("/api/v1/sync/calendar",json=payload or self.payload,headers={"Authorization":"Bearer "+key})
+
+    def seed_events(self,payload=None):
+        data = payload or self.payload
+        with connect() as db:
+            realm = db.execute("SELECT realm FROM guilds WHERE id='g1'").fetchone()[0]
+            db.execute("INSERT INTO snapshots VALUES (%s,%s,%s,%s) ON CONFLICT(realm,guild) DO UPDATE SET exported=excluded.exported,payload=excluded.payload",(realm,data["guild"],data["exportedAt"],json.dumps(data)))
+
+    def login(self):
+        with self.c.session_transaction() as s:s["sid"]=fixture_session()
+        self.c.get("/dashboard")
+
+    def oauth(self,client,path="/login",subject="fixture-leader",data=None,people=None,expected=302,profile_error=False):
+        with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=ORIGIN),patch("bnet_auth.exchange",return_value="fixture-access"),patch("bnet_auth.identity",return_value=(subject,"Fixture#1234")),patch("bnet_auth.account_characters",return_value=people or [],side_effect=OSError() if profile_error else None),patch("bnet_portal.credentials",return_value="app-token"):
+            page=client.get(path,base_url=ORIGIN)
+            csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
+            start=client.post(path,data=dict(data or {},csrf=csrf),base_url=ORIGIN)
+            self.assertEqual(start.status_code,200)
+            self.assertNotIn("Location",start.headers)
+            self.assertIn("form-action 'self';",start.headers["Content-Security-Policy"])
+            self.assertIn("bnet-continue.js",start.text)
+            target=unescape(re.search(r'id="bnet-continue" href="([^"]+)"',start.text).group(1))
+            self.assertEqual(urlsplit(target).hostname,"oauth.battle.net")
+            params=parse_qs(urlsplit(target).query)
+            self.assertEqual(params["scope"],["openid wow.profile"])
+            state=params["state"][0]
+            callback="/account/battlenet/callback?"+urlencode(dict(state=state,code="fixture-code"))
+            self.assertEqual(app.test_client().get(callback,base_url=ORIGIN).status_code,403)
+            response=client.get(callback,base_url=ORIGIN)
+            self.assertEqual(response.status_code,expected)
+            self.assertEqual(client.get(callback,base_url=ORIGIN).status_code,403)
+        cookie=client.get_cookie("session",domain="guildsync.motrish.de")
+        if cookie:client.set_cookie("session",cookie.value)
+        return response
+
+
+class PortalTest(PortalFixture, unittest.TestCase):
     def test_untrusted_host_is_rejected_without_portal_or_database_access(self):
         from app import _backend
         trusted = "https://guildwatch.example"
@@ -1652,46 +1697,6 @@ class PortalTest(unittest.TestCase):
             self.assertIsNone(db.execute("SELECT 1 FROM hidden_events WHERE event_id=%s",(event["id"],)).fetchone())
         self.assertEqual(self.upload().status_code,410)
 
-    def clear_setup_config(self):
-        with connect() as db:
-            db.execute("DELETE FROM portal_config WHERE name IN ('site_guild','setup_token','site_logo','site_preferences')")
-            db.execute("DELETE FROM site_binary_config")
-
-    def upload(self,key="upload-key",payload=None):
-        return self.c.post("/api/v1/sync/calendar",json=payload or self.payload,headers={"Authorization":"Bearer "+key})
-    def seed_events(self,payload=None):
-        data = payload or self.payload
-        with connect() as db:
-            realm = db.execute("SELECT realm FROM guilds WHERE id='g1'").fetchone()[0]
-            db.execute("INSERT INTO snapshots VALUES (%s,%s,%s,%s) ON CONFLICT(realm,guild) DO UPDATE SET exported=excluded.exported,payload=excluded.payload",(realm,data["guild"],data["exportedAt"],json.dumps(data)))
-
-    def login(self):
-        with self.c.session_transaction() as s:s["sid"]=fixture_session()
-        self.c.get("/dashboard")
-
-    def oauth(self,client,path="/login",subject="fixture-leader",data=None,people=None,expected=302,profile_error=False):
-        with patch.dict(os.environ,BLIZZARD_CLIENT_ID="fixture-client",BLIZZARD_CLIENT_SECRET="fixture-secret",GUILDWATCH_PUBLIC_ORIGIN=ORIGIN),patch("bnet_auth.exchange",return_value="fixture-access"),patch("bnet_auth.identity",return_value=(subject,"Fixture#1234")),patch("bnet_auth.account_characters",return_value=people or [],side_effect=OSError() if profile_error else None),patch("bnet_portal.credentials",return_value="app-token"):
-            page=client.get(path,base_url=ORIGIN)
-            csrf=re.search(r'name="csrf" value="([^"]+)"',page.text).group(1)
-            start=client.post(path,data=dict(data or {},csrf=csrf),base_url=ORIGIN)
-            self.assertEqual(start.status_code,200)
-            self.assertNotIn("Location",start.headers)
-            self.assertIn("form-action 'self';",start.headers["Content-Security-Policy"])
-            self.assertIn("bnet-continue.js",start.text)
-            target=unescape(re.search(r'id="bnet-continue" href="([^"]+)"',start.text).group(1))
-            self.assertEqual(urlsplit(target).hostname,"oauth.battle.net")
-            params=parse_qs(urlsplit(target).query)
-            self.assertEqual(params["scope"],["openid wow.profile"])
-            state=params["state"][0]
-            callback="/account/battlenet/callback?"+urlencode(dict(state=state,code="fixture-code"))
-            self.assertEqual(app.test_client().get(callback,base_url=ORIGIN).status_code,403)
-            response=client.get(callback,base_url=ORIGIN)
-            self.assertEqual(response.status_code,expected)
-            self.assertEqual(client.get(callback,base_url=ORIGIN).status_code,403)
-        cookie=client.get_cookie("session",domain="guildsync.motrish.de")
-        if cookie:client.set_cookie("session",cookie.value)
-        return response
-
     def test_retired_uploads_and_public_redaction(self):
         for path in ("/api/v1/sync/calendar","/api/v1/sync/ginvite","/api/v1/sync/status"):
             self.assertEqual(self.c.post(path,json=self.payload).status_code,410)
@@ -1704,6 +1709,7 @@ class PortalTest(unittest.TestCase):
         self.assertNotIn("Testmage",self.c.get("/api/v1/guilds/g1/events").get_data(as_text=True))
         with connect() as db: db.execute("INSERT INTO hidden_events VALUES ('g1','1')")
         self.assertNotIn("Test raid",self.c.get("/guild/g1/calendar.ics").get_data(as_text=True))
+
     def test_login_settings_and_csrf(self):
         self.assertEqual(self.c.get("/guild/g1/settings",follow_redirects=True).status_code,404)
         self.login()
@@ -1711,6 +1717,7 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.c.get("/account",follow_redirects=True).status_code,200)
         self.assertEqual(self.c.get("/guild/g1/settings",follow_redirects=True).status_code,200)
         self.assertEqual(self.c.post("/guild/g1/keys",data={"kind":"upload"}).status_code,400)
+
     def test_raid_and_loot_reports_new_epic_equipment_with_visibility(self):
         from armory_v2 import record_equipment
         realm = "Forever:EU:PvE:Alliance"
@@ -1947,6 +1954,7 @@ class PortalTest(unittest.TestCase):
         self.login()
         html=self.c.get("/dashboard").get_data(as_text=True)
         for name in ("region","ruleset","faction"):self.assertIn('name="'+name+'"',html)
+
     def test_personal_feed(self):
         self.seed_events()
         self.login()
@@ -1961,7 +1969,8 @@ class PortalTest(unittest.TestCase):
 
 if __name__=="__main__": unittest.main()
 
-class SecurityRegressionTests(PortalTest):
+
+class SecurityRegressionTests(PortalFixture, unittest.TestCase):
     # Reuse the production test fixture; exercise security controls separately.
     def test_logout_revokes_copied_cookie(self):
         self.login()
@@ -2272,7 +2281,7 @@ class SecurityRegressionTests(PortalTest):
         self.assertEqual(response.status_code,404)
         with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM guild_keys").fetchone()[0],2)
 
-class CharacterProfileTests(PortalTest):
+class CharacterProfileTests(PortalFixture, unittest.TestCase):
     def test_same_battletag_different_subject(self):
         self.oauth(self.c,subject="one")
         self.oauth(app.test_client(),subject="two")
