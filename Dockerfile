@@ -9,6 +9,15 @@ COPY migrations ./migrations
 COPY auctionhouse ./auctionhouse
 COPY templates ./templates
 COPY static ./static
+# Revision is a build-time assertion, not an activation flag. A legacy or
+# unlabelled build must never be reported as a verified Git revision.
+ARG GUILDWATCH_BUILD_REVISION=unknown
+RUN if [ "$GUILDWATCH_BUILD_REVISION" != unknown ]; then \
+        test "${#GUILDWATCH_BUILD_REVISION}" -eq 40 || exit 1; \
+        case "$GUILDWATCH_BUILD_REVISION" in *[!0123456789abcdef]*) exit 1;; esac; \
+    fi
+LABEL org.opencontainers.image.source="https://github.com/Motrish/Guildwatch" \
+      org.opencontainers.image.revision="$GUILDWATCH_BUILD_REVISION"
 ENV PYTHONDONTWRITEBYTECODE=1
 USER guildsync
 EXPOSE 8080

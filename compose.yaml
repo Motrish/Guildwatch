@@ -1,5 +1,8 @@
 x-app: &app
-  build: .
+  build:
+    context: .
+    args:
+      GUILDWATCH_BUILD_REVISION: ${GUILDWATCH_BUILD_REVISION:-unknown}
   restart: unless-stopped
   read_only: true
   cap_drop: [ALL]

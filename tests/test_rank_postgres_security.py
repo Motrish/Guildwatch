@@ -325,7 +325,10 @@ class RankPostgresSecurityTests(unittest.TestCase):
         c=self.member_client()
         for tab in ("legendary","attunement"):
             self.assertEqual(c.get("/guild/character/Main?tab="+tab).status_code,404)
-        self.assertEqual(c.get("/guild/character/Main?tab=quests").status_code,200)
+        quests=c.get("/guild/character/Main?tab=quests")
+        self.assertEqual(quests.status_code,200)
+        for tab in ("legendary","attunement"):
+            self.assertNotIn("tab="+tab,quests.text)
         self.assertNotIn('data-dashboard-widget="legendary"',c.get("/dashboard").text)
         self.assertEqual(self.post(c,"/dashboard/legendary",character="Main").status_code,404)
         with patch("quest_tracker.ATTUNEMENT_READY",True):
@@ -784,6 +787,8 @@ class RankPostgresSecurityTests(unittest.TestCase):
         response=self.post(c,path+"/preview",revision="0",mode="apply",**values)
         self.assertEqual(response.status_code,200)
         self.assertIn("Migrationsvorschau",response.text)
+        self.assertRegex(response.text,r'<input\b[^>]*name="confirm_migration"[^>]*\bdisabled\b')
+        self.assertRegex(response.text,r'<button\b[^>]*type="submit"[^>]*\bdisabled\b')
         token=re.search(r'name="review_token" value="([^"]+)"',response.text).group(1)
         self.assertEqual(self.post(c,path,revision="0",review_token=token,confirm_migration="1",**values).status_code,409)
         with connect() as db:
@@ -793,6 +798,8 @@ class RankPostgresSecurityTests(unittest.TestCase):
         response=self.post(c,path+"/preview",revision="1",mode="rollback")
         self.assertEqual(response.status_code,200)
         self.assertIn("Rollback-Vorschau",response.text)
+        self.assertRegex(response.text,r'<input\b[^>]*name="confirm_migration"[^>]*\bdisabled\b')
+        self.assertRegex(response.text,r'<button\b[^>]*type="submit"[^>]*\bdisabled\b')
         token=re.search(r'name="review_token" value="([^"]+)"',response.text).group(1)
         self.assertEqual(self.post(c,path+"/rollback",revision="1",review_token=token,confirm_migration="1").status_code,409)
         with connect() as db:self.assertEqual(rank_permissions.revision(db,"g1"),1)
