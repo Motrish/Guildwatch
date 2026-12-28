@@ -1,0 +1,21 @@
+/* Inactive WCL component; no global overrides or remote assets. */
+.wcl-live-widget h2{margin:0 0 var(--gw-space-2)}
+.wcl-live-reports{display:grid;gap:var(--gw-space-2)}
+.wcl-live-report{min-width:0;padding:var(--gw-space-3);border:1px solid var(--line);border-radius:var(--gw-radius-control);background:var(--surface-inset)}
+.wcl-live-header{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--gw-space-2);flex-wrap:wrap}
+.wcl-live-header h3{min-width:0;flex:1 1 8rem;overflow-wrap:anywhere}
+.wcl-live-status{border:1px solid var(--line);border-radius:var(--gw-radius-sm);padding:2px 6px;font-size:var(--gw-font-xs);font-weight:700;color:var(--muted);max-width:100%;overflow-wrap:anywhere}
+.wcl-live-report[data-wcl-state="live"] .wcl-live-status{color:var(--green);border-color:var(--green)}
+.wcl-live-report[data-wcl-state="stale"] .wcl-live-status,.wcl-live-note{color:var(--warning)}
+.wcl-live-updated,.wcl-live-note{font-size:var(--gw-font-sm);margin:var(--gw-space-1) 0}
+.wcl-live-attempts{padding:0;margin:var(--gw-space-2) 0;list-style:none}
+.wcl-live-attempt{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--gw-space-1) var(--gw-space-2);border-top:1px solid var(--line);padding:var(--gw-space-2) 0;font-size:var(--gw-font-sm)}
+.wcl-live-boss{min-width:0;overflow-wrap:anywhere}
+.wcl-live-result{color:var(--green)}
+.wcl-live-attempt[data-wcl-outcome="wipe"] .wcl-live-result{color:var(--red)}
+.wcl-live-health{grid-column:1/-1;display:flex;align-items:center;gap:var(--gw-space-2);flex-wrap:wrap;color:var(--muted);font-variant-numeric:tabular-nums}
+.wcl-live-health meter{flex:1 1 4rem;min-width:0;max-width:100%;height:8px;accent-color:var(--red)}
+.wcl-live-health meter::-webkit-meter-bar{background:var(--line);border:0;border-radius:4px}
+.wcl-live-health meter::-webkit-meter-optimum-value,.wcl-live-health meter::-webkit-meter-suboptimum-value,.wcl-live-health meter::-webkit-meter-even-less-good-value{background:var(--red);border-radius:4px}
+.wcl-live-health meter::-moz-meter-bar{background:var(--red);border-radius:4px}
+.wcl-live-link{display:inline-flex;align-items:center;min-height:44px;font-weight:650;font-size:var(--gw-font-sm);overflow-wrap:anywhere}
