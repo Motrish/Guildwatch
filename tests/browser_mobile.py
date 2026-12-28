@@ -112,6 +112,54 @@ spell_art="https://render.worldofwarcraft.com/forever/icons/56/gw_fixture_spell_
 with connect() as db:
     db.execute("INSERT INTO armory_static VALUES (%s,%s,%s,%s) ON CONFLICT(region,key) DO UPDATE SET fetched=excluded.fetched,payload=excluded.payload",("eu","ui-spell-2840",stamp,json.dumps(dict(url=spell_art))))
 Image.new("RGB",(56,56),(85,130,70)).save(cache_dir()/(hashlib.sha256(spell_art.encode()).hexdigest()+".png"))
+# Validate the actual AH market fixture against the native schema before
+# starting expensive browser navigation. Do not write activation settings here.
+def seed_ah_market(db):
+    from datetime import datetime, timezone
+    from psycopg.types.json import Jsonb
+    now=datetime.now(timezone.utc)
+    snapshot=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:111',%s,%s,'browser-fixture') RETURNING id",(now,now)).fetchone()[0]
+    db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,10000,12000,15000,1)",(snapshot,))
+    from datetime import timedelta
+    previous=now-timedelta(days=2,hours=1)
+    historical=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:111',%s,%s,'browser-history') RETURNING id",(previous,previous)).fetchone()[0]
+    db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,8000,10000,12000,0)",(historical,))
+    from auctionhouse.crafting import recipe_signature
+    entry=load_catalog()[13444]
+    recipe=entry["recipes"][0]
+    # Synthetic complete quote with all per-reagent costs represented.
+    materials=[dict(i,cost=1000,missing_units=0) for i in recipe["ingredients"]]
+    batch=sum(m["cost"] for m in materials)
+    unit=(batch+recipe["yield"]-1)//recipe["yield"]
+    db.execute("INSERT INTO ah_recipe_quotes(snapshot_id,item_id,recipe_signature,variants) VALUES (%s,13444,%s,%s)",
+               (snapshot,recipe_signature(entry),Jsonb([dict(spell_id=recipe["spell_id"],materials=materials,batch_cost=batch,unit_cost=unit)])))
+    db.execute("INSERT INTO ah_news(source_key,revision,topic,title,url,published_at,observed_at,body) VALUES ('forum:1','r','forum:1','Browser Bluepost','https://us.forums.blizzard.com/en/wow/t/1/1',%s,%s,'body')",(now,now))
+
+fixture_started=time.perf_counter()
+with connect() as db:
+    # Roll back all fixture rows, even on success. PostgreSQL sequence gaps
+    # are harmless in this disposable schema; no assertion uses these IDs.
+    tables = ("ah_snapshots", "ah_prices", "ah_recipe_quotes", "ah_news", "portal_config")
+    def counts():
+        return tuple(db.execute("SELECT count(*) FROM " + table).fetchone()[0] for table in tables)
+    baseline = counts()
+    with db.transaction(force_rollback=True):
+        seed_ah_market(db)
+        assert counts() == tuple(n + delta for n, delta in zip(baseline, (2, 2, 1, 1, 0)))
+    assert counts() == baseline
+    # A real native constraint failure must roll back the entire seed.
+    from psycopg.errors import NotNullViolation
+    try:
+        with db.transaction(force_rollback=True):
+            seed_ah_market(db)
+            db.execute("UPDATE ah_prices SET cheap_units=NULL WHERE item_id=13444")
+    except NotNullViolation:
+        pass
+    else:
+        raise AssertionError("AH fixture accepted NULL cheap_units")
+    assert counts() == baseline
+print("CI_BROWSER_SECTION "+json.dumps(dict(section="ah_fixture_preflight",elapsed_ms=round((time.perf_counter()-fixture_started)*1000,3))),flush=True)
+
 server=make_server("127.0.0.1",0,app,threaded=True)
 thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
 base=f"http://127.0.0.1:{server.server_port}"
@@ -762,31 +810,13 @@ try:
         # AH is locked by default. Unlock ONLY in this isolated browser fixture.
         from unittest.mock import patch as ah_patch
         from auctionhouse import settings as ah_settings
-        from datetime import datetime, timezone
-        from psycopg.types.json import Jsonb
         with connect() as db:
             value=dict(ah_settings.DEFAULT,revision=1,enabled=True,news_enabled=True)
             db.execute("INSERT INTO portal_config VALUES ('auctionhouse_settings',%s)",(json.dumps(value),))
             previous_blizzard=db.execute("SELECT value FROM portal_config WHERE name='blizzard_settings'").fetchone()
             db.execute("INSERT INTO portal_config VALUES ('blizzard_settings',%s) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
                        (json.dumps(dict(client="fixture-id",secret="fixture-secret",origin="https://example.invalid")),))
-            now=datetime.now(timezone.utc)
-            snapshot=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:111',%s,%s,'browser-fixture') RETURNING id",(now,now)).fetchone()[0]
-            db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,10000,12000,15000,1)",(snapshot,))
-            from datetime import timedelta
-            previous=now-timedelta(days=2,hours=1)
-            historical=db.execute("INSERT INTO ah_snapshots(market,observed_at,source_at,fingerprint) VALUES ('eu:2:111',%s,%s,'browser-history') RETURNING id",(previous,previous)).fetchone()[0]
-            db.execute("INSERT INTO ah_prices(snapshot_id,item_id,units,listings,minimum,market,maximum,cheap_units) VALUES (%s,13444,20,2,8000,10000,12000,0)",(historical,))
-            from auctionhouse.crafting import recipe_signature
-            entry=load_catalog()[13444]
-            recipe=entry["recipes"][0]
-            # Synthetic complete quote with all per-reagent costs represented.
-            materials=[dict(i,cost=1000,missing_units=0) for i in recipe["ingredients"]]
-            batch=sum(m["cost"] for m in materials)
-            unit=(batch+recipe["yield"]-1)//recipe["yield"]
-            db.execute("INSERT INTO ah_recipe_quotes(snapshot_id,item_id,recipe_signature,variants) VALUES (%s,13444,%s,%s)",
-                       (snapshot,recipe_signature(entry),Jsonb([dict(spell_id=recipe["spell_id"],materials=materials,batch_cost=batch,unit_cost=unit)])))
-            db.execute("INSERT INTO ah_news(source_key,revision,topic,title,url,published_at,observed_at,body) VALUES ('forum:1','r','forum:1','Browser Bluepost','https://us.forums.blizzard.com/en/wow/t/1/1',%s,%s,'body')",(now,now))
+            seed_ah_market(db)
         assert page.goto(origin+"/ah").status==404
         with ah_patch.object(ah_settings,"RUNTIME_READY",True), ah_patch.object(ah_settings,"OPTIONAL_RUNTIME_READY",True):
             assert page.goto(origin+"/ah").status==404
