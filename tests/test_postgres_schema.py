@@ -73,14 +73,16 @@ class NativeSchemaTests(unittest.TestCase):
                         tables = {r[0] for r in db.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=current_schema() AND table_type='BASE TABLE'")}
                         self.assertTrue({"site_binary_config", "worker_jobs", "guildwatch_schema_versions",
                                          "snapshots", "users", "event_signups", "discord_config",
-                                         "raid_assignment_stages", "raid_assignment_raids"} <= tables)
+                                         "raid_assignment_stages", "raid_assignment_raids",
+                                         "raid_assignment_profiles", "raid_assignment_profile_requirements",
+                                         "raid_assignment_tasks", "raid_assignment_task_members"} <= tables)
                         ah_tables = {"ah_snapshots", "ah_prices", "ah_tasks", "ah_ai_usage",
                                      "ah_analyses", "ah_item_jobs", "ah_news", "ah_news_reviews",
                                      "ah_events", "ah_event_checks", "ah_item_metadata",
                                      "ah_item_visual_metadata", "ah_recipe_quotes", "ah_news_deltas",
                                      "ah_schema_versions"}
                         self.assertEqual({name for name in tables if name.startswith("ah_")}, ah_tables)
-                        self.assertEqual(len(tables - ah_tables), 88)
+                        self.assertEqual(len(tables - ah_tables), 92)
                         self.assertEqual(db.execute("SELECT version FROM ah_schema_versions").fetchall(), [(1,)])
                         self.assertEqual(db.execute("""SELECT data_type FROM information_schema.columns
                             WHERE table_schema=current_schema() AND table_name='site_binary_config'
@@ -105,7 +107,7 @@ class NativeSchemaTests(unittest.TestCase):
                         db.execute("INSERT INTO user_languages(user_id) VALUES (%s)", (uid,))
                         db.execute("DELETE FROM users WHERE id=%s", (uid,))
                         self.assertEqual(db.execute("SELECT count(*) FROM user_languages").fetchone()[0], 0)
-                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,), (9,), (10,)])
+                        self.assertEqual(db.execute("SELECT version FROM guildwatch_schema_versions ORDER BY version").fetchall(), [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,), (9,), (10,), (11,)])
                     from raid_signup import issue_dialog, consume_dialog
                     from security import quota, audit
                     from werkzeug.exceptions import Conflict, RequestEntityTooLarge
@@ -376,5 +378,90 @@ class NativeSchemaTests(unittest.TestCase):
                         db.execute("DELETE FROM raid_plans WHERE guild_id='g' AND event_id='e'")
                         self.assertEqual(db.execute("SELECT count(*) FROM raid_plan_positions").fetchone()[0],0)
                         self.assertEqual(db.execute("SELECT count(*) FROM raid_guest_plan_positions").fetchone()[0],0)
+            finally:
+                admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+    def test_assignment_tasks_v10_upgrade_scope_and_cascade(self):
+        import psycopg
+        from psycopg import sql
+        from psycopg.conninfo import make_conninfo
+        import uuid
+        dsn = os.environ["GUILDWATCH_TEST_POSTGRES_DSN"]
+        schema = "gw_schema_" + uuid.uuid4().hex
+        with psycopg.connect(dsn, autocommit=True) as admin:
+            admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+            try:
+                with PostgreSQLBackend(make_conninfo(dsn, options="-c search_path=" + schema)) as backend:
+                    apply_postgres_migrations(backend, migration_steps()[:10])
+                    with backend.connect() as db:
+                        db.execute("INSERT INTO guilds(id,realm,name) VALUES ('g','r','Guild'),('other','r','Other')")
+                        ids = [db.execute("INSERT INTO users(username,password) VALUES (%s,'') RETURNING id",
+                                          ("Task"+str(i),)).fetchone()[0] for i in range(4)]
+                        db.execute("INSERT INTO raid_plans(guild_id,event_id,revision,draft_source) VALUES ('g','e',7,'legacy'),('g','other',0,''),('other','e',0,'')")
+                        db.execute("INSERT INTO raid_assignment_stages VALUES ('g','e','draft',2,%s,%s)", ("a"*64,"b"*64))
+                        db.execute("INSERT INTO raid_assignment_raids(guild_id,event_id,stage,raid_count,raid_index,capacity) VALUES ('g','e','draft',2,1,20),('g','e','draft',2,2,20)")
+                        for uid, raid, pos in ((ids[0],1,1),(ids[1],2,1),(ids[2],1,0)):
+                            db.execute("""INSERT INTO raid_plan_positions
+                                (guild_id,event_id,stage,user_id,position,spec,role,assignment_stage,raid_index,raid_capacity)
+                                VALUES ('g','e','draft',%s,%s,'fire','R','draft',%s,20)""",(uid,pos,raid))
+                        db.execute("INSERT INTO raid_plan_positions(guild_id,event_id,stage,user_id,position,spec,role) VALUES ('g','e','published',%s,1,'fire','R')",(ids[3],))
+                        db.execute("INSERT INTO discord_raid_guests VALUES ('g','s','d','key','Guest','MAGE','fire','Guest',1)")
+                        db.execute("INSERT INTO discord_guest_signups VALUES ('g','e','s','d','key','Guest','MAGE','fire','R',6,'Guest')")
+                        db.execute("""INSERT INTO raid_guest_plan_positions
+                            (guild_id,event_id,stage,server_id,discord_id,position,spec,role,assignment_stage,raid_index,raid_capacity)
+                            VALUES ('g','e','draft','s','d',2,'fire','R','draft',1,20)""")
+                    initialize(backend)
+                    initialize(backend)
+                    with backend.connect() as db:
+                        self.assertEqual(db.execute("SELECT profile_key,profile_revision FROM raid_assignment_stages").fetchone(),(None,None))
+                        self.assertEqual(db.execute("SELECT revision FROM raid_plans WHERE guild_id='g' AND event_id='e'").fetchone(),(7,))
+                        self.assertEqual(db.execute("SELECT count(*) FROM raid_plan_positions").fetchone()[0],4)
+                        db.execute("INSERT INTO raid_assignment_profiles VALUES ('g','standard',1,%s),('other','foreign',1,%s)",("a"*64,"a"*64))
+                        db.execute("INSERT INTO raid_assignment_profile_requirements VALUES ('g','standard',1,'kick','kick','enemy',1,1)")
+                        for key, rev, err in (("foreign",1,psycopg.errors.ForeignKeyViolation),
+                                              ("standard",2,psycopg.errors.ForeignKeyViolation),
+                                              ("standard",None,psycopg.errors.CheckViolation)):
+                            with self.assertRaises(err), db.transaction():
+                                db.execute("UPDATE raid_assignment_stages SET profile_key=%s,profile_revision=%s",(key,rev))
+                        db.execute("UPDATE raid_assignment_stages SET profile_key='standard',profile_revision=1")
+                        with self.assertRaises(psycopg.errors.ForeignKeyViolation), db.transaction():
+                            db.execute("UPDATE raid_assignment_stages SET profile_digest=%s",("c"*64,))
+                        with self.assertRaises(psycopg.errors.ForeignKeyViolation), db.transaction():
+                            db.execute("DELETE FROM raid_assignment_profiles WHERE guild_id='g'")
+                        db.execute("""INSERT INTO raid_assignment_tasks
+                            (guild_id,event_id,stage,raid_index,task_key,kind,target_key,primary_count,backup_count)
+                            VALUES ('g','e','draft',1,'kick','kick','enemy',1,1),
+                                   ('g','e','draft',2,'kick','kick','enemy',1,1)""")
+                        def member(uid=None, *, raid=1, role="primary", ordinal=1, pos=1, server=None, discord=None, guild="g", event="e", stage="draft"):
+                            db.execute("""INSERT INTO raid_assignment_task_members
+                                (guild_id,event_id,stage,raid_index,task_key,assignment_role,ordinal,user_id,server_id,discord_id,position)
+                                VALUES (%s,%s,%s,%s,'kick',%s,%s,%s,%s,%s,%s)""",
+                                (guild,event,stage,raid,role,ordinal,uid,server,discord,pos))
+                        member(ids[0])
+                        member(server="s",discord="d",pos=2,role="backup")
+                        member(ids[1],raid=2)
+                        for kwargs, error in (
+                            (dict(uid=ids[1],role="backup",ordinal=2),psycopg.errors.ForeignKeyViolation),
+                            (dict(uid=ids[3],role="backup",ordinal=2),psycopg.errors.ForeignKeyViolation),
+                            (dict(uid=ids[2],pos=0,ordinal=2),psycopg.errors.CheckViolation),
+                            (dict(uid=ids[0],role="backup",ordinal=2),psycopg.errors.UniqueViolation),
+                            (dict(server="s",discord="d",pos=2,ordinal=2),psycopg.errors.UniqueViolation),
+                            (dict(server="s",ordinal=2),psycopg.errors.CheckViolation),
+                            (dict(uid=ids[0],server="s",discord="d",ordinal=2),psycopg.errors.CheckViolation),
+                            (dict(uid=ids[0],guild="other",ordinal=2),psycopg.errors.ForeignKeyViolation),
+                            (dict(uid=ids[0],event="other",ordinal=2),psycopg.errors.ForeignKeyViolation),
+                            (dict(uid=ids[0],stage="published",ordinal=2),psycopg.errors.ForeignKeyViolation)):
+                            with self.assertRaises(error), db.transaction():
+                                member(**kwargs)
+                        db.execute("DELETE FROM users WHERE id=%s",(ids[0],))
+                        self.assertEqual(db.execute("SELECT count(*) FROM raid_assignment_task_members").fetchone()[0],2)
+                        db.execute("DELETE FROM discord_raid_guests WHERE guild_id='g' AND server_id='s' AND discord_id='d'")
+                        self.assertEqual(db.execute("SELECT count(*) FROM raid_assignment_task_members").fetchone()[0],1)
+                        db.execute("DELETE FROM raid_assignment_stages WHERE guild_id='g' AND event_id='e' AND stage='draft'")
+                        self.assertEqual(db.execute("SELECT count(*) FROM raid_assignment_task_members").fetchone()[0],0)
+                        self.assertEqual(db.execute("SELECT count(*) FROM raid_assignment_tasks").fetchone()[0],0)
+                        self.assertEqual(db.execute("SELECT count(*) FROM raid_plan_positions").fetchone()[0],1)
+                        db.execute("DELETE FROM raid_assignment_profiles WHERE guild_id='g'")
+                        self.assertEqual(db.execute("SELECT count(*) FROM raid_assignment_profile_requirements").fetchone()[0],0)
             finally:
                 admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
