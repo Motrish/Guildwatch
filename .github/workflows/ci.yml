@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64, guildwatch]
     services:
       cache:
         image: valkey/valkey:8.1.13
