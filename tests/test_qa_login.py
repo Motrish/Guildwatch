@@ -20,6 +20,7 @@ class QaLoginTests(PortalFixture, unittest.TestCase):
             "GUILDWATCH_QA_LOGIN_ORIGIN":ORIGIN,"GUILDWATCH_PUBLIC_ORIGIN":ORIGIN})
         env.start()
         self.addCleanup(env.stop)
+        self.addCleanup(self.clear_setup_config)
         self.addCleanup(qa_login.revoke,connect)
         with connect() as db:
             db.execute("INSERT INTO portal_config(name,value) VALUES ('site_guild','g1') ON CONFLICT(name) DO UPDATE SET value=excluded.value")

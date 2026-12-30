@@ -383,7 +383,8 @@ def install(app, connect):
         if isinstance(request.routing_exception, SecurityError):
             raise request.routing_exception
         # Health performs its own bounded probe; static files require no DB.
-        if request.endpoint == "portal.qa_login" and not qa_login.valid_request():abort(404)
+        if request.endpoint == "portal.qa_login" and not qa_login.valid_request():
+            return Response("Not Found",status=404,mimetype="text/plain")
         if request.endpoint in ("health", "static"):
             return None
         with connect() as db:
