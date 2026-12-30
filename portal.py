@@ -38,6 +38,7 @@ import discord_dm_reminders
 import guild_rank_names
 import rank_permissions
 import rank_activation
+import qa_login
 from auctionhouse import settings as ah_settings, views as ah_views
 
 REGIONS=("EU","US","KR","TW","CN")
@@ -88,7 +89,8 @@ def install(app, connect):
         if not isinstance(sid,str) or len(sid)>100:return None
         named_rows(db)
         row=db.execute("SELECT u.*,s.credential,b.subject FROM web_sessions s JOIN users u ON u.id=s.user_id JOIN bnet_identity b ON b.user_id=u.id WHERE s.digest=%s AND s.expires>%s AND s.verified=1",(digest(sid),int(time.time()))).fetchone()
-        if not row or row["credential"]!=digest(row["subject"]):return None
+        if not row:return None
+        if row["credential"]!=digest(row["subject"]) and not qa_login.valid_credential(row["credential"],row["subject"]):return None
         return row
     def write_user(db):
         begin_raid_write(db)
@@ -381,6 +383,7 @@ def install(app, connect):
         if isinstance(request.routing_exception, SecurityError):
             raise request.routing_exception
         # Health performs its own bounded probe; static files require no DB.
+        if request.endpoint == "portal.qa_login" and not qa_login.valid_request():abort(404)
         if request.endpoint in ("health", "static"):
             return None
         with connect() as db:
@@ -424,7 +427,7 @@ def install(app, connect):
         with connect() as db:
             named_rows(db)
             site=db.execute("SELECT id,name,visibility,EXISTS(SELECT 1 FROM site_binary_config WHERE name='site_logo') AS custom_logo FROM guilds WHERE id=%s",(g.site_id,)).fetchone() if g.site_id else None
-        return dict(ui_language=g.ui_language,wow_language=g.wow_language,profile_avatar=profile_avatar(),site=site,features=features,disabled=g.disabled & features.keys(),preferences=g.preferences,themes=themes,theme_palette=PALETTES,theme_surfaces=SURFACES,theme_style=css_variables(g.preferences.get("theme","classic"),g.preferences.get("accent","")),guild_nav=guild_nav,main_nav=main_nav,settings_nav=settings_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
+        return dict(qa_session=bool(g.user and g.user["credential"].startswith(qa_login.PREFIX)),ui_language=g.ui_language,wow_language=g.wow_language,profile_avatar=profile_avatar(),site=site,features=features,disabled=g.disabled & features.keys(),preferences=g.preferences,themes=themes,theme_palette=PALETTES,theme_surfaces=SURFACES,theme_style=css_variables(g.preferences.get("theme","classic"),g.preferences.get("accent","")),guild_nav=guild_nav,main_nav=main_nav,settings_nav=settings_nav,csrf=session["csrf"],user=({k:g.user[k] for k in ("id","username","admin")} if g.user else None))
     @app.after_request
     def headers(response):
         if request.is_secure:response.headers["Strict-Transport-Security"]="max-age=31536000"
@@ -2565,6 +2568,7 @@ def install(app, connect):
     raid_series.install(bp,app,connect,manage,write_owner,read_owner)
     diagnostics.install(bp,app,connect,write_owner,read_owner)
     wishlist.install(bp,connect,write_user,session_record)
+    qa_login.install(bp,connect,rate)
     app.register_blueprint(bp)
     def create_setup_token():
         token=secrets.token_urlsafe(32)
