@@ -4,6 +4,7 @@ import re
 import time
 import unittest
 from unittest.mock import patch
+from itsdangerous.timed import TimestampSigner
 
 from app import app, connect
 import qa_login
@@ -72,6 +73,37 @@ class QaLoginTests(PortalFixture, unittest.TestCase):
             self.assertLessEqual(row[2],int(time.time())+qa_login.SESSION_SECONDS)
             self.assertGreater(row[2],int(time.time()))
             self.assertEqual(db.execute("SELECT count(*) FROM security_audit WHERE action='qa.login.paired'").fetchone()[0],1)
+
+    def test_seven_day_qa_cookie_and_regular_cookie_isolation(self):
+        code,csrf=self.pair(self.c)
+        qa_login.approve(connect,code)
+        self.assertEqual(self.redeem(self.c,csrf).status_code,303)
+        self.assertEqual(qa_login.SESSION_SECONDS,604800)
+        self.assertEqual(app.permanent_session_lifetime.total_seconds(),43200)
+        cookie=self.c.get_cookie("session",domain="qa.guildwatch.example")
+        with connect() as db:
+            expiry=db.execute("SELECT expires FROM web_sessions WHERE credential LIKE %s",("qa:%",)).fetchone()[0]
+        self.assertEqual(int(cookie.expires.timestamp()),expiry)
+        self.assertGreater(expiry,int(time.time())+604790)
+        interface=app.session_interface
+        qa_serializer=interface.qa_cookie.get_signing_serializer(app)
+        regular_serializer=interface.get_signing_serializer(app)
+        data=qa_serializer.loads(cookie.value,max_age=604800)
+        self.assertEqual(data[qa_login.QA_EXPIRES],expiry)
+        # A browser returning after more than the normal 12-hour cookie age.
+        with patch.object(TimestampSigner,"get_timestamp",return_value=int(time.time())-86400):
+            old_qa=qa_serializer.dumps(data)
+            old_regular=regular_serializer.dumps({"sid":fixture_session(),"_permanent":True})
+        self.c.set_cookie("session",old_qa,domain="qa.guildwatch.example")
+        self.assertEqual(self.c.get("/settings/admin",base_url=ORIGIN).status_code,302)
+        normal=app.test_client()
+        normal.set_cookie("session",old_regular,domain="qa.guildwatch.example")
+        self.assertEqual(normal.get("/settings/admin",base_url=ORIGIN).status_code,403)
+        # The QA signing lifetime is bounded as well, even with a future DB expiry.
+        with patch.object(TimestampSigner,"get_timestamp",return_value=int(time.time())-604801):
+            expired=qa_serializer.dumps(data)
+        self.c.set_cookie("session",expired,domain="qa.guildwatch.example")
+        self.assertEqual(self.c.get("/settings/admin",base_url=ORIGIN).status_code,403)
 
     def test_approval_and_pairing_expiry(self):
         code,csrf=self.pair(self.c)
