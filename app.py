@@ -88,7 +88,16 @@ if __name__ == '__main__':
     import sys
     if sys.argv[1:] == ['setup-token']:
         create_setup_token()
+    elif len(sys.argv) in (3,5) and sys.argv[1]=="qa-approve":
+        import qa_login
+        if len(sys.argv)==5 and (sys.argv[3]!="--user-id" or not sys.argv[4].isdecimal()):
+            raise SystemExit("Usage: python app.py qa-approve CODE [--user-id ID]")
+        uid=qa_login.approve(connect,sys.argv[2],int(sys.argv[4]) if len(sys.argv)==5 else None)
+        print(f"QA browser approved for existing test user {uid}; expires in 10 minutes.")
+    elif sys.argv[1:] == ["qa-revoke"]:
+        import qa_login
+        print(f"QA sessions revoked: {qa_login.revoke(connect)}")
     elif not sys.argv[1:]:
         app.run(host='127.0.0.1', port=8080)
     else:
-        raise SystemExit("Usage: python app.py [setup-token]")
+        raise SystemExit("Usage: python app.py [setup-token | qa-approve CODE [--user-id ID] | qa-revoke]")
