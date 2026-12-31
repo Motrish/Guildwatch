@@ -81,6 +81,7 @@ def install(app, connect):
     from armory_ui import install_ui_assets
     install_ui_assets(app,connect)
     app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SECURE=True,SESSION_COOKIE_SAMESITE="Lax",PERMANENT_SESSION_LIFETIME=dt.timedelta(hours=12))
+    app.session_interface=qa_login.QaSessionInterface()
 
     app.config.setdefault("BNET_ORIGIN",os.environ.get("GUILDWATCH_PUBLIC_ORIGIN") or os.environ.get("GUILDWATCH_PASSKEY_ORIGIN",""))
     app.config.setdefault("GUILD_STORAGE_LIMIT",16*1024*1024)
@@ -90,7 +91,9 @@ def install(app, connect):
         named_rows(db)
         row=db.execute("SELECT u.*,s.credential,b.subject FROM web_sessions s JOIN users u ON u.id=s.user_id JOIN bnet_identity b ON b.user_id=u.id WHERE s.digest=%s AND s.expires>%s AND s.verified=1",(digest(sid),int(time.time()))).fetchone()
         if not row:return None
-        if row["credential"]!=digest(row["subject"]) and not qa_login.valid_credential(row["credential"],row["subject"]):return None
+        if row["credential"]==digest(row["subject"]):
+            if qa_login.QA_EXPIRES in session:return None
+        elif not qa_login.valid_credential(row["credential"],row["subject"]):return None
         return row
     def write_user(db):
         begin_raid_write(db)

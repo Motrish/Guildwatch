@@ -6,9 +6,12 @@ import os
 import re
 import secrets
 import time
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from flask import abort, g, redirect, render_template_string, request, session, url_for
+from flask.sessions import SecureCookieSessionInterface
+from itsdangerous import BadSignature
 
 from database import begin_raid_write
 from security import audit
@@ -16,7 +19,8 @@ from security import audit
 APPROVAL = "qa_browser_approval"
 PREFIX = "qa:"
 PAIR_SECONDS = 600
-SESSION_SECONDS = 7200
+SESSION_SECONDS = 7 * 24 * 60 * 60
+QA_EXPIRES = "qa_expires"
 CODE = re.compile(r"[A-Za-z0-9_-]{32}")
 
 
@@ -48,6 +52,49 @@ def configured_origin():
 def valid_request():
     origin = configured_origin()
     return bool(origin and request.is_secure and request.host_url.rstrip("/") == origin)
+
+
+class _QaCookieInterface(SecureCookieSessionInterface):
+    """Separate signing namespace and absolute browser expiry for paired QA."""
+    salt = "guildwatch-qa-session-v1"
+
+    def get_expiration_time(self, app, session):
+        return datetime.fromtimestamp(session[QA_EXPIRES], tz=timezone.utc)
+
+
+class QaSessionInterface(SecureCookieSessionInterface):
+    """Keep regular Flask session signing and 12-hour lifetime unchanged."""
+    qa_cookie = _QaCookieInterface()
+
+    def open_session(self, app, request):
+        regular = super().open_session(app, request)
+        if regular is None or regular or not valid_request():
+            return regular
+        value = request.cookies.get(self.get_cookie_name(app))
+        if not value:
+            return regular
+        serializer = self.qa_cookie.get_signing_serializer(app)
+        if serializer is None:
+            return regular
+        try:
+            data = serializer.loads(value, max_age=SESSION_SECONDS)
+        except BadSignature:
+            return regular
+        if (isinstance(data, dict) and isinstance(data.get("sid"), str)
+                and type(data.get(QA_EXPIRES)) is int
+                and int(time.time()) < data[QA_EXPIRES] <= int(time.time()) + SESSION_SECONDS):
+            return self.session_class(data)
+        return regular
+
+    def save_session(self, app, session, response):
+        if (valid_request() and isinstance(session.get("sid"), str)
+                and type(session.get(QA_EXPIRES)) is int
+                and session[QA_EXPIRES] > int(time.time())):
+            return self.qa_cookie.save_session(app, session, response)
+        # Do not re-sign a QA cookie in the regular signing namespace.
+        if QA_EXPIRES in session:
+            session.clear()
+        return super().save_session(app, session, response)
 
 
 def credential(subject, origin):
@@ -140,5 +187,6 @@ def install(bp, connect, rate):
             audit(db,user[0],"qa.login.paired")
         session.clear()
         session["sid"]=sid
+        session[QA_EXPIRES]=now+SESSION_SECONDS
         session.permanent=True
         return redirect(url_for("portal.dashboard"),code=303)
