@@ -1660,7 +1660,9 @@ def install(app, connect):
         with connect() as db:
             begin_consistent_read(db)
             if character_scope(db,gid,key)!=scope:abort(404)
-        return render_template("portal.html",view="character",quest_tracker=tracker,tracker_raids=tracker_raids,tracker_switch=tracker_switch,compact_stats=compact_stats,reputation_groups=reputations,merged_profs=merged_profs,character_professions=character_professions,quest_completed=quest_completed,active_quests=active_quests,completed_quests=completed_quests,armory_tab=tab,armory_tabs=tabs,armory_detail=detail,armory_media=media,gear_history=gear_history,stats_history=stats_history,gear_layout=equipment_layout(gear["items"]),guild=obj,person=person,group=group,character_loot=sorted(loot_rows,key=lambda v:-v["timestamp"])[:30],gear=gear,own_claim=own,manage=privileged)
+            actor=session_record(db)
+            wish_available=bool(own and actor and g.site_id==gid and wishlist.allowed_character(db,gid,actor["id"],person["name"]))
+        return render_template("portal.html",view="character",quest_tracker=tracker,tracker_raids=tracker_raids,tracker_switch=tracker_switch,compact_stats=compact_stats,reputation_groups=reputations,merged_profs=merged_profs,character_professions=character_professions,quest_completed=quest_completed,active_quests=active_quests,completed_quests=completed_quests,armory_tab=tab,armory_tabs=tabs,armory_detail=detail,armory_media=media,gear_history=gear_history,stats_history=stats_history,gear_layout=equipment_layout(gear["items"]),guild=obj,person=person,group=group,character_loot=sorted(loot_rows,key=lambda v:-v["timestamp"])[:30],gear=gear,own_claim=own,wish_available=wish_available,manage=privileged)
     @bp.get("/guild/<gid>/roles")
     @bp.get("/settings/roles")
     def roles(gid=None):
