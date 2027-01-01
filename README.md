@@ -254,3 +254,36 @@ Official documentation: https://www.archon.gg/wow-forever/articles/help/api-docu
 ### Isolated browser QA access (development only)
 
 Battle.net remains the normal login provider. For isolated, disposable test data only, opt in explicitly in that test deployment's `.env`: `GUILDWATCH_QA_LOGIN_ENABLED=1`, `GUILDWATCH_DEPLOYMENT_ENV=test`, and `GUILDWATCH_QA_LOGIN_ORIGIN=https://test.example.org` (the exact HTTPS test origin; if `GUILDWATCH_PUBLIC_ORIGIN` is set it must match). Recreate the web container. Never enable on a production database or domain; keep the trusted reverse proxy and backend isolation intact. There is no passwordless public admin endpoint: the test browser opens `/qa/login`, displays a pairing code, and waits for the host operator to run `docker compose exec guildwatch python app.py qa-approve CODE` (or explicitly select an existing linked test account with `--user-id ID`). The default requires exactly one Battle.net-linked administrator. Approve only a code from the intended test browser. Then click **Complete approved login** in that same browser. Pairing expires after ten minutes, is single-use, and the server-side session and QA-specific signed browser cookie expire after seven days from successful pairing (not a rolling extension). Normal Battle.net sessions retain their 12-hour lifetime; existing QA sessions retain their original expiry and must be paired again. Existing roles apply; no account or role is created. This does not test Battle.net OAuth itself or authenticate to Discord. Audit actions distinguish QA login; do not use QA sessions to test real identity-provider proof. Revoke all QA sessions and pending approval with `docker compose exec guildwatch python app.py qa-revoke`; set the flag back to `0` and recreate the web container. With the mode off or wrong origin, QA sessions and the route are rejected; revoke before subsequent re-enablement. Never approve QA against production data. Existing module activation gates remain unchanged.
+
+
+### Optional isolated QA Docker diagnostic feed (#312)
+
+Only on a disposable, isolated test host with the existing paired QA login enabled.
+In addition to the QA settings above, set `GUILDWATCH_QA_LOGS_ENABLED=1` in the
+test deployment's `.env`. From the same checkout and Compose project:
+
+```sh
+mkdir -p .qa-logs
+chmod 0755 .qa-logs
+docker compose -f compose.yaml -f compose.qa-logs.yaml up -d --no-deps --build guildwatch
+python3 qa_log_feed.py --confirm-isolated-test --watch
+```
+
+Run the collector on the host as an operator who already has Docker access, not
+inside a container. Keep it running in a dedicated terminal or authorized host
+service. One-shot collection is available by omitting `--watch`. The collector
+uses the current Compose project settings; retain the same project name.
+Open `/qa/logs` or the link in the QA banner using the approved administrator's
+QA browser. Normal Battle.net sessions, non-admin QA sessions, expired/revoked
+sessions and other origins cannot view the feed. A snapshot expires after 90
+seconds; no raw messages or credentials are displayed. Events are fixed
+categories only, with timestamps and bounded sample counts (up to 200 lines,
+100 events per service in the last 15 minutes). No remote commands, Docker
+socket, container filesystem, host shell, environment dump or log download.
+An absent profile/service can produce zero sampled lines; collection is not
+proof that the service is running. Existing module activation gates are untouched.
+
+Stop the collector (Ctrl-C), set `GUILDWATCH_QA_LOGS_ENABLED=0`, recreate the
+web container and remove the optional overlay for normal deployment. Revoke
+QA sessions as described above when QA ends. Do not copy the feed directory
+into source control or serve it as static files.

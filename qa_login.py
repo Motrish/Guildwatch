@@ -147,7 +147,42 @@ PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>Guildwatch
 <p>This request does not authenticate you until the operator explicitly approves it.</p></html>"""
 
 
+
+QA_LOG_PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>Guildwatch QA diagnostics</title>
+<h1>Docker diagnostic events · QA only</h1>
+<p><a href="{{ url_for('portal.dashboard') }}">Dashboard</a> · <a href="{{ url_for('portal.qa_logs') }}">Refresh</a></p>
+<p>Read-only, allowlisted host log events. No raw log messages, credentials, command execution or container control. Collection status is not a service health verdict.</p>
+{% if snapshot %}<p>Snapshot: {{ stamp(snapshot.generated) }} UTC</p>
+{% for service, data in snapshot.services.items() %}<section><h2>{{ service }}</h2>
+<p>{{ data.status }} · {{ data.lines }} sampled lines · {{ data.events|length }} classified events (latest 100)</p>
+<table><thead><tr><th>UTC</th><th>Event</th></tr></thead><tbody>
+{% for row in data.events|reverse %}<tr><td>{{ stamp(row.at) }}</td><td>{{ row.event }}</td></tr>{% else %}<tr><td colspan="2">No classified events in this sample.</td></tr>{% endfor %}
+</tbody></table></section>{% endfor %}
+{% else %}<p role="status">No fresh valid snapshot. Start or check the isolated host collector.</p>{% endif %}</html>"""
+
+
+def qa_logs_allowed():
+    user = getattr(g, "user", None)
+    expiry = session.get(QA_EXPIRES)
+    return bool(os.environ.get("GUILDWATCH_QA_LOGS_ENABLED") == "1" and valid_request()
+                and type(expiry) is int and int(time.time()) < expiry <= int(time.time()) + SESSION_SECONDS
+                and user and user["admin"] and valid_credential(user["credential"], user["subject"]))
+
 def install(bp, connect, rate):
+    @bp.app_context_processor
+    def qa_log_context():
+        return {"qa_logs_available": qa_logs_allowed()}
+
+    @bp.get("/qa/logs")
+    def qa_logs():
+        if not qa_logs_allowed():
+            abort(404)
+        from qa_log_feed import read_snapshot
+        def stamp(value):
+            return datetime.fromtimestamp(value, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        return render_template_string(QA_LOG_PAGE, snapshot=read_snapshot(), stamp=stamp)
+
+
     @bp.route("/qa/login", methods=["GET","POST"])
     def qa_login():
         if not valid_request():

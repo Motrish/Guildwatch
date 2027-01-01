@@ -149,3 +149,36 @@ class QaLoginTests(PortalFixture, unittest.TestCase):
         with connect() as db:
             db.execute("UPDATE web_sessions SET expires=0 WHERE credential LIKE %s",("qa:%",))
         self.assertEqual(self.c.get("/settings/admin",base_url=ORIGIN).status_code,403)
+
+
+    def test_log_feed_requires_opt_in_and_current_paired_admin(self):
+        path="/qa/logs"
+        code,csrf=self.pair(self.c)
+        qa_login.approve(connect,code)
+        self.assertEqual(self.redeem(self.c,csrf).status_code,303)
+        with patch.dict("os.environ",{"GUILDWATCH_QA_LOGS_ENABLED":"0"}):
+            self.assertEqual(self.c.get(path,base_url=ORIGIN).status_code,404)
+        with patch.dict("os.environ",{"GUILDWATCH_QA_LOGS_ENABLED":"1"}), patch("qa_log_feed.read_snapshot",return_value=None) as feed:
+            page=self.c.get(path,base_url=ORIGIN)
+            self.assertEqual(page.status_code,200)
+            self.assertIn("No fresh valid snapshot",page.text)
+            self.assertEqual(page.headers["Cache-Control"],"private, no-store")
+            self.assertIn(self.c.post(path,base_url=ORIGIN).status_code,(400,405))
+            self.assertEqual(app.test_client().get(path,base_url=ORIGIN).status_code,404)
+            self.assertEqual(self.c.get(path,base_url="https://other.example").status_code,404)
+            regular=app.test_client()
+            with regular.session_transaction(base_url=ORIGIN) as s:s["sid"]=fixture_session()
+            self.assertEqual(regular.get(path,base_url=ORIGIN).status_code,404)
+            member=app.test_client()
+            code,csrf=self.pair(member)
+            qa_login.approve(connect,code,user_id=2)
+            self.assertEqual(self.redeem(member,csrf).status_code,303)
+            self.assertEqual(member.get(path,base_url=ORIGIN).status_code,404)
+            with connect() as db:
+                db.execute("UPDATE users SET admin=0 WHERE id=1")
+            self.assertEqual(self.c.get(path,base_url=ORIGIN).status_code,404)
+            with connect() as db:
+                db.execute("UPDATE users SET admin=1 WHERE id=1")
+            self.assertEqual(qa_login.revoke(connect),2)
+            self.assertEqual(self.c.get(path,base_url=ORIGIN).status_code,404)
+            feed.assert_called_once()
