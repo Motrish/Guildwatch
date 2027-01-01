@@ -1,0 +1,12 @@
+# Optional isolated QA only. Never mount the Docker socket into the website.
+services:
+  guildwatch:
+    environment:
+      GUILDWATCH_QA_LOGS_ENABLED: ${GUILDWATCH_QA_LOGS_ENABLED:-0}
+    volumes:
+      - type: bind
+        source: ./.qa-logs
+        target: /run/guildwatch-qa-logs
+        read_only: true
+        bind:
+          create_host_path: false
