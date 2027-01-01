@@ -13,7 +13,9 @@ SLOTS=("HEAD","NECK","SHOULDER","BACK","CHEST","WRIST","HANDS","WAIST","LEGS","F
 STATUSES={"wanted":"Offen","acquired":"Erhalten","ignored":"Zurückgestellt"}
 
 def allowed_character(db,gid,uid,name):
-    if db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='wishlist'",(gid,)).fetchone():abort(404)
+    if db.execute("SELECT 1 FROM disabled_modules WHERE guild_id=%s AND module='wishlist'",(gid,)).fetchone():return None
+    if rank_permissions.allows(db,gid,uid,"characters_read") is False:return None
+    if rank_permissions.revision(db,gid) and not rank_permissions.verified_character(db,gid,uid,name.casefold()):return None
     return next((p for p in character_overview(db,uid,gid) if p["eligible"] and p["guild_id"]==gid and p["name"].casefold()==name.casefold()),None)
 
 def catalog(db,q):
@@ -47,8 +49,6 @@ def install(bp,connect,write_user,session_record):
             if not site or site[0]!=gid:abort(404)
             # Personal wishes are not shared guild loot; the character grant
             # gates the character-scoped UI, and verified ownership is mandatory.
-            if rank_permissions.allows(db,gid,user["id"],"characters_read") is False:abort(404)
-            if rank_permissions.revision(db,gid) and not rank_permissions.verified_character(db,gid,user["id"],name.casefold()):abort(404)
             p=allowed_character(db,gid,user["id"],name)
             if not p:abort(404)
             obj=db.execute("SELECT * FROM guilds WHERE id=%s AND approved=1",(gid,)).fetchone()
