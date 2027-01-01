@@ -13,7 +13,7 @@ class WishlistTests(unittest.TestCase):
         with connect() as db:
             db.execute("INSERT INTO portal_config VALUES ('site_guild','g1')")
             db.execute("UPDATE guilds SET realm='Forever:EU:PvE:Alliance' WHERE id='g1'")
-            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now,now,json.dumps([dict(id=42,slug="main",name="Main",classToken="MAGE",rank=2)])))
+            db.execute("INSERT INTO bnet_rosters VALUES ('g1','guild-a',1,%s,%s,%s)",(now,now,json.dumps([dict(id=42,slug="main",name="Main",classToken="MAGE",rank=2,level=60)])))
             db.execute("INSERT INTO bnet_characters VALUES (1,'eu',42,'main','Main',%s)",(now,))
             db.execute("INSERT INTO character_claims VALUES ('g1','main',1,'Main')")
             db.execute("INSERT INTO bnet_claims VALUES ('g1','main',1,'eu',42)")
@@ -35,3 +35,21 @@ class WishlistTests(unittest.TestCase):
             db.execute("INSERT INTO disabled_modules VALUES ('g1','wishlist')")
         self.assertEqual(self.c.post(self.path,data=form).status_code,404)
         with connect() as db:self.assertEqual(db.execute("SELECT count(*) FROM character_wishlist").fetchone()[0],1)
+
+    def test_profile_link_matches_wishlist_access(self):
+        profile="/guild/character/Main?tab=history"
+        def check(allowed):
+            page=self.c.get(profile)
+            self.assertEqual(page.status_code,200)
+            self.assertEqual('/guild/wishlist/Main' in page.text,allowed)
+            self.assertEqual(self.c.get(self.path).status_code,200 if allowed else 404)
+        check(True)
+        with connect() as db:
+            db.execute("UPDATE bnet_characters SET verified=%s WHERE user_id=1",(int(time.time())-43201,))
+        check(False)
+        with connect() as db:
+            db.execute("UPDATE bnet_characters SET verified=%s WHERE user_id=1",(int(time.time()),))
+        check(True)
+        with connect() as db:
+            db.execute("INSERT INTO disabled_modules VALUES ('g1','wishlist')")
+        check(False)
