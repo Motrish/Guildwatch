@@ -36,6 +36,29 @@ def observations(db,key,kind):
       ORDER BY 1 DESC LIMIT 200""",(*key,since,*key,since//86400,*key)).fetchall()
     return [(stamp,json.loads(payload),bool(legacy)) for stamp,payload,legacy in reversed(rows)]
 
+# Display only: retain exact snapshot slot keys for comparisons, including legacy rows.
+SLOT_LABELS = {
+    "HEAD": ("Kopf", "Head"), "NECK": ("Hals", "Neck"),
+    "SHOULDER": ("Schultern", "Shoulders"), "BACK": ("Rücken", "Back"),
+    "CHEST": ("Brust", "Chest"), "SHIRT": ("Hemd", "Shirt"),
+    "TABARD": ("Wappenrock", "Tabard"), "WRIST": ("Handgelenke", "Wrist"),
+    "HANDS": ("Hände", "Hands"), "WAIST": ("Taille", "Waist"),
+    "LEGS": ("Beine", "Legs"), "FEET": ("Füße", "Feet"),
+    "FINGER_1": ("Ring 1", "Finger 1"), "FINGER_2": ("Ring 2", "Finger 2"),
+    "TRINKET_1": ("Schmuck 1", "Trinket 1"), "TRINKET_2": ("Schmuck 2", "Trinket 2"),
+    "MAIN_HAND": ("Waffenhand", "Main Hand"), "OFF_HAND": ("Schildhand", "Off Hand"),
+    "RANGED": ("Distanzwaffe", "Ranged"),
+}
+_SLOT_ALIASES = {alias.casefold(): key for key, labels in SLOT_LABELS.items() for alias in (key, *labels)}
+
+def slot_label(slot, language=None):
+    """Translate a known stable or legacy label; preserve unknown historical values."""
+    from localization import data_language
+    key = _SLOT_ALIASES.get(slot.casefold()) if isinstance(slot, str) else None
+    if key is None:
+        return slot
+    return SLOT_LABELS[key][1 if (language or data_language()) == "en" else 0]
+
 def gear_changes(rows):
     result=[];prev={};seen=set();last=None
     for stamp,items,legacy in rows:
@@ -49,7 +72,7 @@ def gear_changes(rows):
             elif not after:kind="absent"
             elif after["id"] in seen:kind="known"
             else:kind="new"
-            changes.append(dict(slot=slot,before=before,after=after,kind=kind))
+            changes.append(dict(slot=slot,slot_label=slot_label(slot),before=before,after=after,kind=kind))
         result.append(dict(stamp=stamp,legacy=legacy,initial=last is None,gap=bool(last is not None and stamp-last>86400),changes=changes))
         prev=current;seen.update(ids);last=stamp
     return list(reversed(result))
