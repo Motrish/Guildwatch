@@ -294,8 +294,8 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install pip-audit
-      - name: Audit server requirements (time-limited Pillow exception #265)
-        run: python scripts/audit_requirements.py
+      - name: Audit server requirements (strict)
+        run: python -m pip_audit -r requirements.txt --strict
       - run: python -m pip_audit -r requirements-cache.txt --strict
 
   merge-gate:
