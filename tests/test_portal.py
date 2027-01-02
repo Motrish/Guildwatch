@@ -1459,7 +1459,17 @@ class PortalTest(PortalFixture, unittest.TestCase):
         self.assertNotIn("Registrieren",home)
         self.assertEqual(guest.get("/register").status_code,403)
         self.assertEqual(self.c.post("/register",data=data).status_code,403)
-        self.assertEqual(Image.open(io.BytesIO(guest.get("/site/logo.png").data)).size,(256,256))
+        logo_response = guest.get("/site/logo.png")
+        self.assertEqual(logo_response.mimetype, "image/png")
+        with Image.open(io.BytesIO(logo_response.data)) as rendered:
+            rendered.load()
+            self.assertEqual((rendered.format, rendered.mode, rendered.size), ("PNG", "RGBA", (256, 256)))
+            self.assertEqual(rendered.getpixel((0, 0))[3], 0)
+            red, green, blue, alpha = rendered.getpixel((128, 128))
+            self.assertGreater(red, 240)
+            self.assertLess(green + blue, 20)
+            self.assertEqual(alpha, 255)
+        logo_response.close()
         self.assertEqual(self.c.post("/admin",data={**data,"reset_logo":"1"}).status_code,302)
         self.assertEqual(guest.get("/site/logo.png").status_code,404)
         with connect() as db:

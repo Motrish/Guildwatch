@@ -1,4 +1,21 @@
-# Temporary Pillow security exception (#265)
+# Pillow security exception history and remediation (#265)
+
+**2027-01-02: removal of the temporary exception.** Pillow 13.1.0 is officially
+released and published on PyPI. The server requirements pin is updated, the
+exception code and its temporary tests are removed, and CI uses unconditional
+strict server and cache dependency audits. The CPython 3.13 Linux x86-64 wheel
+was downloaded from PyPI, not yanked, and SHA-256 verified against the official
+PyPI JSON metadata: `1c15209a9b4597e39a83f3a125ffc84cb093b616e34ecd219cd42a37b250e626`.
+Installation and import of 13.1.0 were also verified in an isolated CPython 3.12
+virtual environment. Exact-head and post-merge CI evidence is still required
+before closing #265; neither this change nor the security fix authorizes
+production deployment or runtime activation.
+
+Sources: [13.1.0 release](https://github.com/python-pillow/Pillow/releases/tag/13.1.0),
+[PyPI](https://pypi.org/project/pillow/),
+[upstream advisory](https://github.com/python-pillow/Pillow/security/advisories/GHSA-rr9w-vmjp-9cg9).
+
+## Historical owner decision (superseded by this remediation)
 
 **Owner risk acceptance, 2026-12-22:** Continue development and CI on the currently
 latest released Pillow 13.0.0 despite CVE-2026-137940. This is not a security
