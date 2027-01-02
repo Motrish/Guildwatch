@@ -7,9 +7,16 @@ strict server and cache dependency audits. The CPython 3.13 Linux x86-64 wheel
 was downloaded from PyPI, not yanked, and SHA-256 verified against the official
 PyPI JSON metadata: `1c15209a9b4597e39a83f3a125ffc84cb093b616e34ecd219cd42a37b250e626`.
 Installation and import of 13.1.0 were also verified in an isolated CPython 3.12
-virtual environment. Exact-head and post-merge CI evidence is still required
-before closing #265; neither this change nor the security fix authorizes
-production deployment or runtime activation.
+virtual environment. Exact-head [push #1593](https://github.com/Motrish/Guildwatch/actions/runs/53285592940)
+and [PR #1594](https://github.com/Motrish/Guildwatch/actions/runs/53285618087)
+for [PR #315](https://github.com/Motrish/Guildwatch/pull/315), and exact
+[main-push #1595](https://github.com/Motrish/Guildwatch/actions/runs/53291738816)
+at merge SHA `3d0ee6103e4c1dea20a5d3a336c9e32df36940b9` all succeeded:
+five required jobs, 523 PostgreSQL tests, logo/asset proxy/Discord image regressions,
+benchmark matrix, Chromium, visual artifacts, fresh Compose and upgrade.
+Both strict dependency audits found no known vulnerabilities, and merge gate passed.
+[#265](https://github.com/Motrish/Guildwatch/issues/265) was closed after that verification.
+Neither the change nor the security fix authorizes production deployment or runtime activation.
 
 Sources: [13.1.0 release](https://github.com/python-pillow/Pillow/releases/tag/13.1.0),
 [PyPI](https://pypi.org/project/pillow/),
